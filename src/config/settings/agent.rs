@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, num::NonZeroUsize, path::PathBuf};
 
-use super::helpers::{default_true, is_false, is_true};
+use super::helpers::is_false;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SideAgentSettings {
@@ -97,26 +97,39 @@ pub const DEFAULT_TUI_SUBAGENT_CARD_ROWS: usize = 16;
 pub const MIN_TUI_SUBAGENT_CARD_ROWS: usize = 1;
 pub const MAX_TUI_SUBAGENT_CARD_ROWS: usize = 50;
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct TuiSettings {
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
-    #[schemars(!skip_serializing_if)]
-    pub(crate) show_panel_on_startup: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(min = 1, max = 50))]
-    pub(crate) subagent_card_rows: Option<usize>,
-    #[serde(default, flatten)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HeaderPanel {
+    Summary,
+    ActivityTree,
+    SessionFiles,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(default)]
+pub(crate) struct PanelLayoutSettings {
+    pub(crate) open: Vec<HeaderPanel>,
+    pub(crate) pinned: bool,
+    pub(crate) opened_by_pin: bool,
+    #[serde(flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
 
-impl Default for TuiSettings {
-    fn default() -> Self {
-        Self {
-            show_panel_on_startup: true,
-            subagent_card_rows: None,
-            extra: BTreeMap::new(),
-        }
+impl PanelLayoutSettings {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
     }
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct TuiSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 50))]
+    pub(crate) subagent_card_rows: Option<usize>,
+    #[serde(default, skip_serializing_if = "PanelLayoutSettings::is_default")]
+    pub(crate) panel_layout: PanelLayoutSettings,
+    #[serde(default, flatten)]
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl TuiSettings {

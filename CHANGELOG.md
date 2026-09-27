@@ -8,6 +8,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Rework Mission Control around Transcript and Changes tabs, a bordered Transcript, and right-aligned header controls. `Alt-1`, `Alt-2`, and `Alt-3` toggle Activities, Files, and Summary; open panels stack in opening order while Prompt stays available.
+- Add `Alt-A` pinning for header panels. Pinned panels sit beside Transcript, join the Tab focus cycle, and hide on Changes without closing. Pinning an empty stack opens all three; unpinning closes that stack.
+- Save panel visibility, order, and pin behavior automatically in global `interface.tui.panel_layout` settings. Session switches preserve the layout; application restarts restore it with Prompt focused. This replaces `interface.tui.show_panel_on_startup`; existing values remain in JSON but no longer affect startup.
 - Opt-in Bash file tracking (`internal_tooling.jev.bash_file_tracking.enabled`) adds inferred reads, writes, and edits to Session files. Literal reads use local rules; Jev classifies other supported commands within a bounded background assessment. Inferred entries survive session reloads but never grant edit anchors or count as confirmed mutations. Enable it under `/settings` → Internal Tooling with Jev enabled, then restart.
 - Bash transcript cards show a separate Jev file-tracking row with inferred file and operation counts, minimum confidence, local handling, or skipped/failed/timeout outcomes.
 

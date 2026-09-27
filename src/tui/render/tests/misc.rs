@@ -92,15 +92,13 @@ fn render_pane_text_backgrounds_follow_activity_tree_focus() {
         metadata: ActivityMetadata::new("activity-inactive"),
     });
 
-    let backend = TestBackend::new(100, 24);
+    let backend = TestBackend::new(150, 24);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
 
     let transcript_text = find_text(buffer, "transcript-active").unwrap();
     let prompt_text = find_text(buffer, "ready").unwrap();
-    let activity_text = find_text(buffer, "activity-inactive").unwrap();
-    let detail_text = find_text(buffer, "No recorded file activity.").unwrap();
     assert_eq!(
         buffer[transcript_text].bg,
         MissionControlTheme::default().surface_panel()
@@ -109,15 +107,7 @@ fn render_pane_text_backgrounds_follow_activity_tree_focus() {
         buffer[prompt_text].bg,
         MissionControlTheme::default().surface_background()
     );
-    assert_eq!(
-        buffer[activity_text].bg,
-        MissionControlTheme::default().surface_background()
-    );
-    assert_eq!(
-        buffer[detail_text].bg,
-        MissionControlTheme::default().surface_background()
-    );
-    let prompt = layout_for(Rect::new(0, 0, 100, 24), &state).prompt;
+    let prompt = layout_for(Rect::new(0, 0, 150, 24), &state).prompt;
     assert_eq!(
         buffer[(prompt.x, prompt.y)].bg,
         MissionControlTheme::default().surface_background()
@@ -129,7 +119,6 @@ fn render_pane_text_backgrounds_follow_activity_tree_focus() {
     let transcript_text = find_text(buffer, "transcript-active").unwrap();
     let prompt_text = find_text(buffer, "ready").unwrap();
     let activity_text = find_text(buffer, "activity-inactive").unwrap();
-    let detail_text = find_text(buffer, "No recorded file activity.").unwrap();
     assert_eq!(
         buffer[transcript_text].bg,
         MissionControlTheme::default().surface_panel()
@@ -141,10 +130,6 @@ fn render_pane_text_backgrounds_follow_activity_tree_focus() {
     assert_eq!(
         buffer[activity_text].bg,
         MissionControlTheme::default().surface_panel_alt()
-    );
-    assert_eq!(
-        buffer[detail_text].bg,
-        MissionControlTheme::default().surface_background()
     );
 }
 
@@ -159,22 +144,14 @@ fn active_style_tracks_exact_focused_pane() {
             crate::tui::state::TuiFocusPane::Transcript,
             TuiPane::Transcript,
         ),
-        (
-            crate::tui::state::TuiFocusPane::ActivityTree,
-            TuiPane::ActivityTree,
-        ),
         (crate::tui::state::TuiFocusPane::Prompt, TuiPane::Prompt),
     ] {
         state.focus_pane = focus;
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
         let layout = layout_for(Rect::new(0, 0, 100, 24), &state);
-        let activity_tree = layout.activity_tree.expect("activity tree");
-        let detail = layout.detail.expect("detail");
         for (pane, area) in [
             (TuiPane::Transcript, layout.transcript),
-            (TuiPane::ActivityTree, activity_tree),
-            (TuiPane::Detail, detail),
             (TuiPane::Prompt, layout.prompt),
         ] {
             let expected_fg = if pane == TuiPane::Transcript {
@@ -214,21 +191,18 @@ fn render_pane_borders_use_square_corners_and_padded_titles() {
     let buffer = terminal.backend().buffer();
     let layout = layout_for(Rect::new(0, 0, 200, 24), &state);
 
-    let activity_tree = layout.activity_tree.expect("activity tree");
-    let detail = layout.detail.expect("detail");
-    for area in [activity_tree, detail, layout.prompt] {
-        assert_square_corners(buffer, area);
-    }
+    assert_square_corners(buffer, layout.prompt);
+    assert!(layout.activity_tree.is_none());
+    assert!(layout.detail.is_none());
 
     let transcript = rendered_text_in_area(buffer, layout.transcript);
-    assert!(transcript.contains("Session:"));
-    assert!(transcript.contains("[Alt-A] Hide Panel"));
-    assert!(transcript.contains("[Alt-[1-3]] Cycle Tabs"));
+    let header = rendered_text_in_area(buffer, layout.header);
+    assert!(header.contains("Session:"));
+    assert!(header.contains("[ ] Activities"));
+    assert!(header.contains("[Shift-Tab] Cycle Tabs"));
+    assert!(!transcript.contains("Session:"));
+    assert!(!transcript.contains("[Alt-A] Hide Panel"));
     assert!(!transcript.contains(" Recent action/status "));
-    assert!(rendered_text_in_area(buffer, activity_tree).contains(" Activity Tree "));
-    assert!(!rendered_text_in_area(buffer, activity_tree).contains("[Alt-A]"));
-    assert!(!rendered_text_in_area(buffer, activity_tree).contains(" 0 Activities "));
-    assert!(rendered_text_in_area(buffer, detail).contains(" Session files "));
     let prompt = rendered_text_in_area(buffer, layout.prompt);
     assert!(prompt.contains(" Session: "));
     assert!(prompt.contains(" [Alt-P] Agent: None "));
@@ -278,7 +252,7 @@ fn render_pane_background_uses_base_across_inner_area() {
         MissionControlTheme::default().surface_background()
     );
     assert_eq!(
-        buffer[(transcript_inner.x, layout.transcript.y)].bg,
+        buffer[(transcript_inner.x, layout.header.y)].bg,
         MissionControlTheme::default().surface_background()
     );
     assert_eq!(

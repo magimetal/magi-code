@@ -4,7 +4,7 @@
 
 ## Review changes
 
-Click **Diff** on Mission Control's right rail. Diff replaces the conversation body while keeping the prompt and rail. The three columns use 20% for folders, files and comments, 40% for Original, and 40% for Diff. Folders remain expanded. Select Activity or Summary to return to the conversation.
+Click **Changes** on Mission Control's right rail or press `Shift-Tab` from Transcript. Changes replaces the conversation body while keeping the prompt and rail. The three columns use 20% for folders, files and comments, 40% for Original, and 40% for Diff. Select Transcript or press `Shift-Tab` again to return to the conversation.
 
 Original shows `HEAD`; Diff compares it with current worktree content, including the combined effect of staged and unstaged changes and non-ignored untracked files. There is no separate index comparison. Before the first commit, the original is empty. Review does not stage, discard, or edit source files.
 
@@ -12,16 +12,19 @@ Files show themed **W** (newly written), **E** (edited), and **D** (deleted) lab
 
 Original has one line-number column. **Diff (old → new)** has two compact columns: unchanged lines show both numbers, removals show only the old number, and additions show only the new number. Each column fits its source length.
 
-While Diff is selected, a background worker refreshes after a one-second pause between completed reads. This is not a guarantee that external edits appear within one second. The selected file is retained when still present. Outside a Git worktree, the page reports an error.
+While Changes is selected, a background worker refreshes after a one-second pause between completed reads. This is not a guarantee that external edits appear within one second. The selected file is retained when still present. Outside a Git worktree, the page reports an error.
 
-The Diff tab shows a colored dot instead of a file count when a background scan finds changes you have not viewed, including changes already present at startup. Opening Diff clears it; updates while Diff is open stay acknowledged. Unchanged or failed scans do not create a notification. Detection uses bounded source reads, so edits within omitted sources may not be detected.
+The Changes tab shows a colored dot instead of a file count when a background scan finds changes you have not viewed, including changes already present at startup. Opening Changes clears it; updates while Changes is open stay acknowledged. Unchanged or failed scans do not create a notification. Detection uses bounded source reads, so edits within omitted sources may not be detected.
 
-If the view appears stuck, click **Refresh · F5** at the bottom of Files or press `F5` while Diff is selected. This discards cached snapshots and highlighting and scans the worktree again within the limits below. An existing comment save finishes first; open drafts and file selection are retained. `F5` also works inside a comment dialog.
+If the view appears stuck, click **Refresh · F5** at the bottom of Files or press `F5` while Changes is selected. This discards cached snapshots and highlighting and scans the worktree again within the limits below. An existing comment save finishes first; open drafts and file selection are retained. `F5` also works inside a comment dialog.
 
 | Control | Action |
 | --- | --- |
-| `Tab` / `Shift-Tab` | Cycle Prompt, Files, Original, Diff forwards/backwards. |
-| `Alt+1` / `Alt+2` / `Alt+3` | Select Activity, Diff, or Summary (outside dialogs). |
+| `Tab` | Cycle Prompt, Files, Original, Diff; with unpinned header modals open, cycle Prompt/Transcript focus instead, excluding modals. Autocomplete takes priority for Prompt with header modals open. |
+| `Shift-Tab` | Switch Transcript/Changes. Pinned modals hide on Changes and return on Transcript; unpinned modals stay visible. Other dialogs keep their own controls. |
+| `Alt+A` | Pin/unpin all header modals. Pinned panels hide on Changes. Pinning an empty stack opens all three; unpinning closes that stack. Otherwise unpinning restores overlays. |
+| `Alt+1` / `Alt+2` | Show/hide Activity Tree / Session Files without changing Changes focus (outside dialogs). |
+| `Alt+3` | Show/hide the right-side Summary modal (outside dialogs). |
 | `Up` / `Down` | Move through files/comments or lines in the focused column. |
 | `Enter` in Files | Open a selected comment. File selection displays its source. |
 | `Enter` in Original or Diff | Add or edit a comment on the selected line. Removed lines use the original side. |

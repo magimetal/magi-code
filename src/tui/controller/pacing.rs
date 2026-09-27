@@ -397,7 +397,7 @@ mod tests {
         let state = state::MissionControlState::default();
         for boundary in [
             scroll_event(crossterm::event::MouseEventKind::ScrollDown, 1, 4),
-            scroll_event(crossterm::event::MouseEventKind::ScrollUp, 61, 18),
+            scroll_event(crossterm::event::MouseEventKind::ScrollUp, 99, 18),
         ] {
             let (sender, receiver) = bounded(4);
             sender.send(boundary.clone()).unwrap();
@@ -525,7 +525,7 @@ mod tests {
     fn active_session_timer_wakes_without_animation_or_cursor_blink() {
         let state = state::MissionControlState {
             reduced_motion: true,
-            focus_pane: state::TuiFocusPane::ActivityTree,
+            focus_pane: state::TuiFocusPane::Transcript,
             ..Default::default()
         };
         let guard = state
@@ -545,7 +545,7 @@ mod tests {
             color_enabled: true,
             fast_mode_enabled: true,
             fast_mode_effective: true,
-            focus_pane: state::TuiFocusPane::ActivityTree,
+            focus_pane: state::TuiFocusPane::Transcript,
             ..Default::default()
         };
         state.transcript.push_back("User: hello");
@@ -559,7 +559,7 @@ mod tests {
     fn welcome_state() -> state::MissionControlState {
         state::MissionControlState {
             color_enabled: true,
-            focus_pane: state::TuiFocusPane::ActivityTree,
+            focus_pane: state::TuiFocusPane::Transcript,
             ..Default::default()
         }
     }

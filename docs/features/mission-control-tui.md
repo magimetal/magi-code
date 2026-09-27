@@ -76,11 +76,19 @@ Movement is character-based, not guaranteed grapheme-safe. Logical text, cursor,
 
 ### Follow activity
 
-The right column is visible by default. Its far-right rail, when space allows, selects Activity, Diff, or Summary. Activity contains the tree and Session files; Summary contains only the summary log and controls. Diff replaces the body with worktree review while retaining Prompt and the rail. `Alt-1` selects Activity without moving focus, unless Summary is focused; then it restores the last Activity pane's focus because Summary is now hidden. `Alt-2` selects Diff. `Alt-3` selects Summary and returns focus to the prompt when visible. Clicking a rail label selects that view. `Alt-A` hides/shows the conversation's column and rail without persisting the choice. The hidden column's show action appears in the transcript title.
+Transcript has a border titled **Transcript** at the top left and uses the full body width apart from the far-right tab rail unless column modals are pinned. `Shift-Tab` switches Transcript and Changes. Clicking a rail label selects that view. Changes replaces the body with worktree review while retaining Prompt and the rail. Session and branch remain at the left of the full-width header. Its first row ends with `[Alt+1-3] [ ] Activities, [ ] Files, [ ] Summary • [Alt-A] Pin`; the second ends with `[Shift-Tab] Cycle Tabs`. Both control rows are right-aligned above the separator. An open panel has `[•]` and an active-colored label. Pin uses the active color when enabled; `[Alt-A]` always uses the hotkey color.
 
-Normal `Tab` cycles Prompt, Transcript, Activity Tree, and Session files, or Prompt, Transcript, and Summary when Summary is selected, revealing the right column when needed. Modals/autocomplete use their own Tab behavior. `Ctrl-T` focuses the Activity Tree.
+Header toggles open **Activity Tree** (`Alt-1`), **Session Files** (`Alt-2`), or **Summary** (`Alt-3`) over the right side, below the header and above Prompt. Their width is one third of the transcript, with a 27-column minimum clamped to available space. They start closed unless a saved layout opens them. Open modals stack top-to-bottom in opening order and share available height equally, with leftover rows assigned from the top. Closing one expands the others; reopening adds it at the bottom. Each retains its scroll position. Opening or closing them does not resize the body or change the selected tab, primary focus, or prompt draft. The close button or same toggle closes only that modal. When unpinned, `Esc` closes the focused modal, or the last opened when no modal has focus, after dismissing autocomplete. Rail clicks and `Shift-Tab` switch tabs without closing the stack. Other dialogs take priority.
 
-In Diff, `Tab` cycles Prompt, Files, Original, and Diff; `Shift-Tab` reverses the order. See [Diff review](diff-review.md) for line comments, refresh behavior, storage, and provider visibility.
+**Pin** in the header (`Alt-A`) controls all three modals together. Pinning reserves a column beside Transcript instead of covering its text. Turning pin on with no modals open opens Activity Tree, Session Files, and Summary in that order; unpinning then closes the stack. If panels were already open before pinning, unpinning restores overlays on either tab instead. Closing the last modal turns pin off and restores Transcript's width. On narrow terminals the pinned column shrinks to leave at least half the body for Transcript. Pinned modals disappear on Changes without closing; returning restores their order and scroll positions. They ignore `Esc`. All column modals, pinned or not, always show `[Alt-1] Hide`, `[Alt-2] Hide`, or `[Alt-3] Hide` at the top right. Other shortcut hints appear only on the focused modal, which uses the theme's focused border color. The `[X]` buttons remain available. Panel visibility, order, focus, pinning, and the unpin-close behavior survive session switches; session content and its scroll positions reset. Visibility, order, pinning, and unpin-close behavior also persist across application restarts in global `interface.tui.panel_layout` settings. Startup focuses Prompt; focus and scroll are not saved. Panel preferences never enter session history or provider requests.
+
+Letters, numbers, and `/` focus Prompt while keeping header modals open. Clicking Prompt also focuses it. Prompt editing, autocomplete, paste, and submission work normally. Without autocomplete, `Tab` cycles Prompt → Transcript → open modals in opening order → Prompt when pinned; unpinned modals stay outside the Prompt ↔ Transcript cycle. Pinned Transcript remains clickable and scrollable. Clicking a modal focuses it without reordering the stack. Navigation keys act on the focused modal; mouse-wheel scrolling targets the hovered pane.
+
+When focused, Activity Tree retains arrow-key selection and expansion; click a row or press `Enter` to open its detail dialog. Closing detail returns to the tree. Session Files uses Arrow Up/Down, Page Up/Down, or the mouse wheel to scroll. In focused Summary, `Enter` starts/stops generation and the same scrolling keys move through the log. Hiding Summary does not stop generation.
+
+Normal `Tab` cycles Prompt and Transcript. Modals/autocomplete use their own Tab behavior. `Ctrl-T` opens Activity Tree.
+
+In Changes without overlays, `Tab` cycles Prompt, Files, Original, and Diff; `Shift-Tab` returns to Transcript. See [Diff review](diff-review.md) for line comments, refresh behavior, storage, and provider visibility.
 
 The prompt border shows running/cancel status and Bash Mode upper-left, with provider/model/thinking controls and agent selection upper-right. Lower-left shows `Session: 14m18s •  123k(in)│  18k(out)│ 76%(cache) • Current Ctx: 62% [######..|.] 200k • Compact at 80%`. Session usage fields have fixed widths and theme colors; unknown context shows `—% [..........] —`. Session totals include primary and subagent activity and persist across resume and compaction. Cache share is total cached input divided by total input. While usage is incomplete, the display retains this session's last known cache percentage; `—` appears only before a known value. There is no partial indicator. Older history cannot recover usage that was never recorded.
 
@@ -180,14 +188,14 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Ctrl-A` | Select all prompt text. |
 | `Ctrl-C` | Copy non-empty selection through OSC52; otherwise clear input, or exit if empty. |
 | `Ctrl-D` | Exit. |
-| `Alt-A` | Hide/show right column and rail; hiding moves its focus to Transcript, showing keeps focus. Not persisted. |
 | `Alt-P` | Cycle primary agent selection. |
-| `Esc` | Focus Prompt, close help/modal, or cancel a modal action; provider Saving cannot be cancelled. |
-| `Tab` | Cycle Prompt/Transcript/Activity Tree/Session files or Prompt/Transcript/Summary; in Diff, Prompt/Files/Original/Diff; accept autocomplete; move modal focus. |
-| `Alt-1` / `Alt-2` / `Alt-3` | Select Activity/Diff/Summary; Activity preserves focus unless leaving focused Summary, Summary returns focus to Prompt. |
-| `Shift-Tab` | Cycle panes backwards, reversing Tab's pane order and revealing the column if hidden; previous custom-provider field or session-list focus in modals (requires terminal `BackTab`). |
-| `Ctrl-T` | Focus Activity Tree. |
-| `Ctrl-Shift-Right` / `Ctrl-Shift-Left` | Activity-focused/transcript-focused columns; `Alt-Right`/`Alt-Left` are terminal-dependent aliases. |
+| `Esc` | Focus Prompt, close help/unpinned modal, or cancel a modal action; pinned column modals and provider Saving cannot be closed with Esc. |
+| `Tab` | Cycle Prompt/Transcript, including open pinned modals; in Changes without overlays, Prompt/Files/Original/Diff; accept autocomplete; move dialog focus. |
+| `Alt-1` / `Alt-2` | Show/hide Activity Tree / Session Files. |
+| `Alt-3` | Show/hide the right-side Summary modal. |
+| `Alt-A` | Pin/unpin all column modals beside Transcript; pinned modals are hidden on Changes. |
+| `Shift-Tab` | Switch Transcript/Changes; pinned modals hide on Changes without closing. Other dialogs retain their own controls. |
+| `Ctrl-T` | Open Activity Tree. |
 | `F1` or `/help` | Toggle/open help. |
 | `Alt-E` / `Alt-C` | Expand/collapse activities; during startup `Alt-C` cancels the queue; during a run it restores queued steering for editing, or requests cancellation when none is queued. Never submits editor text. |
 | `Alt-F` / `Alt-R` | Select first failed/running activity. |

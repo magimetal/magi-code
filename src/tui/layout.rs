@@ -1,9 +1,8 @@
-use super::state::{MissionControlState, RightColumnTab, TuiLayoutMode};
+use super::state::{MissionControlState, ModalKind, RightColumnTab};
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 
 pub(crate) const RIGHT_COLUMN_RAIL_WIDTH: u16 = 5;
-const ACTIVITY_RAIL_LABEL: &str = "Activity";
-const SUMMARY_RAIL_LABEL: &str = "Summary";
+const TRANSCRIPT_RAIL_LABEL: &str = "Transcript";
 pub(crate) const RIGHT_COLUMN_TAB_VERTICAL_PADDING: u16 = 1;
 const RIGHT_COLUMN_RAIL_SEPARATOR_ROWS: u16 = 1;
 
@@ -20,6 +19,7 @@ pub(crate) enum TuiPane {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TuiLayout {
+    pub(super) header: Rect,
     pub(super) transcript: Rect,
     pub(super) activity_tree: Option<Rect>,
     pub(super) detail: Option<Rect>,
@@ -34,11 +34,13 @@ impl TuiLayout {
         if self.help.is_some_and(|area| contains(area, column, row)) {
             return Some(TuiPane::Help);
         }
+        if self.summary.is_some_and(|area| contains(area, column, row)) {
+            return Some(TuiPane::Summary);
+        }
         [
-            (TuiPane::Transcript, Some(self.transcript)),
             (TuiPane::ActivityTree, self.activity_tree),
             (TuiPane::Detail, self.detail),
-            (TuiPane::Summary, self.summary),
+            (TuiPane::Transcript, Some(self.transcript)),
             (TuiPane::RightColumnRail, self.right_column_rail),
             (TuiPane::Prompt, Some(self.prompt)),
         ]
@@ -61,17 +63,35 @@ impl TuiLayout {
         }
     }
 
-    pub(crate) fn right_column_tab_at(&self, column: u16, row: u16) -> Option<RightColumnTab> {
+    pub(crate) fn header_modal_area(&self, modal: ModalKind) -> Option<Rect> {
+        match modal {
+            ModalKind::Summary => self.summary,
+            ModalKind::ActivityTree => self.activity_tree,
+            ModalKind::SessionFiles => self.detail,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn header_modal_at(&self, column: u16, row: u16) -> Option<ModalKind> {
         [
-            RightColumnTab::Activity,
-            RightColumnTab::Diff,
-            RightColumnTab::Summary,
+            ModalKind::Summary,
+            ModalKind::ActivityTree,
+            ModalKind::SessionFiles,
         ]
         .into_iter()
-        .find(|&tab| {
-            self.right_column_tab_area(tab)
+        .find(|&modal| {
+            self.header_modal_area(modal)
                 .is_some_and(|area| contains(area, column, row))
         })
+    }
+
+    pub(crate) fn right_column_tab_at(&self, column: u16, row: u16) -> Option<RightColumnTab> {
+        [RightColumnTab::Activity, RightColumnTab::Diff]
+            .into_iter()
+            .find(|&tab| {
+                self.right_column_tab_area(tab)
+                    .is_some_and(|area| contains(area, column, row))
+            })
     }
 
     pub(crate) fn right_column_tab_area(&self, tab: RightColumnTab) -> Option<Rect> {
@@ -80,7 +100,6 @@ impl TuiLayout {
             let index = match tab {
                 RightColumnTab::Activity => 0,
                 RightColumnTab::Diff => 1,
-                RightColumnTab::Summary => 2,
             };
             return (index < rail.height).then(|| Rect::new(rail.x, rail.y + index, rail.width, 1));
         }
@@ -90,12 +109,6 @@ impl TuiLayout {
                 .y
                 .saturating_add(right_column_tab_height(RightColumnTab::Activity))
                 .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS),
-            RightColumnTab::Summary => {
-                rail.y
-                    + right_column_tab_height(RightColumnTab::Activity)
-                    + right_column_tab_height(RightColumnTab::Diff)
-                    + RIGHT_COLUMN_RAIL_SEPARATOR_ROWS * 2
-            }
         };
         Some(Rect::new(
             rail.x,
@@ -108,60 +121,24 @@ impl TuiLayout {
 
 pub(crate) fn right_column_tab_label(tab: RightColumnTab) -> &'static str {
     match tab {
-        RightColumnTab::Activity => ACTIVITY_RAIL_LABEL,
-        RightColumnTab::Summary => SUMMARY_RAIL_LABEL,
-        RightColumnTab::Diff => "Diff",
+        RightColumnTab::Activity => TRANSCRIPT_RAIL_LABEL,
+        RightColumnTab::Diff => "Changes",
     }
 }
 
 fn right_column_tab_height(tab: RightColumnTab) -> u16 {
     (right_column_tab_label(tab).chars().count() as u16)
         .saturating_add(RIGHT_COLUMN_TAB_VERTICAL_PADDING.saturating_mul(2))
-        .saturating_add(u16::from(tab == RightColumnTab::Summary))
 }
 
 fn right_column_rail_height() -> u16 {
     right_column_tab_height(RightColumnTab::Activity)
-        .saturating_add(right_column_tab_height(RightColumnTab::Summary))
-        .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS * 2)
+        .saturating_add(RIGHT_COLUMN_RAIL_SEPARATOR_ROWS)
         .saturating_add(right_column_tab_height(RightColumnTab::Diff))
 }
 
 fn right_column_rail_usable(area: Rect) -> bool {
     area.width >= RIGHT_COLUMN_RAIL_WIDTH + 20 && area.height >= 3
-}
-
-fn split_body(area: Rect, constraints: [Constraint; 2]) -> [Rect; 2] {
-    Layout::horizontal(constraints).areas(area)
-}
-
-fn split_body_with_optional_rail(
-    area: Rect,
-    constraints: [Constraint; 2],
-) -> ([Rect; 2], Option<Rect>) {
-    let body = split_body(area, constraints);
-    if !right_column_rail_usable(body[1]) {
-        return (body, None);
-    }
-
-    let content_area = Rect::new(
-        area.x,
-        area.y,
-        area.width.saturating_sub(RIGHT_COLUMN_RAIL_WIDTH),
-        area.height,
-    );
-    let body = split_body(content_area, constraints);
-    if body[1].width < 20 {
-        return (split_body(area, constraints), None);
-    }
-
-    let rail = Rect::new(
-        body[1].x.saturating_add(body[1].width),
-        area.y,
-        RIGHT_COLUMN_RAIL_WIDTH,
-        area.height,
-    );
-    (body, Some(rail))
 }
 
 pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
@@ -172,88 +149,65 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(prompt_height)])
         .split(area);
-    if state.right_column_tab == RightColumnTab::Diff {
-        let rail_width = RIGHT_COLUMN_RAIL_WIDTH.min(root[0].width);
-        let transcript = Rect::new(
-            root[0].x,
-            root[0].y,
-            root[0].width.saturating_sub(rail_width),
-            root[0].height,
-        );
-        return TuiLayout {
-            transcript,
-            activity_tree: None,
-            detail: None,
-            summary: None,
-            right_column_rail: Some(Rect::new(
-                transcript.right(),
-                root[0].y,
-                rail_width,
-                root[0].height,
-            )),
-            prompt: root[1],
-            help: state
-                .show_help
-                .then_some(super::modal_container::modal_area(area, 60, 60)),
-        };
-    }
-    let (transcript, activity_tree, detail, summary, right_column_rail) =
-        if state.activity_column_visible() {
-            let body_constraints = match state.layout_mode {
-                TuiLayoutMode::TranscriptFocused => {
-                    [Constraint::Percentage(60), Constraint::Percentage(40)]
-                }
-                TuiLayoutMode::ActivityFocused => {
-                    [Constraint::Percentage(40), Constraint::Percentage(60)]
-                }
-            };
-            let (body, rail) = split_body_with_optional_rail(root[0], body_constraints);
-            let right_content = body[1];
-            match state.right_column_tab {
-                RightColumnTab::Activity => {
-                    let activity = Layout::default()
-                        .direction(Direction::Vertical)
-                        .constraints([Constraint::Percentage(45), Constraint::Percentage(55)])
-                        .split(right_content);
-                    (
-                        body[0],
-                        non_empty(activity[0]),
-                        non_empty(activity[1]),
-                        None,
-                        rail,
-                    )
-                }
-                RightColumnTab::Summary => (body[0], None, None, non_empty(right_content), rail),
-                RightColumnTab::Diff => unreachable!("diff layout returned above"),
-            }
-        } else if state.transcript_only_layout || !right_column_rail_usable(root[0]) {
-            (root[0], None, None, None, None)
-        } else {
-            let transcript = Rect::new(
-                root[0].x,
-                root[0].y,
-                root[0].width.saturating_sub(RIGHT_COLUMN_RAIL_WIDTH),
-                root[0].height,
-            );
-            let rail = Rect::new(
-                transcript.right(),
-                root[0].y,
+    let [header, body_area] =
+        Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(root[0]);
+    let right_column_rail = (!state.transcript_only_layout && right_column_rail_usable(body_area))
+        .then(|| {
+            Rect::new(
+                body_area.right().saturating_sub(RIGHT_COLUMN_RAIL_WIDTH),
+                body_area.y,
                 RIGHT_COLUMN_RAIL_WIDTH,
-                root[0].height,
-            );
-            (transcript, None, None, None, Some(rail))
-        };
-    TuiLayout {
+                body_area.height,
+            )
+        });
+    let mut transcript = Rect {
+        width: body_area
+            .width
+            .saturating_sub(right_column_rail.map_or(0, |rail| rail.width)),
+        ..body_area
+    };
+    let pinned = state.modals.header_modals_pinned && state.header_modals_allowed_on_tab();
+    let mut modal_width = (transcript.width / 3).max(27).min(transcript.width);
+    if pinned {
+        modal_width = modal_width.min(transcript.width / 2);
+    }
+    let modal = Rect::new(
+        transcript.right().saturating_sub(modal_width),
+        transcript.y,
+        modal_width,
+        transcript.height,
+    );
+    if pinned {
+        transcript.width = transcript.width.saturating_sub(modal_width);
+    }
+    let mut layout = TuiLayout {
+        header,
         transcript,
-        activity_tree,
-        detail,
-        summary,
+        activity_tree: None,
+        detail: None,
+        summary: None,
         right_column_rail,
         prompt: root[1],
         help: state
             .show_help
             .then_some(super::modal_container::modal_area(area, 60, 60)),
+    };
+    if state.header_modals_allowed_on_tab() && !state.modals.header_modals.is_empty() {
+        let count = state.modals.header_modals.len() as u16;
+        let mut y = modal.y;
+        for (index, kind) in state.modals.header_modals.iter().enumerate() {
+            let height = modal.height / count + u16::from((index as u16) < modal.height % count);
+            let area = non_empty(Rect::new(modal.x, y, modal.width, height));
+            match kind {
+                ModalKind::Summary => layout.summary = area,
+                ModalKind::ActivityTree => layout.activity_tree = area,
+                ModalKind::SessionFiles => layout.detail = area,
+                _ => {}
+            }
+            y = y.saturating_add(height);
+        }
     }
+    layout
 }
 
 fn non_empty(area: Rect) -> Option<Rect> {
@@ -275,24 +229,28 @@ mod tests {
     fn prompt_reaches_bottom_and_panels_use_all_remaining_rows() {
         let area = Rect::new(3, 2, 100, 30);
         let mut state = MissionControlState::default();
-        for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
-            state.right_column_tab = tab;
+        for summary_visible in [false, true] {
+            if summary_visible {
+                state.focus_summary();
+            }
             let layout = layout_for(area, &state);
             assert_eq!(layout.prompt.bottom(), area.bottom());
             assert_eq!(layout.transcript.bottom(), layout.prompt.y);
-            assert_eq!(layout.transcript.height, area.height - layout.prompt.height);
+            assert_eq!(
+                layout.transcript.height,
+                area.height - layout.header.height - layout.prompt.height
+            );
             assert_eq!(
                 layout.pane_at(area.x, area.bottom() - 1),
                 Some(TuiPane::Prompt)
             );
-            let right_bottom = layout.summary.or(layout.detail).expect("right panel");
-            assert_eq!(right_bottom.bottom(), layout.prompt.y);
+            assert!(layout.activity_tree.is_none());
+            assert!(layout.detail.is_none());
             assert_eq!(
                 layout.right_column_rail.expect("rail").bottom(),
                 layout.prompt.y
             );
         }
-        state.toggle_activity_column();
         let layout = layout_for(area, &state);
         assert_eq!(layout.prompt.bottom(), area.bottom());
         assert_eq!(layout.transcript.bottom(), layout.prompt.y);
@@ -316,31 +274,104 @@ mod tests {
     }
 
     #[test]
-    fn layout_body_starts_at_top_without_header_row() {
-        let state = MissionControlState::default();
-        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
-
-        assert_eq!(layout.transcript.y, 0);
-        assert_eq!(layout.activity_tree.expect("activity tree").y, 0);
-        assert_eq!(layout.pane_at(0, 0), Some(TuiPane::Transcript));
+    fn full_width_header_stays_above_body_and_outside_pane_hit_targets() {
+        let area = Rect::new(3, 2, 100, 30);
+        let mut state = MissionControlState::default();
+        for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
+            state.right_column_tab = tab;
+            let layout = layout_for(area, &state);
+            assert_eq!(layout.header, Rect::new(area.x, area.y, area.width, 3));
+            for pane in [
+                Some(layout.transcript),
+                layout.activity_tree,
+                layout.summary,
+                layout.right_column_rail,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                assert_eq!(pane.y, layout.header.bottom());
+            }
+            assert_eq!(layout.pane_at(area.x, area.y), None);
+            assert_eq!(
+                layout.pane_at(layout.transcript.x, layout.transcript.y),
+                Some(TuiPane::Transcript)
+            );
+        }
     }
 
     #[test]
-    fn selected_activity_detail_gets_taller_activity_pane() {
-        let state = MissionControlState::default();
-        let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
-        let activity_tree = layout.activity_tree.expect("activity tree");
-        let detail = layout.detail.expect("detail");
-
-        assert!(detail.height > activity_tree.height);
+    fn transcript_uses_body_width_and_header_modals_overlay_without_resizing() {
+        let area = Rect::new(3, 2, 100, 30);
+        let mut state = MissionControlState::default();
+        let base = layout_for(area, &state);
+        assert_eq!(base.transcript.width, area.width - RIGHT_COLUMN_RAIL_WIDTH);
+        assert_eq!(base.activity_tree, None);
+        assert_eq!(base.detail, None);
+        assert_eq!(base.summary, None);
+        state.focus_activity_tree();
+        let tree = layout_for(area, &state);
+        assert_eq!(tree.transcript, base.transcript);
+        let overlay = tree.activity_tree.unwrap();
+        assert_eq!(overlay.width, 31);
+        assert_eq!(overlay.right(), base.transcript.right());
+        assert_eq!(overlay.y, base.header.bottom());
+        assert_eq!(overlay.bottom(), base.prompt.y);
         assert_eq!(
-            activity_tree.y.saturating_add(activity_tree.height),
-            detail.y
+            tree.pane_at(overlay.x, overlay.y),
+            Some(TuiPane::ActivityTree)
         );
+        state.toggle_session_files_modal();
+        let files = layout_for(area, &state);
+        let half = Rect {
+            height: overlay.height / 2,
+            ..overlay
+        };
+        assert_eq!(files.activity_tree, Some(half));
+        assert_eq!(
+            files.detail,
+            Some(Rect {
+                y: half.bottom(),
+                ..half
+            })
+        );
+        assert_eq!(files.transcript, base.transcript);
+        state.focus_summary();
+        let stacked = layout_for(area, &state);
+        let third = Rect {
+            height: overlay.height / 3,
+            ..overlay
+        };
+        assert_eq!(stacked.activity_tree, Some(third));
+        assert_eq!(
+            stacked.detail,
+            Some(Rect {
+                y: third.bottom(),
+                ..third
+            })
+        );
+        assert_eq!(
+            stacked.summary,
+            Some(Rect {
+                y: third.y + third.height * 2,
+                ..third
+            })
+        );
+        state.toggle_session_files_modal();
+        let closed = layout_for(area, &state);
+        assert_eq!(closed.activity_tree, Some(half));
+        assert_eq!(
+            closed.summary,
+            Some(Rect {
+                y: half.bottom(),
+                ..half
+            })
+        );
+        assert_eq!(closed.prompt, base.prompt);
     }
 
     #[test]
-    fn right_column_rail_keeps_three_tabs_on_compact_screens() {
+    fn right_column_rail_keeps_two_tabs_on_compact_screens() {
         assert!(!right_column_rail_usable(Rect::new(
             0,
             0,
@@ -378,48 +409,9 @@ mod tests {
     }
 
     #[test]
-    fn hidden_activity_column_keeps_tab_rail_and_restores_widths() {
-        let area = Rect::new(0, 0, 100, 30);
+    fn empty_header_modal_rectangles_are_omitted_on_tiny_terminals() {
         let mut state = MissionControlState::default();
-        state.focus_activity_layout();
-        let visible = layout_for(area, &state);
-        let visible_transcript_width = visible.transcript.width;
-        let visible_activity_width = visible.activity_tree.expect("activity tree").width;
-
-        state.toggle_activity_column();
-        let hidden = layout_for(area, &state);
-        assert_eq!(
-            hidden.transcript,
-            Rect::new(0, 0, 95, hidden.transcript.height)
-        );
-        assert_eq!(
-            hidden.right_column_rail,
-            Some(Rect::new(
-                95,
-                0,
-                RIGHT_COLUMN_RAIL_WIDTH,
-                hidden.transcript.height
-            ))
-        );
-        assert_eq!(hidden.activity_tree, None);
-        assert_eq!(hidden.detail, None);
-        assert_eq!(hidden.pane_area(TuiPane::ActivityTree), None);
-        assert_eq!(hidden.pane_area(TuiPane::Detail), None);
-        assert_eq!(hidden.pane_at(99, 4), Some(TuiPane::RightColumnRail));
-
-        state.toggle_activity_column();
-        let restored = layout_for(area, &state);
-        assert_eq!(restored.transcript.width, visible_transcript_width);
-        assert_eq!(
-            restored.activity_tree.expect("activity tree").width,
-            visible_activity_width
-        );
-    }
-
-    #[test]
-    fn hidden_activity_column_is_safe_for_tiny_terminals() {
-        let mut state = MissionControlState::default();
-        state.toggle_activity_column();
+        state.focus_activity_tree();
         for width in 0..=4 {
             for height in 0..=4 {
                 let layout = layout_for(Rect::new(0, 0, width, height), &state);

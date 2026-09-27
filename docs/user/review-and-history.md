@@ -2,9 +2,9 @@
 
 Mission Control can show current Git worktree changes and attach local review comments to specific lines.
 
-## Open Diff
+## Open Changes
 
-Click **Diff** on the right rail or press `Alt-2`.
+Click **Changes** on the right rail or press `Shift-Tab` from Transcript.
 
 - Choose a file in the Files column.
 - Move through original and changed lines with arrow keys.

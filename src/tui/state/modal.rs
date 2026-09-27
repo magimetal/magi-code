@@ -799,6 +799,9 @@ impl RewindModalState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModalKind {
+    Summary,
+    ActivityTree,
+    SessionFiles,
     ActivityDetail,
     SubagentViewer,
     SessionPicker,
@@ -833,6 +836,10 @@ pub(crate) struct SubagentViewerState {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ModalState {
+    pub(crate) header_modals: Vec<ModalKind>,
+    pub(crate) focused_header_modal: Option<ModalKind>,
+    pub(crate) header_modals_pinned: bool,
+    pub(crate) header_modals_opened_by_pin: bool,
     pub(crate) activity_detail: Option<ActivityId>,
     pub(crate) model_picker: Option<ModelPickerState>,
     pub(crate) connect_provider: Option<ConnectProviderState>,
@@ -902,7 +909,6 @@ impl MissionControlState {
         self.modals.activity_detail = Some(id);
         self.activity_follow_tail = false;
         self.reset_detail();
-        self.focus_activity_detail();
         true
     }
 
@@ -942,6 +948,10 @@ impl MissionControlState {
             Some(ModalKind::ThemePicker)
         } else if self.modals.activity_detail.is_some() {
             Some(ModalKind::ActivityDetail)
+        } else if self.header_modals_allowed_on_tab() {
+            self.modals
+                .focused_header_modal
+                .or_else(|| self.modals.header_modals.last().copied())
         } else {
             None
         }
@@ -1463,6 +1473,7 @@ impl MissionControlState {
     pub(crate) fn close_skills_modal(&mut self) -> bool {
         self.modals.skills_modal.take().is_some()
     }
+    #[cfg(test)]
     pub(crate) fn skills_modal_visible(&self) -> bool {
         self.modals.skills_modal.is_some()
     }
@@ -1523,6 +1534,7 @@ impl MissionControlState {
     pub(crate) fn close_mcp_modal(&mut self) -> bool {
         self.modals.mcp_modal.take().is_some()
     }
+    #[cfg(test)]
     pub(crate) fn mcp_modal_visible(&self) -> bool {
         self.modals.mcp_modal.is_some()
     }
@@ -1583,6 +1595,7 @@ impl MissionControlState {
     pub(crate) fn close_tools_modal(&mut self) -> bool {
         self.modals.tools_modal.take().is_some()
     }
+    #[cfg(test)]
     pub(crate) fn tools_modal_visible(&self) -> bool {
         self.modals.tools_modal.is_some()
     }
@@ -1646,6 +1659,7 @@ impl MissionControlState {
     pub(crate) fn close_subagents_modal(&mut self) -> bool {
         self.modals.subagents_modal.take().is_some()
     }
+    #[cfg(test)]
     pub(crate) fn subagents_modal_visible(&self) -> bool {
         self.modals.subagents_modal.is_some()
     }
@@ -1912,6 +1926,7 @@ impl MissionControlState {
         self.modals.rewind_modal.take().is_some()
     }
 
+    #[cfg(test)]
     pub(crate) fn rewind_modal_visible(&self) -> bool {
         self.modals.rewind_modal.is_some()
     }

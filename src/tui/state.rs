@@ -68,32 +68,14 @@ mod summary;
 pub(crate) enum RightColumnTab {
     #[default]
     Activity,
-    Summary,
     Diff,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum ActivityFocusPane {
-    #[default]
-    Tree,
-    Files,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum TuiFocusPane {
     Transcript,
-    ActivityTree,
-    ActivityDetail,
-    Summary,
     #[default]
     Prompt,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum TuiLayoutMode {
-    #[default]
-    TranscriptFocused,
-    ActivityFocused,
 }
 
 #[derive(Debug, Default)]
@@ -253,10 +235,7 @@ pub(crate) struct MissionControlState {
     pub(crate) subagent_control_namespace: String,
     pub(crate) subagent_prompt_drafts: HashMap<ActivityId, subagent_viewer::SubagentPromptDraft>,
     // layout/activity tree
-    pub(crate) layout_mode: TuiLayoutMode,
-    /// Fixed display policy, independent of the primary pane visibility preference.
     pub(crate) transcript_only_layout: bool,
-    pub(crate) activity_column_hidden: bool,
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) summary: summary::SummaryDisplay,
     pub(crate) session_files: session_files::SessionFiles,
@@ -321,7 +300,6 @@ pub(crate) struct MissionControlState {
     pub(crate) visible_prompt_history_revision: Cell<Option<u64>>,
     // focus and layout state
     pub(crate) focus_pane: TuiFocusPane,
-    pub(crate) last_activity_focus: ActivityFocusPane,
     pub(crate) last_standalone_ctrl: Option<Instant>,
     // Display-only session state; Fast observations are never serialized.
     pub(crate) fast_observations: HashMap<(String, String), StoredFastObservation>,

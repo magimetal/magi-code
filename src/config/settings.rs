@@ -24,6 +24,7 @@ pub use agent::{
 pub(crate) use agent::{
     DEFAULT_AUTO_COMPACTIONS_PER_RUN, DEFAULT_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES,
 };
+pub(crate) use agent::{HeaderPanel, PanelLayoutSettings};
 pub use agent::{SideAgentSettings, SummarizerSettings};
 #[cfg(test)]
 pub(crate) use core::SessionSettings;
@@ -67,7 +68,7 @@ pub(crate) use mutations::{
     disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
     disabled_tool_names_from_settings, fast_mode_enabled, remove_custom_provider,
     set_appearance_theme, set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
-    set_selected_model, set_selected_primary_agent, set_skill_disabled_for_scope,
+    set_panel_layout, set_selected_model, set_selected_primary_agent, set_skill_disabled_for_scope,
     set_subagent_profile_disabled, set_thinking_level, set_tool_disabled, toggle_fast_mode,
     upsert_custom_provider,
 };

@@ -46,10 +46,8 @@ pub(super) fn state_with_activity() -> MissionControlState {
 }
 
 pub(super) fn state_with_parent_and_child() -> MissionControlState {
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
-        ..Default::default()
-    };
+    let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let parent = ActivityId::new("parent");
     state.apply_activity_event(ActivityEvent::Started {
         id: parent.clone(),

@@ -217,7 +217,7 @@ fn run_mixed_profiles(source: &'static str, mut make_state: impl FnMut() -> Miss
             continue;
         }
         if scenario == "mixed_scroll_selected_detail" {
-            state.focus_activity_detail();
+            state.open_activity_detail();
         }
         summaries.push(run_render_scenario(
             scenario,

@@ -3,32 +3,281 @@ use super::*;
 use ratatui::Terminal;
 
 #[test]
-fn summary_tab_spinner_sits_above_label_and_tracks_summary_work() {
+fn header_panel_controls_and_borders_follow_focus() {
+    use crate::tui::state::ModalKind;
     let mut state = MissionControlState::default();
-    let mut terminal = Terminal::new(TestBackend::new(5, 24)).unwrap();
-    for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
-        state.right_column_tab = tab;
-        for running in [false, true] {
-            state.summary.running = running;
-            state.activity_motion.phase = 3;
-            terminal
-                .draw(|frame| draw_right_column_rail(frame, frame.area(), &state))
-                .unwrap();
+    let modals = [
+        ModalKind::ActivityTree,
+        ModalKind::SessionFiles,
+        ModalKind::Summary,
+    ];
+    for modal in modals {
+        state.focus_header_modal(modal);
+    }
+    let area = Rect::new(0, 0, 180, 42);
+    let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+    for pinned in [false, true] {
+        state.modals.header_modals_pinned = pinned;
+        for focus in [
+            None,
+            Some(ModalKind::Summary),
+            Some(ModalKind::ActivityTree),
+            Some(ModalKind::SessionFiles),
+        ] {
+            state.focus_transcript();
+            if let Some(modal) = focus {
+                state.focus_header_modal(modal);
+            }
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
             let buffer = terminal.backend().buffer();
-            let summary_y = (1..24).find(|&y| buffer[(2, y)].symbol() == "S").unwrap();
-            let spinner = &buffer[(2, summary_y - 1)];
-            assert_eq!(spinner.symbol(), if running { "⠸" } else { "⠋" });
-            assert_eq!(buffer[(2, summary_y - 2)].symbol(), " ");
+            let layout = layout_for(area, &state);
             assert_eq!(
-                spinner.fg,
-                if running {
-                    state.theme.text_accent()
-                } else {
-                    state.theme.text_muted()
-                }
+                Some(buffer[(layout.transcript.x, layout.transcript.y)].fg),
+                state.theme.border(focus.is_none()).fg,
             );
-            assert_eq!(buffer[(2, summary_y + 1)].symbol(), "u");
+            assert_eq!(
+                Some(buffer[(layout.transcript.x + 1, layout.transcript.y)].fg),
+                state.theme.title(focus.is_none()).fg,
+            );
+            for (index, modal) in modals.into_iter().enumerate() {
+                let panel = layout.header_modal_area(modal).unwrap();
+                let focused = focus == Some(modal);
+                let top = rendered_text_in_area(buffer, Rect { height: 1, ..panel });
+                let bottom = rendered_text_in_area(
+                    buffer,
+                    Rect::new(panel.x, panel.bottom() - 1, panel.width, 1),
+                );
+                assert_eq!(
+                    Some(buffer[(panel.x, panel.y)].fg),
+                    state.theme.border(focused).fg
+                );
+                assert_eq!(
+                    Some(buffer[(panel.x + 1, panel.y)].fg),
+                    state.theme.title(focused).fg,
+                );
+                assert!(!top.contains("[Esc]"), "{top}");
+                assert_eq!(bottom.contains("[Esc]"), focused && !pinned, "{bottom}");
+                assert!(top.contains(&format!("[Alt-{}] Hide", index + 1)), "{top}");
+                assert_eq!(bottom.contains('['), focused, "{bottom}");
+                assert!(!bottom.contains("[Alt-"), "{bottom}");
+                let close = header_modal_close_control_area(panel, modal).unwrap();
+                let control = rendered_text_in_area(buffer, close);
+                assert!(control.contains("[X]"), "{control}");
+                assert!(control.contains("Hide"));
+            }
+            for toggle in header_toggle_areas(layout.header, &state)
+                .into_iter()
+                .flatten()
+                .chain(header_pin_toggle_area(layout.header, &state))
+            {
+                assert_eq!(
+                    buffer[(toggle.right() - 1, toggle.y)].bg,
+                    buffer[(toggle.right() - 2, toggle.y)].bg
+                );
+            }
         }
+    }
+    state.open_system_prompt_modal("dialog".into());
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let layout = layout_for(area, &state);
+    for modal in modals {
+        let panel = layout.header_modal_area(modal).unwrap();
+        assert_eq!(
+            Some(terminal.backend().buffer()[(panel.right() - 1, panel.y)].fg),
+            state.theme.border(false).fg
+        );
+    }
+}
+
+#[test]
+fn pinned_column_reserves_transcript_space_and_hides_on_changes() {
+    use crate::tui::state::ModalKind;
+    let mut state = MissionControlState::default();
+    state.summary.entries = vec!["pinned-summary-content".into()];
+    for modal in [
+        ModalKind::SessionFiles,
+        ModalKind::Summary,
+        ModalKind::ActivityTree,
+    ] {
+        state.focus_header_modal(modal);
+    }
+    let order = state.modals.header_modals.clone();
+    for (width, height) in [(120, 40), (60, 25), (26, 12), (3, 9), (1, 4), (0, 0)] {
+        let area = Rect::new(3, 2, width, height);
+        let mut terminal = Terminal::new(TestBackend::new(area.right(), area.bottom())).unwrap();
+        state.select_right_column_tab(RightColumnTab::Activity);
+        let overlay = layout_for(area, &state);
+        state.toggle_header_modals_pinned();
+        let pinned = layout_for(area, &state);
+        assert_eq!(pinned.prompt, overlay.prompt);
+        assert_eq!(pinned.header, overlay.header);
+        assert_eq!(pinned.right_column_rail, overlay.right_column_rail);
+        assert!(pinned.transcript.width >= overlay.transcript.width.div_ceil(2));
+        let column_width = overlay.transcript.width - pinned.transcript.width;
+        for &modal in &order {
+            if let Some(panel) = pinned.header_modal_area(modal) {
+                assert_eq!(panel.x, pinned.transcript.right());
+                assert_eq!(panel.width, column_width);
+                assert_eq!(panel.right(), overlay.transcript.right());
+            }
+        }
+        terminal
+            .draw(|frame| draw_in_area(frame, area, &state))
+            .unwrap();
+        if width == 120 {
+            assert!(
+                rendered_text_in_area(terminal.backend().buffer(), pinned.summary.unwrap())
+                    .contains("pinned-summary-content")
+            );
+            assert!(
+                rendered_text_in_area(terminal.backend().buffer(), pinned.transcript)
+                    .contains("MAGI CODE")
+            );
+        }
+        state.select_right_column_tab(RightColumnTab::Diff);
+        let changes = layout_for(area, &state);
+        assert_eq!(changes.transcript, overlay.transcript);
+        assert!(
+            changes.summary.is_none()
+                && changes.detail.is_none()
+                && changes.activity_tree.is_none()
+        );
+        terminal
+            .draw(|frame| draw_in_area(frame, area, &state))
+            .unwrap();
+        assert!(
+            !rendered_text_in_area(terminal.backend().buffer(), area)
+                .contains("pinned-summary-content")
+        );
+        state.select_right_column_tab(RightColumnTab::Activity);
+        assert_eq!(layout_for(area, &state), pinned);
+        state.toggle_header_modals_pinned();
+        assert_eq!(layout_for(area, &state), overlay);
+        assert_eq!(state.modals.header_modals, order);
+    }
+    state.toggle_header_modals_pinned();
+    let area = Rect::new(0, 0, 120, 40);
+    let pinned_width = layout_for(area, &state).transcript.width;
+    state.toggle_summary_modal();
+    state.toggle_session_files_modal();
+    state.toggle_activity_tree_modal();
+    assert!(!state.modals.header_modals_pinned);
+    assert!(layout_for(area, &state).transcript.width > pinned_width);
+}
+
+#[test]
+fn stacked_header_modals_share_height_in_opening_order_after_resize() {
+    use crate::tui::state::ModalKind;
+    let kinds = [
+        ModalKind::Summary,
+        ModalKind::ActivityTree,
+        ModalKind::SessionFiles,
+    ];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let mut state = MissionControlState::default();
+        state.summary.entries = vec!["stack-summary".into()];
+        state.session_files.record(
+            "read",
+            true,
+            &serde_json::json!({"path":"stack-file.rs"}),
+            &[],
+        );
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new("stack-tree"),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata::new("stack-tree"),
+        });
+        for index in order {
+            state.focus_header_modal(kinds[index]);
+        }
+        for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
+            state.select_right_column_tab(tab);
+            for (width, height) in [
+                (120, 40),
+                (80, 25),
+                (26, 15),
+                (3, 9),
+                (26, 8),
+                (26, 7),
+                (1, 4),
+                (0, 0),
+            ] {
+                let area = Rect::new(3, 2, width, height);
+                let layout = layout_for(area, &state);
+                let mut terminal =
+                    Terminal::new(TestBackend::new(area.right(), area.bottom())).unwrap();
+                terminal
+                    .draw(|frame| draw_in_area(frame, area, &state))
+                    .unwrap();
+                let mut bottom = layout.header.bottom();
+                let mut heights = Vec::new();
+                for index in order {
+                    if let Some(panel) = layout.header_modal_area(kinds[index]) {
+                        assert_eq!(panel.y, bottom);
+                        assert_eq!(panel.right(), layout.transcript.right());
+                        assert!(panel.bottom() <= layout.prompt.y);
+                        assert_eq!(layout.header_modal_at(panel.x, panel.y), Some(kinds[index]));
+                        heights.push(panel.height);
+                        bottom = panel.bottom();
+                        if width == 120 {
+                            let content = rendered_text_in_area(terminal.backend().buffer(), panel);
+                            assert!(
+                                content.contains(
+                                    ["stack-summary", "stack-tree", "stack-file.rs"][index]
+                                ),
+                                "{content}"
+                            );
+                            assert!(content.contains("[X]"), "{content}");
+                        }
+                    } else {
+                        heights.push(0);
+                    }
+                }
+                assert!(heights.iter().max().unwrap() - heights.iter().min().unwrap() <= 1);
+                if width > 0 {
+                    assert_eq!(bottom, layout.prompt.y);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn summary_toggle_overlays_right_panel_without_resizing_body() {
+    let area = Rect::new(0, 0, 100, 40);
+    for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
+        let mut state = MissionControlState {
+            right_column_tab: tab,
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let before = terminal.backend().buffer().clone();
+        let layout = layout_for(area, &state);
+        assert!(find_text(&before, "[ ] Summary").is_some());
+        state.toggle_summary_modal();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let summary = layout_for(area, &state).summary.unwrap();
+        assert_eq!(summary.y, layout.header.bottom());
+        assert_eq!(summary.bottom(), layout.prompt.y);
+        assert_eq!(summary.right(), layout.right_column_rail.unwrap().x);
+        assert!(find_text(buffer, "[•] Summary").is_some());
+        assert!(find_text_in_area(buffer, summary, "No summary yet.").is_some());
+        assert!(find_text_in_area(buffer, summary, "[Alt-3] Hide").is_some());
+        assert_eq!(buffer[(summary.x, summary.y)].symbol(), "┌");
+        state.toggle_summary_modal();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        assert_eq!(terminal.backend().buffer(), &before);
     }
 }
 #[test]
@@ -119,11 +368,11 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
     assert!(!rendered.contains("Header"));
     assert!(!rendered.contains("Mission Control"));
     assert!(rendered.contains("Session:"));
-    assert!(rendered.contains("[Alt-A] Hide Panel"));
-    assert!(rendered.contains("[Alt-[1-3]] Cycle Tabs"));
-    assert!(rendered.contains("Activity Tree"));
+    assert!(rendered.contains("[ ] Summary"));
+    assert!(rendered.contains("[Shift-Tab] Cycle Tabs"));
+    assert!(rendered.contains("[ ] Activities"));
     assert!(!rendered.contains("hide right column"));
-    assert!(rendered.contains("Session files"));
+    assert!(rendered.contains("[ ] Files"));
     assert!(rendered.contains("Session: 0m00s •    0(in)"));
     assert!(!rendered.contains("Prompt [Alt-P]"));
 
@@ -140,7 +389,7 @@ fn render_has_header_transcript_tree_detail_prompt_and_help() {
 }
 
 #[test]
-fn hidden_activity_column_keeps_tab_rail_without_panel_content() {
+fn default_layout_keeps_tab_rail_without_panel_content() {
     let mut state = MissionControlState::default();
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("hidden-activity"),
@@ -149,7 +398,6 @@ fn hidden_activity_column_keeps_tab_rail_without_panel_content() {
         status: ActivityStatus::Running,
         metadata: ActivityMetadata::new("hidden activity label"),
     });
-    state.toggle_activity_column();
 
     let area = Rect::new(0, 0, 100, 30);
     let layout = layout_for(area, &state);
@@ -165,32 +413,32 @@ fn hidden_activity_column_keeps_tab_rail_without_panel_content() {
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
-    assert!(rendered.contains("[Alt-A] Show Panel"), "{rendered}");
-    assert!(rendered.contains("[Alt-[1-3]] Cycle Tabs"), "{rendered}");
-    assert!(rendered.contains("Activity"), "{rendered}");
+    assert!(rendered.contains("[ ] Summary • [Alt-A] Pin"), "{rendered}");
+    assert!(rendered.contains("[Shift-Tab] Cycle Tabs"), "{rendered}");
+    assert!(rendered.contains("Transcript"), "{rendered}");
     assert!(rendered.contains("Summary"), "{rendered}");
-    assert!(rendered.contains("Diff"), "{rendered}");
-    assert!(!rendered.contains("Activity Tree"), "{rendered}");
+    assert!(rendered.contains("Changes"), "{rendered}");
+    assert!(rendered.contains("[ ] Activities"), "{rendered}");
     assert!(!rendered.contains("Selected Activity Detail"), "{rendered}");
     assert!(!rendered.contains("hidden activity label"), "{rendered}");
 }
 
 #[test]
-fn default_right_column_starts_on_activity_with_tree_and_detail() {
+fn default_transcript_tab_has_no_open_header_modals() {
     let state = MissionControlState::default();
     let area = Rect::new(0, 0, 100, 30);
     let layout = layout_for(area, &state);
 
     assert_eq!(state.right_column_tab, RightColumnTab::Activity);
-    assert!(layout.activity_tree.is_some());
-    assert!(layout.detail.is_some());
+    assert!(layout.activity_tree.is_none());
+    assert!(layout.detail.is_none());
     assert_eq!(layout.summary, None);
 
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let rendered = rendered_text_in_area(terminal.backend().buffer(), area);
     assert!(rendered.contains("Activity Tree"), "{rendered}");
-    assert!(rendered.contains("Session files"), "{rendered}");
+    assert!(rendered.contains("[ ] Files"), "{rendered}");
     assert!(!rendered.contains("Selected Activity Detail"), "{rendered}");
     assert!(
         !rendered.contains("Summary functionality coming soon"),
@@ -199,7 +447,7 @@ fn default_right_column_starts_on_activity_with_tree_and_detail() {
 }
 
 #[test]
-fn summary_renders_controls_status_errors_and_log_without_activity_panes() {
+fn summary_modal_renders_controls_status_errors_and_log_over_transcript() {
     let mut state = MissionControlState::default();
     state.focus_summary();
     state.summary.enabled = true;
@@ -208,8 +456,8 @@ fn summary_renders_controls_status_errors_and_log_without_activity_panes() {
     let area = Rect::new(0, 0, 100, 30);
     let layout = layout_for(area, &state);
 
-    assert_eq!(layout.activity_tree, None);
-    assert_eq!(layout.detail, None);
+    assert!(layout.activity_tree.is_none());
+    assert!(layout.detail.is_none());
     let summary = layout.summary.expect("summary pane");
 
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
@@ -219,24 +467,22 @@ fn summary_renders_controls_status_errors_and_log_without_activity_panes() {
         "[ Stop ]",
         "Waiting",
         "Provider unavailable",
-        "Implemented session controls",
+        "Implemented session",
+        "controls",
     ] {
         assert!(rendered.contains(text), "{rendered}");
     }
     assert!(!rendered.contains("[Alt-A]"), "{rendered}");
 
     let whole_screen = rendered_text_in_area(terminal.backend().buffer(), area);
-    assert!(!whole_screen.contains("Activity Tree"), "{whole_screen}");
+    assert!(whole_screen.contains("[ ] Activities"), "{whole_screen}");
     assert!(
         !whole_screen.contains("Selected Activity Detail"),
         "{whole_screen}"
     );
+    assert!(whole_screen.contains("[•] Summary"), "{whole_screen}");
     assert!(
-        whole_screen.contains("[Alt-A] Hide Panel"),
-        "{whole_screen}"
-    );
-    assert!(
-        whole_screen.contains("[Alt-[1-3]] Cycle Tabs"),
+        whole_screen.contains("[Shift-Tab] Cycle Tabs"),
         "{whole_screen}"
     );
 }
@@ -297,42 +543,36 @@ fn right_column_rail_is_far_right_and_does_not_overlap_content() {
     let state = MissionControlState::default();
     let layout = layout_for(area, &state);
     let rail = layout.right_column_rail.expect("right-column rail");
-    let tree = layout.activity_tree.expect("activity tree");
-    let detail = layout.detail.expect("activity detail");
-
-    let right = |rect: Rect| rect.x.saturating_add(rect.width);
-    assert_eq!(right(rail), right(area));
-    assert_eq!(right(tree), rail.x);
-    assert_eq!(right(detail), rail.x);
-    assert_eq!(tree.x, detail.x);
-    assert_eq!(
-        tree.x,
-        layout.transcript.x.saturating_add(layout.transcript.width)
-    );
+    assert_eq!(rail.right(), area.right());
+    assert_eq!(layout.transcript.right(), rail.x);
+    assert_eq!(layout.activity_tree, None);
+    assert_eq!(layout.detail, None);
 }
 
 #[test]
-fn compact_right_column_rail_keeps_all_three_tabs_visible_and_clickable() {
-    for height in [6, 20, 30] {
+fn compact_right_column_rail_keeps_both_tabs_visible_and_clickable() {
+    for height in [0, 1, 2, 3, 6, 7, 8, 9, 24] {
         let area = Rect::new(0, 0, 100, height);
         let state = MissionControlState {
             right_column_tab: RightColumnTab::Diff,
             ..Default::default()
         };
         let layout = layout_for(area, &state);
-        let rail = layout.right_column_rail.unwrap();
+        let Some(rail) = layout.right_column_rail else {
+            assert!(layout.transcript.height < 3);
+            continue;
+        };
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let buffer = terminal.backend().buffer();
-        for (index, tab) in [
-            RightColumnTab::Activity,
-            RightColumnTab::Diff,
-            RightColumnTab::Summary,
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, tab) in [RightColumnTab::Activity, RightColumnTab::Diff]
+            .into_iter()
+            .enumerate()
         {
-            let tab_area = layout.right_column_tab_area(tab).unwrap();
+            let Some(tab_area) = layout.right_column_tab_area(tab) else {
+                assert!(index >= usize::from(rail.height));
+                continue;
+            };
             assert_eq!(
                 tab_area,
                 Rect::new(rail.x, rail.y + index as u16, rail.width, 1)
@@ -346,22 +586,17 @@ fn compact_right_column_rail_keeps_all_three_tabs_visible_and_clickable() {
 
 #[test]
 fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
-    let area = Rect::new(0, 0, 100, 32);
+    let area = Rect::new(0, 0, 100, 37);
     let mut state = MissionControlState::default();
     let mut tab_areas = None;
 
-    for selected in [
-        RightColumnTab::Activity,
-        RightColumnTab::Summary,
-        RightColumnTab::Diff,
-    ] {
+    for selected in [RightColumnTab::Activity, RightColumnTab::Diff] {
         state.right_column_tab = selected;
         let layout = layout_for(area, &state);
         let rail = layout.right_column_rail.expect("right-column rail");
         assert_eq!(rail.width, 5);
         let current_areas = (
             layout.right_column_tab_area(RightColumnTab::Activity),
-            layout.right_column_tab_area(RightColumnTab::Summary),
             layout.right_column_tab_area(RightColumnTab::Diff),
         );
         if let Some(previous) = tab_areas {
@@ -375,20 +610,13 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
         let buffer = terminal.backend().buffer();
 
         for (tab, label) in [
-            (RightColumnTab::Activity, "Activity"),
-            (RightColumnTab::Summary, "Summary"),
-            (RightColumnTab::Diff, "Diff"),
+            (RightColumnTab::Activity, "Transcript"),
+            (RightColumnTab::Diff, "Changes"),
         ] {
             let tab_area = layout.right_column_tab_area(tab).expect("tab area");
-            assert_eq!(
-                tab_area.height,
-                label.chars().count() as u16 + 2 + u16::from(tab == RightColumnTab::Summary)
-            );
+            assert_eq!(tab_area.height, label.chars().count() as u16 + 2);
             for (row, character) in label.chars().enumerate() {
-                let position = (
-                    rail.x + 2,
-                    tab_area.y + 1 + u16::from(tab == RightColumnTab::Summary) + row as u16,
-                );
+                let position = (rail.x + 2, tab_area.y + 1 + row as u16);
                 assert_eq!(buffer[position].symbol(), character.to_string());
                 assert_eq!(buffer[(rail.x + 1, position.1)].symbol(), " ");
                 assert_eq!(buffer[(rail.x + 3, position.1)].symbol(), " ");
@@ -410,7 +638,7 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
             for row in tab_area.y..tab_area.bottom() {
                 assert_eq!(layout.right_column_tab_at(rail.x + 2, row), Some(tab));
             }
-            if tab != RightColumnTab::Summary {
+            if tab == RightColumnTab::Activity {
                 let separator_row = tab_area.bottom();
                 for column in rail.x..rail.right() {
                     assert_eq!(buffer[(column, separator_row)].symbol(), "─");
@@ -428,7 +656,7 @@ fn right_column_rail_tabs_have_horizontal_and_vertical_padding() {
 
 #[test]
 fn diff_notification_dot_is_directly_above_label() {
-    let area = Rect::new(0, 0, 100, 32);
+    let area = Rect::new(0, 0, 100, 37);
     let mut state = MissionControlState::default();
     for selected in [RightColumnTab::Activity, RightColumnTab::Diff] {
         for unseen in [false, true] {
@@ -439,7 +667,7 @@ fn diff_notification_dot_is_directly_above_label() {
             let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
             terminal.draw(|frame| draw(frame, &state)).unwrap();
             let buffer = terminal.backend().buffer();
-            let (x, y) = find_text_in_area(buffer, tab_area, "D").expect("Diff label");
+            let (x, y) = find_text_in_area(buffer, tab_area, "C").expect("Changes label");
             assert_eq!(y - 1, tab_area.y, "no padding above the dot row");
             assert_eq!(buffer[(x, tab_area.y - 1)].symbol(), "─");
             assert_eq!(
@@ -513,16 +741,15 @@ fn rendered_right_column_rail_styles(
     let tab_position = |tab: RightColumnTab| {
         let tab_area = layout.right_column_tab_area(tab).expect("right-column tab");
         let label = match tab {
-            RightColumnTab::Activity => "A",
-            RightColumnTab::Summary => "S",
-            RightColumnTab::Diff => "D",
+            RightColumnTab::Activity => "T",
+            RightColumnTab::Diff => "C",
         };
         find_text_in_area(buffer, tab_area, label).expect("right-column tab label")
     };
     let selected_position = tab_position(selected);
     let unselected_position = tab_position(match selected {
-        RightColumnTab::Activity => RightColumnTab::Summary,
-        RightColumnTab::Summary | RightColumnTab::Diff => RightColumnTab::Activity,
+        RightColumnTab::Activity => RightColumnTab::Diff,
+        RightColumnTab::Diff => RightColumnTab::Activity,
     });
     let activity_area = layout
         .right_column_tab_area(RightColumnTab::Activity)
@@ -587,8 +814,8 @@ fn right_column_rail_uses_theme_styles_for_each_runtime_theme_and_selection() {
 
     let first_activity = rendered_right_column_rail_styles(first_theme, RightColumnTab::Activity);
     assert_right_column_rail_styles(first_theme, RightColumnTab::Activity, first_activity);
-    let first_summary = rendered_right_column_rail_styles(first_theme, RightColumnTab::Summary);
-    assert_right_column_rail_styles(first_theme, RightColumnTab::Summary, first_summary);
+    let first_diff = rendered_right_column_rail_styles(first_theme, RightColumnTab::Diff);
+    assert_right_column_rail_styles(first_theme, RightColumnTab::Diff, first_diff);
     let second_activity = rendered_right_column_rail_styles(second_theme, RightColumnTab::Activity);
     assert_right_column_rail_styles(second_theme, RightColumnTab::Activity, second_activity);
 
@@ -597,7 +824,7 @@ fn right_column_rail_uses_theme_styles_for_each_runtime_theme_and_selection() {
         "active and inactive tabs should render differently"
     );
     assert_ne!(
-        first_activity.selected_tab, first_summary.unselected_tab,
+        first_activity.selected_tab, first_diff.unselected_tab,
         "changing the selected tab should change the style at the selected label"
     );
     assert_ne!(
@@ -619,77 +846,94 @@ fn right_column_rail_uses_theme_styles_for_each_runtime_theme_and_selection() {
 }
 
 #[test]
-fn panel_controls_are_right_aligned_in_transcript_header() {
-    const SESSION_ID: &str = "01234567-89ab-cdef-0123-456789abcdef-0123456789abcdef";
-    const CYCLE_TABS: &str = "[Alt-[1-3]] Cycle Tabs";
-
-    for width in [60, 80] {
+fn header_toggles_share_painted_and_clickable_rectangles() {
+    for width in [0, 1, 3, 15, 30, 60, 80, 160] {
         let area = Rect::new(0, 0, width, 30);
-        let mut state = MissionControlState {
-            footer_session: SESSION_ID.to_string(),
-            ..Default::default()
-        };
-        state.apply_activity_event(ActivityEvent::Started {
-            id: ActivityId::new("narrow-title-activity"),
-            parent_id: None,
-            kind: ActivityKind::Tool,
-            status: ActivityStatus::Running,
-            metadata: ActivityMetadata::new("narrow title activity"),
-        });
-
-        for column_visible in [true, false] {
-            if state.activity_column_visible() != column_visible {
-                state.toggle_activity_column();
-            }
-            let backend = TestBackend::new(area.width, area.height);
-            let mut terminal = ratatui::Terminal::new(backend).unwrap();
-            terminal.draw(|frame| draw(frame, &state)).unwrap();
-            let buffer = terminal.backend().buffer();
-            let layout = layout_for(area, &state);
-            let title_area = transcript_title_area_for_pane(layout.transcript);
-            let panel_toggle = if column_visible {
-                "[Alt-A] Hide Panel"
-            } else {
-                "[Alt-A] Show Panel"
-            };
-            let hotkey = find_text_in_area(buffer, title_area, panel_toggle)
-                .unwrap_or_else(|| panic!("missing panel toggle at width {width}"));
-
-            assert_eq!(
-                hotkey.0 + panel_toggle.len() as u16,
-                title_area.x + title_area.width
-            );
-            assert_eq!(
-                layout.pane_at(hotkey.0, hotkey.1),
-                Some(TuiPane::Transcript)
-            );
-            assert_eq!(buffer[hotkey].fg, MissionControlTheme::default().text_dim());
-            let cycle_tabs = find_text_in_area(buffer, layout.transcript, CYCLE_TABS)
-                .unwrap_or_else(|| panic!("missing cycle tabs hint at width {width}"));
-            assert_eq!(
-                cycle_tabs.0 + CYCLE_TABS.len() as u16,
-                title_area.x + title_area.width
-            );
-            assert_eq!(cycle_tabs.1, hotkey.1 + 1);
-            for x in cycle_tabs.0..cycle_tabs.0 + "[Alt-[1-3]]".len() as u16 {
-                assert_eq!(
-                    buffer[(x, cycle_tabs.1)].fg,
-                    MissionControlTheme::default().text_dim()
-                );
-            }
-            if title_area.width >= panel_toggle.len() as u16 + " Session:".len() as u16 {
-                assert!(
-                    find_text_in_area(buffer, title_area, "Session:").is_some(),
-                    "title lost session label at width {width}"
-                );
-            }
-            if let Some(activity) = layout.activity_tree {
-                assert!(
-                    find_text_in_area(buffer, activity, "[Alt-A]").is_none(),
-                    "activity title retained panel toggle at width {width}"
-                );
+        let mut state = MissionControlState::default();
+        state.toggle_session_files_modal();
+        let mut terminal = ratatui::Terminal::new(TestBackend::new(width, 30)).unwrap();
+        terminal.draw(|frame| draw(frame, &state)).unwrap();
+        let layout = layout_for(area, &state);
+        let toggles = header_toggle_areas(layout.header, &state);
+        for (toggle, label) in
+            toggles
+                .into_iter()
+                .zip(["[ ] Activities", "[•] Files", "[ ] Summary"])
+        {
+            if let Some(toggle) = toggle {
+                assert!(toggle.right() <= layout.header.right());
+                assert_eq!(layout.pane_at(toggle.x, toggle.y), None);
+                if usize::from(toggle.width) >= Line::from(label).width() {
+                    assert!(
+                        find_text_in_area(terminal.backend().buffer(), toggle, label).is_some(),
+                        "width {width}, expected {label}: {}",
+                        rendered_text_in_area(terminal.backend().buffer(), toggle)
+                    );
+                }
             }
         }
+        if let Some(pin) = header_pin_toggle_area(layout.header, &state) {
+            let label = "[Alt-A] Pin";
+            assert_eq!(pin.y, layout.header.y);
+            assert_eq!(
+                rendered_text_in_area(terminal.backend().buffer(), pin).trim_end(),
+                &label[label.len() - usize::from(pin.width)..],
+            );
+        }
+        if width >= 80 {
+            let buffer = terminal.backend().buffer();
+            let label = "[Alt+1-3] [ ] Activities, [•] Files, [ ] Summary • [Alt-A] Pin";
+            let panels = find_text_in_area(buffer, layout.header, label).unwrap();
+            assert_eq!(panels.1, layout.header.y);
+            assert_eq!(
+                panels.0 + Line::from(label).width() as u16,
+                area.right() - 1
+            );
+            assert!(find_text_in_area(buffer, layout.header, "Panels").is_none());
+            for (index, toggle) in toggles.into_iter().enumerate() {
+                let toggle = toggle.unwrap();
+                let style = if index == 1 {
+                    state.theme.accent(false)
+                } else {
+                    state.theme.muted(false)
+                };
+                assert_eq!(Some(buffer[(toggle.x + 1, toggle.y)].fg), style.fg);
+                assert_eq!(Some(buffer[(toggle.x + 4, toggle.y)].fg), style.fg);
+            }
+            let pin = header_pin_toggle_area(layout.header, &state).unwrap();
+            assert_eq!(
+                Some(buffer[(pin.x, pin.y)].fg),
+                hotkey_style_with_theme(state.theme).fg
+            );
+            assert_eq!(
+                Some(buffer[(pin.right() - 1, pin.y)].fg),
+                state.theme.muted(false).fg
+            );
+            state.toggle_header_modals_pinned();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+            assert_eq!(
+                Some(terminal.backend().buffer()[(pin.x, pin.y)].fg),
+                hotkey_style_with_theme(state.theme).fg
+            );
+            assert_eq!(
+                Some(terminal.backend().buffer()[(pin.right() - 1, pin.y)].fg),
+                state.theme.accent(false).fg
+            );
+        }
+        if width < 23 {
+            continue;
+        }
+        let cycle = find_text_in_area(
+            terminal.backend().buffer(),
+            layout.header,
+            "[Shift-Tab] Cycle Tabs",
+        )
+        .unwrap();
+        assert_eq!(cycle.1, layout.header.y + 1);
+        assert_eq!(
+            cycle.0 + "[Shift-Tab] Cycle Tabs".len() as u16,
+            area.right() - 1
+        );
     }
 }
 #[test]
@@ -714,7 +958,7 @@ fn duplicate_session_headers_render_as_one_transcript_card() {
 }
 
 #[test]
-fn render_body_starts_with_transcript_title_strip() {
+fn render_full_width_header_above_transcript_and_panels() {
     let state = MissionControlState {
         footer_session: "session-a".to_string(),
         footer_cwd: "/repo".to_string(),
@@ -730,84 +974,61 @@ fn render_body_starts_with_transcript_title_strip() {
     let session = find_text(buffer, "Session: session-a").unwrap();
     let layout = layout_for(Rect::new(0, 0, 100, 20), &state);
 
-    assert_eq!(layout.transcript.y, 0);
-    assert_eq!(session.1, layout.transcript.y);
+    assert_eq!(layout.header, Rect::new(0, 0, 100, 3));
+    assert_eq!(session.1, layout.header.y);
+    assert_eq!(layout.transcript.y, layout.header.bottom());
+    let tree = find_text(buffer, "Activities").unwrap();
+    assert_eq!(tree.1, layout.header.y);
+    assert!(find_text(buffer, "Cwd:").is_none());
+    assert!(find_text(buffer, "/repo").is_none());
     let workspace = find_text(buffer, "Branch: main").unwrap();
     assert_eq!(workspace, (session.0, session.1 + 1));
     assert_eq!(Some(buffer[workspace].fg), state.theme.muted(false).fg);
-    let separator_row = (layout.transcript.x + 1
-        ..layout.transcript.x + layout.transcript.width - 1)
-        .map(|x| buffer[(x, layout.transcript.y + 2)].symbol())
+    let pin = header_pin_toggle_area(layout.header, &state).unwrap();
+    assert_eq!(find_text(buffer, "[Alt-A] Pin"), Some((pin.x, pin.y)));
+    assert_eq!(pin.y, layout.header.y);
+    let cycle = find_text(buffer, "[Shift-Tab] Cycle Tabs").unwrap();
+    assert_eq!(cycle.1, layout.header.y + 1);
+    let separator_row = (layout.header.x + 1..layout.header.right() - 1)
+        .map(|x| buffer[(x, layout.header.y + 2)].symbol())
         .collect::<String>();
     assert_eq!(
         separator_row,
-        "─".repeat(layout.transcript.width.saturating_sub(2) as usize),
+        "─".repeat(layout.header.width.saturating_sub(2) as usize),
         "row below workspace header is not separator"
     );
-    for x in layout.transcript.x + 1..layout.transcript.right() - 1 {
+    for x in layout.header.x + 1..layout.header.right() - 1 {
         assert_eq!(
-            buffer[(x, layout.transcript.y + 2)].bg,
+            buffer[(x, layout.header.y + 2)].bg,
             state.theme.surface_background()
         );
+        assert_eq!(
+            buffer[(x, layout.header.y + 2)].fg,
+            state.theme.border_alt().fg.unwrap()
+        );
     }
-    assert!(find_text(buffer, "Transcript ").is_none());
+    assert_eq!(
+        find_text(buffer, "┌Transcript"),
+        Some((layout.transcript.x, layout.transcript.y))
+    );
     assert!(find_text(buffer, "MAGI-CODE").is_some());
-    assert_ne!(
+    assert_eq!(
         buffer[(layout.transcript.x, layout.transcript.y)].symbol(),
         "┌"
     );
-    assert_ne!(
-        buffer[(layout.transcript.x, layout.transcript.y)].symbol(),
+    assert_eq!(
+        buffer[(layout.transcript.x, layout.transcript.bottom() - 1)].symbol(),
         "└"
     );
-    let title_area = transcript_title_area_for_pane(layout.transcript);
     let text_area = transcript_text_area_for_pane(layout.transcript);
-    assert_eq!(
-        title_area,
-        Rect::new(1, layout.transcript.y, layout.transcript.width - 2, 1)
-    );
     assert_eq!(text_area.x, layout.transcript.x + 1);
     assert_eq!(text_area.width, layout.transcript.width - 2);
-    assert_eq!(text_area.y, layout.transcript.y + 3);
+    assert_eq!(text_area.y, layout.header.bottom() + 1);
+    assert!(find_text(buffer, "transcript body").unwrap().1 >= text_area.y);
     assert_eq!(
         text_area.y + text_area.height,
-        layout.transcript.y + layout.transcript.height
+        layout.transcript.bottom() - 1
     );
-}
-
-#[test]
-fn transcript_geometry_reserves_workspace_row_and_blank_separator() {
-    let area = Rect::new(10, 20, 8, 0);
-    for height in 0..=6 {
-        let area = Rect { height, ..area };
-        let title = transcript_title_area_for_pane(area);
-        let text = transcript_text_area_for_pane(area);
-
-        assert_eq!(title, Rect::new(11, 20, 6, u16::from(height > 0)));
-        assert_eq!(
-            text,
-            Rect::new(11, 20 + height.min(3), 6, height.saturating_sub(3))
-        );
-    }
-}
-
-#[test]
-fn activity_focused_layout_makes_activity_column_wider() {
-    let mut state = MissionControlState::default();
-    state.focus_activity_layout();
-
-    let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
-    let activity_tree = layout.activity_tree.expect("activity tree");
-    let detail = layout.detail.expect("detail");
-
-    assert_eq!(
-        state.layout_mode,
-        crate::tui::state::TuiLayoutMode::ActivityFocused
-    );
-    assert!(activity_tree.width > layout.transcript.width);
-    assert_eq!(activity_tree.width, detail.width);
-    assert_eq!(activity_tree.x, detail.x);
-    assert!(activity_tree.y < detail.y);
 }
 
 #[test]
@@ -919,8 +1140,8 @@ fn layout_routes_mouse_coordinates_to_hovered_pane() {
     let layout = layout_for(Rect::new(0, 0, 100, 30), &state);
 
     assert_eq!(layout.pane_at(1, 4), Some(TuiPane::Transcript));
-    assert_eq!(layout.pane_at(61, 4), Some(TuiPane::ActivityTree));
-    assert_eq!(layout.pane_at(61, 18), Some(TuiPane::Detail));
+    assert_eq!(layout.pane_at(61, 4), Some(TuiPane::Transcript));
+    assert_eq!(layout.pane_at(61, 18), Some(TuiPane::Transcript));
     assert_eq!(layout.pane_at(1, 27), Some(TuiPane::Prompt));
 
     state.show_help = true;
@@ -940,13 +1161,14 @@ fn session_files_and_small_viewports_render_safely() {
         .draw(|frame| draw_session_files(frame, area, &state))
         .unwrap();
     let text = rendered_text_in_area(terminal.backend().buffer(), area);
-    assert!(text.contains("Session files"), "{text}");
+    assert!(text.contains("Session Files"), "{text}");
     assert!(text.contains("lib.rs R"), "{text}");
     let body = summary_section_body(area, true);
     let buffer = terminal.backend().buffer();
-    for x in body.x..body.right() {
-        assert_eq!(buffer[(x, body.y - 1)].symbol(), " ");
-    }
+    assert!(
+        rendered_text_in_area(buffer, Rect::new(body.x, body.y - 1, body.width, 1))
+            .contains("R read")
+    );
     assert_eq!(buffer[(body.x, body.y)].symbol(), "└");
     assert_eq!(buffer[(body.x, body.y + 1)].fg, state.theme.text_accent());
     for width in 0..5 {
@@ -959,7 +1181,7 @@ fn session_files_and_small_viewports_render_safely() {
 }
 
 #[test]
-fn session_files_live_in_activity_and_details_render_only_in_modal() {
+fn session_files_and_activity_details_render_only_when_opened() {
     let mut state = MissionControlState::default();
     state.session_files.record(
         "read",
@@ -978,13 +1200,18 @@ fn session_files_live_in_activity_and_details_render_only_in_modal() {
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let text = rendered_text_in_area(terminal.backend().buffer(), area);
+    assert!(!text.contains("modal.rs R"));
+    state.toggle_session_files_modal();
+    terminal.draw(|frame| draw(frame, &state)).unwrap();
+    let text = rendered_text_in_area(terminal.backend().buffer(), area);
     assert!(text.contains("modal.rs R"));
+    assert!(text.contains("[Alt-2] Hide [X]"));
     assert!(!text.contains("Selected Activity Detail"));
     state.focus_summary();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let text = rendered_text_in_area(terminal.backend().buffer(), area);
-    assert!(!text.contains("Session files"));
-    assert!(!text.contains("modal.rs R"));
+    assert!(text.contains("[•] Files"));
+    assert!(text.contains("modal.rs R"));
     state.open_activity_detail();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let text = rendered_text_in_area(

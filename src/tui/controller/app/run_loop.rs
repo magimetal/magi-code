@@ -61,7 +61,7 @@ impl MissionControlApp {
         Ok(())
     }
 
-    fn initial_ui_state(
+    pub(super) fn initial_ui_state(
         &self,
         image_cell_pixels: Option<(u16, u16)>,
     ) -> state::MissionControlState {
@@ -82,7 +82,6 @@ impl MissionControlApp {
             ),
             fast_mode_enabled: self.settings.fast.enabled,
             auto_compaction: self.settings.compaction.auto.clone(),
-            activity_column_hidden: !self.settings.tui.show_panel_on_startup,
             fast_mode_capable: false,
             fast_mode_effective: false,
             thinking_level: self.config.thinking_level,
@@ -113,6 +112,10 @@ impl MissionControlApp {
             ),
             ..Default::default()
         };
+        super::panel_layout_persistence::restore_panel_layout(
+            &mut state,
+            &self.settings.tui.panel_layout,
+        );
         state.images.borrow_mut().sync_policy(
             &self.state.cwd,
             self.settings.tools.view_image.absolute_paths,
@@ -533,6 +536,7 @@ impl MissionControlApp {
         // Mailbox outcomes can arrive after their wake was coalesced.
         // Poll while ownership remains, including the thread-exit tail.
         let timeout = if self.settings_persistence.is_pending()
+            || self.panel_layout_persistence.is_pending()
             || self.session_maintenance.is_pending()
             || self.system_prompt.is_pending()
             || self.footer_git_branch_worker.is_some()

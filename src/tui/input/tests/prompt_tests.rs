@@ -3,33 +3,26 @@ use super::support::*;
 
 #[test]
 fn alphanumeric_and_slash_typing_focuses_prompt_and_keeps_first_character() {
-    for pane in [
-        TuiFocusPane::Transcript,
-        TuiFocusPane::ActivityTree,
-        TuiFocusPane::ActivityDetail,
-        TuiFocusPane::Summary,
+    for (event, expected) in [
+        (key(KeyCode::Char('a')), "ax!"),
+        (key(KeyCode::Char('7')), "7x!"),
+        (key(KeyCode::Char('/')), "/x!"),
+        (modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT), "Ax!"),
+        (key(KeyCode::Char('é')), "éx!"),
+        (
+            key_with_kind(KeyCode::Char('r'), KeyEventKind::Repeat),
+            "rx!",
+        ),
     ] {
-        for (event, expected) in [
-            (key(KeyCode::Char('a')), "ax!"),
-            (key(KeyCode::Char('7')), "7x!"),
-            (key(KeyCode::Char('/')), "/x!"),
-            (modified_key(KeyCode::Char('a'), KeyModifiers::SHIFT), "Ax!"),
-            (key(KeyCode::Char('é')), "éx!"),
-            (
-                key_with_kind(KeyCode::Char('r'), KeyEventKind::Repeat),
-                "rx!",
-            ),
-        ] {
-            let mut state = MissionControlState {
-                focus_pane: pane,
-                prompt_editor: crate::tui::state::PromptEditor::new("!", 0),
-                ..Default::default()
-            };
-            handle_key(event, &mut state);
-            handle_key(key(KeyCode::Char('x')), &mut state);
-            assert!(state.is_prompt_focused());
-            assert_eq!(state.prompt_plain_text(), expected);
-        }
+        let mut state = MissionControlState {
+            focus_pane: TuiFocusPane::Transcript,
+            prompt_editor: crate::tui::state::PromptEditor::new("!", 0),
+            ..Default::default()
+        };
+        handle_key(event, &mut state);
+        handle_key(key(KeyCode::Char('x')), &mut state);
+        assert!(state.is_prompt_focused());
+        assert_eq!(state.prompt_plain_text(), expected);
     }
 }
 
@@ -271,7 +264,7 @@ fn f1_toggles_help_and_quit_submit_still_exits() {
 #[test]
 fn esc_focuses_prompt_clears_help_and_then_accepts_typing() {
     let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
+        focus_pane: crate::tui::state::TuiFocusPane::Transcript,
         show_help: true,
         prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("", 0, false),
         ..Default::default()
@@ -293,7 +286,7 @@ fn esc_focuses_prompt_clears_help_and_then_accepts_typing() {
 #[test]
 fn ctrl_p_does_not_focus_prompt() {
     let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
+        focus_pane: crate::tui::state::TuiFocusPane::Transcript,
         show_help: true,
         prompt_editor: crate::tui::state::PromptEditor::new_with_visibility("", 0, false),
         ..Default::default()
@@ -302,7 +295,7 @@ fn ctrl_p_does_not_focus_prompt() {
 
     assert_eq!(handle_key(ctrl_p, &mut state), InputAction::None);
 
-    assert!(state.is_activity_tree_focused());
+    assert!(state.is_transcript_focused());
     assert!(state.show_help);
     assert!(!state.prompt_cursor_visible());
     assert!(state.last_standalone_ctrl.is_none());

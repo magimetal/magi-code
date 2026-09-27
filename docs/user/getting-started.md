@@ -59,7 +59,7 @@ Try a read-only task first:
 Summarize this repository and identify its main entry points. Do not change files.
 ```
 
-Press `Enter` to submit. Mission Control shows responses in the transcript and tool activity in the right column.
+Press `Enter` to submit. Mission Control shows responses in the transcript. Open Activity Tree from the header or with `Alt-1` to inspect tool activity.
 
 Next, try a small change with a clear verification step:
 

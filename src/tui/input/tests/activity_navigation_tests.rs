@@ -126,11 +126,11 @@ fn changing_activity_selection_resets_detail() {
 #[test]
 fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
     let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
         prompt_editor: crate::tui::state::PromptEditor::new("draft stays", "draft stays".len()),
         transcript: vec!["you: existing".to_string()].into(),
         ..Default::default()
     };
+    state.focus_activity_tree();
     let parent = ActivityId::new("parent");
     let child = ActivityId::new("child");
     state.apply_activity_event(ActivityEvent::Started {

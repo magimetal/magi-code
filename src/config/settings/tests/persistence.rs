@@ -158,6 +158,57 @@ fn checked_in_settings_schema_matches_generated_settings_schema() {
 }
 
 #[test]
+fn panel_layout_is_global_and_preserves_concurrent_edits_and_unknown_fields() {
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, local) = paths_with_local_settings(&temp);
+    let project = r#"{"interface":{"tui":{"panel_layout":{"open":["summary"],"pinned":true},"subagent_card_rows":12}}}"#;
+    fs::write(&local, project).unwrap();
+    assert_eq!(
+        read_settings(&paths).unwrap().tui.panel_layout,
+        PanelLayoutSettings::default()
+    );
+    fs::write(&paths.settings_file, r#"{"future":{"keep":true},"interface":{"tui":{"panel_layout":{"future":{"keep":true}},"future":42}}}"#).unwrap();
+    load_settings_editor(&paths, SettingsScope::Global).unwrap();
+    let layout = PanelLayoutSettings {
+        open: vec![HeaderPanel::SessionFiles, HeaderPanel::ActivityTree],
+        pinned: true,
+        opened_by_pin: true,
+        ..Default::default()
+    };
+    set_panel_layout(&paths, &layout).unwrap();
+    save_settings_editor(
+        &paths,
+        SettingsScope::Global,
+        &[("agent.summarizer.auto_start", json!(true))],
+    )
+    .unwrap();
+    let settings = read_settings(&paths).unwrap();
+    assert_eq!(settings.tui.panel_layout.open, layout.open);
+    assert!(settings.tui.panel_layout.pinned);
+    assert!(settings.tui.panel_layout.opened_by_pin);
+    assert_eq!(settings.tui.subagent_card_rows(), 12);
+    assert_eq!(
+        serde_json::from_value::<Settings>(serde_json::to_value(&settings).unwrap()).unwrap(),
+        settings
+    );
+    let raw = read_settings_value(&paths);
+    assert_eq!(raw["future"]["keep"], true);
+    assert_eq!(raw["interface"]["tui"]["future"], 42);
+    assert_eq!(
+        raw["interface"]["tui"]["panel_layout"]["future"]["keep"],
+        true
+    );
+    assert_eq!(fs::read_to_string(&local).unwrap(), project);
+    set_panel_layout(&paths, &PanelLayoutSettings::default()).unwrap();
+    let settings = read_settings(&paths).unwrap();
+    assert!(settings.tui.panel_layout.open.is_empty());
+    assert!(!settings.tui.panel_layout.pinned);
+    assert!(!settings.tui.panel_layout.opened_by_pin);
+    assert_eq!(settings.tui.panel_layout.extra["future"]["keep"], true);
+    assert!(settings.summarizer.auto_start);
+}
+
+#[test]
 fn fast_mode_helpers_use_global_scope_and_preserve_unknown_fields() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths =

@@ -6,12 +6,12 @@ use std::time::Instant;
 fn detail_page_keys_scroll_by_viewport_and_leave_selection_unchanged() {
     for visible_rows in [1, 3, 7] {
         let mut state = state_with_activity();
-        state.focus_activity_detail();
         state.selected = 1;
         state.apply_activity_event(ActivityEvent::Delta {
             id: ActivityId::new("failed"),
             preview: (0..50).map(|row| format!("line {row}\n")).collect(),
         });
+        state.open_activity_detail();
         let viewports = KeyViewports {
             detail: Some(DetailViewport {
                 visible_rows,
@@ -45,7 +45,6 @@ fn detail_page_keys_scroll_by_viewport_and_leave_selection_unchanged() {
 fn detail_keyboard_scroll_clamps_to_body_viewport_rows_after_sticky_summary() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = MissionControlState::default();
-    state.focus_activity_detail();
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("tool-1"),
         parent_id: None,
@@ -60,18 +59,18 @@ fn detail_keyboard_scroll_clamps_to_body_viewport_rows_after_sticky_summary() {
             .collect::<Vec<_>>()
             .join("\n"),
     });
+    state.open_activity_detail();
     let viewports = crate::tui::viewports::key_viewports(area, &state);
     let detail_viewport = viewports.detail.expect("detail viewport");
-    let detail_area = crate::tui::render::layout_for(area, &state)
-        .pane_area(crate::tui::render::TuiPane::Detail)
-        .expect("detail pane");
+    let detail_area = crate::tui::render::activity_detail_modal_area(area);
     let text_area = crate::tui::render::content_text_area_for_pane(
         crate::tui::render::TuiPane::Detail,
         detail_area,
     );
 
     assert!(detail_viewport.visible_rows < text_area.height);
-    let old_full_pane_overflow = state.detail_overflow(text_area.height, text_area.width.max(1));
+    let old_full_pane_overflow =
+        state.detail_overflow(text_area.height, detail_viewport.wrap_width);
     let body_overflow =
         state.detail_overflow(detail_viewport.visible_rows, detail_viewport.wrap_width);
     assert!(body_overflow > old_full_pane_overflow);
@@ -119,7 +118,7 @@ fn alt_up_down_scroll_detail_when_detail_focused() {
         id: ActivityId::new("running"),
         preview: "detail body line 1\ndetail body line 2\ndetail body line 3".to_string(),
     });
-    state.focus_activity_detail();
+    state.open_activity_detail();
 
     assert!(matches!(
         handle_key(modified_key(KeyCode::Down, KeyModifiers::ALT), &mut state),
@@ -155,10 +154,8 @@ fn prompt_arrows_move_cursor_not_activity_selection_when_prompt_focused() {
 
 #[test]
 fn keyboard_activity_selection_uses_activity_viewport_not_transcript_viewport() {
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
-        ..Default::default()
-    };
+    let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     for index in 0..10 {
         state.apply_activity_event(ActivityEvent::Started {
             id: ActivityId::new(format!("tool-{index}")),
@@ -195,10 +192,8 @@ fn keyboard_activity_selection_uses_activity_viewport_not_transcript_viewport() 
 
 #[test]
 fn keyboard_activity_selection_after_viewport_scroll_reveals_selected_row() {
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
-        ..Default::default()
-    };
+    let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     for index in 0..10 {
         state.apply_activity_event(ActivityEvent::Started {
             id: ActivityId::new(format!("tool-{index}")),
@@ -287,7 +282,6 @@ fn transcript_focus_plain_up_down_scrolls_transcript_only() {
 #[test]
 fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
     let mut state = state_with_activity();
-    state.focus_activity_detail();
     state.set_prompt_text("alpha\nbeta\ngamma", "alpha\nbeta".len());
     state.set_scroll_offset(&state.scroll_views.transcript, 3);
     state.selected = 1;
@@ -295,6 +289,7 @@ fn activity_detail_focus_plain_up_down_scrolls_detail_only() {
         id: ActivityId::new("failed"),
         preview: "detail body line 1\ndetail body line 2\ndetail body line 3".to_string(),
     });
+    state.open_activity_detail();
     let viewports = KeyViewports {
         prompt: Some(PromptViewport {
             visible_rows: 2,

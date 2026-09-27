@@ -9,6 +9,7 @@ mod settings_storage;
 
 use crate::thinking::ThinkingLevel;
 pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
+pub(crate) use settings::{HeaderPanel, PanelLayoutSettings, set_panel_layout};
 #[cfg(test)]
 use std::path::PathBuf;
 use std::{collections::BTreeMap, env, fmt, io::IsTerminal};

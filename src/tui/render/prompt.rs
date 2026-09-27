@@ -59,7 +59,7 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     state.prompt_editor.render_with_focus(
         frame,
         pane_text_area(inner),
-        state.is_prompt_focused() && !state.subagent_viewer_visible(),
+        state.prompt_accepts_input() && !state.show_help,
         theme,
     );
     state.visible_prompt_history_revision.set(None);

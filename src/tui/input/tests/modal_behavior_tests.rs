@@ -2,26 +2,6 @@ use super::super::*;
 use super::support::*;
 
 #[test]
-fn alt_a_works_with_help_but_modal_precedence_blocks_it() {
-    let mut state = state_with_activity();
-    state.show_help = true;
-    handle_key(
-        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
-        &mut state,
-    );
-    assert!(!state.activity_column_visible());
-    assert!(state.show_help);
-
-    state.open_system_prompt_modal("modal content".to_string());
-    handle_key(
-        modified_key(KeyCode::Char('a'), KeyModifiers::ALT),
-        &mut state,
-    );
-    assert!(!state.activity_column_visible());
-    assert!(state.system_prompt_modal_visible());
-}
-
-#[test]
 fn system_prompt_modal_alt_arrows_scroll_modal_and_suppress_underlying_state() {
     let mut state = state_with_activity();
     state.focus_prompt();

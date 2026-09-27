@@ -105,8 +105,9 @@ mod tests {
         assert_eq!(layout.transcript.x, content.x);
         assert_eq!(layout.transcript.width, content.width);
         assert_eq!(layout.prompt.bottom(), content.bottom());
+        assert_eq!(layout.pane_at(content.right() - 1, content.y), None);
         assert_eq!(
-            layout.pane_at(content.right() - 1, content.y),
+            layout.pane_at(content.right() - 1, layout.transcript.y),
             Some(TuiPane::Transcript)
         );
         assert_eq!(
@@ -146,15 +147,13 @@ mod tests {
         let area = Rect::new(0, 0, 160, 60);
         let primary = MissionControlState::default();
         let primary_layout = layout_for(area, &primary);
-        assert!(primary_layout.activity_tree.is_some());
+        assert!(primary_layout.activity_tree.is_none());
         assert!(primary_layout.right_column_rail.is_some());
         let mut modal = TranscriptModal::new(MissionControlState::default());
-        for tab in [RightColumnTab::Activity, RightColumnTab::Summary] {
+        for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
             modal.state.select_right_column_tab(tab);
-            modal.state.toggle_activity_column();
-            modal.state.focus_activity_layout();
             modal.state.focus_activity_tree();
-            modal.state.focus_activity_detail();
+            modal.state.toggle_session_files_modal();
             modal.state.focus_summary();
             assert!(modal.state.is_prompt_focused());
             modal.state.focus_next_primary_pane();

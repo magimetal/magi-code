@@ -70,7 +70,22 @@ pub(super) fn apply_display_command(
         }
         input::DisplayCommand::CloseActivityDetail => {
             ui_state.modals.activity_detail = None;
-            ui_state.focus_activity_tree();
+            DisplayApplyResult::changed(true)
+        }
+        input::DisplayCommand::ToggleSummaryModal => {
+            ui_state.toggle_summary_modal();
+            DisplayApplyResult::changed(true)
+        }
+        input::DisplayCommand::ToggleActivityTreeModal => {
+            ui_state.toggle_activity_tree_modal();
+            DisplayApplyResult::changed(true)
+        }
+        input::DisplayCommand::ToggleSessionFilesModal => {
+            ui_state.toggle_session_files_modal();
+            DisplayApplyResult::changed(true)
+        }
+        input::DisplayCommand::ToggleHeaderModalsPinned => {
+            ui_state.toggle_header_modals_pinned();
             DisplayApplyResult::changed(true)
         }
         input::DisplayCommand::ToggleSummary => {
@@ -81,15 +96,6 @@ pub(super) fn apply_display_command(
                     .requested_enabled
                     .unwrap_or(ui_state.summary.enabled),
             );
-            DisplayApplyResult::changed(true)
-        }
-        input::DisplayCommand::FocusSummarySection { files } => {
-            if files {
-                ui_state.focus_activity_tree();
-            } else {
-                ui_state.focus_summary();
-            }
-            ui_state.session_files.focused = files;
             DisplayApplyResult::changed(true)
         }
         input::DisplayCommand::ScrollSummary {
@@ -200,6 +206,10 @@ fn apply_focus_command(
             }
             DisplayApplyResult::changed(true)
         }
+        input::FocusCommand::HeaderModal(modal) => {
+            ui_state.focus_header_modal(modal);
+            DisplayApplyResult::changed(true)
+        }
         input::FocusCommand::ActivityTree => {
             ui_state.focus_activity_tree();
             DisplayApplyResult::changed(true)
@@ -220,18 +230,6 @@ fn apply_focus_command(
             if ui_state.show_help {
                 ui_state.set_scroll_offset(&ui_state.scroll_views.help, 0);
             }
-            DisplayApplyResult::changed(true)
-        }
-        input::FocusCommand::ToggleActivityColumn => {
-            ui_state.toggle_activity_column();
-            DisplayApplyResult::changed(true)
-        }
-        input::FocusCommand::TranscriptLayout => {
-            ui_state.focus_transcript_layout();
-            DisplayApplyResult::changed(true)
-        }
-        input::FocusCommand::ActivityLayout => {
-            ui_state.focus_activity_layout();
             DisplayApplyResult::changed(true)
         }
     }
@@ -859,6 +857,9 @@ fn apply_mouse_command(
             DisplayApplyResult::changed(ui_state.clear_selection())
         }
         input::MouseCommand::StartPromptSelection { byte } => {
+            if ui_state.header_modal_visible() {
+                ui_state.focus_prompt();
+            }
             ui_state.start_prompt_selection_at(byte);
             DisplayApplyResult::changed(true)
         }
@@ -884,6 +885,9 @@ fn apply_mouse_command(
             }
         }
         input::MouseCommand::StartTranscriptSelection { position } => {
+            if ui_state.modals.header_modals_pinned {
+                ui_state.focus_transcript();
+            }
             ui_state.start_selection(render::TuiPane::Transcript, position);
             DisplayApplyResult::changed(true)
         }
@@ -913,13 +917,11 @@ fn apply_mouse_command(
             wrap_width,
         } => {
             let selection_changed = ui_state.clear_selection();
-            let focus_changed = !ui_state.is_activity_detail_focused();
-            ui_state.focus_activity_detail();
             let metadata_clicked = ui_state
                 .detail_metadata_header_viewport_rows(visible_rows, wrap_width)
                 .is_some_and(|header_rows| header_rows.contains(&row))
                 && ui_state.toggle_detail_metadata(visible_rows, wrap_width);
-            DisplayApplyResult::changed(selection_changed || focus_changed || metadata_clicked)
+            DisplayApplyResult::changed(selection_changed || metadata_clicked)
         }
         input::MouseCommand::SelectSessionRow {
             visible_index,
@@ -1171,10 +1173,8 @@ mod tests {
     }
     #[test]
     fn expand_all_reveals_nested_descendants_and_preserves_selection_identity() {
-        let mut state = state::MissionControlState {
-            focus_pane: state::TuiFocusPane::ActivityTree,
-            ..Default::default()
-        };
+        let mut state = state::MissionControlState::default();
+        state.focus_activity_tree();
         add_activity(&mut state, "root-a", None);
         add_activity(&mut state, "child-a", Some("root-a"));
         add_activity(&mut state, "grandchild-a", Some("child-a"));
@@ -1223,10 +1223,8 @@ mod tests {
 
     #[test]
     fn collapse_all_captures_and_restores_visible_selection_identity() {
-        let mut state = state::MissionControlState {
-            focus_pane: state::TuiFocusPane::ActivityTree,
-            ..Default::default()
-        };
+        let mut state = state::MissionControlState::default();
+        state.focus_activity_tree();
         add_activity(&mut state, "root-a", None);
         add_activity(&mut state, "child-a", Some("root-a"));
         add_activity(&mut state, "grandchild-a", Some("child-a"));
@@ -1328,19 +1326,19 @@ mod tests {
     #[test]
     fn right_column_tab_focus_command_reports_state_changes() {
         let mut state = state::MissionControlState {
-            focus_pane: state::TuiFocusPane::ActivityDetail,
+            focus_pane: state::TuiFocusPane::Transcript,
             ..Default::default()
         };
 
         let result = apply_display_command(
             input::DisplayCommand::Focus(input::FocusCommand::RightColumnTab(
-                state::RightColumnTab::Summary,
+                state::RightColumnTab::Diff,
             )),
             &mut state,
             &[],
         );
         assert!(result.changed);
-        assert_eq!(state.right_column_tab, state::RightColumnTab::Summary);
+        assert_eq!(state.right_column_tab, state::RightColumnTab::Diff);
         assert!(state.is_prompt_focused());
 
         let result = apply_display_command(

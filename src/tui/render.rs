@@ -1,6 +1,9 @@
 pub(in crate::tui) mod activity;
 mod header;
 mod modals;
+#[cfg(test)]
+pub(crate) use header::summary_toggle_area;
+pub(crate) use header::{header_pin_toggle_area, header_toggle_areas};
 mod prompt;
 #[cfg(test)]
 mod text_modal_viewport_tests;
@@ -9,19 +12,19 @@ mod transcript_modal;
 pub(crate) use transcript_modal::TranscriptModal;
 
 pub(crate) use super::layout::{TuiPane, layout_for};
-use super::state::{MissionControlState, RightColumnTab};
+use super::state::{MissionControlState, ModalKind, RightColumnTab};
 use super::theme::MissionControlTheme;
 pub(crate) use modals::{
     connect_provider_choice_list_area, connect_provider_custom_field_visible,
     connect_provider_modal_visible, connect_provider_oauth_button_areas,
     connect_provider_oauth_controls_visible, connect_provider_oauth_fallback_visible,
-    logout_confirmation_action_row_area, logout_picker_list_area, mcp_modal_list_area,
-    model_picker_list_area, rewind_modal_text_area, sessions_modal_areas, sessions_modal_list_area,
-    sessions_modal_preview_area, settings_scope_visible, skill_row_at, skills_modal_list_area,
-    subagent_viewer_prompt_area, subagent_viewer_tab_at, subagent_viewer_timeline_area,
-    subagents_modal_list_area, system_prompt_text_area, theme_picker_list_area,
-    theme_picker_query_visible, tools_modal_list_area, top_modal_close_control_area,
-    usage_modal_text_area,
+    header_modal_close_control_area, logout_confirmation_action_row_area, logout_picker_list_area,
+    mcp_modal_list_area, model_picker_list_area, rewind_modal_text_area, sessions_modal_areas,
+    sessions_modal_list_area, sessions_modal_preview_area, settings_scope_visible, skill_row_at,
+    skills_modal_list_area, subagent_viewer_prompt_area, subagent_viewer_tab_at,
+    subagent_viewer_timeline_area, subagents_modal_list_area, system_prompt_text_area,
+    theme_picker_list_area, theme_picker_query_visible, tools_modal_list_area,
+    top_modal_close_control_area, usage_modal_text_area,
 };
 use ratatui::{
     Frame,
@@ -356,6 +359,7 @@ pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     let layout = layout_for(area, state);
     let theme = state.theme;
     frame.render_widget(Block::default().style(theme.app()), area);
+    header::draw_header(frame, layout.header, state);
     if state.right_column_tab == RightColumnTab::Diff {
         super::diff::draw(frame, layout.transcript, state);
     } else {
@@ -364,25 +368,14 @@ pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     if let Some(area) = layout.right_column_rail {
         draw_right_column_rail(frame, area, state);
     }
-    match state.right_column_tab {
-        RightColumnTab::Diff => {}
-        RightColumnTab::Activity => {
-            if let Some(area) = layout.activity_tree {
-                activity::draw_tree(frame, area, state);
-            }
-            if let Some(area) = layout.detail {
-                draw_session_files(frame, area, state);
-            }
-        }
-        RightColumnTab::Summary => {
-            if let Some(area) = layout.summary {
-                draw_summary(frame, area, state);
-            }
-        }
-    }
 
+    if state.modals.header_modals_pinned && !state.header_modal_visible() {
+        modals::draw_header_modals(frame, area, state);
+    }
     prompt::draw_prompt(frame, layout.prompt, state);
-    prompt::draw_autocomplete(frame, area, layout.prompt, state);
+    if !state.header_modal_visible() {
+        prompt::draw_autocomplete(frame, area, layout.prompt, state);
+    }
 
     if let Some(help) = layout.help {
         header::draw_help(frame, help, state);
@@ -391,6 +384,9 @@ pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
         super::diff::draw_dialog(frame, state);
     }
     modals::draw_top_modal(frame, area, state);
+    if state.header_modal_visible() && state.prompt_accepts_input() {
+        prompt::draw_autocomplete(frame, area, layout.prompt, state);
+    }
     draw_toast(frame, area, state);
     // Native graphics sit above text. Hide them while any overlay is open,
     // rather than allowing an image to cover an interactive control.
@@ -414,11 +410,7 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         .right_column_tab_area(RightColumnTab::Activity)
         .is_some_and(|tab| tab.height == 1)
     {
-        for tab in [
-            RightColumnTab::Activity,
-            RightColumnTab::Diff,
-            RightColumnTab::Summary,
-        ] {
+        for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
             if let Some(tab_area) = layout.right_column_tab_area(tab) {
                 let style = if state.right_column_tab == tab {
                     theme.right_column_rail_active_tab()
@@ -430,6 +422,12 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
                     && state.diff.has_unseen_changes
                     && state.right_column_tab != tab
                 {
+                    label = Line::from(
+                        super::layout::right_column_tab_label(tab)
+                            .chars()
+                            .take(usize::from(tab_area.width.saturating_sub(1)))
+                            .collect::<String>(),
+                    );
                     label.push_span(Span::styled("●", style.fg(theme.text_accent())));
                 }
                 frame.render_widget(Paragraph::new(label).style(style), tab_area);
@@ -438,11 +436,7 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         return;
     }
     let mut lines = Vec::new();
-    for tab in [
-        RightColumnTab::Activity,
-        RightColumnTab::Diff,
-        RightColumnTab::Summary,
-    ] {
+    for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
         let active = state.right_column_tab == tab;
         let style = if active {
             theme.right_column_rail_active_tab()
@@ -461,27 +455,8 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             ));
             Line::from(Span::styled(row, style))
         };
-        if tab == RightColumnTab::Summary {
-            lines.push(padded_row(None));
-        }
-        for padding in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
-            if tab == RightColumnTab::Diff {
-                continue;
-            }
-            if tab == RightColumnTab::Summary
-                && padding + 1 == super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING
-            {
-                let spinner_color = if state.summary.running {
-                    theme.text_accent()
-                } else {
-                    theme.text_muted()
-                };
-                lines.push(Line::from(vec![
-                    Span::styled(format!("{marker} "), style),
-                    Span::styled(state.summary_spinner(), style.fg(spinner_color)),
-                    Span::styled(" ".repeat(usize::from(area.width.saturating_sub(3))), style),
-                ]));
-            } else {
+        if tab != RightColumnTab::Diff {
+            for _ in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
                 lines.push(padded_row(None));
             }
         }
@@ -505,7 +480,7 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         for _ in 0..super::layout::RIGHT_COLUMN_TAB_VERTICAL_PADDING {
             lines.push(padded_row(None));
         }
-        if tab != RightColumnTab::Summary {
+        if tab == RightColumnTab::Activity {
             lines.push(Line::from(Span::styled(
                 "─".repeat(usize::from(area.width)),
                 theme.right_column_rail_separator(),
@@ -534,9 +509,10 @@ pub(crate) fn activity_detail_modal_area(area: Rect) -> Rect {
 
 fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    let active = state.is_summary_focused() && !state.session_files.focused;
-    let block = themed_block_with_theme(theme, "Summary", active);
+    let block =
+        modals::header_modal_block(state, ModalKind::Summary, "Summary", "[Enter] start/stop");
     let inner = block.inner(area);
+    frame.render_widget(Clear, area);
     frame.render_widget(block, area);
     let text_area = pane_text_area(inner);
     if text_area.width == 0 || text_area.height == 0 {
@@ -556,7 +532,8 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) 
         "Stopped"
     };
     frame.render_widget(
-        Paragraph::new(format!("{button} {status} · Enter")).style(theme.pane()),
+        Paragraph::new(format!("{button} {} {status}", state.summary_spinner()))
+            .style(theme.pane()),
         Rect {
             height: 1,
             ..text_area
@@ -595,29 +572,40 @@ fn draw_summary(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) 
 
 fn draw_session_files(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    let active = state.is_activity_tree_focused() && state.session_files.focused;
-    let reason_color = |reason| super::state::session_files::file_reason_color(theme, reason);
-    let title = Line::from(vec![
-        Span::raw(" Session files · "),
-        Span::styled("R read", reason_color(1)),
-        Span::raw(" "),
-        Span::styled("W written", reason_color(2)),
-        Span::raw(" "),
-        Span::styled("E edited", reason_color(4)),
-        Span::raw(" "),
-    ])
-    .style(theme.title(active));
-    let block = bordered_block()
-        .border_style(theme.border(active))
-        .title(title)
-        .style(theme.app());
-    let body = pane_text_area(block.inner(area));
-    let body = Rect {
-        y: body.y.saturating_add(1),
-        height: body.height.saturating_sub(1),
-        ..body
-    };
+    let block = modals::header_modal_block(
+        state,
+        ModalKind::SessionFiles,
+        "Session Files",
+        "[↑/↓] scroll",
+    );
+    let inner = pane_text_area(block.inner(area));
+    frame.render_widget(Clear, area);
     frame.render_widget(block, area);
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(
+                "R read  ",
+                super::state::session_files::file_reason_color(theme, 1),
+            ),
+            Span::styled(
+                "W written  ",
+                super::state::session_files::file_reason_color(theme, 2),
+            ),
+            Span::styled(
+                "E edited",
+                super::state::session_files::file_reason_color(theme, 4),
+            ),
+        ])),
+        Rect {
+            height: inner.height.min(1),
+            ..inner
+        },
+    );
+    let body = Rect {
+        y: inner.y.saturating_add(1),
+        height: inner.height.saturating_sub(1),
+        ..inner
+    };
     let max_scroll = state.session_files.max_scroll(body.height);
     let offset = state.session_files.scroll.min(max_scroll);
     let content = Rect {
@@ -745,6 +733,7 @@ pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'
     };
     Line::styled(padded, style)
 }
+#[cfg(test)]
 pub(super) fn themed_block_with_theme(
     theme: MissionControlTheme,
     title: impl Into<String>,
@@ -804,50 +793,19 @@ pub(super) fn render_overlay_fill_horizontal_with_theme(
     pane_text_area(block_inner)
 }
 
-fn transcript_surface(area: Rect) -> Rect {
-    let horizontal_inset = u16::from(area.width > 2);
-    Rect::new(
-        area.x.saturating_add(horizontal_inset),
-        area.y,
-        area.width
-            .saturating_sub(horizontal_inset.saturating_mul(2)),
-        area.height,
-    )
-}
-
-pub(crate) fn transcript_title_area_for_pane(area: Rect) -> Rect {
-    let surface = transcript_surface(area);
-    Rect::new(
-        surface.x,
-        surface.y,
-        surface.width,
-        u16::from(surface.height > 0),
-    )
-}
-
 pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
-    let surface = transcript_surface(area);
-    let y_offset = surface.height.min(3);
-    let height = surface.height.saturating_sub(y_offset);
-    Rect::new(
-        surface.x,
-        surface.y.saturating_add(y_offset),
-        surface.width,
-        height,
-    )
+    bordered_block().inner(area)
 }
 
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
-    if matches!(pane, TuiPane::Transcript) {
-        return transcript_text_area_for_pane(area);
-    }
-    let block_inner = inset_when_space_allows(area, 1, 1);
     match pane {
-        TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Summary | TuiPane::Prompt => {
-            pane_text_area(block_inner)
+        TuiPane::Transcript => transcript_text_area_for_pane(area),
+        TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Summary => {
+            pane_text_area(bordered_block().inner(area))
         }
-        TuiPane::Help => overlay_text_area(block_inner),
-        TuiPane::Transcript | TuiPane::RightColumnRail => area,
+        TuiPane::Prompt => pane_text_area(inset_when_space_allows(area, 1, 1)),
+        TuiPane::Help => overlay_text_area(inset_when_space_allows(area, 1, 1)),
+        TuiPane::RightColumnRail => area,
     }
 }
 

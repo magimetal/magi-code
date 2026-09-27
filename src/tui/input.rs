@@ -4,7 +4,7 @@ mod keybindings;
 mod modal;
 pub(in crate::tui) mod mouse;
 pub(in crate::tui) mod submit_command;
-pub(crate) use keybindings::{REWIND_MODE_HELP, THEME_VARIANT_HELP};
+pub(crate) use keybindings::{REWIND_MODE_HELP, THEME_VARIANT_HELP, is_main_tab_cycle_key};
 
 use self::keybindings::{
     KeyCommand, KeyContext, action_for_key, help_text as keybindings_help_text,
@@ -285,11 +285,12 @@ pub(crate) enum DisplayCommand {
     Activity(ActivityCommand),
     Scroll(ScrollCommand),
     ToggleSummary,
+    ToggleSummaryModal,
+    ToggleActivityTreeModal,
+    ToggleSessionFilesModal,
+    ToggleHeaderModalsPinned,
     OpenActivityDetail,
     CloseActivityDetail,
-    FocusSummarySection {
-        files: bool,
-    },
     ScrollSummary {
         files: bool,
         down: bool,
@@ -318,10 +319,8 @@ pub(crate) enum FocusCommand {
     NextPrimaryPane,
     PreviousPrimaryPane,
     ActivityTree,
+    HeaderModal(super::state::ModalKind),
     ToggleHelp,
-    ToggleActivityColumn,
-    TranscriptLayout,
-    ActivityLayout,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -608,13 +607,38 @@ fn classify_key_inner_at(
     if key.kind == KeyEventKind::Release && !standalone_ctrl {
         return InputCommand::None;
     }
+    if state.can_switch_main_tabs() && is_main_tab_cycle_key(key) {
+        let tab = match state.right_column_tab {
+            super::state::RightColumnTab::Activity => super::state::RightColumnTab::Diff,
+            super::state::RightColumnTab::Diff => super::state::RightColumnTab::Activity,
+        };
+        return prepend_non_standalone_clear(
+            key,
+            InputCommand::display(DisplayCommand::Focus(FocusCommand::RightColumnTab(tab))),
+        );
+    }
+    if state.can_switch_main_tabs()
+        && action_for_key(key, KeyContext::Global) == Some(KeyCommand::ToggleHeaderModalsPinned)
+    {
+        return prepend_non_standalone_clear(
+            key,
+            InputCommand::display(DisplayCommand::ToggleHeaderModalsPinned),
+        );
+    }
     if super::diff::owns_key(state, key) {
         return InputCommand::display(DisplayCommand::Diff(super::diff::DiffCommand::Key(key)));
     }
     if standalone_ctrl {
-        if state.subagent_viewer_visible()
-            || state.top_modal() == Some(super::state::ModalKind::ActivityDetail)
-        {
+        if matches!(
+            state.top_modal(),
+            Some(
+                super::state::ModalKind::SubagentViewer
+                    | super::state::ModalKind::ActivityDetail
+                    | super::state::ModalKind::Summary
+                    | super::state::ModalKind::ActivityTree
+                    | super::state::ModalKind::SessionFiles
+            )
+        ) {
             return InputCommand::None;
         }
         return InputCommand::display(DisplayCommand::StandaloneCtrl {
@@ -656,6 +680,7 @@ fn classify_key_inner_at(
     let theme_picker_viewport = viewports.theme_picker.map(PickerViewport::safe);
     let modal_viewports = modal::ModalKeyViewports {
         system_prompt: system_prompt_viewport,
+        summary: viewports.summary.unwrap_or_default(),
         rewind_modal: rewind_modal_viewport,
         usage_modal: usage_modal_viewport,
         connect_provider: connect_provider_viewport,
@@ -682,6 +707,95 @@ fn classify_key_inner_at(
         theme_query_visible: viewports.theme_query_visible,
     };
 
+    if state.header_modal_visible() {
+        let toggle = match (key.code, key.modifiers) {
+            (KeyCode::Char('3'), KeyModifiers::ALT) => Some(DisplayCommand::ToggleSummaryModal),
+            (KeyCode::Char('1'), KeyModifiers::ALT) => {
+                Some(DisplayCommand::ToggleActivityTreeModal)
+            }
+            (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
+                Some(DisplayCommand::Focus(FocusCommand::ActivityTree))
+            }
+            (KeyCode::Char('2'), KeyModifiers::ALT) => {
+                Some(DisplayCommand::ToggleSessionFilesModal)
+            }
+            _ => None,
+        };
+        if let Some(command) = toggle {
+            return InputCommand::display(command);
+        }
+        if !state.prompt_accepts_input()
+            && let Some(ch) =
+                printable_char_for_text_input(key).filter(|ch| char_autofocuses_prompt(*ch))
+        {
+            return prepend_non_standalone_clear(
+                key,
+                InputCommand::display(DisplayCommand::batch([
+                    DisplayCommand::Focus(FocusCommand::Prompt { close_help: true }),
+                    DisplayCommand::Prompt(PromptCommand::Edit {
+                        operation: PromptEditCommand::InsertChar(ch),
+                        viewport,
+                        refresh_autocomplete: true,
+                    }),
+                ])),
+            );
+        }
+        if key.code == KeyCode::Tab && key.modifiers.is_empty() && !state.prompt_accepts_input() {
+            return InputCommand::display(DisplayCommand::Focus(FocusCommand::NextPrimaryPane));
+        }
+        if key.code == KeyCode::Esc
+            && key.modifiers.is_empty()
+            && !(state.prompt_accepts_input() && state.autocomplete_visible())
+        {
+            if state.modals.header_modals_pinned {
+                return InputCommand::None;
+            }
+            return InputCommand::display(match state.top_modal() {
+                Some(super::state::ModalKind::Summary) => DisplayCommand::ToggleSummaryModal,
+                Some(super::state::ModalKind::ActivityTree) => {
+                    DisplayCommand::ToggleActivityTreeModal
+                }
+                _ => DisplayCommand::ToggleSessionFilesModal,
+            });
+        }
+    }
+    if state.is_activity_tree_focused() {
+        if key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::ALT {
+            if state.running_prompt_cancelable() {
+                return InputCommand::action(InputAction::CancelRunningPrompt);
+            }
+            if state.startup_prompt_queued {
+                return InputCommand::action(InputAction::CancelStartupPrompt);
+            }
+        }
+        return keybindings::action_for_key(key, KeyContext::ActivityTree)
+            .filter(|action| {
+                matches!(
+                    action,
+                    KeyCommand::OpenActivityDetail
+                        | KeyCommand::MoveSelectionUp
+                        | KeyCommand::MoveSelectionDown
+                        | KeyCommand::CollapseSelected
+                        | KeyCommand::ExpandSelected
+                        | KeyCommand::ExpandAll
+                        | KeyCommand::CollapseAll
+                        | KeyCommand::SelectFailed
+                        | KeyCommand::SelectRunning
+                )
+            })
+            .map(|action| {
+                classify_keybinding_action(
+                    action,
+                    state,
+                    viewport,
+                    transcript_viewport,
+                    activity_tree_viewport,
+                    detail_viewport,
+                    viewports.summary.unwrap_or_default(),
+                )
+            })
+            .unwrap_or(InputCommand::None);
+    }
     if state.top_modal() == Some(super::state::ModalKind::ActivityDetail) {
         return match key.code {
             KeyCode::Esc => InputCommand::display(DisplayCommand::CloseActivityDetail),
@@ -806,10 +920,6 @@ fn classify_key_inner_at(
     let active_context = match state.focus_pane {
         TuiFocusPane::Prompt => KeyContext::Prompt,
         TuiFocusPane::Transcript => KeyContext::Transcript,
-        TuiFocusPane::ActivityTree if state.session_files.focused => KeyContext::Summary,
-        TuiFocusPane::ActivityTree => KeyContext::ActivityTree,
-        TuiFocusPane::ActivityDetail => KeyContext::ActivityDetail,
-        TuiFocusPane::Summary => KeyContext::Summary,
     };
 
     if state.is_prompt_focused()
@@ -985,8 +1095,20 @@ fn classify_keybinding_action(
     };
     let has_activity = state.visible_node_count() != 0;
     match action {
+        KeyCommand::ToggleHeaderModalsPinned => {
+            InputCommand::display(DisplayCommand::ToggleHeaderModalsPinned)
+        }
         KeyCommand::OpenActivityDetail => InputCommand::display(DisplayCommand::OpenActivityDetail),
-        KeyCommand::ToggleSummary if !state.session_files.focused => {
+        KeyCommand::ToggleSummaryModal => InputCommand::display(DisplayCommand::ToggleSummaryModal),
+        KeyCommand::ToggleActivityTreeModal => {
+            InputCommand::display(DisplayCommand::ToggleActivityTreeModal)
+        }
+        KeyCommand::ToggleSessionFilesModal => {
+            InputCommand::display(DisplayCommand::ToggleSessionFilesModal)
+        }
+        KeyCommand::ToggleSummary
+            if state.top_modal() == Some(super::state::ModalKind::Summary) =>
+        {
             InputCommand::display(DisplayCommand::ToggleSummary)
         }
         KeyCommand::ToggleSummary => InputCommand::None,
@@ -994,7 +1116,7 @@ fn classify_keybinding_action(
         | KeyCommand::ScrollSummaryDown
         | KeyCommand::PageSummaryUp
         | KeyCommand::PageSummaryDown => InputCommand::display(DisplayCommand::ScrollSummary {
-            files: state.session_files.focused,
+            files: state.top_modal() == Some(super::state::ModalKind::SessionFiles),
             down: matches!(
                 action,
                 KeyCommand::ScrollSummaryDown | KeyCommand::PageSummaryDown
@@ -1052,9 +1174,6 @@ fn classify_keybinding_action(
             DisplayCommand::Focus(FocusCommand::ActivityTree),
             true,
         )),
-        KeyCommand::SelectRightColumnTab(tab) => {
-            InputCommand::display(DisplayCommand::Focus(FocusCommand::RightColumnTab(tab)))
-        }
         KeyCommand::CyclePrimaryAgent => {
             let before = state.selected_primary_agent_id().map(str::to_owned);
             let after = next_primary_agent_id(state);
@@ -1093,17 +1212,7 @@ fn classify_keybinding_action(
             DisplayCommand::Focus(FocusCommand::ToggleHelp),
             true,
         )),
-        KeyCommand::ToggleActivityColumn => InputCommand::display(display(
-            DisplayCommand::Focus(FocusCommand::ToggleActivityColumn),
-            true,
-        )),
         KeyCommand::OpenModel => InputCommand::action(InputAction::OpenModel),
-        KeyCommand::FocusTranscriptLayout => {
-            InputCommand::display(DisplayCommand::Focus(FocusCommand::TranscriptLayout))
-        }
-        KeyCommand::FocusActivityLayout => {
-            InputCommand::display(DisplayCommand::Focus(FocusCommand::ActivityLayout))
-        }
         KeyCommand::MoveSelectionUp if has_activity => InputCommand::display(display(
             DisplayCommand::Activity(ActivityCommand::MoveUp {
                 visible_rows: activity_tree_viewport.visible_rows,
@@ -1400,22 +1509,7 @@ pub(crate) fn input_accepts_paste(state: &MissionControlState) -> bool {
 }
 
 pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
-    state.is_prompt_focused()
-        && state.modals.settings_editor.is_none()
-        && !state.session_picker_visible()
-        && !state.skills_modal_visible()
-        && !state.mcp_modal_visible()
-        && !state.tools_modal_visible()
-        && !state.subagents_modal_visible()
-        && !state.theme_picker_visible()
-        && !state.system_prompt_modal_visible()
-        && !state.usage_modal_visible()
-        && !state.rewind_modal_visible()
-        && !state.subagent_viewer_visible()
-        && state.modals.logout_confirmation.is_none()
-        && state.modals.connect_provider.is_none()
-        && state.modals.logout_picker.is_none()
-        && state.modals.model_picker.is_none()
+    state.prompt_accepts_input()
 }
 
 #[cfg(test)]

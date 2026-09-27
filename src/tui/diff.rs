@@ -512,7 +512,9 @@ pub(crate) fn owns_key(state: &MissionControlState, key: KeyEvent) -> bool {
             || (state.right_column_tab == RightColumnTab::Diff
                 && !(key.modifiers == KeyModifiers::ALT
                     && matches!(key.code, KeyCode::Char('1' | '2' | '3')))
-                && (matches!(key.code, KeyCode::Tab | KeyCode::BackTab | KeyCode::F(5))
+                && !super::input::is_main_tab_cycle_key(key)
+                && !(key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('t'))
+                && (matches!(key.code, KeyCode::Tab | KeyCode::F(5))
                     || !state.is_prompt_focused())))
 }
 
@@ -533,13 +535,12 @@ pub(crate) fn apply(state: &mut MissionControlState, command: DiffCommand) {
         }
         DiffCommand::Key(key) if state.diff.dialog.is_some() => state.diff.dialog_key(key),
         DiffCommand::Key(key) => match key.code {
-            KeyCode::Tab | KeyCode::BackTab => {
+            KeyCode::Tab => {
                 state.diff.clicked_source = None;
                 if state.is_prompt_focused() {
                     state.diff.focus = 0;
                 }
-                state.diff.focus =
-                    (state.diff.focus + if key.code == KeyCode::Tab { 1 } else { 3 }) % 4;
+                state.diff.focus = (state.diff.focus + 1) % 4;
                 if state.diff.focus == 0 {
                     state.focus_prompt();
                 } else {

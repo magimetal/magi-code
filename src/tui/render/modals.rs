@@ -11,8 +11,60 @@ use tui_scrollview::ScrollView;
 
 use super::super::state::{MissionControlState, ModalKind};
 
+fn header_modal_close_hint(modal: ModalKind) -> &'static str {
+    match modal {
+        ModalKind::ActivityTree => "[Alt-1] Hide",
+        ModalKind::SessionFiles => "[Alt-2] Hide",
+        ModalKind::Summary => "[Alt-3] Hide",
+        _ => "",
+    }
+}
+
+pub(crate) fn header_modal_close_control_area(area: Rect, modal: ModalKind) -> Option<Rect> {
+    crate::tui::modal_container::close_control_area(area, Some(header_modal_close_hint(modal)))
+}
+
+pub(super) fn header_modal_block<'a>(
+    state: &MissionControlState,
+    modal: ModalKind,
+    title: &'a str,
+    hotkeys: &'a str,
+) -> ratatui::widgets::Block<'a> {
+    let focused = state.header_modal_visible() && state.modals.focused_header_modal == Some(modal);
+    crate::tui::modal_container::modal_block(
+        ratatui::text::Line::styled(title, state.theme.title(focused)),
+        if !focused {
+            String::new()
+        } else if state.modals.header_modals_pinned {
+            hotkeys.to_owned()
+        } else {
+            format!("{hotkeys} · [Esc] close")
+        },
+        state.theme,
+        Some(header_modal_close_hint(modal)),
+    )
+    .border_style(state.theme.border(focused))
+}
+
+pub(super) fn draw_header_modals(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let layout = super::layout_for(area, state);
+    for &modal in &state.modals.header_modals {
+        if let Some(area) = layout.header_modal_area(modal) {
+            match modal {
+                ModalKind::Summary => super::draw_summary(frame, area, state),
+                ModalKind::ActivityTree => super::activity::draw_tree(frame, area, state),
+                ModalKind::SessionFiles => super::draw_session_files(frame, area, state),
+                _ => {}
+            }
+        }
+    }
+}
+
 pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     match state.top_modal() {
+        Some(ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles) => {
+            draw_header_modals(frame, area, state);
+        }
         Some(ModalKind::ActivityDetail) => {
             super::activity::draw_detail(frame, super::activity_detail_modal_area(area), state)
         }
@@ -46,6 +98,12 @@ pub(crate) fn top_modal_close_control_area(
 ) -> Option<Rect> {
     let mut hint = Some("[Esc] close");
     let modal = match state.top_modal()? {
+        modal @ (ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles) => {
+            return header_modal_close_control_area(
+                super::layout_for(area, state).header_modal_area(modal)?,
+                modal,
+            );
+        }
         ModalKind::Settings => {
             return crate::tui::settings_editor::close_control_area(
                 area,

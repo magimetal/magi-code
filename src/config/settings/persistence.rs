@@ -265,6 +265,7 @@ pub(super) fn update_raw_from_settings(
     if scope == SettingsScope::Project {
         remove_path(&mut updated, &["agent", "fast"]);
         remove_path(&mut updated, &["interface", "appearance"]);
+        remove_path(&mut updated, &["interface", "tui", "panel_layout"]);
         remove_path(&mut updated, &["capabilities", "mcp_approvals"]);
     } else {
         insert_default_schema_ref_if_absent(&mut updated);

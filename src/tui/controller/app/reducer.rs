@@ -106,6 +106,7 @@ impl MissionControlApp {
                 display_reducer::DisplayApplyResult::default(),
             );
         }
+        let panel_layout_before = super::panel_layout_persistence::panel_layout(ui_state);
         let mut display_result =
             display.map_or_else(display_reducer::DisplayApplyResult::default, |display| {
                 let mut result = display_reducer::apply_display_command(
@@ -124,6 +125,7 @@ impl MissionControlApp {
             ui_state,
         );
         let flow = self.apply_input_action(action, ui_state, context);
+        self.persist_panel_layout_if_changed(&panel_layout_before, ui_state);
         display_result.copy = None;
         (flow, display_result)
     }
