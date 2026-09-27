@@ -541,9 +541,19 @@ mod tests {
                 ))
                 .unwrap();
         }
-        let recent = session.read_recent_events_tolerant(3, 4096).unwrap().events;
-        assert_eq!(recent.len(), 3);
-        assert_eq!(recent[0].payload["index"], 22);
+        for recent in [
+            session.read_recent_events_tolerant(3, 4096).unwrap(),
+            session
+                .read_recent_events_tolerant_tail(3, 4096, 16 * 1024)
+                .unwrap(),
+        ] {
+            let indices: Vec<_> = recent
+                .events
+                .iter()
+                .map(|event| event.payload["index"].as_u64().unwrap())
+                .collect();
+            assert_eq!(indices, [22, 23, 24]);
+        }
         assert_eq!(manager.most_recent().unwrap().unwrap().id(), session.id());
     }
 
@@ -574,13 +584,19 @@ mod tests {
         crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let max_bytes = padded_compact_len + recent_line.len() + 2;
-        let events = session
-            .read_recent_events_tolerant(10, max_bytes)
-            .unwrap()
-            .events;
-
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].payload["index"], 2);
+        for recent in [
+            session.read_recent_events_tolerant(10, max_bytes).unwrap(),
+            session
+                .read_recent_events_tolerant_tail(
+                    10,
+                    max_bytes,
+                    padded_line.len() + recent_line.len() + 2,
+                )
+                .unwrap(),
+        ] {
+            assert_eq!(recent.events.len(), 1);
+            assert_eq!(recent.events[0].payload["index"], 2);
+        }
     }
 
     #[test]
@@ -804,12 +820,137 @@ mod tests {
         .unwrap();
         crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
-        let tolerant = session.read_recent_events_tolerant(10, 4096).unwrap();
+        for tolerant in [
+            session.read_recent_events_tolerant(10, 4096).unwrap(),
+            session
+                .read_recent_events_tolerant_tail(10, 4096, 4096)
+                .unwrap(),
+        ] {
+            assert_eq!(tolerant.events.len(), 2);
+            assert_eq!(tolerant.events[0].payload["text"], "old");
+            assert_eq!(tolerant.events[1].payload["text"], "recent");
+            assert_eq!(tolerant.diagnostics[0].line, 2);
+            assert!(!tolerant.diagnostics[0].message.contains("not json"));
+        }
+    }
 
-        assert_eq!(tolerant.events.len(), 2);
-        assert_eq!(tolerant.events[1].payload["text"], "recent");
-        assert_eq!(tolerant.diagnostics[0].line, 2);
-        assert!(!tolerant.diagnostics[0].message.contains("not json"));
+    #[test]
+    fn tolerant_tail_omits_older_large_session_and_reports_diagnostic() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let early = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"EARLY_SHOULD_BE_OMITTED"}),
+        );
+        let recent = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"TAIL_SHOULD_SURVIVE"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\n{}\n{}\n",
+                serde_json::to_string(&early).unwrap(),
+                "x".repeat(2 * 1024 * 1024),
+                serde_json::to_string(&recent).unwrap()
+            ),
+        )
+        .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
+
+        let report = session
+            .read_recent_events_tolerant_tail(10_000, 2 * 1024 * 1024, 2 * 1024 * 1024)
+            .unwrap();
+
+        assert_eq!(report.events.len(), 1);
+        assert_eq!(report.events[0].payload["text"], "TAIL_SHOULD_SURVIVE");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("bounded tail window"))
+        );
+    }
+
+    #[test]
+    fn tolerant_tail_reports_malformed_diagnostics_without_text_leak() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.open("safe").unwrap();
+        let visible = SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            json!({"text":"visible after malformed tail"}),
+        );
+        fs::create_dir_all(session.path().parent().unwrap()).unwrap();
+        fs::write(
+            session.path(),
+            format!(
+                "{}\nmalformed tail secret-token-should-not-leak\n{}\n",
+                "x".repeat(2 * 1024 * 1024),
+                serde_json::to_string(&visible).unwrap(),
+            ),
+        )
+        .unwrap();
+        crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
+
+        let report = session
+            .read_recent_events_tolerant_tail(10_000, 2 * 1024 * 1024, 2 * 1024 * 1024)
+            .unwrap();
+
+        assert_eq!(report.events.len(), 1);
+        assert_eq!(
+            report.events[0].payload["text"],
+            "visible after malformed tail"
+        );
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("failed to parse session JSONL"))
+        );
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .all(|diagnostic| !diagnostic.message.contains("secret-token-should-not-leak"))
+        );
+    }
+
+    #[test]
+    fn tolerant_tail_has_no_diagnostics_for_small_valid_session() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        for (kind, text) in [
+            ("user_input", "small one"),
+            ("assistant_output", "small two"),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    kind,
+                    session.id().to_string(),
+                    temp.path().to_path_buf(),
+                    json!({"text": text}),
+                ))
+                .unwrap();
+        }
+
+        let report = session
+            .read_recent_events_tolerant_tail(10_000, 2 * 1024 * 1024, 2 * 1024 * 1024)
+            .unwrap();
+
+        assert_eq!(report.events.len(), 2);
+        assert_eq!(report.events[0].payload["text"], "small one");
+        assert_eq!(report.events[1].payload["text"], "small two");
+        assert!(report.diagnostics.is_empty());
     }
 
     #[test]

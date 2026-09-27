@@ -42,8 +42,6 @@ pub(crate) enum SessionDiagnosticOperation {
     Replay,
     Metadata,
     Title,
-    #[cfg(test)]
-    RecentContext,
 }
 
 impl SessionDiagnosticOperation {
@@ -52,8 +50,6 @@ impl SessionDiagnosticOperation {
             Self::Replay => "replay",
             Self::Metadata => "metadata",
             Self::Title => "title",
-            #[cfg(test)]
-            Self::RecentContext => "recent_context",
         }
     }
 }
