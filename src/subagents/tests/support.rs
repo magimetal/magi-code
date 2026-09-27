@@ -651,7 +651,7 @@ pub(super) struct ChildCancelingProvider {
 }
 
 pub(super) struct DrainOnCancellationProvider {
-    pub(super) entered: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    pub(super) entered: Mutex<Option<std::sync::mpsc::SyncSender<()>>>,
     pub(super) release: Mutex<std::sync::mpsc::Receiver<()>>,
     pub(super) observed_child_cancellation: AtomicBool,
     pub(super) requests: Mutex<Vec<ProviderRequest>>,
@@ -659,7 +659,7 @@ pub(super) struct DrainOnCancellationProvider {
 
 impl DrainOnCancellationProvider {
     pub(super) fn new(
-        entered: std::sync::mpsc::Sender<()>,
+        entered: std::sync::mpsc::SyncSender<()>,
         release: std::sync::mpsc::Receiver<()>,
     ) -> Self {
         Self {

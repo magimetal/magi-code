@@ -392,7 +392,7 @@ fn parent_cancellation_reaches_child_agent_run() {
 fn parent_cancellation_drains_worker_before_returning() {
     let temp = tempfile::TempDir::new().unwrap();
     let parent_cancel = Arc::new(AtomicBool::new(false));
-    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let provider = Arc::new(DrainOnCancellationProvider::new(entered_tx, release_rx));
     let mut cfg = config(provider.clone(), temp.path());
@@ -452,7 +452,7 @@ fn parent_cancellation_drains_worker_before_returning() {
 fn parent_cancellation_blocked_worker_released_before_return() {
     let temp = tempfile::TempDir::new().unwrap();
     let parent_cancel = Arc::new(AtomicBool::new(false));
-    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let provider = Arc::new(DrainOnCancellationProvider::new(entered_tx, release_rx));
     let mut cfg = config(provider.clone(), temp.path());
@@ -515,7 +515,7 @@ fn parent_cancellation_blocked_worker_released_before_return() {
 #[test]
 fn stalled_child_scheduler_drains_worker_before_returning() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let provider = Arc::new(DrainOnCancellationProvider::new(entered_tx, release_rx));
     let cfg = config(provider.clone(), temp.path());
@@ -733,38 +733,74 @@ fn scheduler_terminal_events_survive_backpressure() {
 }
 
 #[test]
-fn worker_failure_cancels_unfinished_siblings_without_changing_child_failures() {
+fn worker_panic_cancels_and_drains_unfinished_sibling() {
     let temp = tempfile::TempDir::new().unwrap();
-    let mut scheduler = SubagentScheduler::new(
-        vec![
-            SubagentTask {
-                mode: Default::default(),
-                intent: "one".into(),
-                agent: None,
-                identity: None,
-                context: None,
-                cwd: None,
+    let parent_cancel = Arc::new(AtomicBool::new(false));
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let provider = Arc::new(DrainOnCancellationProvider::new(entered_tx, release_rx));
+    let mut cfg = config(provider.clone(), temp.path());
+    cfg.cancellation = AgentCancellation::new(Arc::clone(&parent_cancel));
+    let entered_rx = Mutex::new(entered_rx);
+    cfg.activity_sender = Some(Arc::new(move |event| {
+        if matches!(event, ActivityEvent::Started { id, .. } if id.as_str() == "subagents/g2") {
+            entered_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(2))
+                .expect("sibling must be running before worker panics");
+            panic!("planned worker setup panic");
+        }
+    }));
+    let (returned_tx, returned_rx) = std::sync::mpsc::sync_channel(1);
+    let handle = thread::spawn(move || {
+        let result = run_subagents(
+            SubagentsArgs {
+                concurrency: Some(2),
+                tasks: ["wait for cancellation", "panic during setup"]
+                    .into_iter()
+                    .map(|intent| SubagentTask {
+                        mode: Default::default(),
+                        intent: intent.into(),
+                        agent: None,
+                        identity: None,
+                        context: None,
+                        cwd: None,
+                    })
+                    .collect(),
             },
-            SubagentTask {
-                mode: Default::default(),
-                intent: "two".into(),
-                agent: None,
-                identity: None,
-                context: None,
-                cwd: None,
-            },
-        ],
-        2,
-        config(Arc::new(CountingProvider::new("never")), temp.path()),
-        ActivityId::new("subagents"),
-    )
-    .unwrap();
+            cfg,
+        );
+        returned_tx.send(result).unwrap();
+    });
 
-    let (error, cancellations) =
-        scheduler.apply_worker_failure_for_test("worker setup failed".to_string());
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !provider.observed_child_cancellation.load(Ordering::SeqCst)
+        && std::time::Instant::now() < deadline
+    {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let sibling_canceled = provider.observed_child_cancellation.load(Ordering::SeqCst);
+    let returned_before_release = returned_rx.recv_timeout(Duration::from_millis(50));
+    if !sibling_canceled {
+        // Release the fixture even if worker-failure cancellation regresses.
+        parent_cancel.store(true, Ordering::SeqCst);
+    }
+    release_tx.send(()).unwrap();
+    handle.join().unwrap();
 
-    assert!(error.contains("worker setup failed"), "{error}");
-    assert_eq!(cancellations, vec![true, true]);
+    assert!(sibling_canceled, "worker panic must cancel its sibling");
+    assert!(
+        matches!(
+            returned_before_release,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ),
+        "scheduler must drain its sibling"
+    );
+    let error = returned_rx.recv().unwrap().unwrap_err().to_string();
+    assert_eq!(error, "subagent worker panicked");
+    assert!(!parent_cancel.load(Ordering::SeqCst));
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
 }
 
 #[test]
