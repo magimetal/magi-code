@@ -16,6 +16,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Jev accepts structured state and question descriptions, pins `jev-1.13.0`, and records the returned model. Bash protection checks destructive effects, credential exposure, privilege, and untrusted execution independently.
+- Completion verification separates passed, failed, unknown, and unavailable assessments using bounded history and current-turn evidence. Only supported failures trigger corrective continuation; compaction timing excludes the incoming prompt from historical evidence.
 - Fix the ignored `content_search_benchmark_compares_ffgrep_native_and_candidate_engine` harness. Its grep limit check counted file-header lines in ranked output as matches and accepted only `truncated`, but a page cut off by `limit` reports `has_more`. The check now compares `matches_returned` and accepts either flag. It failed the same way at the audit baseline. The other credential-free ignored tests pass; `render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing_visible` still fails on tui-textarea-2 0.13.2, as its ignore reason says (#671, ignored-test audit).
 - Fix a flaky `bash_file_tracking_records_activity_without_granting_edit_anchors` test. Its fake classifier server accepted connections from a nonblocking listener; on macOS the accepted socket stays nonblocking, so reads could fail with `WouldBlock` before the request arrived. The accepted socket is now switched to blocking before the read timeout is set (#671, ignored-test audit).
 - Add `sync_rejects_deadline_that_already_elapsed` in `src/lsp/client.rs`. The expired-deadline check in `sync_full_document` was covered only when full-suite timing happened to reach it; the test now covers it every run and checks that a rejected sync does not use up a document version (#671, coverage follow-up).
@@ -63,6 +65,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Preserve prompt-injection decisions through session replay and compaction despite intervening background writes or storage redaction. Save execution evidence before assessment, withhold incomplete or oversized protected output, and warn when replaying legacy unassessed history.
+- Check added or replacement prose against prepared file contents under mutation locks. Deletion-only edits skip assessment; service failures no longer request prose rewrites.
+- Keep Jev network requests outside the cache lock, prevent same-process in-flight requests from restoring reset entries, and preserve successful assessments when cache writes fail. Cached clients retry transient HTTP failures once within the original deadline.
 - Fix `/settings` → Internal Tooling → Completion threshold rejecting decimals such as `0.85`. Accept values from 0 to 1 and keep invalid input editable with a range-specific error.
 - Stop session event creation from stalling on a slow or hung `git`: the worktree scope cache no longer holds its lock while running `git`, and a panic while holding it no longer makes later events panic.
 - Hook payload cleanup no longer panics on a poisoned lock, which could abort the process during unwinding.

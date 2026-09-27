@@ -1137,6 +1137,7 @@ fn required_tool_call_append_failure_blocks_dispatch_and_side_effects() {
         hook_context: HookContextMetadata::new(InvocationMode::Print),
         subdir_instruction_state: None,
         context_window_usage: None,
+        request_context: serde_json::Value::Null,
     })
     .unwrap_err()
     .to_string();

@@ -499,11 +499,13 @@ impl std::error::Error for ContextBudgetError {}
 struct InitialConversation {
     conversation: Vec<ProviderConversationItem>,
     session_read_diagnostics: Vec<SessionReadDiagnostic>,
+    replay_warnings: Vec<String>,
 }
 
 struct PreparedInitialRun<'run> {
     provider_prompt: String,
     session_read_diagnostics: Vec<SessionReadDiagnostic>,
+    replay_warnings: Vec<String>,
     base_conversation: Arc<[ProviderConversationItem]>,
     prompt_cache_key: Option<String>,
     conversation_id: Option<String>,
@@ -1163,6 +1165,7 @@ impl AgentSession {
         }
         let title_guard = self.start_title_generation_guard(&mut run, cancellation.clone());
         let replay_diagnostics = std::mem::take(&mut prepared.session_read_diagnostics);
+        let replay_warnings = std::mem::take(&mut prepared.replay_warnings);
         let provider_prompt = std::mem::take(&mut prepared.provider_prompt);
         let mut state = self.start_print_turn_state(prepared, &run, title_guard, request_sequence);
         let mut auto_continue_used = false;
@@ -1201,6 +1204,7 @@ impl AgentSession {
             &mut run,
             provider_prompt,
             &replay_diagnostics,
+            &replay_warnings,
         ));
         terminal_try!(self.apply_skill_suggestion(&mut state, &mut run, &cancellation));
         loop {
@@ -1598,6 +1602,7 @@ impl AgentSession {
         let InitialConversation {
             conversation,
             session_read_diagnostics,
+            replay_warnings,
         } = self.build_initial_conversation(&provider_prompt, run.session, run.tools)?;
         let base_conversation = Arc::<[ProviderConversationItem]>::from(conversation);
         let prompt_cache_key = prompt_cache_key_for_run(run, &self.provider_id, &self.model);
@@ -1634,6 +1639,7 @@ impl AgentSession {
         Ok(PreparedInitialRun {
             provider_prompt,
             session_read_diagnostics,
+            replay_warnings,
             base_conversation,
             prompt_cache_key,
             conversation_id,
@@ -1786,6 +1792,7 @@ impl AgentSession {
         run: &mut AgentRunRequest<'_, '_>,
         provider_prompt: String,
         diagnostics: &[SessionReadDiagnostic],
+        warnings: &[String],
     ) -> anyhow::Result<()> {
         if let Some(sink) = run.output_sink.as_deref_mut() {
             let event = match run.prompt_origin {
@@ -1803,7 +1810,7 @@ impl AgentSession {
             };
             sink.output_event(event)?;
         }
-        emit_replay_diagnostics(&mut run.output_sink, diagnostics)
+        emit_replay_diagnostics(&mut run.output_sink, diagnostics, warnings)
     }
     fn build_hook_context(&self, run: &AgentRunRequest<'_, '_>) -> HookContextMetadata {
         HookContextMetadata {
@@ -2240,10 +2247,11 @@ impl AgentSession {
         cancellation.check()?;
         let proposed_response = state.turn_state.assistant_segment().to_string();
         let attempt = state.turn_state.completion_verification_attempts();
-        let decision = verify_completion(
+        let verification = verify_completion(
             &self.completion_verification,
             run.prompt,
             &proposed_response,
+            &state.base_conversation,
             state.turn_state.request_items_slice(),
             attempt,
         );
@@ -2251,22 +2259,28 @@ impl AgentSession {
             self.record_cancelled_terminal_status(state, run)?;
             return Err(error);
         }
-        let (action, detail) = match &decision {
-            CompletionVerificationDecision::Accept => ("accept", None),
-            CompletionVerificationDecision::Continue { prompt } => {
-                ("continue", Some(prompt.as_str()))
-            }
-            CompletionVerificationDecision::FinishWithLimitation { diagnostic, .. } => {
-                ("finish_with_limitation", Some(diagnostic.as_str()))
-            }
+        let decision = verification.decision;
+        let action = match &decision {
+            CompletionVerificationDecision::Accept => "accept",
+            CompletionVerificationDecision::Continue { .. } => "continue",
+            CompletionVerificationDecision::FinishWithLimitation { .. } => "finish_with_limitation",
         };
         state.session_persistence.try_record(
             SessionEventKind::Diagnostic,
-            json!({"kind": "completion_verification", "attempt": attempt, "action": action, "detail": detail}),
+            json!({"kind": "completion_verification", "attempt": attempt, "action": action, "assessment": verification.diagnostic}),
             &mut run.output_sink,
         )?;
         if let Some(sink) = run.output_sink.as_deref_mut() {
             let diagnostic = match &decision {
+                CompletionVerificationDecision::Accept if verification.status != "passed" => {
+                    Some((
+                        "warning",
+                        format!(
+                            "Completion check {}. Response accepted without verified completion.",
+                            verification.status
+                        ),
+                    ))
+                }
                 CompletionVerificationDecision::Accept if self.show_jev_debug_messages => {
                     Some(("info", "Completion check passed.".to_string()))
                 }
@@ -2433,6 +2447,12 @@ impl AgentSession {
         // Refresh only between tool batches: the previous batch has finished, and
         // queued but unpersisted steering must not claim this batch's edits.
         self.update_tool_checkpoint_context(run)?;
+        let request_context = crate::typesafe::evidence::conversation_evidence(
+            state.base_conversation.iter().chain(state.turn_state.request_items_slice()).filter(|item| matches!(item,
+                ProviderConversationItem::Message(message) if message.role == crate::providers::MessageRole::User
+            )),
+            4096,
+        );
         run_tool_lifecycle(ToolLifecycleRun {
             tool_calls,
             tools: run.tools,
@@ -2446,6 +2466,7 @@ impl AgentSession {
             subdir_instruction_state: Some(&mut state.subdir_instruction_state),
             hook_context: state.hook_context.clone(),
             context_window_usage: Some(context_window_usage),
+            request_context,
         })?;
         if manual_compaction_request.is_some()
             && state
@@ -2652,6 +2673,7 @@ impl AgentSession {
         Ok(InitialConversation {
             conversation,
             session_read_diagnostics: replay.session_read_diagnostics,
+            replay_warnings: replay.warnings,
         })
     }
 

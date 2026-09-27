@@ -13,6 +13,7 @@ pub(crate) enum SessionEventKind {
     ReasoningSummary,
     ToolCall,
     ToolResult,
+    ToolResultAssessment,
     ToolDisplayResult,
     SubagentSession,
     TaskScope,
@@ -45,6 +46,7 @@ impl SessionEventKind {
             Self::ReasoningSummary => "reasoning_summary",
             Self::ToolCall => "tool_call",
             Self::ToolResult => "tool_result",
+            Self::ToolResultAssessment => "tool_result_assessment",
             Self::ToolDisplayResult => "tool_display_result",
             Self::SubagentSession => "subagent_session",
             Self::TaskScope => "task_scope",
@@ -77,6 +79,7 @@ impl SessionEventKind {
             "reasoning_summary" => Some(Self::ReasoningSummary),
             "tool_call" => Some(Self::ToolCall),
             "tool_result" => Some(Self::ToolResult),
+            "tool_result_assessment" => Some(Self::ToolResultAssessment),
             "tool_display_result" => Some(Self::ToolDisplayResult),
             "subagent_session" => Some(Self::SubagentSession),
             "task_scope" => Some(Self::TaskScope),
@@ -106,6 +109,7 @@ impl SessionEventKind {
             self,
             Self::HookDiagnostic
                 | Self::ToolDisplayResult
+                | Self::ToolResultAssessment
                 | Self::SubagentSession
                 | Self::TaskScope
                 | Self::HookLifecycle

@@ -1163,6 +1163,9 @@ pub(crate) fn bash_file_tracking_summary(metadata: &Value) -> Option<String> {
 pub(crate) fn prompt_injection_protection_summary(metadata: &Value) -> Option<String> {
     let protection = metadata.get("prompt_injection_protection")?;
     let action = protection.get("action")?.as_str()?;
+    if action == "not_assessed" {
+        return None;
+    }
     let mode = if protection.get("enforced").and_then(Value::as_bool) == Some(true) {
         "enforced"
     } else {

@@ -347,7 +347,36 @@ impl ToolRuntime {
                 return Err(error);
             }
         };
-        self.commit_hash_edit_sections(&prepared, args.input.len(), cancellation)
+        let prose_check = self.humanize_protection.as_ref().map(|protection| {
+            protection.check_changes(
+                prepared
+                    .iter()
+                    .filter(|item| !matches!(item.section.file_op, Some(FileOp::Remove)))
+                    .map(|item| {
+                        (
+                            item.dest.as_deref().unwrap_or(&item.source),
+                            item.normalized.as_str(),
+                            item.after.as_str(),
+                        )
+                    }),
+            )
+        });
+        cancellation.check()?;
+        if let Some(result) = prose_check
+            .as_ref()
+            .and_then(|check| check.blocked_result(tool_name::HASH_EDIT))
+        {
+            return Ok(FilesystemOutcome {
+                result,
+                paths: Vec::new(),
+            });
+        }
+        let mut outcome =
+            self.commit_hash_edit_sections(&prepared, args.input.len(), cancellation)?;
+        if let Some(check) = prose_check {
+            outcome.result.metadata["humanize_protection"] = check.metadata;
+        }
+        Ok(outcome)
     }
 
     fn resolve_hash_edit_sections(

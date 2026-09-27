@@ -172,18 +172,24 @@ impl<'a> SessionPersistence<'a> {
 pub(super) fn emit_replay_diagnostics(
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
     diagnostics: &[SessionReadDiagnostic],
+    warnings: &[String],
 ) -> anyhow::Result<()> {
-    if diagnostics.is_empty() {
-        return Ok(());
-    }
     if let Some(sink) = output_sink.as_deref_mut() {
-        sink.output_event(OutputEvent::Diagnostic {
-            level: "warning".to_string(),
-            message: format!(
-                "session replay skipped {} unreadable JSONL line(s); continuing with valid session events only",
-                diagnostics.len()
-            ),
-        })?;
+        if !diagnostics.is_empty() {
+            sink.output_event(OutputEvent::Diagnostic {
+                level: "warning".to_string(),
+                message: format!(
+                    "session replay skipped {} unreadable JSONL line(s); continuing with valid session events only",
+                    diagnostics.len()
+                ),
+            })?;
+        }
+        for message in warnings {
+            sink.output_event(OutputEvent::Diagnostic {
+                level: "warning".to_string(),
+                message: message.clone(),
+            })?;
+        }
     }
     Ok(())
 }

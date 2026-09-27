@@ -1,6 +1,6 @@
 use crate::{
     config::CompactionTimingSettings,
-    providers::ProviderConversationItem,
+    providers::{MessageRole, ProviderConversationItem},
     typesafe::{JevAnswer, JevQuestion, NoulCriteriaOwned, TypeSafeClient},
 };
 use std::collections::BTreeMap;
@@ -23,17 +23,19 @@ pub(crate) fn unrelated_work_probability(
     conversation: &[&ProviderConversationItem],
 ) -> anyhow::Result<f64> {
     let state = serde_json::json!({
-        "recent_conversation": recent_context(conversation)?,
+        "recent_conversation": recent_context(conversation),
         "new_request": prompt,
-    })
-    .to_string();
+    });
     let questions = BTreeMap::from([(
         UNRELATED_WORK.to_string(),
         JevQuestion::Noul {
-            instructions: "Does `new_request` start a new task unrelated to the work in `recent_conversation`, so earlier details are no longer needed to do it?".into(),
+            instructions: serde_json::json!({
+                "question": "Does `new_request` begin independent work that needs none of the prior task-specific details in `recent_conversation`?",
+                "rules": ["Judge dependency, not shared repository or vocabulary.", "When history is insufficient or the request refers back ambiguously, do not infer independence."]
+            }),
             criteria: Some(NoulCriteriaOwned {
-                yes: "New request is a separate task; prior work details are not needed.".into(),
-                no: "New request continues, refines, or depends on the recent work.".into(),
+                yes: serde_json::json!({"what": "Independent task; no dependency on earlier work.", "examples": ["Explicit change of topic", "A separate task in the same repository"]}),
+                no: serde_json::json!({"what": "Continues or may depend on earlier work.", "examples": ["Continue", "Apply that fix elsewhere", "Why did that test fail?"]}),
             }),
         },
     )]);
@@ -44,14 +46,42 @@ pub(crate) fn unrelated_work_probability(
     }
 }
 
-fn recent_context(conversation: &[&ProviderConversationItem]) -> anyhow::Result<String> {
-    let start = conversation.len().saturating_sub(RECENT_ITEMS);
-    let text = serde_json::to_string(&conversation[start..])?;
-    if text.len() <= MAX_RECENT_CONTEXT_BYTES {
-        return Ok(text);
+fn recent_context(conversation: &[&ProviderConversationItem]) -> serde_json::Value {
+    // Preflight's final item is the incoming prompt, not historical evidence.
+    let history = &conversation[..conversation.len().saturating_sub(1)];
+    let mut messages = history
+        .iter()
+        .copied()
+        .filter(|item| {
+            matches!(item,
+                ProviderConversationItem::Message(message)
+                    if matches!(message.role, MessageRole::User | MessageRole::Assistant)
+            )
+        })
+        .rev()
+        .take(RECENT_ITEMS)
+        .collect::<Vec<_>>();
+    messages.reverse();
+    crate::typesafe::evidence::conversation_evidence(messages, MAX_RECENT_CONTEXT_BYTES)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::ChatMessage;
+
+    #[test]
+    fn incoming_task_is_not_part_of_history_even_after_long_output() {
+        let conversation = [
+            ProviderConversationItem::Message(ChatMessage::user("Fix authentication")),
+            ProviderConversationItem::Message(ChatMessage::assistant("x".repeat(30_000))),
+            ProviderConversationItem::Message(ChatMessage::user("Now write gardening advice")),
+        ];
+        let refs = conversation.iter().collect::<Vec<_>>();
+        let state = recent_context(&refs).to_string();
+        assert!(state.contains("Fix authentication"));
+        assert!(!state.contains("gardening"));
+        assert!(state.len() <= MAX_RECENT_CONTEXT_BYTES);
+        assert!(serde_json::from_str::<serde_json::Value>(&state).is_ok());
     }
-    let cut = (text.len() - MAX_RECENT_CONTEXT_BYTES..text.len())
-        .find(|index| text.is_char_boundary(*index))
-        .unwrap_or(text.len());
-    Ok(format!("[earlier context truncated]{}", &text[cut..]))
 }
