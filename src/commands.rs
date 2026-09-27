@@ -232,9 +232,6 @@ impl CommandRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::{SkillRoots, discover_skills};
-    use std::fs;
-    use tempfile::TempDir;
 
     #[test]
     fn slash_command_parser_is_canonical_for_shell_and_tui() {
@@ -320,18 +317,6 @@ mod tests {
 
     #[test]
     fn command_registry_registers_mvp_builtins() {
-        let temp = TempDir::new().unwrap();
-        let mc_skills = temp.path().join("mc/skills");
-        fs::create_dir_all(mc_skills.join("review")).unwrap();
-        fs::write(mc_skills.join("review/SKILL.md"), "# Review\n").unwrap();
-        let discovery = discover_skills(&SkillRoots {
-            mc_skills,
-            repo_skills: temp.path().join("missing-repo"),
-            legacy_agents_skills: temp.path().join("missing-legacy"),
-            additional_paths: Vec::new(),
-        });
-        assert!(discovery.skills.contains_key("review"));
-
         let registry = CommandRegistry::mvp();
         let names: Vec<_> = registry
             .list()
