@@ -1354,7 +1354,6 @@ fn run_grep_content_observation(
     let mut successes = 0;
     let mut failures = 0;
     let mut matches_returned = 0;
-    let mut output_lines_returned = 0;
     let mut output_bytes = 0;
     let mut truncated = false;
     let mut timed_out = false;
@@ -1389,18 +1388,15 @@ fn run_grep_content_observation(
             None => "ffgrep_unknown".to_string(),
         };
         matches_returned = metadata_u64(&result.metadata, "matches_returned");
-        output_lines_returned = result
-            .metadata
-            .get("output_lines_returned")
-            .and_then(Value::as_u64)
-            .unwrap_or(matches_returned);
         output_bytes = result.content.len() as u64;
         let current_truncated = metadata_bool(&result.metadata, "truncated");
         truncated |= current_truncated;
         timed_out |= metadata_bool(&result.metadata, "timed_out");
         exit_code = result.metadata.get("exit_code").and_then(Value::as_i64);
-        limit_truncation_observed |=
-            current_truncated && result.success && output_lines_returned >= limit as u64;
+        // Ranked grep output adds file header lines and reports a page limit through `has_more`.
+        limit_truncation_observed |= result.success
+            && matches_returned >= limit as u64
+            && (current_truncated || metadata_bool(&result.metadata, "has_more"));
         pipe_output_truncation_observed |=
             grep_pipe_output_truncation_observed(&result.metadata, result.success);
     }
@@ -1427,7 +1423,7 @@ fn run_grep_content_observation(
         next_file_offset_nonzero: None,
         limit_truncation_observed,
         pipe_output_truncation_observed,
-        adapter_limit_mismatch_observed: output_lines_returned > limit as u64,
+        adapter_limit_mismatch_observed: matches_returned > limit as u64,
         raw_limit_overrun_observed: false,
         failure_kind_counts,
         diagnostic_kind_counts,
