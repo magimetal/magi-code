@@ -1240,6 +1240,23 @@ fn activity_tree_auto_scrolls_to_new_tail_on_append() {
 }
 
 #[test]
+fn activity_tree_selects_new_tail_when_following_tail() {
+    let mut state = MissionControlState::default();
+    for index in 0..6 {
+        state.apply_activity_event(ActivityEvent::Started {
+            id: ActivityId::new(format!("tool-{index}")),
+            parent_id: None,
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new(format!("tool {index}")),
+        });
+    }
+
+    assert_eq!(state.selected, 5);
+    assert_eq!(state.activity_tree_render_scroll(3), 3);
+}
+
+#[test]
 fn activity_tree_follows_after_manual_scroll_returns_to_bottom() {
     let mut state = MissionControlState::default();
     for index in 0..10 {
