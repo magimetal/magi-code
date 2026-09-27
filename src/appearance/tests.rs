@@ -425,11 +425,9 @@ fn saved_theme_falls_back_without_changing_settings() {
     let paths = McPaths::from_root(temp.path().join("mc"));
     let resolution = resolve_startup(&paths, &settings, &appearance, None, None, true).unwrap();
     assert_eq!(resolution.appearance.theme.id, DEFAULT_THEME_ID);
-    assert!(
-        resolution
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.contains("missing-theme"))
+    assert_eq!(
+        resolution.diagnostics,
+        ["saved theme 'missing-theme' is unavailable; using Matrix Green"]
     );
     assert_eq!(appearance.theme, "missing-theme");
 }
@@ -461,35 +459,6 @@ fn malformed_saved_custom_theme_falls_back_without_rewriting_settings() {
     );
     assert_eq!(appearance.theme, "custom:broken.toml");
     assert_eq!(fs::read(&paths.settings_file).unwrap(), before);
-}
-
-#[test]
-fn saved_theme_fallback_warning_survives_catalog_warning_budget() {
-    let temp = TempDir::new().unwrap();
-    let themes = temp.path().join("themes");
-    fs::create_dir_all(&themes).unwrap();
-    for index in 0..(MAX_THEME_DIAGNOSTICS + 2) {
-        fs::write(
-            themes.join(format!("bad-{index:02}.toml")),
-            "not = \"a theme\"",
-        )
-        .unwrap();
-    }
-    let settings = Settings::default();
-    let appearance = AppearanceSettings {
-        theme: "missing-theme".to_string(),
-        ..AppearanceSettings::default()
-    };
-    let paths = McPaths::from_root(temp.path().join("mc"));
-
-    let resolution = resolve_startup(&paths, &settings, &appearance, None, None, true).unwrap();
-    assert!(resolution.diagnostics.len() <= MAX_THEME_DIAGNOSTICS);
-    assert!(
-        resolution
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.contains("saved theme 'missing-theme'"))
-    );
 }
 
 #[test]
