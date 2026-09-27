@@ -666,6 +666,5 @@ mod tests {
         let single = ThinkingCapabilityScope::BuiltIn;
         let none = available_thinking_levels("custom-provider", "alias", None, single);
         assert_eq!(none, vec![ThinkingLevel::Default]);
-        assert!(none.len() <= 1);
     }
 }

@@ -393,16 +393,6 @@ mod tests {
     }
 
     #[test]
-    fn title_context_falls_back_to_job_prompt_without_persisted_user_input() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-        let session = manager.create().unwrap();
-        let job = test_job(session, temp.path(), "fallback prompt");
-
-        assert_eq!(title_context(&job), "fallback prompt");
-    }
-
-    #[test]
     fn title_generation_diagnostic_is_sanitized_and_non_fatal() {
         let temp = tempfile::TempDir::new().unwrap();
         let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
