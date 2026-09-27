@@ -958,6 +958,48 @@ mod tests {
     }
 
     #[test]
+    fn mixed_activity_detail_with_output_preview_and_embedded_diff_uses_diff_styles() {
+        let mut state = state_with_activity(1);
+        let id = ActivityId::new("tool-0");
+        state.apply_activity_event(crate::output::ActivityEvent::FinalPreview {
+            id: id.clone(),
+            preview: "Status: finished\nOutput preview:\nDIFF:\ndiff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n context".to_string(),
+            metadata: None,
+            status: Some(crate::output::ActivityStatus::Success),
+        });
+
+        let theme = MissionControlTheme::default();
+        let lines = crate::tui::activity::activity_detail_lines(&state.nodes[&id], false)
+            .body
+            .into_iter()
+            .map(|line| display_line_to_tui_line_with_theme(theme, line))
+            .collect::<Vec<_>>();
+
+        let text_of = |index: usize| lines[index].spans[0].content.as_ref();
+        assert_eq!(text_of(0), "Sanitized output preview");
+        assert_eq!(text_of(1), "Status: finished");
+        assert_eq!(text_of(2), "Output preview:");
+        assert_eq!(text_of(3), "Diff preview");
+        for (text, role) in [
+            (
+                "diff --git a/file.txt b/file.txt",
+                DisplayRole::DiffFileHeader,
+            ),
+            ("@@ -1,1 +1,1 @@", DisplayRole::DiffHunkHeader),
+            ("-old", DisplayRole::DiffRemoved),
+            ("+new", DisplayRole::DiffInserted),
+        ] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.spans[0].content.as_ref() == text
+                        && line.spans[0].style == theme.display_role(role)),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn optimization_harness_renders_large_activity_detail_without_dropping_lines() {
         // Large count is fixture data for optimization measurement, not a runtime ceiling.
         let line_count = 512;
