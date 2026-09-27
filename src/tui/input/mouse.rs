@@ -157,12 +157,13 @@ pub(crate) fn mouse_scroll_batch(
     let layout = render::layout_for(terminal_area, state);
     let target = match layout.pane_at(mouse.column, mouse.row)? {
         render::TuiPane::Transcript => MouseScrollTarget::Transcript,
-        render::TuiPane::ActivityTree => MouseScrollTarget::ActivityTree,
-        render::TuiPane::Detail => MouseScrollTarget::Detail,
-        render::TuiPane::Summary => return None,
-        render::TuiPane::RightColumnRail => return None,
-        render::TuiPane::Prompt => return None,
         render::TuiPane::Help => MouseScrollTarget::Help,
+        // Header panes exist only while a header modal is open, which returns above.
+        render::TuiPane::ActivityTree
+        | render::TuiPane::Detail
+        | render::TuiPane::Summary
+        | render::TuiPane::RightColumnRail
+        | render::TuiPane::Prompt => return None,
     };
     Some(MouseScrollBatch {
         target,
