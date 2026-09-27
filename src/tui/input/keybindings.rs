@@ -676,4 +676,29 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn header_modal_pin_binding_is_global_and_unique() {
+        let key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT);
+        assert_eq!(
+            DEFAULT_KEYBINDINGS
+                .iter()
+                .filter(|binding| binding.action == KeyCommand::ToggleHeaderModalsPinned)
+                .count(),
+            1
+        );
+        for context in [
+            KeyContext::Global,
+            KeyContext::Prompt,
+            KeyContext::Transcript,
+            KeyContext::ActivityTree,
+            KeyContext::ActivityDetail,
+            KeyContext::Summary,
+        ] {
+            assert_eq!(
+                action_for_key(key, context),
+                Some(KeyCommand::ToggleHeaderModalsPinned)
+            );
+        }
+    }
 }
