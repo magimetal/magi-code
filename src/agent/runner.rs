@@ -152,7 +152,7 @@ fn apply_cached_context_window_if_eligible(
     ) {
         context_budget.max_tokens = context_window;
     }
-    context_budget.apply_model_override(&selection.provider, &selection.model);
+    context_budget.apply_model_limits(&selection.provider, &selection.model);
 }
 
 pub(crate) fn context_budget_for_selection(
@@ -464,6 +464,55 @@ mod primary_agent_tests {
         );
         apply_cached_context_window_if_eligible(&mut budget, &config, &selection, None);
         assert_eq!(budget.max_tokens, 180_000);
+    }
+
+    #[test]
+    fn claude_subscription_limits_cached_and_overridden_context_but_not_anthropic() {
+        let temp = tempfile::TempDir::new().unwrap();
+        for provider in [
+            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER,
+            crate::providers::ANTHROPIC_PROVIDER,
+        ] {
+            let config = base_config(
+                McPaths::from_root(temp.path().join(provider)),
+                provider,
+                "claude-opus-5-5",
+            );
+            let mut entry = ModelCatalogEntry::new(provider, "claude-opus-5-5");
+            entry.context_window = Some(1_000_000);
+            crate::model_catalog::write_catalog_cache(&config.paths, provider, &[entry]).unwrap();
+            let selection = ProviderSelection::from_config_without_auth(&config);
+            for override_tokens in [None, Some(2_000_000), Some(100_000)] {
+                let mut settings = Settings::default();
+                let mut budget = ContextBudget {
+                    enabled: false,
+                    ..ContextBudget::default()
+                };
+                if let Some(max_tokens) = override_tokens {
+                    budget.model_overrides.insert(
+                        format!("{provider}/claude-opus-5-5"),
+                        ContextBudgetOverride {
+                            max_tokens: Some(max_tokens),
+                            ..Default::default()
+                        },
+                    );
+                }
+                settings.context = Some(budget);
+                let resolved = context_budget_for_selection(&config, &settings, &selection);
+                let subscription = provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+                let expected = override_tokens.unwrap_or(1_000_000);
+                assert_eq!(
+                    resolved.max_tokens,
+                    if subscription {
+                        expected.min(202_000)
+                    } else {
+                        expected
+                    }
+                );
+                assert_eq!(resolved.enabled, subscription);
+                assert_eq!(resolved.reserve_tokens, 16_384);
+            }
+        }
     }
 
     #[test]

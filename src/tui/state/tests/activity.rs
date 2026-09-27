@@ -940,6 +940,28 @@ fn activity_final_preview_applies_failure_transition() {
 }
 
 #[test]
+fn final_preview_replaces_previous_preview() {
+    let mut state = MissionControlState::default();
+    let id = ActivityId::new("tool_replace");
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id: id.clone(),
+        preview: "first".to_string(),
+        metadata: Some(ActivityMetadata::new("tool")),
+        status: Some(ActivityStatus::Success),
+    });
+    state.apply_activity_event(ActivityEvent::FinalPreview {
+        id,
+        preview: "second".to_string(),
+        metadata: None,
+        status: None,
+    });
+
+    let detail = state.selected_activity_text();
+    assert!(detail.contains("second"));
+    assert!(!detail.contains("first"));
+}
+
+#[test]
 fn activity_events_ignore_missing_finish_and_create_preview_nodes() {
     let mut state = MissionControlState::default();
     let id = ActivityId::new("tool-1");

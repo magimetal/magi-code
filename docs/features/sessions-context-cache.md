@@ -32,7 +32,7 @@ Compaction separately checkpoints structured `execution_effects`. Dispatched too
 
 ### Configure automatic compaction
 
-Automatic compaction is enabled by default, including when `agent.compaction.auto` is absent. It triggers at 80% of the active model's context window, with no fixed token threshold. Set `agent.compaction.auto.enabled` to `false` to disable it. The defaults are:
+Automatic compaction is enabled by default, including when `agent.compaction.auto` is absent. It triggers at 80% of the effective context window, with no configured fixed token threshold. Set `agent.compaction.auto.enabled` to `false` to disable it, except for `claude-subscription`, which always enables automatic compaction for eligible sessions. The defaults are:
 
 ```json
 {
@@ -79,6 +79,10 @@ Mission Control shows one primary transcript card per compaction: progress becom
 | `agent.context.keep_recent_tokens` | `20000`; only bounded non-provider helpers, not active replay |
 
 Budget resolution starts with global/default context settings, uses cached model-catalog context-window metadata when available, then applies exact `agent.context.model_overrides["provider/model"]`. Overrides affect normal runs, context display, and compaction fit checks. They cannot increase the provider's actual limit.
+
+For `claude-subscription`, runtime caps `max_tokens` at 202,000 after catalog lookup and model overrides. Context checks and automatic compaction remain enabled even if their settings are disabled. The effective fixed compaction threshold cannot exceed 202,000; earlier percentage or token thresholds still win. With a catalog window of at least 202,000 and default settings, automatic compaction triggers at 161,600 tokens (80%), and the hard request budget is 185,616 tokens after the 16,384-token reserve. Primary, side, child, and compaction requests share the ceiling; the prompt footer shows the effective budget and policy. Saved settings and catalog metadata remain unchanged.
+
+Claude subscription counts are estimates, not exact Claude tokenizer counts. Keep reserve space for estimation error and request growth. Oversized prompts are rejected locally before starting the CLI. If existing history is already too large to summarize through Claude CLI, select a compaction provider/model with a larger usable budget, such as `anthropic` with separate API-key billing, or start `/new`. Increasing a Claude-subscription model override cannot bypass the ceiling. Existing compaction-count and safe-boundary restrictions still apply; when compaction cannot run, the hard budget blocks oversized continuation requests.
 
 Counting is local: `tiktoken-rs` uses embedded `o200k_base`/`cl100k_base` tables selected by model family, without a provider round-trip. Catalog budgets use explicit context/input metadata only, never output-token limits.
 

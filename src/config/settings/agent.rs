@@ -219,6 +219,17 @@ impl Default for AutoCompactionSettings {
 }
 
 impl AutoCompactionSettings {
+    pub(crate) fn for_provider(&self, provider: &str) -> Self {
+        let mut effective = self.clone();
+        if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+            let ceiling = crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS as u64;
+            effective.enabled = true;
+            effective.threshold_tokens =
+                Some(self.threshold_tokens.unwrap_or(ceiling).min(ceiling));
+        }
+        effective
+    }
+
     pub(crate) fn is_enabled(&self) -> bool {
         self.enabled
     }
