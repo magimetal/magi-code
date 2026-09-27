@@ -476,6 +476,11 @@ fn settings_editor_agent_settings_merges_fields_and_tab_navigation() {
     editor.key(key(KeyCode::Tab));
     assert_eq!(TABS[editor.tab], "Agent settings");
     let expected = [
+        "agent.compaction.model",
+        "agent.compaction.claude_subscription.allow_compaction",
+        "agent.compaction.claude_subscription.reserve_tokens",
+        "agent.compaction.claude_subscription.threshold_percent",
+        "agent.compaction.claude_subscription.threshold_tokens",
         "agent.subagents.execution.absolute_paths",
         "agent.subagents.execution.max_depth",
         "agent.side.model",
@@ -495,7 +500,7 @@ fn settings_editor_agent_settings_merges_fields_and_tab_navigation() {
             .collect::<Vec<_>>(),
         expected
     );
-    let mut terminal = Terminal::new(TestBackend::new(200, 60)).unwrap();
+    let mut terminal = Terminal::new(TestBackend::new(200, 90)).unwrap();
     terminal
         .draw(|frame| draw(frame, frame.area(), &editor))
         .unwrap();
@@ -510,6 +515,8 @@ fn settings_editor_agent_settings_merges_fields_and_tab_navigation() {
         assert!(text.contains(field.label), "missing {}", field.label);
     }
     for heading in [
+        "Compaction",
+        "Claude subscription",
         "Subagents",
         "Side agent",
         "Summary agent",
@@ -613,7 +620,6 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
                         "agent.compaction.auto.threshold_percent",
                         "agent.compaction.auto.threshold_tokens",
                         "agent.compaction.auto.max_compactions_per_run",
-                        "agent.compaction.model",
                     ],
                 ),
                 (
@@ -885,6 +891,7 @@ fn settings_editor_compaction_overrides_persist_and_clear_as_a_pair() {
         &crate::model_catalog::ModelCatalogEntry::new("openai-codex", "gpt-5.4"),
     )];
     for values in [["openai-codex", "gpt-5.4"], ["", ""]] {
+        editor.tab = 1;
         editor.selected = editor
             .visible_fields()
             .iter()

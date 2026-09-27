@@ -1,5 +1,5 @@
 #[test]
-fn compaction_start_and_complete_reuses_one_card_and_bounds_unicode_summary() {
+fn compaction_start_and_complete_reuses_one_card_and_keeps_full_unicode_summary() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::CompactionTriggered {
         current_tokens: 10,
@@ -18,9 +18,8 @@ fn compaction_start_and_complete_reuses_one_card_and_bounds_unicode_summary() {
     });
 
     assert_eq!(state.transcript.len(), 1);
-    assert!(state.transcript[0].contains("… [truncated]"));
-    assert!(state.transcript[0].len() <= 4 * 1024 + "complete — ".len());
-    assert!(!state.transcript[0].contains("第99"));
+    assert!(state.transcript[0].ends_with(&summary));
+    assert!(!state.transcript[0].contains("… [truncated]"));
 }
 
 #[test]

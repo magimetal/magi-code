@@ -700,6 +700,82 @@ fn cancellation_during_provider_callback_stops_active_stream_promptly() {
 }
 
 #[test]
+fn claude_subscription_context_usage_tool_and_events_use_effective_capacity() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let provider_id = crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    let model = "claude-test";
+    let config = crate::config::EffectiveConfig {
+        provider: Some(provider_id.into()),
+        model: Some(model.into()),
+        no_color: true,
+        file_autocomplete_respects_gitignore: true,
+        custom_providers: Default::default(),
+        thinking_level: Default::default(),
+        auth: None,
+        paths: paths.clone(),
+    };
+    let selection = crate::providers::ProviderSelection::from_config_without_auth(&config);
+    for (compaction_provider, reserve, expected_max, expected_percent) in [
+        (None, 16_384, 185_616, 53),
+        (Some(provider_id), 20_000, 182_000, 54),
+        (Some("anthropic"), 16_384, 202_000, 49),
+    ] {
+        let mut settings = crate::config::Settings::default();
+        settings.compaction.provider = compaction_provider.map(str::to_string);
+        settings.compaction.model = compaction_provider.map(|_| model.to_string());
+        settings.compaction.claude_subscription.reserve_tokens = reserve;
+        settings.compaction.claude_subscription.allow_compaction =
+            compaction_provider != Some("anthropic");
+        crate::config::write_settings(&paths, &settings).unwrap();
+        let budget =
+            crate::agent::runner::context_budget_for_selection(&config, &settings, &selection);
+        assert_eq!(crate::config::load_context_budget(&config).unwrap(), budget);
+        let provider = ScriptedProvider::new(vec![
+            vec![
+                ProviderEvent::Usage(Usage {
+                    input: 100_000,
+                    ..Default::default()
+                }),
+                ProviderEvent::ToolCall(ToolCall {
+                    id: "context-check".into(),
+                    name: "magi_control".into(),
+                    arguments: json!({"action":"context_usage"}),
+                }),
+                done(),
+            ],
+            text_done("done"),
+        ]);
+        let agent = AgentSession::new(model, &[], &SkillDiscovery::default())
+            .with_provider_id(provider_id)
+            .with_context_budget(budget);
+        let tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
+        let mut sink = CapturingOutputSink::default();
+        let output = agent
+            .run_print_with_tools_streaming_output(
+                &provider,
+                "Check context usage",
+                Some(&tools),
+                None,
+                temp.path(),
+                Some(&mut sink),
+            )
+            .unwrap();
+        let usage = &output.tool_results[0];
+        assert!(usage.success, "{}", usage.content);
+        assert_eq!(usage.metadata["max_tokens"], expected_max);
+        assert_eq!(usage.metadata["percentage"], expected_percent);
+        assert_eq!(
+            usage.content,
+            format!("context window: {expected_percent}% used (100000/{expected_max}) tokens")
+        );
+        assert!(sink.outputs.iter().any(|event| matches!(event,
+            OutputEvent::ContextUsage { current_tokens: 100_000, max_tokens, .. } if *max_tokens == expected_max
+        )));
+    }
+}
+
+#[test]
 fn context_usage_estimate_emits_before_first_provider_response_with_budget_max() {
     let provider = ScriptedProvider::new(vec![text_done("hello")]);
     let agent = AgentSession::new("model", &[], &SkillDiscovery::default()).with_context_budget(

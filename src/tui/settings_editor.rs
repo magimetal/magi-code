@@ -762,7 +762,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         "Automatic compactions per run (including subagents). 0 removes the count cap; blank uses default 4."
     );
     field!(
-        0,
+        1,
         "agent.compaction.provider",
         "Compaction provider",
         Hidden,
@@ -770,12 +770,46 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         ""
     );
     field!(
-        0,
+        1,
         "agent.compaction.model",
         "Compaction model",
         Model,
         s.compaction.model,
-        "Choose an enabled model, or use the active conversation model."
+        "Choose an enabled model, or use the active conversation model. Required from another provider when Claude subscription compaction is off.",
+        "Compaction"
+    );
+    field!(
+        1,
+        "agent.compaction.claude_subscription.allow_compaction",
+        "Allow Claude compaction",
+        Boolean,
+        s.compaction.claude_subscription.allow_compaction,
+        "Allow claude-subscription models to compact. Off requires a Compaction model from another provider.",
+        "Claude subscription (202,000-token ceiling)"
+    );
+    field!(
+        1,
+        "agent.compaction.claude_subscription.reserve_tokens",
+        "Compaction reserve (tokens)",
+        Number,
+        s.compaction.claude_subscription.reserve_tokens,
+        "1–201999; default 16384. Subtracted from 202000 when the compaction provider is claude-subscription."
+    );
+    field!(
+        1,
+        "agent.compaction.claude_subscription.threshold_percent",
+        "Claude compact threshold (%)",
+        Number,
+        s.compaction.claude_subscription.threshold_percent,
+        "1–100; default 100% of the reduced context limit. Blank disables this trigger; automatic compaction stays enabled."
+    );
+    field!(
+        1,
+        "agent.compaction.claude_subscription.threshold_tokens",
+        "Claude compact threshold (tokens)",
+        Number,
+        s.compaction.claude_subscription.threshold_tokens,
+        "Default 202000; capped at the reduced context limit. First token or percent threshold reached wins."
     );
     field!(
         0,

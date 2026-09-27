@@ -219,17 +219,6 @@ impl Default for AutoCompactionSettings {
 }
 
 impl AutoCompactionSettings {
-    pub(crate) fn for_provider(&self, provider: &str) -> Self {
-        let mut effective = self.clone();
-        if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
-            let ceiling = crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS as u64;
-            effective.enabled = true;
-            effective.threshold_tokens =
-                Some(self.threshold_tokens.unwrap_or(ceiling).min(ceiling));
-        }
-        effective
-    }
-
     pub(crate) fn is_enabled(&self) -> bool {
         self.enabled
     }
@@ -269,6 +258,32 @@ impl AutoCompactionSettings {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(default)]
+pub struct ClaudeSubscriptionCompactionSettings {
+    pub allow_compaction: bool,
+    pub reserve_tokens: usize,
+    pub threshold_percent: Option<u8>,
+    pub threshold_tokens: Option<u64>,
+}
+
+impl Default for ClaudeSubscriptionCompactionSettings {
+    fn default() -> Self {
+        Self {
+            allow_compaction: true,
+            reserve_tokens: 16_384,
+            threshold_percent: Some(100),
+            threshold_tokens: Some(crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS as u64),
+        }
+    }
+}
+
+impl ClaudeSubscriptionCompactionSettings {
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct CompactionSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,6 +292,11 @@ pub struct CompactionSettings {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "AutoCompactionSettings::is_default")]
     pub auto: AutoCompactionSettings,
+    #[serde(
+        default,
+        skip_serializing_if = "ClaudeSubscriptionCompactionSettings::is_default"
+    )]
+    pub claude_subscription: ClaudeSubscriptionCompactionSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,6 +306,63 @@ pub(crate) struct CompactionConfig {
 }
 
 impl CompactionSettings {
+    fn claude_subscription_compaction_reserve(&self) -> usize {
+        let compacts_with_subscription = self.claude_subscription.allow_compaction
+            && self
+                .provider
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or(crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER)
+                == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+        if compacts_with_subscription {
+            self.claude_subscription.reserve_tokens
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn claude_subscription_context_limit(&self) -> usize {
+        crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS
+            .saturating_sub(self.claude_subscription_compaction_reserve())
+    }
+
+    pub(crate) fn apply_conversation_limit(
+        &self,
+        budget: &mut crate::context::ContextBudget,
+        provider: &str,
+    ) {
+        if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+            budget.max_tokens = budget
+                .max_tokens
+                .min(crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS)
+                .saturating_sub(self.claude_subscription_compaction_reserve());
+        }
+    }
+
+    pub(crate) fn auto_for_provider(
+        &self,
+        provider: &str,
+        max_tokens: usize,
+    ) -> AutoCompactionSettings {
+        if provider != crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+            return self.auto.clone();
+        }
+        let subscription = &self.claude_subscription;
+        let ceiling = self.claude_subscription_context_limit().min(max_tokens) as u64;
+        AutoCompactionSettings {
+            enabled: true,
+            threshold_percent: subscription.threshold_percent,
+            threshold_tokens: Some(
+                subscription
+                    .threshold_tokens
+                    .unwrap_or(ceiling)
+                    .min(ceiling),
+            ),
+            // Claude subscription compaction has no per-run count cap.
+            max_compactions_per_run: Some(0),
+        }
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -295,6 +372,16 @@ impl CompactionSettings {
         active_provider: &str,
         active_model: &str,
     ) -> Result<CompactionConfig, String> {
+        if !self.claude_subscription.allow_compaction
+            && (self.provider.as_deref().is_none_or(|provider| {
+                provider.trim() == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER
+            }) || self
+                .model
+                .as_deref()
+                .is_none_or(|model| model.trim().is_empty()))
+        {
+            return Err("Claude subscription compaction is disabled; select a different provider's Compaction model in Settings → Agent settings".to_string());
+        }
         let provider = self.provider.as_deref().map(str::trim);
         let model = self.model.as_deref().map(str::trim);
         match (provider, model) {

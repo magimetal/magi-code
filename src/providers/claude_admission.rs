@@ -18,7 +18,8 @@ const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 // cancellation by at most one write timeout because `write_all_cancellable`
 // re-checks cancellation. Revisit if admission latency is measured as material.
 const SOCKET_POLL: Duration = Duration::from_millis(100);
-const REQUEST_DEADLINE: Duration = Duration::from_secs(300);
+pub(super) const CLAUDE_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
+pub(super) const CLAUDE_MAX_REQUEST_DURATION: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Default)]
 struct AdmissionState {
@@ -134,7 +135,7 @@ impl ClaudeAdmission {
         // Upstream rejection first: Claude CLI may send a follow-up request after an
         // upstream error, and denying it must not hide the original cause.
         if let Some(result) = state.result.as_ref().filter(|result| result.status != 200) {
-            bail!("{}", upstream_error_diagnostic(result.status, &result.body));
+            return Err(upstream_error_diagnostic(result.status, &result.body));
         }
         if state.denied != 0 {
             bail!(
@@ -175,13 +176,27 @@ impl Drop for ClaudeAdmission {
     }
 }
 
+const PROMPT_TOO_LONG_HINT: &str = "Claude CLI rejected prompt as too long; run /compact or start /new; session history was not truncated";
+
+pub(super) fn claude_error_with_hint(error: anyhow::Error, hint: Option<&str>) -> anyhow::Error {
+    match hint {
+        Some(PROMPT_TOO_LONG_HINT) if !crate::cancellation::is_run_canceled(&error) => {
+            super::error::ProviderError::prompt_too_long(format!("{error}; {PROMPT_TOO_LONG_HINT}"))
+                .into()
+        }
+        Some(hint) => {
+            let message = format!("{error}; {hint}");
+            error.context(message)
+        }
+        None => error,
+    }
+}
+
 /// Return only a fixed diagnostic category, never an upstream body or CLI stderr.
 pub(super) fn claude_error_hint(message: &[u8]) -> Option<&'static str> {
     let text = String::from_utf8_lossy(&message[..message.len().min(8192)]).to_ascii_lowercase();
     if text.contains("prompt") && text.contains("too long") {
-        Some(
-            "Claude CLI rejected prompt as too long; run /compact or start /new; session history was not truncated",
-        )
+        Some(PROMPT_TOO_LONG_HINT)
     } else if text.contains("model")
         && [
             "not available",
@@ -208,7 +223,7 @@ pub(super) fn claude_error_hint(message: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn upstream_error_diagnostic(status: u16, body: &[u8]) -> String {
+fn upstream_error_diagnostic(status: u16, body: &[u8]) -> anyhow::Error {
     let hint = (body.len() <= 8192)
         .then(|| serde_json::from_slice::<serde_json::Value>(body).ok())
         .flatten()
@@ -225,10 +240,10 @@ fn upstream_error_diagnostic(status: u16, body: &[u8]) -> String {
             429 => Some("Claude rate limit reached; retry later"),
             _ => None,
         });
-    match hint {
-        Some(hint) => format!("Claude upstream returned HTTP {status}: {hint}"),
-        None => format!("Claude upstream returned HTTP {status}"),
-    }
+    claude_error_with_hint(
+        anyhow::anyhow!("Claude upstream returned HTTP {status}"),
+        hint,
+    )
 }
 
 /// Claude CLI merges replayed `shouldQuery:false` user text into its final user message,
@@ -313,7 +328,7 @@ fn serve(
 ) -> Result<()> {
     socket.set_read_timeout(Some(SOCKET_POLL))?;
     socket.set_write_timeout(Some(SOCKET_POLL))?;
-    let deadline = Instant::now() + REQUEST_DEADLINE;
+    let deadline = Instant::now() + CLAUDE_STARTUP_TIMEOUT;
     let mut data = Vec::new();
     let mut buffer = [0u8; 8192];
     let end = loop {
@@ -459,7 +474,9 @@ fn serve(
     let relay = runtime.block_on(async {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(REQUEST_DEADLINE)
+            .connect_timeout(CLAUDE_STARTUP_TIMEOUT)
+            // The native reader owns the progress deadline and drops this relay on timeout.
+            .timeout(CLAUDE_MAX_REQUEST_DURATION)
             .build()?;
         let request = client
             .post(format!("{upstream}/v1/messages{query}"))
@@ -562,12 +579,12 @@ mod tests {
     #[test]
     fn upstream_errors_preserve_category_without_exposing_body() {
         let body = br#"{"error":{"message":"Model claude-unknown not available; key=secret"}}"#;
-        let message = upstream_error_diagnostic(400, body);
+        let message = format!("{:#}", upstream_error_diagnostic(400, body));
         assert!(message.contains("model unavailable"));
         assert!(!message.contains("secret"));
         assert_eq!(
-            upstream_error_diagnostic(429, b"garbage"),
-            "Claude upstream returned HTTP 429: Claude rate limit reached; retry later"
+            upstream_error_diagnostic(429, b"garbage").to_string(),
+            "Claude upstream returned HTTP 429; Claude rate limit reached; retry later"
         );
     }
 
@@ -577,6 +594,39 @@ mod tests {
         assert!(hint.contains("/compact"));
         assert!(hint.contains("/new"));
         assert!(!hint.contains("fixture-secret"));
+        let error = claude_error_with_hint(
+            anyhow::anyhow!("Claude relay incomplete (claimed=false, failed=false, phase=)"),
+            Some(hint),
+        );
+        assert!(
+            error
+                .downcast_ref::<super::super::error::ProviderError>()
+                .unwrap()
+                .is_prompt_too_long()
+        );
+        assert!(!super::super::error::retryable_provider_error(&error));
+        assert!(error.to_string().contains("Claude relay incomplete"));
+        assert!(!error.to_string().contains("fixture-secret"));
+
+        let upstream = upstream_error_diagnostic(
+            400,
+            br#"{"error":{"message":"prompt is too long; private-token=fixture-secret"}}"#,
+        );
+        assert!(
+            upstream
+                .downcast_ref::<super::super::error::ProviderError>()
+                .unwrap()
+                .is_prompt_too_long()
+        );
+        assert!(!upstream.to_string().contains("fixture-secret"));
+        let canceled =
+            claude_error_with_hint(crate::cancellation::AgentRunCanceled.into(), Some(hint));
+        assert!(crate::cancellation::is_run_canceled(&canceled));
+        assert!(
+            canceled
+                .downcast_ref::<super::super::error::ProviderError>()
+                .is_none()
+        );
         assert_eq!(claude_error_hint(b"prompt too brief"), None);
     }
 
@@ -617,15 +667,22 @@ mod tests {
     fn upstream_error_is_reported_instead_of_follow_up_request_denial() {
         use std::io::{BufRead, BufReader};
 
-        for (status, expected) in [
-            (400, "Claude upstream returned HTTP 400"),
+        for (status, prompt_too_long, expected) in [
+            (400, false, "Claude upstream returned HTTP 400".to_string()),
+            (
+                400,
+                true,
+                format!("Claude upstream returned HTTP 400; {PROMPT_TOO_LONG_HINT}"),
+            ),
             (
                 429,
-                "Claude upstream returned HTTP 429: Claude rate limit reached; retry later",
+                false,
+                "Claude upstream returned HTTP 429; Claude rate limit reached; retry later".to_string(),
             ),
             (
                 200,
-                "Claude CLI attempted 1 additional model requests; magi-code admits one request per generation (claimed=true, failed=false, phase=response complete)",
+                false,
+                "Claude CLI attempted 1 additional model requests; magi-code admits one request per generation (claimed=true, failed=false, phase=response complete)".to_string(),
             ),
         ] {
             let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -673,7 +730,11 @@ mod tests {
                     break;
                 }
             }
-            let body = br#"{"error":{"message":"fixture-secret"}}"#;
+            let body: &[u8] = if prompt_too_long {
+                br#"{"error":{"message":"prompt is too long; fixture-secret"}}"#
+            } else {
+                br#"{"error":{"message":"fixture-secret"}}"#
+            };
             write!(received, "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
             received.write_all(body).unwrap();
             drop(received);
@@ -689,7 +750,14 @@ mod tests {
             let mut denied = String::new();
             second.read_to_string(&mut denied).unwrap();
             assert!(denied.contains("MODEL_ADMISSION_CONSUMED"));
-            assert_eq!(relay.finish().err().unwrap().to_string(), expected);
+            let error = relay.finish().err().unwrap();
+            assert_eq!(error.to_string(), expected);
+            assert_eq!(
+                error
+                    .downcast_ref::<super::super::error::ProviderError>()
+                    .is_some_and(super::super::error::ProviderError::is_prompt_too_long),
+                prompt_too_long,
+            );
             assert_eq!(
                 upstream.accept().unwrap_err().kind(),
                 std::io::ErrorKind::WouldBlock

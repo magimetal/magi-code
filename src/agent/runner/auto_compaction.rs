@@ -64,6 +64,7 @@ pub(super) fn run(
     let mut combined = AgentRunOutput::default();
     let mut auto_compaction_count = 0_usize;
     let mut preflight_compaction_used = false;
+    let mut provider_rejection_compacted = false;
     let mut projected_candidate: Option<(String, String)> = None;
     let mut steering_reservation = None;
 
@@ -122,6 +123,18 @@ pub(super) fn run(
         // Preparation has either persisted the reserved prompt or failed. Release
         // any unacknowledged prefix before considering another continuation.
         drop(steering_reservation.take());
+        if output_result.as_ref().err().is_some_and(|error| {
+            error
+                .downcast_ref::<crate::agent::ContextBudgetError>()
+                .is_some_and(crate::agent::ContextBudgetError::provider_rejected)
+        }) {
+            // Do not loop when a smaller request still exceeds the real limit,
+            // even if ordinary automatic compaction has no count limit.
+            if provider_rejection_compacted {
+                return output_result;
+            }
+            provider_rejection_compacted = true;
+        }
         let (output, continuation_overflow) = recover_continuation_overflow(
             output_result,
             auto_eligible && compaction_limit.allows(auto_compaction_count),
@@ -575,10 +588,14 @@ fn recover_continuation_overflow(
             .downcast::<crate::agent::ContextBudgetError>()
             .expect("context budget error checked above");
         let threshold = budget.threshold_tokens();
-        let threshold_display = auto_policy
-            .filter(|(soft_threshold, _)| *soft_threshold == threshold)
-            .map(|(_, display)| display.clone())
-            .unwrap_or_else(|| format!("continuation hard budget ({threshold} tokens)"));
+        let threshold_display = if budget.provider_rejected() {
+            "provider rejected prompt as too long".to_string()
+        } else {
+            auto_policy
+                .filter(|(soft_threshold, _)| *soft_threshold == threshold)
+                .map(|(_, display)| display.clone())
+                .unwrap_or_else(|| format!("continuation hard budget ({threshold} tokens)"))
+        };
         let overflow = ContinuationOverflow {
             estimated_tokens: budget.estimated_tokens(),
             threshold_display,

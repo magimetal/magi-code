@@ -24,6 +24,28 @@ fn select_field(editor: &mut SettingsEditor, path: &str) {
 }
 
 #[test]
+fn disabling_claude_compaction_requires_picking_another_provider() {
+    let mut editor = ready_editor();
+    editor.set_catalog(&catalog(vec![
+        ModelCatalogEntry::new("claude-subscription", "claude-test"),
+        ModelCatalogEntry::new("anthropic", "claude-test"),
+    ]));
+    select_field(
+        &mut editor,
+        "agent.compaction.claude_subscription.allow_compaction",
+    );
+    editor.key(key(KeyCode::Enter));
+    select_field(&mut editor, "agent.compaction.model");
+    editor.key(key(KeyCode::Enter));
+    let picker = editor.model_picker.as_ref().unwrap();
+    assert_eq!(picker.choices.len(), 1);
+    editor.key(key(KeyCode::Enter));
+    let changes = editor.changes();
+    assert!(changes.contains(&("agent.compaction.provider", json!("anthropic"))));
+    assert!(changes.contains(&("agent.compaction.model", json!("claude-test"))));
+}
+
+#[test]
 fn model_picker_all_pairs_cancel_accept_and_clear_without_refresh() {
     for path in [
         "agent.compaction.model",
