@@ -428,6 +428,9 @@ pub(crate) fn load_context_budget(
         budget.max_tokens = context_window;
     }
     budget.apply_model_limits(provider, model);
+    settings
+        .compaction
+        .apply_conversation_limit(&mut budget, provider);
     Ok(budget)
 }
 

@@ -78,10 +78,10 @@ fn request_token_projection_cache_projects_only_appended_turn_items() {
     let mut cache = RequestTokenProjectionCache::new("local-ai", "model", &base_items);
 
     let initial = cache.initial_projection();
-    let first = cache.project_turn_items(&turn_items);
-    let first_again = cache.project_turn_items(&turn_items);
+    let first = cache.project_deterministic_turn_items(&turn_items, &[]);
+    let first_again = cache.project_deterministic_turn_items(&turn_items, &[]);
     turn_items.push(second_turn_item.clone());
-    let second = cache.project_turn_items(&turn_items);
+    let second = cache.project_deterministic_turn_items(&turn_items, &[]);
 
     let full_first = ProviderRequest::from_conversation_without_tools(
         "model",
@@ -147,7 +147,7 @@ fn request_token_projection_cache_includes_static_and_dynamic_tool_schemas_once(
         project_provider_request_input_tokens("local-ai", &initial_request)
     );
     assert_eq!(
-        cache.project_turn_items(&turn_items),
+        cache.project_deterministic_turn_items(&turn_items, &[]),
         project_provider_request_input_tokens("local-ai", &full_request)
     );
 }
@@ -214,38 +214,6 @@ fn temporary_steering_projection_is_non_mutating_and_not_double_counted() {
             delta_projections: 2,
             projected_items: 2,
         }
-    );
-}
-
-#[test]
-fn deterministic_projection_stays_separate_from_anthropic_calibration() {
-    let base_items = vec![ProviderConversationItem::Message(ChatMessage::user("base"))];
-    let mut turn_items = vec![ProviderConversationItem::Message(ChatMessage::assistant(
-        "first",
-    ))];
-    let mut cache = RequestTokenProjectionCache::new(
-        crate::providers::ANTHROPIC_PROVIDER,
-        "claude-test",
-        &base_items,
-    );
-    cache.project_turn_items(&turn_items);
-    cache.calibrate_anthropic_input_tokens(turn_items.len(), 500);
-    turn_items.push(ProviderConversationItem::Message(ChatMessage::assistant(
-        "second",
-    )));
-
-    let calibrated = cache.project_turn_items(&turn_items);
-    let deterministic = cache.project_deterministic_turn_items(&turn_items, &[]);
-    let full = ProviderRequest::from_conversation_without_tools(
-        "claude-test",
-        base_items.into_iter().chain(turn_items).collect(),
-    );
-
-    assert_eq!(calibrated.source, ContextUsageSource::LastProviderUsage);
-    assert!(calibrated.tokens >= 500);
-    assert_eq!(
-        deterministic,
-        project_provider_request_input_tokens(crate::providers::ANTHROPIC_PROVIDER, &full)
     );
 }
 
@@ -431,7 +399,7 @@ fn request_token_projection_cache_uses_openai_codex_tokenizer_source() {
     );
 
     let initial = cache.initial_projection();
-    let projected = cache.project_turn_items(&turn_items);
+    let projected = cache.project_deterministic_turn_items(&turn_items, &[]);
 
     assert_eq!(initial.source, ContextUsageSource::TokenizerEstimate);
     assert_eq!(projected.source, ContextUsageSource::TokenizerEstimate);

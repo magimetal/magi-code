@@ -458,7 +458,10 @@ impl MissionControlApp {
         self.skills = skills;
         self.settings = settings;
         self.summarizer.refresh_config(&self.config, &self.settings);
-        ui.auto_compaction = self.settings.compaction.auto.clone();
+        ui.refresh_compaction_settings(&self.settings);
+        if let Some(modal) = &mut ui.conversation_modal {
+            modal.state.refresh_compaction_settings(&self.settings);
+        }
         ui.subagent_card_rows = self.settings.tui.subagent_card_rows();
         ui.invalidate_transcript_cache();
         self.settings_persistence.runtime_refresh_requested = true;

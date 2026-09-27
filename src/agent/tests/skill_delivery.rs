@@ -293,6 +293,84 @@ fn repeated_skill_reads_use_projected_request_for_soft_compaction_threshold() {
 }
 
 #[test]
+fn claude_skill_reads_keep_context_and_compaction_calibrated_to_provider_usage() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let skill_text = format!(
+        "---\nname: demo\ndescription: context accounting fixture\n---\n{}\n{RULE}\n",
+        "stable workflow instruction ".repeat(500)
+    );
+    let (_, discovery) = skill_fixture(&temp, &skill_text);
+    let tools = skill_runtime(&temp, &discovery);
+    let provider_id = crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    for (prompt_repeats, reported_input, soft_threshold, expected_overflow) in [
+        (40_000, 120_000, Some(150_000), None),
+        (1_000, 160_000, Some(150_000), Some(150_000)),
+        (1_000, 203_000, None, Some(202_000)),
+        (45_500, 120_000, None, Some(202_000)),
+    ] {
+        let usage = || {
+            ProviderEvent::Usage(Usage {
+                input: reported_input,
+                output: 1,
+                ..Usage::default()
+            })
+        };
+        let provider = ScriptedProvider::new(vec![
+            vec![usage(), read_skill("first", "skill://demo"), done()],
+            vec![usage(), read_skill("again", "skill://demo"), done()],
+            text_done("done"),
+        ]);
+        let mut sink = CapturingOutputSink::default();
+        let result = AgentSession::new("claude-test", &[], &discovery)
+            .with_provider_id(provider_id)
+            .with_context_budget(crate::context::ContextBudget {
+                max_tokens: 202_000,
+                reserve_tokens: 0,
+                ..crate::context::ContextBudget::default()
+            })
+            .run_print_with_tools_streaming_output_cancellable(
+                &provider,
+                AgentRunRequest {
+                    tools: Some(&tools),
+                    output_sink: Some(&mut sink),
+                    continuation_auto_compaction_policy: soft_threshold
+                        .map(|threshold| (threshold, format!("{threshold} tokens"))),
+                    ..run_request(&"request evidence ".repeat(prompt_repeats), temp.path())
+                },
+            );
+        let requests = provider.requests();
+        if let Some(threshold) = expected_overflow {
+            let error = result.unwrap_err();
+            let budget = error.downcast_ref::<ContextBudgetError>().unwrap();
+            assert_eq!(budget.phase(), ContextBudgetPhase::Continuation);
+            assert_eq!(budget.threshold_tokens(), threshold);
+            assert!(budget.estimated_tokens() > threshold);
+            assert_eq!(requests.len(), 1, "compact before another provider request");
+            continue;
+        }
+        assert_eq!(result.unwrap().text, "done");
+        assert_eq!(requests.len(), 3);
+        assert_eq!(codex_input(&requests[2]).matches(RULE).count(), 1);
+        assert!(codex_input(&requests[2]).contains(MARKER));
+        for (index, pair) in requests.windows(2).enumerate() {
+            let before = project_provider_request_input_tokens(provider_id, &pair[0]).tokens;
+            let after = project_provider_request_input_tokens(provider_id, &pair[1]).tokens;
+            assert!(after > 150_000, "uncalibrated estimate would compact early");
+            let expected = reported_input as usize + after - before;
+            assert!(expected < 150_000);
+            assert!(sink.outputs.iter().any(|event| matches!(event,
+                OutputEvent::ContextUsage {
+                    current_tokens,
+                    source: ContextUsageSource::LastProviderUsage,
+                    request_sequence,
+                    ..
+                } if *request_sequence == (index + 1) as u64 && *current_tokens == expected
+            )));
+        }
+    }
+}
+
+#[test]
 fn duplicate_calls_and_duplicate_multi_targets_keep_order_and_one_full_copy() {
     let temp = tempfile::TempDir::new().unwrap();
     let skill_text = format!(
