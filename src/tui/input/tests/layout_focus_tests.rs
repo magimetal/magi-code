@@ -145,6 +145,37 @@ fn pinning_keeps_stack_on_transcript_and_restores_overlays_when_unpinned() {
 }
 
 #[test]
+fn pin_toggle_keeps_help_and_activity_state() {
+    let pin = modified_key(KeyCode::Char('a'), KeyModifiers::ALT);
+    let mut state = state_with_activity();
+    state.show_help = true;
+    state.set_prompt_text("draft", 3);
+    state.selected = 1;
+    state.expanded.insert(ActivityId::new("running"));
+    state.set_scroll_offset(&state.scroll_views.transcript, 4);
+    state.set_scroll_offset(&state.scroll_views.activity_tree, 5);
+    state.set_scroll_offset(&state.scroll_views.detail, 6);
+    let snapshot = |state: &MissionControlState| {
+        (
+            state.prompt_plain_text(),
+            state.prompt_cursor(),
+            state.selected,
+            state.expanded.clone(),
+            state.transcript_scroll_offset(),
+            state.activity_scroll_offset(),
+            state.detail_offset(),
+        )
+    };
+    let before = snapshot(&state);
+    for pinned in [true, false] {
+        assert_eq!(handle_key(pin, &mut state), InputAction::None);
+        assert_eq!(state.modals.header_modals_pinned, pinned);
+        assert!(state.show_help);
+        assert_eq!(snapshot(&state), before);
+    }
+}
+
+#[test]
 fn shift_tab_switches_views_and_preserves_header_modals_and_drafts() {
     for event in [
         key(KeyCode::BackTab),
