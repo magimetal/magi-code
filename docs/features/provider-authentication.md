@@ -75,6 +75,8 @@ To set it up, install Claude Code and run `claude auth login`. Opus 5.5 needs Cl
 
 Refreshing the catalog lists Anthropic models from models.dev, using their names and metadata. These are candidates. They aren't confirmed for your account, and the CLI and your plan decide what you can actually use. API token prices are left out. If a models.dev refresh fails and the CLI is ready, magi-code keeps showing the cached candidates. Loading from cache alone never runs the CLI or touches the network, but sending a request still requires a ready CLI.
 
+Claude subscription uses a 202,000-token runtime ceiling even when the catalog advertises a larger context window. Model overrides cannot raise it. Automatic compaction and context checks stay enabled for this provider; lower thresholds still apply. See [context limits](sessions-context-cache.md#handle-context-limits) for budgeting and recovery.
+
 #### How requests run
 
 Each request starts a fresh, unmodified Claude CLI process and a temporary local relay. The relay lets exactly one request through to `https://api.anthropic.com/v1/messages` and refuses any further generations. It forwards the CLI's own authorization headers and keeps them in memory only. When you cancel, magi-code stops the whole CLI process group. That cleanup is why this provider requires Unix.

@@ -58,6 +58,9 @@ pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";
 pub const CLAUDE_SUBSCRIPTION_PROVIDER: &str = "claude-subscription";
 
+/// Claude CLI prompt ceiling, independent of the selected model's context window.
+pub(crate) const CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS: usize = 202_000;
+
 /// Providers whose usage follows Anthropic semantics: `input_tokens` excludes cache reads/writes.
 pub(crate) fn reports_anthropic_usage(provider_id: &str) -> bool {
     matches!(

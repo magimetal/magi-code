@@ -411,7 +411,10 @@ fn prepare_with_codex_auth<'config>(
         config.activity_sender = context.activity_sender;
         crate::subagents::dispatch_subagents(arguments, config)
     });
-    let auto = settings.compaction.auto.clone();
+    let auto = settings
+        .compaction
+        .auto
+        .for_provider(parent_agent_for_provider.provider_id());
     let auto_eligible = auto_compaction_eligible(
         auto.is_enabled(),
         context_budget.enabled,

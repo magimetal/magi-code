@@ -155,7 +155,7 @@ fn compaction_context_budget(
     {
         budget.max_tokens = context_window;
     }
-    budget.apply_model_override(provider, model);
+    budget.apply_model_limits(provider, model);
     budget
 }
 

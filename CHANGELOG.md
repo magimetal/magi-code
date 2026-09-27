@@ -64,6 +64,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Cap `claude-subscription` context budgets and automatic-compaction thresholds at 202,000 estimated tokens, regardless of larger catalog limits or overrides. Keep context checks and automatic compaction enabled for eligible sessions, reject oversized prompts before starting Claude CLI, and show the effective budget and threshold on the TUI prompt border. Lower thresholds still apply; the default 80% trigger is 161,600 tokens when the effective maximum is 202,000.
 - Update `rustls` from 0.23.40 to 0.23.45 for RUSTSEC-2026-0285: 0.23.40 accepted TLS 1.3 handshake messages across encryption level boundaries. `reqwest` and `jsonschema` use it, so it covers provider HTTPS traffic. The update also moves `aws-lc-rs` from 1.17.0 to 1.18.1, `aws-lc-sys` from 0.41.0 to 0.45.0, `rustls-webpki` from 0.103.13 to 0.103.15, and adds `pkg-config` 0.3.34.
 - Fix `/settings` → Internal Tooling → Completion threshold rejecting decimals such as `0.85`. Accept values from 0 to 1 and keep invalid input editable with a range-specific error.
 - Stop session event creation from stalling on a slow or hung `git`: the worktree scope cache no longer holds its lock while running `git`, and a panic while holding it no longer makes later events panic.

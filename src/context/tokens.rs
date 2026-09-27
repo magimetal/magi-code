@@ -75,19 +75,25 @@ impl ContextBudget {
         self.max_tokens.saturating_sub(self.reserve_tokens)
     }
 
-    pub(crate) fn apply_model_override(&mut self, provider: &str, model: &str) {
+    pub(crate) fn apply_model_limits(&mut self, provider: &str, model: &str) {
         let key = format!("{provider}/{model}");
-        let Some(model_override) = self.model_overrides.get(&key) else {
-            return;
-        };
-        if let Some(max_tokens) = model_override.max_tokens {
-            self.max_tokens = max_tokens;
+        if let Some(model_override) = self.model_overrides.get(&key) {
+            if let Some(max_tokens) = model_override.max_tokens {
+                self.max_tokens = max_tokens;
+            }
+            if let Some(reserve_tokens) = model_override.reserve_tokens {
+                self.reserve_tokens = reserve_tokens;
+            }
+            if let Some(keep_recent_tokens) = model_override.keep_recent_tokens {
+                self.keep_recent_tokens = keep_recent_tokens;
+            }
         }
-        if let Some(reserve_tokens) = model_override.reserve_tokens {
-            self.reserve_tokens = reserve_tokens;
-        }
-        if let Some(keep_recent_tokens) = model_override.keep_recent_tokens {
-            self.keep_recent_tokens = keep_recent_tokens;
+        // Catalog metadata and user overrides cannot raise the CLI transport limit.
+        if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+            self.enabled = true;
+            self.max_tokens = self
+                .max_tokens
+                .min(crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS);
         }
     }
 }
