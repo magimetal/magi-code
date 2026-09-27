@@ -791,7 +791,6 @@ fn classify_key_inner_at(
                     transcript_viewport,
                     activity_tree_viewport,
                     detail_viewport,
-                    viewports.summary.unwrap_or_default(),
                 )
             })
             .unwrap_or(InputCommand::None);
@@ -808,7 +807,6 @@ fn classify_key_inner_at(
                         transcript_viewport,
                         activity_tree_viewport,
                         detail_viewport,
-                        viewports.summary.unwrap_or_default(),
                     )
                 })
                 .unwrap_or(InputCommand::None),
@@ -944,7 +942,6 @@ fn classify_key_inner_at(
             transcript_viewport,
             activity_tree_viewport,
             detail_viewport,
-            viewports.summary.unwrap_or(Rect::new(0, 0, 40, 10)),
         );
         return prepend_non_standalone_clear(key, command);
     }
@@ -1084,7 +1081,6 @@ fn classify_keybinding_action(
     transcript_viewport: TranscriptViewport,
     activity_tree_viewport: ActivityTreeViewport,
     detail_viewport: DetailViewport,
-    summary_viewport: Rect,
 ) -> InputCommand {
     let display = |command: DisplayCommand, refresh_autocomplete: bool| {
         if refresh_autocomplete {
@@ -1106,32 +1102,13 @@ fn classify_keybinding_action(
         KeyCommand::ToggleSessionFilesModal => {
             InputCommand::display(DisplayCommand::ToggleSessionFilesModal)
         }
+        // Summary and session-files keys are classified by `modal::classify_modal_key`;
+        // these bindings exist only for the help listing.
         KeyCommand::ToggleSummary
-            if state.top_modal() == Some(super::state::ModalKind::Summary) =>
-        {
-            InputCommand::display(DisplayCommand::ToggleSummary)
-        }
-        KeyCommand::ToggleSummary => InputCommand::None,
-        KeyCommand::ScrollSummaryUp
+        | KeyCommand::ScrollSummaryUp
         | KeyCommand::ScrollSummaryDown
         | KeyCommand::PageSummaryUp
-        | KeyCommand::PageSummaryDown => InputCommand::display(DisplayCommand::ScrollSummary {
-            files: state.top_modal() == Some(super::state::ModalKind::SessionFiles),
-            down: matches!(
-                action,
-                KeyCommand::ScrollSummaryDown | KeyCommand::PageSummaryDown
-            ),
-            rows: if matches!(
-                action,
-                KeyCommand::PageSummaryUp | KeyCommand::PageSummaryDown
-            ) {
-                summary_viewport.height.max(1)
-            } else {
-                1
-            },
-            width: summary_viewport.width,
-            height: summary_viewport.height,
-        }),
+        | KeyCommand::PageSummaryDown => InputCommand::None,
         KeyCommand::SubmitPrompt => {
             let prompt = state.prompt_plain_text();
             let action = if is_quit_prompt(&prompt) {

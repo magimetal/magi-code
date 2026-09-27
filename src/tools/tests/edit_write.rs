@@ -1,5 +1,89 @@
 use super::*;
 
+#[test]
+fn prose_protection_judges_replacement_text_and_skips_deletion_only_edits() {
+    let (temp, mut runtime) = runtime();
+    fs::write(temp.path().join("README.md"), "Old sentence.\n").unwrap();
+    let (client, server) = crate::typesafe::tests::serve_once(
+        200,
+        json!({
+            "contains_prose": {"type": "noul", "noul": 0.99},
+            "humanized": {"type": "noul", "noul": 0.01}
+        }),
+    );
+    runtime.humanize_protection = Some(crate::humanize_protection::HumanizeProtection::for_test(
+        crate::config::HumanizeProtectionSettings::default(),
+        client,
+    ));
+    let read = runtime.dispatch("read", json!({"paths": ["README.md"]}));
+    assert!(read.success);
+    let tag = crate::tools::hash_edit::format::compute_file_hash("Old sentence.\n");
+    let denied = runtime.dispatch("hash_edit", json!({"input": format!("[README.md#{tag}]\nSWAP 1:\n+Unlock revolutionary possibilities.\n")}));
+    assert!(!denied.success, "{}", denied.content);
+    assert!(denied.content.contains("$writer-humanizer"));
+    assert_eq!(
+        fs::read_to_string(temp.path().join("README.md")).unwrap(),
+        "Old sentence.\n"
+    );
+    let request = server.join().unwrap();
+    assert_eq!(
+        request["state"]["passages"][0]["added"],
+        "Unlock revolutionary possibilities.\n"
+    );
+    assert!(
+        request["state"]["passages"][0]["before"]
+            .as_str()
+            .unwrap()
+            .contains("Old sentence.")
+    );
+    let deleted = runtime.dispatch(
+        "hash_edit",
+        json!({"input": format!("[README.md#{tag}]\nDEL 1\n")}),
+    );
+    assert!(deleted.success, "{}", deleted.content);
+    assert_eq!(
+        fs::read_to_string(temp.path().join("README.md")).unwrap(),
+        ""
+    );
+}
+
+#[test]
+fn prose_service_failure_does_not_blame_writing_and_unused_quality_is_ignored() {
+    let (temp, mut runtime) = runtime();
+    let (client, server) = crate::typesafe::tests::serve_once(503, json!({}));
+    runtime.humanize_protection = Some(crate::humanize_protection::HumanizeProtection::for_test(
+        crate::config::HumanizeProtectionSettings::default(),
+        client,
+    ));
+    let denied = runtime.dispatch(
+        "write",
+        json!({"path": "README.md", "content": "Retry after timeout.\n"}),
+    );
+    assert!(!denied.success);
+    assert!(denied.content.contains("assessment unavailable"));
+    assert!(!denied.content.contains("$writer-humanizer"));
+    assert!(!temp.path().join("README.md").exists());
+    server.join().unwrap();
+    let (client, server) = crate::typesafe::tests::serve_once(
+        200,
+        json!({"contains_prose": {"type": "noul", "noul": 0.01}}),
+    );
+    runtime.humanize_protection = Some(crate::humanize_protection::HumanizeProtection::for_test(
+        crate::config::HumanizeProtectionSettings::default(),
+        client,
+    ));
+    let written = runtime.dispatch(
+        "write",
+        json!({"path": "main.rs", "content": "fn main() {}\n"}),
+    );
+    assert!(written.success, "{}", written.content);
+    assert_eq!(
+        fs::read_to_string(temp.path().join("main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
+    server.join().unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn write_rejects_final_symlink_and_symlink_parent_escape() {

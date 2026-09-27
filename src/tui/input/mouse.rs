@@ -157,12 +157,13 @@ pub(crate) fn mouse_scroll_batch(
     let layout = render::layout_for(terminal_area, state);
     let target = match layout.pane_at(mouse.column, mouse.row)? {
         render::TuiPane::Transcript => MouseScrollTarget::Transcript,
-        render::TuiPane::ActivityTree => MouseScrollTarget::ActivityTree,
-        render::TuiPane::Detail => MouseScrollTarget::Detail,
-        render::TuiPane::Summary => return None,
-        render::TuiPane::RightColumnRail => return None,
-        render::TuiPane::Prompt => return None,
         render::TuiPane::Help => MouseScrollTarget::Help,
+        // Header panes exist only while a header modal is open, which returns above.
+        render::TuiPane::ActivityTree
+        | render::TuiPane::Detail
+        | render::TuiPane::Summary
+        | render::TuiPane::RightColumnRail
+        | render::TuiPane::Prompt => return None,
     };
     Some(MouseScrollBatch {
         target,
@@ -727,9 +728,7 @@ pub(crate) fn classify_mouse_event(
             } else {
                 layout
                     .pane_area(render::TuiPane::Transcript)
-                    .and_then(|area| {
-                        text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area)
-                    })
+                    .and_then(|area| transcript_text_cell(mouse.column, mouse.row, area))
                     .and_then(|(row, col, text_area)| {
                         state.transcript_text_position_for_cell(
                             row,
@@ -760,7 +759,7 @@ pub(crate) fn classify_mouse_event(
             .or_else(|| Some(clear_selection_command())),
         (Some(render::TuiPane::Transcript), MouseEventKind::Drag(MouseButton::Left)) => layout
             .pane_area(render::TuiPane::Transcript)
-            .and_then(|area| text_cell(mouse.column, mouse.row, render::TuiPane::Transcript, area))
+            .and_then(|area| transcript_text_cell(mouse.column, mouse.row, area))
             .and_then(|(row, col, text_area)| {
                 state.transcript_text_position_for_cell(
                     row,
@@ -890,18 +889,13 @@ fn point_in_rect(column: u16, row: u16, area: ratatui::layout::Rect) -> bool {
         && row < area.y.saturating_add(area.height)
 }
 
-fn text_cell(
+fn transcript_text_cell(
     column: u16,
     row: u16,
-    pane: render::TuiPane,
     pane_area: ratatui::layout::Rect,
 ) -> Option<(u16, u16, ratatui::layout::Rect)> {
-    let text_area = render::content_text_area_for_pane(pane, pane_area);
-    let width = if pane == render::TuiPane::Transcript {
-        render::transcript_scroll_view_content_width(text_area)
-    } else {
-        render::scroll_view_content_width(text_area)
-    };
+    let text_area = render::content_text_area_for_pane(render::TuiPane::Transcript, pane_area);
+    let width = render::transcript_scroll_view_content_width(text_area);
     if column < text_area.x
         || row < text_area.y
         || column >= text_area.x.saturating_add(width)

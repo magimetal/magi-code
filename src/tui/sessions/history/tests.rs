@@ -43,6 +43,53 @@ fn code_mode_history_keeps_nested_failures_inspectable_without_transcript_rows()
 use super::*;
 
 #[test]
+fn hydrated_protection_card_uses_durable_assessment_and_hides_disabled_checks() {
+    for (action, enforced) in [("pending", true), ("not_assessed", false)] {
+        let temp = tempfile::tempdir().unwrap();
+        let event = |kind, payload| {
+            crate::sessions::SessionEvent::new(
+                kind,
+                "assessment-session".into(),
+                temp.path().to_path_buf(),
+                payload,
+            )
+        };
+        let mut events = vec![
+            event(
+                "tool_call",
+                serde_json::json!({"id": "call_1", "name": "read", "arguments": {"paths": ["source.txt"]}}),
+            ),
+            event(
+                "tool_result",
+                serde_json::json!({"call_id": "call_1", "result": {
+                    "tool_name": "read", "success": true, "content": "Raw source content",
+                    "metadata": {"prompt_injection_protection": {"action": action, "enforced": enforced, "result_id": "result_1"}}
+                }}),
+            ),
+        ];
+        if enforced {
+            events.push(event(
+                "session_title",
+                serde_json::json!({"title": "Read source"}),
+            ));
+            events.push(event("tool_result_assessment", serde_json::json!({"call_id": "call_1", "prompt_injection_protection": {"action": "quarantine", "enforced": true, "result_id": "result_1"}})));
+        }
+        let mut ui_state = state::MissionControlState::default();
+        hydrate_session_history(&mut ui_state, &events, &InjectedContentSettings::default());
+        let cards = crate::tui::transcript_cards::project_cards(&ui_state);
+        let rows = cards
+            .iter()
+            .flat_map(|card| &card.metadata)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(rows.contains("quarantine"), enforced, "{rows}");
+        assert!(!rows.contains("pending"));
+        assert!(!rows.contains("not_assessed"));
+    }
+}
+
+#[test]
 fn hydrate_multiple_compaction_checkpoints_projects_distinct_cards() {
     let temp = tempfile::TempDir::new().unwrap();
     let event = |summary| {
@@ -100,6 +147,18 @@ fn persisted_compaction_summary_is_intact_before_primary_tui_bounding() {
     );
     assert!(cards[0].body.len() <= 4 * 1024 + "complete • ".len());
     assert!(cards[0].body.contains("… [truncated]"), "{}", cards[0].body);
+}
+
+#[test]
+fn completion_only_compaction_event_creates_one_card() {
+    let mut ui_state = state::MissionControlState::default();
+    ui_state.apply_compaction_history_summary_at("summary", None);
+    let cards = crate::tui::transcript_cards::project_cards(&ui_state);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(
+        cards[0].role,
+        crate::tui::transcript_cards::TranscriptCardRole::Compaction
+    );
 }
 
 #[test]

@@ -369,21 +369,24 @@ impl ToolCapability {
                 "x-timeoutSeconds": AST_GREP_TIMEOUT_SECS,
                 "x-stdoutMaxBytes": AST_GREP_STDOUT_MAX_BYTES
             }),
-            Self::Jev => json!({
+            Self::Jev => {
+                let description = json!({"type": ["string", "object", "array", "null"], "items": {}, "additionalProperties": true});
+                json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::STATE): {"type": "string", "minLength": 1, "description": "Evidence and context Jev should evaluate."},
+                    (arg_key::STATE): {"type": ["string", "object", "array"], "items": {}, "additionalProperties": true, "description": "Evidence and context Jev should evaluate; named JSON fields preferred for related facts."},
                     (arg_key::QUESTION): {
                         "oneOf": [
-                            {"type":"object","properties":{"type":{"const":"choice"},"instructions":{"type":"string","minLength":1},"criteria":{"type":"object","minProperties":2,"maxProperties":255,"additionalProperties":{"type":"string"}}},"required":["type","instructions","criteria"],"additionalProperties":false},
-                            {"type":"object","properties":{"type":{"const":"score"},"instructions":{"type":"string","minLength":1},"criteria":{"type":"array","minItems":2,"maxItems":10,"items":{"type":"string"}}},"required":["type","instructions","criteria"],"additionalProperties":false},
-                            {"type":"object","properties":{"type":{"const":"noul"},"instructions":{"type":"string","minLength":1},"criteria":{"type":["object","null"],"properties":{"true":{"type":"string"},"false":{"type":"string"}},"required":["true","false"],"additionalProperties":false}},"required":["type","instructions"],"additionalProperties":false}
+                            {"type":"object","properties":{"type":{"const":"choice"},"instructions":description,"criteria":{"type":"object","minProperties":2,"maxProperties":255,"additionalProperties":description}},"required":["type","instructions","criteria"],"additionalProperties":false},
+                            {"type":"object","properties":{"type":{"const":"score"},"instructions":description,"criteria":{"type":"array","minItems":2,"maxItems":10,"items":description}},"required":["type","instructions","criteria"],"additionalProperties":false},
+                            {"type":"object","properties":{"type":{"const":"noul"},"instructions":description,"criteria":{"type":["object","null"],"properties":{"true":description,"false":description},"required":["true","false"],"additionalProperties":false}},"required":["type","instructions"],"additionalProperties":false}
                         ]
                     }
                 },
                 "required": [arg_key::STATE, arg_key::QUESTION],
                 "additionalProperties": false
-            }),
+                })
+            }
             Self::MagiControl => json!({
                 "type": "object",
                 "properties": {

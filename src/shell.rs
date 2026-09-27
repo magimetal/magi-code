@@ -668,6 +668,16 @@ mod tests {
     }
 
     #[test]
+    fn new_builtin_creates_and_activates_session() {
+        let temp = TempDir::new().unwrap();
+        let mut state = test_state(&temp);
+        let new_output = handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
+        assert!(new_output.starts_with("new session: "));
+        assert!(state.active_session_id().is_some());
+        assert!(!state.current_session.as_ref().unwrap().path().exists());
+    }
+
+    #[test]
     fn new_session_reports_new_transition_and_clears_title_after_commit() {
         let temp = TempDir::new().unwrap();
         let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();

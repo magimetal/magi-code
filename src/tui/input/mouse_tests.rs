@@ -1465,6 +1465,23 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         &mut state,
     ));
     assert_eq!(state.help_offset(), 0);
+    let help_click = classify_mouse_event(
+        mouse(
+            crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            help.x + help.width / 2,
+            help.y + help.height / 2,
+        ),
+        area,
+        &state,
+        1,
+    );
+    assert!(matches!(
+        help_click,
+        Some(input::DisplayCommand::Mouse(
+            input::MouseCommand::ClearSelection
+        ))
+    ));
+    assert_eq!(state.help_offset(), 0);
 
     assert!(!handle_mouse_event(
         crossterm::event::MouseEvent {

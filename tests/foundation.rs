@@ -35,7 +35,8 @@ fn public_api_exposes_runtime_entrypoint_and_kept_data_contracts() {
     };
     assert_eq!(ThinkingLevel::Low.to_string(), "low");
 
-    let root = std::path::PathBuf::from("/tmp/magi-code-foundation");
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
     let paths = McPaths::from_root_and_project_dir(root.join("mc"), root.join("project"));
     let session_manager = SessionManager::new(paths.sessions);
     assert_eq!(

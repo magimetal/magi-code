@@ -400,7 +400,7 @@ impl ToolRuntime {
     ) -> anyhow::Result<Option<crate::bash_protection::BashRiskAssessment>> {
         self.bash_protection
             .as_ref()
-            .map(|protection| protection.assess(command))
+            .map(|protection| protection.assess(command, &self.cwd, &self.cwd_canonical))
             .transpose()
     }
 
@@ -427,20 +427,11 @@ impl ToolRuntime {
         self
     }
 
-    pub(crate) fn assess_proposed_prose(
-        &self,
-        proposed_change: &str,
-    ) -> anyhow::Result<Option<crate::humanize_protection::HumanizeAssessment>> {
-        self.humanize_protection
+    pub(crate) fn prompt_injection_enforcement(&self, tool_name: &str) -> Option<bool> {
+        self.prompt_injection_protection
             .as_ref()
-            .map(|protection| protection.assess(proposed_change))
-            .transpose()
-    }
-
-    pub(crate) fn humanize_protection_failure_allows_execution(&self) -> bool {
-        self.humanize_protection
-            .as_ref()
-            .is_none_or(|protection| protection.failure_policy().allows_execution())
+            .filter(|protection| protection.applies_to(tool_name))
+            .map(|protection| protection.enforcement_enabled())
     }
 
     #[cfg(test)]
@@ -456,6 +447,7 @@ impl ToolRuntime {
         &self,
         tool_name: &str,
         content: &str,
+        context: &serde_json::Value,
     ) -> Option<(
         crate::prompt_injection_protection::PromptInjectionAssessment,
         bool,
@@ -465,7 +457,7 @@ impl ToolRuntime {
             .filter(|protection| protection.applies_to(tool_name))
             .map(|protection| {
                 (
-                    protection.assess(tool_name, content),
+                    protection.assess(tool_name, content, context),
                     protection.enforcement_enabled(),
                 )
             })

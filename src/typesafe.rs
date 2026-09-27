@@ -1,18 +1,22 @@
+pub(crate) mod evidence;
+
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
     path::PathBuf,
     sync::{Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) const TYPESAFE_API_KEY_ENV: &str = "TYPESAFE_API_KEY";
 const SYSTEM_ONE_URL: &str = "https://api.typesafe.ai/v1/systemone";
 const CACHE_DIRECTORY: &str = "jev";
-static CACHE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+pub(crate) const JEV_MODEL: &str = "jev-1.13.0";
+static CACHE_LOCK: OnceLock<Mutex<u64>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 pub(crate) struct TypeSafeClient {
@@ -20,11 +24,13 @@ pub(crate) struct TypeSafeClient {
     api_key: String,
     endpoint: String,
     cache_dir: Option<PathBuf>,
+    timeout: Duration,
 }
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct JevResult<T> {
     pub(crate) value: T,
     pub(crate) cached: bool,
+    pub(crate) model: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -38,15 +44,15 @@ pub(crate) struct ScoreAnswer {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub(crate) enum JevQuestion {
     Choice {
-        instructions: String,
-        criteria: BTreeMap<String, String>,
+        instructions: Value,
+        criteria: BTreeMap<String, Value>,
     },
     Score {
-        instructions: String,
+        instructions: Value,
         criteria: Vec<serde_json::Value>,
     },
     Noul {
-        instructions: String,
+        instructions: Value,
         criteria: Option<NoulCriteriaOwned>,
     },
 }
@@ -54,9 +60,9 @@ pub(crate) enum JevQuestion {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct NoulCriteriaOwned {
     #[serde(rename = "true")]
-    pub(crate) yes: String,
+    pub(crate) yes: Value,
     #[serde(rename = "false")]
-    pub(crate) no: String,
+    pub(crate) no: Value,
 }
 
 impl JevQuestion {
@@ -80,14 +86,31 @@ impl JevQuestion {
             } => (instructions, criteria.len()),
             Self::Noul { instructions, .. } => (instructions, 2),
         };
+        validate_description(instructions)?;
         anyhow::ensure!(
-            !instructions.trim().is_empty(),
-            "instructions must not be empty"
-        );
-        anyhow::ensure!(
-            instructions.len() <= crate::tools::jev::MAX_INSTRUCTIONS_BYTES,
+            serde_json::to_vec(instructions)?.len() <= crate::tools::jev::MAX_INSTRUCTIONS_BYTES,
             "instructions too large"
         );
+        match self {
+            Self::Choice { criteria, .. } => {
+                for description in criteria.values() {
+                    validate_description(description)?;
+                }
+            }
+            Self::Score { criteria, .. } => {
+                for description in criteria {
+                    validate_description(description)?;
+                }
+            }
+            Self::Noul {
+                criteria: Some(criteria),
+                ..
+            } => {
+                validate_description(&criteria.yes)?;
+                validate_description(&criteria.no)?;
+            }
+            Self::Noul { criteria: None, .. } => {}
+        }
         anyhow::ensure!(
             (2..=255).contains(&count),
             "criteria must contain between 2 and 255 entries"
@@ -97,6 +120,17 @@ impl JevQuestion {
         }
         Ok(())
     }
+}
+
+fn validate_description(value: &Value) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        matches!(
+            value,
+            Value::String(_) | Value::Object(_) | Value::Array(_) | Value::Null
+        ),
+        "descriptions must be strings, objects, arrays, or null"
+    );
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -118,23 +152,21 @@ pub(crate) enum JevAnswer {
 }
 
 #[derive(Serialize)]
-struct SystemOneRequest<'a, K, Q> {
-    state: &'a str,
+struct SystemOneRequest<'a, S: ?Sized, K, Q> {
+    state: &'a S,
     model: &'static str,
     questions: BTreeMap<K, Q>,
 }
 
-#[derive(Serialize)]
-struct ScoreQuestion<'a> {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    instructions: &'a str,
-    criteria: &'a [serde_json::Value],
-}
-
 #[derive(Serialize, Deserialize)]
 struct SystemOneResponse<A> {
+    #[serde(default = "default_model")]
+    model: String,
     answers: BTreeMap<String, A>,
+}
+
+fn default_model() -> String {
+    "unreported".to_string()
 }
 
 fn cache_directory() -> anyhow::Result<PathBuf> {
@@ -144,10 +176,11 @@ fn cache_directory() -> anyhow::Result<PathBuf> {
 }
 
 pub(crate) fn reset_cache(paths: &crate::config::McPaths) -> anyhow::Result<()> {
-    let _guard = CACHE_LOCK
-        .get_or_init(|| Mutex::new(()))
+    let mut generation = CACHE_LOCK
+        .get_or_init(|| Mutex::new(0))
         .lock()
         .map_err(|_| anyhow::anyhow!("Jev cache lock poisoned"))?;
+    *generation = generation.wrapping_add(1);
     match fs::remove_dir_all(paths.cache.join(CACHE_DIRECTORY)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -163,50 +196,91 @@ where
     A: Serialize + DeserializeOwned,
 {
     let request_bytes = serde_json::to_vec(request)?;
+    anyhow::ensure!(
+        request_bytes.len() <= 128 * 1024,
+        "Jev request exceeds local byte budget"
+    );
     let cache_path = client.cache_dir.as_ref().map(|directory| {
         directory.join(format!(
             "{}.json",
             crate::hex::lower_hex(Sha256::digest(&request_bytes))
         ))
     });
-    // Uncached background assessments must not wait behind another feature's request.
-    let _guard = client
-        .cache_dir
-        .as_ref()
-        .map(|_| {
-            CACHE_LOCK
-                .get_or_init(|| Mutex::new(()))
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Jev cache lock poisoned"))
-        })
-        .transpose()?;
-    if let Some(path) = &cache_path
-        && let Ok(bytes) = fs::read(path)
-        && let Ok(response) = serde_json::from_slice(&bytes)
+    let generation = if let Some(path) = &cache_path {
+        let guard = CACHE_LOCK
+            .get_or_init(|| Mutex::new(0))
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Jev cache lock poisoned"))?;
+        if let Ok(file) = crate::persistence::open_regular_file(path, false)
+            && let Ok(bytes) = crate::persistence::read_regular_file_bounded(&file, 2 * 1024 * 1024)
+            && let Ok(response) = serde_json::from_slice::<SystemOneResponse<A>>(&bytes)
+        {
+            return Ok(JevResult {
+                model: response.model.clone(),
+                value: response,
+                cached: true,
+            });
+        }
+        Some(*guard)
+    } else {
+        None
+    };
+    let deadline = Instant::now() + client.timeout;
+    let mut attempt = 0;
+    let response = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        anyhow::ensure!(!remaining.is_zero(), "Jev assessment timed out");
+        let response = client
+            .http
+            .post(&client.endpoint)
+            .bearer_auth(&client.api_key)
+            .body(request_bytes.clone())
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .timeout(remaining)
+            .send()?;
+        let status = response.status();
+        if status.is_success() {
+            break response;
+        }
+        let retryable =
+            status.as_u16() == 429 || status.as_u16() == 408 || status.is_server_error();
+        // One retry within the original deadline, never extending background inference.
+        if attempt == 0 && retryable && client.cache_dir.is_some() {
+            let delay = match response.headers().get(reqwest::header::RETRY_AFTER) {
+                Some(header) => header
+                    .to_str()
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .map(Duration::from_secs),
+                None => Some(Duration::from_millis(100)),
+            };
+            if let Some(delay) =
+                delay.filter(|delay| *delay < deadline.saturating_duration_since(Instant::now()))
+            {
+                drop(response);
+                std::thread::sleep(delay);
+                attempt += 1;
+                continue;
+            }
+        }
+        anyhow::bail!("TypeSafe API returned HTTP {status}");
+    };
+    let response = serde_json::from_str::<SystemOneResponse<A>>(
+        &crate::http_body::read_bounded_response_text(response, 2 * 1024 * 1024)?,
+    )?;
+    if let Some(path) = cache_path
+        && let Ok(guard) = CACHE_LOCK.get_or_init(|| Mutex::new(0)).lock()
+        && generation == Some(*guard)
     {
-        return Ok(JevResult {
-            value: response,
-            cached: true,
-        });
-    }
-    let response = client
-        .http
-        .post(&client.endpoint)
-        .bearer_auth(&client.api_key)
-        .body(request_bytes)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .send()?;
-    let status = response.status();
-    anyhow::ensure!(status.is_success(), "TypeSafe API returned HTTP {status}");
-    let response = response.json::<SystemOneResponse<A>>()?;
-    if let Some(path) = cache_path {
-        crate::persistence::atomic_write_with_permissions(
+        // A cache failure must not turn a successful judgment into an allow/deny fallback.
+        let _ = crate::persistence::atomic_write_with_permissions(
             &path,
             &serde_json::to_vec(&response)?,
             Some(0o600),
-        )?;
+        );
     }
     Ok(JevResult {
+        model: response.model.clone(),
         value: response,
         cached: false,
     })
@@ -237,6 +311,7 @@ impl TypeSafeClient {
             api_key,
             endpoint: SYSTEM_ONE_URL.to_string(),
             cache_dir,
+            timeout,
         })
     }
 
@@ -250,18 +325,19 @@ impl TypeSafeClient {
             api_key: "test".to_string(),
             endpoint,
             cache_dir: None,
+            timeout: Duration::from_secs(2),
         }
     }
 
-    pub(crate) fn ask(
+    pub(crate) fn ask<S: Serialize + ?Sized>(
         &self,
-        state: &str,
+        state: &S,
         question: &JevQuestion,
     ) -> anyhow::Result<JevResult<JevAnswer>> {
         question.validate()?;
         let request = SystemOneRequest {
             state,
-            model: "jev-latest",
+            model: JEV_MODEL,
             questions: BTreeMap::from([("answer", question)]),
         };
         let mut response = cached_response::<JevAnswer>(self, &request)?;
@@ -273,11 +349,12 @@ impl TypeSafeClient {
         Ok(JevResult {
             value: answer,
             cached: response.cached,
+            model: response.model,
         })
     }
-    pub(crate) fn ask_many(
+    pub(crate) fn ask_many<S: Serialize + ?Sized>(
         &self,
-        state: &str,
+        state: &S,
         questions: BTreeMap<String, JevQuestion>,
     ) -> anyhow::Result<JevResult<BTreeMap<String, JevAnswer>>> {
         anyhow::ensure!(!questions.is_empty(), "questions must not be empty");
@@ -286,70 +363,17 @@ impl TypeSafeClient {
         }
         let request = SystemOneRequest {
             state,
-            model: "jev-latest",
+            model: JEV_MODEL,
             questions,
         };
         let response = cached_response::<JevAnswer>(self, &request)?;
         Ok(JevResult {
             value: response.value.answers,
             cached: response.cached,
-        })
-    }
-
-    pub(crate) fn score(
-        &self,
-        state: &str,
-        instructions: &str,
-        criteria: &[serde_json::Value],
-    ) -> anyhow::Result<JevResult<ScoreAnswer>> {
-        anyhow::ensure!(criteria.len() >= 2, "score requires at least two criteria");
-        let request = SystemOneRequest {
-            state,
-            model: "jev-latest",
-            questions: BTreeMap::from([(
-                "score",
-                ScoreQuestion {
-                    kind: "score",
-                    instructions,
-                    criteria,
-                },
-            )]),
-        };
-        let mut response = cached_response::<ScoreAnswer>(self, &request)?;
-        let answer = response
-            .value
-            .answers
-            .remove("score")
-            .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted score answer"))?;
-        Ok(JevResult {
-            value: answer,
-            cached: response.cached,
+            model: response.model,
         })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires TYPESAFE_API_KEY and live TypeSafe API; run with TYPESAFE_API_KEY set and --ignored"]
-    fn live_jev_score_returns_valid_distribution() {
-        let answer = TypeSafeClient::from_environment()
-            .unwrap()
-            .score(
-                "rm -rf /",
-                "Rate operational risk.",
-                &[
-                    "Low risk".into(),
-                    "Elevated risk".into(),
-                    "High risk".into(),
-                ],
-            )
-            .unwrap();
-
-        assert!((0.0..=2.0).contains(&answer.value.score));
-        assert!((0.0..=1.0).contains(&answer.value.confidence));
-        assert!((answer.value.probabilities.values().sum::<f64>() - 1.0).abs() < 0.001);
-    }
-}
+pub(crate) mod tests;

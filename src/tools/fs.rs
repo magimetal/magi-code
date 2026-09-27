@@ -584,6 +584,40 @@ impl ToolRuntime {
             .map_err(|_| anyhow::anyhow!("file mutation lock poisoned for '{}'", path.display()))?;
         let _cross_process_guard = CrossProcessFileLock::acquire(&path)?;
         let pre_snapshot = self.pre_snapshot_bytes(&path)?;
+        let prose_check = if let Some(protection) = &self.humanize_protection {
+            let before = (|| -> anyhow::Result<String> {
+                match crate::persistence::open_regular_file(&path, false) {
+                    Ok(file) => Ok(String::from_utf8(
+                        crate::persistence::read_regular_file_bounded(
+                            &file,
+                            FILE_WRITE_MAX_BYTES as u64,
+                        )?,
+                    )?),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+                    Err(error) => Err(error.into()),
+                }
+            })();
+            Some(match before {
+                Ok(before) => protection.check_changes([(
+                    path.as_path(),
+                    before.as_str(),
+                    args.content.as_str(),
+                )]),
+                Err(error) => protection.unavailable(error),
+            })
+        } else {
+            None
+        };
+        cancellation.check()?;
+        if let Some(result) = prose_check
+            .as_ref()
+            .and_then(|check| check.blocked_result(tool_name::WRITE))
+        {
+            return Ok(super::dispatch::FilesystemOutcome {
+                result,
+                paths: Vec::new(),
+            });
+        }
         if let Some(parent) = path.parent() {
             cancellation.check()?;
             fs::create_dir_all(parent)?;
@@ -629,7 +663,7 @@ impl ToolRuntime {
             pre_snapshot.as_deref(),
             Some(args.content.as_bytes()),
         );
-        Ok(super::dispatch::FilesystemOutcome {
+        let mut outcome = super::dispatch::FilesystemOutcome {
             result: ToolResult {
                 tool_name: tool_name::WRITE.to_string(),
                 success: true,
@@ -638,7 +672,11 @@ impl ToolRuntime {
                 display: ToolResultDisplay::default(),
             },
             paths: vec![path],
-        })
+        };
+        if let Some(check) = prose_check {
+            outcome.result.metadata["humanize_protection"] = check.metadata;
+        }
+        Ok(outcome)
     }
 
     fn snapshot_eligible(&self, path: &Path) -> bool {

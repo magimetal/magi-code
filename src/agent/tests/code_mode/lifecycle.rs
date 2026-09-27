@@ -264,6 +264,7 @@ fn code_mode_quarantine_hides_structured_fields_and_preserves_host_warning() {
         &persistence,
         &result,
         "Content quarantined",
+        &json!({}),
         &AgentCancellation::default(),
         &crate::code_mode::engine::MemoryBudget::new(32 * 1024 * 1024, Default::default()),
     )
@@ -652,7 +653,7 @@ fn code_mode_assesses_structured_inner_results_once_and_withholds_quarantined_co
                 }
             }
             reader.read_exact(&mut vec![0; length]).unwrap();
-            let body = r#"{"answers":{"instruction_presence":{"type":"noul","noul":1.0},"injection_likelihood":{"type":"noul","noul":1.0},"impact":{"type":"score","score":2.0,"confidence":1.0,"probabilities":{"2":1.0}}}}"#;
+            let body = r#"{"model":"jev-1.13.0","answers":{"instruction_presence":{"type":"noul","noul":1.0},"injection_likelihood":{"type":"noul","noul":1.0},"impact":{"type":"score","score":2.0,"confidence":1.0,"probabilities":{"2":1.0}}}}"#;
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });

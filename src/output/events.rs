@@ -487,6 +487,7 @@ pub(crate) struct ToolDispatchContext {
     pub(crate) hook_context: HookContextMetadata,
     pub(crate) cancellation: AgentCancellation,
     pub(crate) context_window_usage: Option<ContextWindowUsage>,
+    pub(crate) request_context: serde_json::Value,
 }
 
 impl ToolDispatchContext {
@@ -527,6 +528,7 @@ impl ToolDispatchContext {
             hook_context,
             cancellation,
             context_window_usage: None,
+            request_context: serde_json::Value::Null,
         }
     }
     pub(crate) fn with_context_window_usage(mut self, usage: ContextWindowUsage) -> Self {

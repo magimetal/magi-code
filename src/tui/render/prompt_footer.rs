@@ -43,11 +43,12 @@ pub(super) fn draw_prompt_footer(frame: &mut Frame<'_>, area: Rect, state: &Miss
 }
 
 fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
-    let auto = &state.auto_compaction;
+    let auto = state.auto_compaction.for_provider(&state.provider);
     let policy = state
         .context_usage
-        .and_then(|usage| crate::agent::runner::auto_compaction_policy(auto, usage.max_tokens));
-    let auto_label = auto_compaction_label(auto, state.context_usage.map(|usage| usage.max_tokens));
+        .and_then(|usage| crate::agent::runner::auto_compaction_policy(&auto, usage.max_tokens));
+    let auto_label =
+        auto_compaction_label(&auto, state.context_usage.map(|usage| usage.max_tokens));
     let usage = state.context_usage;
     let context = usage.map_or_else(
         || "—%".to_string(),
@@ -425,6 +426,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(auto_compaction_label(&auto, Some(1001)), "Compact at 50%");
+    }
+
+    #[test]
+    fn claude_subscription_footer_shows_enforced_policy_and_restores_other_provider_settings() {
+        let mut state = footer_state();
+        state.provider = crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER.to_string();
+        state.auto_compaction.enabled = false;
+        state.auto_compaction.threshold_percent = None;
+        state.auto_compaction.threshold_tokens = Some(900_000);
+        let text = footer_text(&state, true).to_string();
+        assert!(text.contains("Compact at 202k tokens"), "{text}");
+        state.provider = crate::providers::ANTHROPIC_PROVIDER.to_string();
+        let text = footer_text(&state, true).to_string();
+        assert!(text.contains("Auto off"), "{text}");
     }
 
     #[test]

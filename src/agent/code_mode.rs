@@ -44,6 +44,7 @@ pub(super) fn protected_result(
     persistence: &SessionPersistence<'_>,
     result: &ToolResult,
     provider_output: &str,
+    protection_context: &Value,
     cancellation: &AgentCancellation,
     memory: &std::sync::Arc<crate::code_mode::engine::MemoryBudget>,
 ) -> anyhow::Result<Value> {
@@ -69,7 +70,11 @@ pub(super) fn protected_result(
             Some(tools) => {
                 let encoded = serde_json::to_string(&structured)?;
                 tools
-                    .assess_tool_result_for_prompt_injection(&result.tool_name, &encoded)
+                    .assess_tool_result_for_prompt_injection(
+                        &result.tool_name,
+                        &encoded,
+                        protection_context,
+                    )
                     .map(|(assessment, enforced)| {
                         (
                             assessment.metadata(enforced),
@@ -205,7 +210,10 @@ pub(super) fn execute(
                         if let Some(diagnostic) = after_hook_failure { return Err(HookPolicyError::new(diagnostic).into()); }
                         cancellation.check()?;
                         protected_result(Some(tools), &nested, &tool_result,
-                            &provider_result.output, cancellation, &request.memory)
+                            &provider_result.output, &json!({
+                                "user_context": context.request_context,
+                                "tool_arguments": crate::typesafe::evidence::excerpt(&inner.arguments.to_string(), 4096),
+                            }), cancellation, &request.memory)
                     }
                     ToolExecutionOutcome::BeforeHookFailed { diagnostic, tool_result } => {
                         tool_lifecycle::emit_tool_finished(&mut inner_sink, activity.activity_id, &inner, &tool_result)?;

@@ -233,6 +233,8 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 | `agent.compaction.auto.threshold_tokens` | Default `null` (unset); accepts a positive fixed projected-token count. With both triggers, the first reached wins and continuation uses the lower effective cutoff. |
 | `agent.compaction.auto.max_compactions_per_run` | Default `4`; `1..=255` sets a finite primary/child run limit; `0` removes only this count cap, not provider/tool/context/cancellation bounds. |
 
+`claude-subscription` always enables context checks and automatic compaction for eligible sessions. Its effective context maximum and fixed compaction threshold are capped at 202,000 tokens, regardless of catalog metadata or higher overrides; lower thresholds and the context reserve still apply. See [context limits](sessions-context-cache.md#handle-context-limits).
+
 ```json
 {
   "agent": {

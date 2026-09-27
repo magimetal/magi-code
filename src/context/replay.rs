@@ -26,6 +26,7 @@ pub(crate) struct ConversationReplay {
     pub legacy_lossy_events: Vec<String>,
     pub session_read_diagnostics: Vec<SessionReadDiagnostic>,
     pub replay_diagnostics: Vec<String>,
+    pub warnings: Vec<String>,
     pub(crate) task_scope: Result<Option<crate::sessions::task_scope::TaskScope>, String>,
 }
 
@@ -108,6 +109,7 @@ fn empty_conversation_replay() -> ConversationReplay {
         legacy_lossy_events: Vec::new(),
         session_read_diagnostics: Vec::new(),
         replay_diagnostics: Vec::new(),
+        warnings: Vec::new(),
         task_scope: Ok(None),
     }
 }
@@ -246,9 +248,10 @@ fn build_conversation_replay_from_events_with_diagnostics(
                 .push(ProviderConversationItem::Message(ChatMessage::user(note)));
         }
     }
-    for event in events.iter().skip(start_index) {
+    let assessments = crate::prompt_injection_protection::RecordedAssessments::new(events);
+    for (index, event) in events.iter().enumerate().skip(start_index) {
         if event.session_id == session_id {
-            builder.push_event(event);
+            builder.push_event(event, assessments.for_result(index));
         }
     }
     builder.finish();
@@ -258,6 +261,7 @@ fn build_conversation_replay_from_events_with_diagnostics(
         legacy_lossy_events: builder.legacy_lossy_events,
         session_read_diagnostics: Vec::new(),
         replay_diagnostics,
+        warnings: builder.warnings,
         task_scope: crate::sessions::task_scope::from_events(session_id, events),
     }
 }
@@ -267,6 +271,7 @@ struct ConversationReplayBuilder {
     items: Vec<ProviderConversationItem>,
     legacy_lossy_events: Vec<String>,
     replay_diagnostics: Vec<String>,
+    warnings: Vec<String>,
     pending_assistant: String,
     assistant_segment_start: usize,
     exact_provider_call_ids: std::collections::HashSet<String>,
@@ -311,7 +316,7 @@ impl ConversationReplayBuilder {
         )));
     }
 
-    fn push_event(&mut self, event: &SessionEvent) {
+    fn push_event(&mut self, event: &SessionEvent, assessment: &Value) {
         if let Some(turn) = self.active_turn.as_mut() {
             turn.code_mode.observe(event);
         }
@@ -409,7 +414,7 @@ impl ConversationReplayBuilder {
             }
             Some(SessionEventKind::ToolResult) => {
                 self.flush_assistant_chunks();
-                self.push_tool_result(event);
+                self.push_tool_result(event, assessment);
                 self.start_assistant_segment();
             }
             Some(SessionEventKind::ProviderContextItem) => {
@@ -783,7 +788,7 @@ impl ConversationReplayBuilder {
         })));
     }
 
-    fn push_tool_result(&mut self, event: &SessionEvent) {
+    fn push_tool_result(&mut self, event: &SessionEvent, assessment: &Value) {
         let Some(call_id) = event.payload.get("call_id").and_then(Value::as_str) else {
             self.push_legacy_note(event);
             return;
@@ -818,10 +823,22 @@ impl ConversationReplayBuilder {
             .get("success")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        if assessment.is_null() {
+            const WARNING: &str = "History contains tool output without recorded prompt-injection policy; replay preserves it without claiming assessment. Start a new session if that history is untrusted.";
+            if !self.warnings.iter().any(|message| message == WARNING) {
+                self.warnings.push(WARNING.into());
+            }
+        }
+        let protected_output =
+            crate::prompt_injection_protection::replay_projection(output, assessment);
+        let projection_changed_output = protected_output
+            .as_deref()
+            .is_some_and(|protected| protected != output);
+        let output = protected_output.as_deref().unwrap_or(output);
         let original_chars = output.chars().count();
         let mut output = compact_historical_tool_output(output, &tool_name, success);
         if tool_name == "code_mode"
-            && original_chars > REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT
+            && (projection_changed_output || original_chars > REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT)
             && let Some(summary) = result.pointer("/metadata/code_mode_execution")
         {
             output.push_str("\nHost-owned Code Mode execution evidence and warnings:\n");
@@ -883,7 +900,16 @@ impl ConversationReplayBuilder {
     }
 
     fn push_legacy_note(&mut self, event: &SessionEvent) {
-        let content = event_line(event);
+        let content = if event.kind() == Some(SessionEventKind::ToolResult)
+            && event.payload["result"]["metadata"]["prompt_injection_protection"]["enforced"]
+                .as_bool()
+                == Some(true)
+        {
+            "Unmatched protected tool result withheld; raw event remains in local session history."
+                .into()
+        } else {
+            event_line(event)
+        };
         self.legacy_lossy_events.push(event.event_type.clone());
         self.push_replay_item(ProviderConversationItem::LegacyReplayNote {
             event_type: event.event_type.clone(),
