@@ -169,8 +169,9 @@ fn visual_text_excludes_card_decoration_and_keeps_labels() {
     let text = visual_text(&state);
     assert!(text.contains("User: hello"));
     assert!(text.contains("Agent\n  world"));
-    assert!(!text.contains('┌'));
-    assert!(!text.contains('│'));
+    for border in ['┌', '┐', '└', '┘', '│', '─'] {
+        assert!(!text.contains(border), "copy text leaked {border}: {text}");
+    }
 }
 
 #[test]
