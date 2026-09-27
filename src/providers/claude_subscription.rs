@@ -2,7 +2,9 @@
 use super::{
     Provider, ProviderEvent, ProviderRequest,
     anthropic::parse_captured_sse,
-    claude_admission::{ClaudeAdmission, claude_error_hint},
+    claude_admission::{
+        CLAUDE_MAX_REQUEST_DURATION, CLAUDE_STARTUP_TIMEOUT, ClaudeAdmission, claude_error_hint,
+    },
     claude_projection::ClaudeProjection,
 };
 use crate::{cancellation::AgentCancellation, tools::process::terminate_child_tree_and_wait};
@@ -17,7 +19,7 @@ use std::{
 };
 
 const MAX_NATIVE_LINE: u64 = 1024 * 1024;
-const NATIVE_TIMEOUT: Duration = Duration::from_secs(300);
+const NATIVE_PROGRESS_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// `cwd` is the host workspace; Claude CLI reports it as its working directory.
 pub(super) struct ClaudeSubscriptionProvider {
@@ -299,6 +301,13 @@ impl Provider for ClaudeSubscriptionProvider {
             &receiver,
             &projection.frames,
             cancellation,
+            NativeDeadline::new(
+                CLAUDE_STARTUP_TIMEOUT,
+                request
+                    .semantic_progress_timeout()
+                    .unwrap_or(NATIVE_PROGRESS_TIMEOUT),
+                CLAUDE_MAX_REQUEST_DURATION,
+            ),
         );
         // Always terminate descendants before checking relay status, even on successful CLI exit.
         let cleanup = child
@@ -414,17 +423,98 @@ impl Drop for OwnedChild {
     }
 }
 
+struct NativeDeadline {
+    startup_deadline: Instant,
+    progress_deadline: Option<Instant>,
+    overall_deadline: Instant,
+    progress_timeout: Duration,
+}
+
+impl NativeDeadline {
+    fn new(startup: Duration, progress: Duration, overall: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            startup_deadline: now + startup,
+            progress_deadline: None,
+            overall_deadline: now + overall,
+            progress_timeout: progress,
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        let now = Instant::now();
+        if now >= self.overall_deadline {
+            bail!("Claude CLI exceeded overall time limit");
+        }
+        if now >= self.progress_deadline.unwrap_or(self.startup_deadline) {
+            if self.progress_deadline.is_some() {
+                bail!("Claude CLI timed out waiting for progress");
+            }
+            bail!("Claude CLI startup timed out waiting for output");
+        }
+        Ok(())
+    }
+
+    fn observe(&mut self, event: &Value) {
+        if native_event_has_progress(event) {
+            self.progress_deadline = Some(Instant::now() + self.progress_timeout);
+        }
+    }
+}
+
+// Count generated content, not pings, startup metadata, or history replay acknowledgments.
+// Output remains withheld until the complete upstream response has been validated.
+fn native_event_has_progress(event: &Value) -> bool {
+    if event.get("type").and_then(Value::as_str) != Some("stream_event") {
+        return false;
+    }
+    let event = &event["event"];
+    let nonempty = |value: &Value| value.as_str().is_some_and(|text| !text.is_empty());
+    match event.get("type").and_then(Value::as_str) {
+        Some("content_block_start") => {
+            let block = &event["content_block"];
+            match block.get("type").and_then(Value::as_str) {
+                Some("tool_use") => nonempty(&block["id"]) && nonempty(&block["name"]),
+                Some("text") => nonempty(&block["text"]),
+                Some("thinking") => nonempty(&block["thinking"]),
+                Some("redacted_thinking") => nonempty(&block["data"]),
+                _ => false,
+            }
+        }
+        Some("content_block_delta") => {
+            let delta = &event["delta"];
+            let field = match delta.get("type").and_then(Value::as_str) {
+                Some("text_delta") => "text",
+                Some("thinking_delta") => "thinking",
+                Some("signature_delta") => "signature",
+                Some("redacted_thinking_delta") => "data",
+                Some("input_json_delta") => "partial_json",
+                _ => return false,
+            };
+            nonempty(&delta[field])
+        }
+        _ => false,
+    }
+}
+
 fn receive(
     receiver: &mpsc::Receiver<Option<Vec<u8>>>,
     cancel: &AgentCancellation,
-    deadline: Instant,
+    deadline: &NativeDeadline,
 ) -> Result<Option<Value>> {
     loop {
         cancel.check()?;
-        if Instant::now() >= deadline {
-            bail!("Claude CLI timed out");
-        }
-        match receiver.recv_timeout(Duration::from_millis(100)) {
+        deadline.check()?;
+        let wait = deadline
+            .progress_deadline
+            .unwrap_or(deadline.startup_deadline)
+            .min(deadline.overall_deadline)
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_millis(100));
+        let received = receiver.recv_timeout(wait);
+        cancel.check()?;
+        deadline.check()?;
+        match received {
             Ok(Some(line)) => {
                 return serde_json::from_slice(&line)
                     .map(Some)
@@ -469,8 +559,8 @@ fn run_native(
     receiver: &mpsc::Receiver<Option<Vec<u8>>>,
     frames: &[Value],
     cancellation: &AgentCancellation,
+    mut deadline: NativeDeadline,
 ) -> Result<NativeCompletion> {
-    let deadline = Instant::now() + NATIVE_TIMEOUT;
     let mut stdin = child.stdin.take().context("Claude CLI missing stdin")?;
     #[cfg(unix)]
     {
@@ -483,9 +573,7 @@ fn run_native(
         let mut remaining = encoded.as_slice();
         while !remaining.is_empty() {
             cancellation.check()?;
-            if Instant::now() >= deadline {
-                bail!("Claude CLI stdin timed out");
-            }
+            deadline.check().context("writing Claude CLI stdin")?;
             match stdin.write(remaining) {
                 Ok(0) => bail!("Claude CLI stdin closed"),
                 Ok(count) => remaining = &remaining[count..],
@@ -497,7 +585,7 @@ fn run_native(
         }
         if frame.get("shouldQuery") == Some(&Value::Bool(false)) {
             loop {
-                let event = receive(receiver, cancellation, deadline)?
+                let event = receive(receiver, cancellation, &deadline)?
                     .context("Claude CLI exited before replay acknowledgment")?;
                 if replay_acknowledged(&event)? {
                     break;
@@ -514,7 +602,8 @@ fn run_native(
         is_error: false,
         error_hint: None,
     };
-    while let Some(event) = receive(receiver, cancellation, deadline)? {
+    while let Some(event) = receive(receiver, cancellation, &deadline)? {
+        deadline.observe(&event);
         match event.get("type").and_then(Value::as_str) {
             Some("assistant") => {
                 if event.get("error").is_some() || event.pointer("/message/error").is_some() {
@@ -555,6 +644,186 @@ fn run_native(
 mod tests {
     use super::*;
     use crate::providers::ChatMessage;
+
+    #[cfg(unix)]
+    fn run_scripted_claude(
+        script: Vec<(Duration, Value)>,
+        frames: &[Value],
+        deadline: NativeDeadline,
+    ) -> Result<NativeCompletion> {
+        use std::os::unix::process::CommandExt;
+
+        let mut child = OwnedChild(Some(
+            Command::new("sh")
+                .args(["-c", "cat >/dev/null"])
+                .stdin(Stdio::piped())
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+        ));
+        let (sender, receiver) = mpsc::sync_channel(16);
+        let writer = thread::spawn(move || {
+            for (delay, event) in script {
+                thread::sleep(delay);
+                if sender
+                    .send(Some(serde_json::to_vec(&event).unwrap()))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let outcome = run_native(
+            child.0.as_mut().unwrap(),
+            &receiver,
+            frames,
+            &AgentCancellation::default(),
+            deadline,
+        );
+        drop(receiver);
+        writer.join().unwrap();
+        outcome
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn claude_generation_outlives_startup_limit_while_content_arrives() {
+        let progress = [
+            json!({"type":"content_block_start","content_block":{"type":"thinking","thinking":"Considering"}}),
+            json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":" the request"}}),
+            json!({"type":"content_block_delta","delta":{"type":"signature_delta","signature":"opaque"}}),
+            json!({"type":"content_block_start","content_block":{"type":"redacted_thinking","data":"opaque"}}),
+            json!({"type":"content_block_delta","delta":{"type":"redacted_thinking_delta","data":"more"}}),
+            json!({"type":"content_block_delta","delta":{"type":"text_delta","text":"Checking file"}}),
+            json!({"type":"content_block_start","content_block":{"type":"tool_use","id":"call_1","name":"mcp__magi__read"}}),
+            json!({"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"paths\":[\"Cargo.toml\"]}"}}),
+        ];
+        let mut script: Vec<_> = progress
+            .into_iter()
+            .map(|event| {
+                (
+                    Duration::from_millis(400),
+                    json!({"type":"stream_event","event":event}),
+                )
+            })
+            .collect();
+        script.extend([
+            (Duration::ZERO, json!({"type":"assistant"})),
+            (
+                Duration::ZERO,
+                json!({"type":"stream_event","event":{"type":"message_stop"}}),
+            ),
+            (
+                Duration::ZERO,
+                json!({"type":"result","subtype":"success","is_error":false}),
+            ),
+        ]);
+        let completion = run_scripted_claude(
+            script,
+            &[],
+            NativeDeadline::new(
+                Duration::from_secs(1),
+                Duration::from_millis(700),
+                Duration::from_secs(10),
+            ),
+        )
+        .unwrap();
+        assert!(completion.assistant && completion.result && completion.stop);
+        assert!(!completion.is_error);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn claude_stalled_generation_times_out_with_or_without_keepalives() {
+        let noise = [
+            json!({"type":"stream_event","event":{"type":"ping"}}),
+            json!({"type":"system","subtype":"status"}),
+            json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":""}}}),
+        ];
+        for keepalives in [false, true] {
+            let mut script = vec![(
+                Duration::ZERO,
+                json!({
+                    "type":"stream_event","event":{"type":"content_block_delta",
+                    "delta":{"type":"text_delta","text":"Started"}}
+                }),
+            )];
+            if keepalives {
+                script.extend((0..30).map(|index| {
+                    (
+                        Duration::from_millis(20),
+                        noise[index % noise.len()].clone(),
+                    )
+                }));
+            } else {
+                script.push((Duration::from_millis(400), noise[0].clone()));
+            }
+            let error = run_scripted_claude(
+                script,
+                &[],
+                NativeDeadline::new(
+                    Duration::from_secs(1),
+                    Duration::from_millis(200),
+                    Duration::from_secs(5),
+                ),
+            )
+            .err()
+            .expect("stalled generation must time out");
+            assert_eq!(
+                error.to_string(),
+                "Claude CLI timed out waiting for progress"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn claude_startup_and_history_replay_have_fixed_deadlines() {
+        for frames in [
+            vec![],
+            vec![json!({"shouldQuery":false,"message":{"role":"user","content":"history"}})],
+        ] {
+            let event = if frames.is_empty() {
+                json!({"type":"system","subtype":"init"})
+            } else {
+                // Replayed content cannot extend the wait for its zero-turn acknowledgment.
+                json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"old"}}})
+            };
+            let error = run_scripted_claude(
+                vec![(Duration::from_millis(20), event); 30],
+                &frames,
+                NativeDeadline::new(
+                    Duration::from_millis(200),
+                    Duration::from_secs(1),
+                    Duration::from_secs(5),
+                ),
+            )
+            .err()
+            .expect("startup must time out");
+            assert_eq!(
+                error.to_string(),
+                "Claude CLI startup timed out waiting for output"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn claude_overall_limit_stops_continuous_generation() {
+        let event = json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"More"}}});
+        let error = run_scripted_claude(
+            vec![(Duration::from_millis(20), event); 30],
+            &[],
+            NativeDeadline::new(
+                Duration::from_secs(1),
+                Duration::from_secs(1),
+                Duration::from_millis(200),
+            ),
+        )
+        .err()
+        .expect("overall limit must stop continuous generation");
+        assert_eq!(error.to_string(), "Claude CLI exceeded overall time limit");
+    }
 
     #[test]
     #[cfg(unix)]

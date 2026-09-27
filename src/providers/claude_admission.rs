@@ -18,7 +18,8 @@ const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 // cancellation by at most one write timeout because `write_all_cancellable`
 // re-checks cancellation. Revisit if admission latency is measured as material.
 const SOCKET_POLL: Duration = Duration::from_millis(100);
-const REQUEST_DEADLINE: Duration = Duration::from_secs(300);
+pub(super) const CLAUDE_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
+pub(super) const CLAUDE_MAX_REQUEST_DURATION: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Default)]
 struct AdmissionState {
@@ -313,7 +314,7 @@ fn serve(
 ) -> Result<()> {
     socket.set_read_timeout(Some(SOCKET_POLL))?;
     socket.set_write_timeout(Some(SOCKET_POLL))?;
-    let deadline = Instant::now() + REQUEST_DEADLINE;
+    let deadline = Instant::now() + CLAUDE_STARTUP_TIMEOUT;
     let mut data = Vec::new();
     let mut buffer = [0u8; 8192];
     let end = loop {
@@ -459,7 +460,9 @@ fn serve(
     let relay = runtime.block_on(async {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(REQUEST_DEADLINE)
+            .connect_timeout(CLAUDE_STARTUP_TIMEOUT)
+            // The native reader owns the progress deadline and drops this relay on timeout.
+            .timeout(CLAUDE_MAX_REQUEST_DURATION)
             .build()?;
         let request = client
             .post(format!("{upstream}/v1/messages{query}"))

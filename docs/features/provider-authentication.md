@@ -83,7 +83,9 @@ Each request starts a fresh, unmodified Claude CLI process and a temporary local
 
 Magi-code still runs tools, handles approvals, and owns session history and compaction. Claude sees the tool definitions and can request tool calls, but the CLI cannot execute them; magi-code does. Magi-code holds back CLI output until the full response and its token usage have arrived.
 
-Reasoning levels other than default map to the CLI's `--effort` flag. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The CLI and relay each allow 300 seconds per request. The relay respects your proxy environment settings.
+Reasoning levels other than default map to the CLI's `--effort` flag. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The relay respects your proxy environment settings.
+
+Requests allow five minutes for startup and the first generated content, then five minutes without further progress. Text, reasoning (including signatures and redacted reasoning), and tool-call output reset the progress timer; keepalives and metadata do not. An internal per-request progress timeout can override the five-minute inactivity limit. A separate 30-minute overall limit bounds each generation. Timeouts stop both the CLI process group and its relay; buffered partial output is not committed.
 
 When a request is rejected, magi-code shows the HTTP status and a short error category. It never logs raw upstream responses or CLI stderr.
 

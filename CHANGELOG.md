@@ -93,6 +93,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Keep Claude subscription requests running while text, reasoning, or tool-call output arrives instead of stopping after five minutes total. Retain five-minute startup and inactivity limits, ignore keepalives, and cap each generation at 30 minutes. Timeout errors now distinguish startup, stalled output, and the overall limit.
 - Keep Anthropic tool results ahead of interleaved context hints in outgoing messages, including Claude subscription replay, without rewriting saved history. Report upstream HTTP errors before follow-up request denials so the Claude relay does not hide the original failure.
 - Preserve prompt-injection decisions through session replay and compaction despite intervening background writes or storage redaction. Save execution evidence before assessment, withhold incomplete or oversized protected output, and warn when replaying legacy unassessed history.
 - Check added or replacement prose against prepared file contents under mutation locks. Deletion-only edits skip assessment; service failures no longer request prose rewrites.
