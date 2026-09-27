@@ -23,6 +23,8 @@ fn judgment_server(
                 assert!(Instant::now() < deadline, "expected classifier request");
                 thread::sleep(Duration::from_millis(5));
             };
+            // Accepted sockets inherit the listener's nonblocking mode on macOS.
+            stream.set_nonblocking(false).unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
