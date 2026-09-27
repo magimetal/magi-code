@@ -641,6 +641,7 @@ mod tests {
         assert!(find_text(buffer, "Session:").is_none());
         assert!(find_text(buffer, "running prompt…").is_none());
         assert!(find_text(buffer, "[Alt-C]").is_none());
+        assert!(find_text(buffer, "inspect").is_none());
     }
 
     #[test]
