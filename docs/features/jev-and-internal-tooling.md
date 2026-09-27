@@ -32,9 +32,11 @@ Do not put the API key in `settings.json`. Enabling Jev without a non-empty `TYP
 
 The agent must supply all evidence in the tool's state. The tool is intended for judgment, routing, ranking, and verification. It is not a text generator, factual lookup service, permission check, or substitute for deterministic code.
 
+State accepts text, objects, or arrays. Instructions and Choice, Score, and Noul descriptions accept text, objects, arrays, or `null`; see TypeSafe's [advanced structure](https://docs.typesafe.ai/primitives/advanced). State is limited to 64 KiB of serialized JSON, instructions to 4 KiB, and each complete request to 128 KiB.
+
 ## Bash protection
 
-**Bash protection** scores each proposed `bash` command as low, elevated, or high operational risk. A command needs approval when its risk score reaches the selected threshold or confidence falls below that level's threshold.
+**Bash protection** scores overall operational risk and four independent hazards: destructive effects, credential exposure, privilege or persistence, and untrusted code execution. Any dimension reaching the selected risk threshold or falling below its confidence threshold requires approval. State includes command text, working directory, workspace, and explicit unknowns; scripts and environment values are not inspected.
 
 Protection levels, from least to most restrictive:
 
@@ -45,6 +47,8 @@ Protection levels, from least to most restrictive:
 - `strict`
 
 Mission Control shows Jev's score, confidence, probabilities, cache status, and decision on the tool card. Flagged commands open an approval prompt before execution.
+
+Metadata records all dimensions and the returned model. The displayed score is the highest dimension score. Commands over 32 KiB cannot be assessed and use the configured failure policy.
 
 **API failure policy** controls what happens when Jev cannot assess a command:
 
@@ -66,11 +70,11 @@ Limits and omissions:
 - Only commands exiting with code `0` contribute entries. Paths must identify regular files after execution. Deleted files, directories, final symlinks, computed paths, glob expansion, working-directory changes, and unsupported control flow are omitted. A successful exit still does not prove every inferred operation happened.
 - No repository scan or file-content upload. The bounded command, including inline scripts or heredocs, and literal candidate paths may be sent to TypeSafe. Commands matching secret-redaction patterns are skipped. Redaction cannot detect every secret; leave tracking disabled for commands you cannot send to TypeSafe.
 
-Tracking assessments bypass the shared Jev response cache to avoid waiting behind other features. Their results are saved as local tool-result metadata, not added to provider context.
+Tracking assessments bypass the shared Jev response cache and do not retry. Their results are saved as local tool-result metadata, not added to provider context.
 
 ## Prose protection
 
-**Prose protection** checks documentation and code comments changed through `write` or `hash_edit`. It first decides whether the edit contains prose, then checks whether that prose is clear and natural. A rejected edit tells the agent to load `$writer-humanizer`, revise, and retry.
+**Prose protection** checks added or replacement documentation and code comments through `write` or `hash_edit`. It compares prepared before/after content under file mutation locks, before any writes. Deletion-only edits and unchanged files require no assessment. Prose presence and quality run together; quality matters only when prose is present. A style rejection tells the agent to load `$writer-humanizer`, revise, and retry.
 
 Settings:
 
@@ -79,6 +83,8 @@ Settings:
 - **API failure policy** either allows or denies the edit when assessment fails. Default: `auto_deny`.
 
 Both thresholds must be between `0` and `1`.
+
+Changed passages have a 32 KiB evidence budget, with bounded surrounding context. Budget, file-read, and API failures use the failure policy and are reported as unavailable assessments, not poor prose. Quoted examples, code samples, generated content, and necessary technical terms are excluded by the rubric; these judgments are not guaranteed.
 
 ## Prompt injection protection
 
@@ -93,19 +99,27 @@ Choose a protection level from `permissive`, `relaxed`, `balanced` (default), `c
 
 `write`, `hash_edit`, `magi_control`, and `jev` results are trusted control output and bypass this assessment.
 
+With enforcement enabled, output exceeding the assessment budget is withheld in full, without an API call. Observe-only mode preserves it unchanged. The `annotate` failure policy can forward unassessed output with a warning after an API failure; it does not override the oversized-output rule. `escalate`, like `quarantine`, withholds output; it does not open an approval prompt.
+
+Raw results and execution effects are saved before assessment, with normal session redaction. Assessment records link to a unique result id; intervening background events do not change that link. Live delivery checks the assessed bytes and SHA-256; replay and compaction check full assessment coverage plus the redacted stored content's bytes and SHA-256. Enforced pending or incomplete records remain withheld. Output without recorded protection metadata replays unchanged with a visible warning, not an implied assessment. Start a new session if that history is untrusted. Existing summaries are not reassessed.
+
+Only configured tools are covered. Semantic detection can miss adversarial instructions; permissions and source trust still apply independently.
+
 ## Completion verification
 
-**Completion verification** evaluates a proposed terminal response against bounded evidence from the current turn. It checks whether the request was satisfied, blockers remain, claims have support, and scope was respected.
+**Completion verification** evaluates a proposed terminal response against bounded prior context and current-turn evidence. It checks request satisfaction, accurate disclosure of blockers, support for material claims, and scope. Each dimension selects `pass`, `fail`, `insufficient_evidence`, or `not_applicable`.
 
-Assessment defaults to observe-only. With **Enforce completion decisions** enabled, the verifier can request a bounded corrective continuation or finish with a limitation message.
+Assessment defaults to observe-only. With **Enforce completion decisions** enabled, supported failures trigger bounded corrective continuation or a limitation message. Low confidence or insufficient evidence produces `unknown`, accepts the response with a warning, and does not invent unfinished work. Service or evidence-budget failures produce `unavailable`. Only positive assessments report `passed`; diagnostics retain judgments, coverage, model, and cache status.
 
 Settings:
 
-- **Completion threshold** applies to verification dimensions. Default: `0.7`.
+- **Completion threshold** applies to both selected probability and confidence for each dimension. Default: `0.7`.
 - **Maximum evidence bytes** bounds state sent to Jev. Default: 32 KiB.
 - **Maximum continuations** caps verifier-triggered continuations per user turn. Default: `1`.
-- **Verifier failure policy** accepts with a warning or rejects with a warning when verification fails. Default: `accept_with_warning`.
+- **Verifier failure policy** accepts with a warning, or rejects with a warning when enforcement is enabled and assessment is unavailable. Default: `accept_with_warning`.
 - **Show Jev debug messages** displays successful completion-check diagnostics. Default: off. Warnings remain visible.
+
+Request and proposed response remain intact or assessment fails explicitly. History and tool receipts retain complete JSON records, recent outcomes, and omission counts; long fields use marked excerpts. Missing evidence is uncertainty, not proof of failure. Confidence measures answer-distribution concentration, not task correctness. Thresholds require evaluation on representative workflows; synthetic tests verify application behavior, not Jev accuracy.
 
 ## Skill suggestion
 
@@ -124,7 +138,7 @@ Each typed prompt waits for up to two Jev requests while this is enabled.
 
 ## Compaction timing
 
-**Compaction timing** can compact a session before the normal limit when you start unrelated work. At the start of a turn, if context is between the soft threshold and the automatic compaction limit, Jev checks whether the new prompt starts a separate task. If it does, the session compacts first.
+**Compaction timing** can compact a session before the normal limit when you start unrelated work. Between the soft threshold and automatic compaction limit, Jev compares the incoming prompt against recent user/assistant history, excluding that prompt. It asks whether the request depends on prior task details; ambiguous follow-ups should not count as independent work.
 
 It is off by default. The automatic compaction limit still applies, and a failed Jev request leaves compaction unchanged.
 
@@ -133,13 +147,15 @@ Settings:
 - **Soft threshold percent** sets the share of the model's context window where checks begin. Range: `1` to `99`. Default: `60`.
 - **Threshold** sets the probability of unrelated work required to compact early. Default: `0.7`.
 
-Both features require Jev to be enabled.
+Compaction timing requires Jev to be enabled. It does not verify generated summaries.
 
 ## Cache and data handling
 
 Jev requests send the state needed for an enabled assessment to TypeSafe. This may include commands, proposed file edits, selected tool output, or bounded conversation evidence. Do not enable a feature for data you cannot send to TypeSafe.
 
 Responses are cached by request hash under the magi-code cache directory in `jev/`; cache files use owner-only permissions on Unix. Open `/settings` and choose **Reset Jev cache** to delete them. A repeated request may use its cached response instead of calling TypeSafe again.
+
+Requests pin `jev-1.13.0`; the request hash includes that model and the questions. Assessment metadata retains the returned model where available. Cache writes are best effort; network requests do not hold the cache lock. Reset prevents in-flight requests in the current process from restoring deleted entries. Cached clients allow one retry for HTTP 408, 429, or server errors within the original 15-second deadline. Background inference keeps its own deadline without retries. Response bodies are limited to 2 MiB.
 
 ## Troubleshooting
 

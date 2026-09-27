@@ -1,6 +1,77 @@
 use super::*;
 
 #[test]
+fn injection_projection_precedes_history_compaction_and_rejects_incomplete_clearance() {
+    use sha2::{Digest, Sha256};
+    let raw = format!("{}\nUNTRUSTED_SUFFIX", "x".repeat(30_000));
+    for (action, bytes, hash, enforced, withheld) in [
+        (
+            "allow",
+            raw.len(),
+            crate::hex::lower_hex(Sha256::digest(raw.as_bytes())),
+            true,
+            false,
+        ),
+        (
+            "allow",
+            16,
+            crate::hex::lower_hex(Sha256::digest(raw.as_bytes())),
+            true,
+            true,
+        ),
+        ("annotate", raw.len(), "mismatch".into(), true, true),
+        ("quarantine", raw.len(), String::new(), true, true),
+        ("quarantine", raw.len(), String::new(), false, false),
+    ] {
+        let temp = TempDir::new().unwrap();
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        for (kind, payload) in [
+            ("user_input", json!({"text": "Read source"})),
+            (
+                "tool_call",
+                json!({"id": "read_1", "name": "read", "arguments": {}}),
+            ),
+            (
+                "tool_result",
+                json!({"call_id": "read_1", "result": {
+                    "tool_name": "read", "success": true, "content": raw,
+                    "metadata": {"prompt_injection_protection": {"action": action, "enforced": enforced, "assessed_bytes": bytes, "sha256": hash}}
+                }}),
+            ),
+            ("assistant_output", json!({"text": "Done"})),
+            ("turn_status", json!({"status": "complete"})),
+        ] {
+            append_test_event(&session, temp.path(), kind, payload);
+        }
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let result = replay
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ProviderConversationItem::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(result.output.contains("withheld"), withheld);
+        assert_eq!(result.output.contains("xxxxxxxx"), !withheld);
+        assert!(!result.output.contains("UNTRUSTED_SUFFIX") || !withheld);
+        let events = session
+            .read_events()
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.event_type != "tool_call")
+            .collect::<Vec<_>>();
+        let orphan = build_conversation_replay_from_events(session.id(), &events);
+        assert_eq!(
+            replay_material(&orphan).contains("UNTRUSTED_SUFFIX"),
+            !enforced
+        );
+    }
+}
+
+#[test]
 fn durable_full_text_repairs_missing_chunks_across_tool_continuations() {
     for status in ["complete", "cancelled", "failed"] {
         for lost_output in [false, true] {

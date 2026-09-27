@@ -1,5 +1,85 @@
 use super::*;
 
+#[test]
+fn legacy_tool_history_warns_once_locally_without_changing_provider_context() {
+    for legacy in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let metadata = if legacy {
+            json!({})
+        } else {
+            json!({"prompt_injection_protection": {"action": "not_assessed", "enforced": false}})
+        };
+        for (kind, payload) in [
+            ("user_input", json!({"text": "Read files"})),
+            (
+                "tool_call",
+                json!({"id": "read_1", "name": "read", "arguments": {}}),
+            ),
+            (
+                "tool_result",
+                json!({"call_id": "read_1", "result": {"tool_name": "read", "success": true, "content": "First historical receipt", "metadata": metadata}}),
+            ),
+            (
+                "tool_call",
+                json!({"id": "read_2", "name": "read", "arguments": {}}),
+            ),
+            (
+                "tool_result",
+                json!({"call_id": "read_2", "result": {"tool_name": "read", "success": true, "content": "Second historical receipt", "metadata": metadata}}),
+            ),
+            ("assistant_output", json!({"text": "Files read"})),
+            ("turn_status", json!({"status": "complete"})),
+        ] {
+            session
+                .append(&SessionEvent::new(
+                    kind,
+                    session.id().into(),
+                    temp.path().into(),
+                    payload,
+                ))
+                .unwrap();
+        }
+        let provider = ScriptedProvider::new(vec![text_done("Done")]);
+        let agent = AgentSession::new("model", &[], &SkillDiscovery::default());
+        let preflight = agent
+            .project_prompt_for_preflight("Continue", &session, None)
+            .unwrap();
+        let mut sink = CapturingOutputSink::default();
+        agent
+            .run_turn(
+                &provider,
+                AgentRunRequest {
+                    session: Some(&session),
+                    output_sink: Some(&mut sink),
+                    ..run_request("Continue", temp.path())
+                },
+                None,
+                false,
+                Arc::new(AtomicU64::new(0)),
+                Some(preflight),
+            )
+            .unwrap();
+        assert_eq!(sink.outputs.iter().filter(|event| matches!(event,
+            OutputEvent::Diagnostic { level, message }
+                if level == "warning" && message.contains("without recorded prompt-injection policy")
+        )).count(), usize::from(legacy));
+        let requests = provider.requests();
+        assert_eq!(requests[0].tool_results().len(), 2);
+        assert_eq!(
+            requests[0].tool_results()[0].output,
+            "First historical receipt"
+        );
+        assert_eq!(
+            requests[0].tool_results()[1].output,
+            "Second historical receipt"
+        );
+        assert!(!format!("{:?}", requests[0]).contains("without recorded prompt-injection policy"));
+    }
+}
+
 #[derive(Clone, Copy)]
 enum BashCancelPoint {
     ToolStarted,

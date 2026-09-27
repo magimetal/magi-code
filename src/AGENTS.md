@@ -15,6 +15,7 @@
 | Diff snapshots, comments and opt-in comments-only context | `diff_review.rs`, `diff_review/`; display: `tui/diff.rs`, `tui/diff/` |
 | Display events versus projection | `output/` versus `rendering/`, `tui/` |
 | Shared protected file access | `persistence.rs` |
+| Shared Jev requests, cache, and bounded evidence | `typesafe.rs`, `typesafe/evidence.rs`; feature policy stays in each protection/verifier module |
 | Neutral cancellation and lexical-path helpers | `cancellation.rs`, `path_utils.rs` |
 
 - Keep title-provider work outside session storage. Do not move durable or security-sensitive behavior into display modules.

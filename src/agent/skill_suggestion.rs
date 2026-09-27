@@ -117,11 +117,11 @@ impl SkillSuggestionContext {
         let mut questions = BTreeMap::from([(
             "which".to_string(),
             JevQuestion::Choice {
-                instructions: RANK_INSTRUCTIONS.to_string(),
+                instructions: RANK_INSTRUCTIONS.into(),
                 criteria: self
                     .candidates
                     .iter()
-                    .map(|candidate| (candidate.name.clone(), candidate.description.clone()))
+                    .map(|candidate| (candidate.name.clone(), candidate.description.clone().into()))
                     .collect(),
             },
         )]);
@@ -129,7 +129,7 @@ impl SkillSuggestionContext {
             questions.insert(
                 format!("gate::{key}"),
                 JevQuestion::Noul {
-                    instructions: instructions.to_string(),
+                    instructions: instructions.into(),
                     criteria: None,
                 },
             );
@@ -171,13 +171,14 @@ impl SkillSuggestionContext {
             questions.insert(
                 "which".to_string(),
                 JevQuestion::Choice {
-                    instructions: RERANK_INSTRUCTIONS.to_string(),
+                    instructions: RERANK_INSTRUCTIONS.into(),
                     criteria: shortlist
                         .iter()
                         .map(|candidate| {
                             (
                                 candidate.name.clone(),
-                                format!("{} — {}", candidate.description, skill_excerpt(candidate)),
+                                format!("{} — {}", candidate.description, skill_excerpt(candidate))
+                                    .into(),
                             )
                         })
                         .collect(),
@@ -191,7 +192,7 @@ impl SkillSuggestionContext {
                     instructions: format!(
                         "Does the skill '{}' do the specific thing the user's request asks for? It is described as: {}",
                         candidate.name, candidate.description
-                    ),
+                    ).into(),
                     criteria: None,
                 },
             );
