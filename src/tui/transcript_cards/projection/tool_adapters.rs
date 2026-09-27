@@ -275,7 +275,7 @@ fn bounded_preview_lines(text: &str) -> String {
     )
 }
 
-fn bounded_error_line(text: &str) -> String {
+pub(super) fn bounded_error_line(text: &str) -> String {
     let line = text
         .lines()
         .find(|line| !line.trim().is_empty())
@@ -1799,6 +1799,12 @@ pub(super) fn project_tool_card(
         Some(ToolCapability::ListFiles) => list_files_card(state, id, link.clone(), body),
         Some(ToolCapability::Find) => find_card(state, id, link.clone()),
         Some(ToolCapability::Web) => web_card(state, id, link.clone()),
+        None if link
+            .as_ref()
+            .is_some_and(|link| link.tool_name == crate::code_mode::TOOL_NAME) =>
+        {
+            super::code_mode::project_code_mode_card(state, id, link.as_ref())
+        }
         Some(ToolCapability::Subagents | ToolCapability::MagiControl) | None => {
             generic_tool_card(state, id, link.clone(), body)
         }

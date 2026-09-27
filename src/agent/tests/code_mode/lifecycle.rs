@@ -53,7 +53,7 @@ fn code_mode_delivers_inner_context_after_parent_and_recovers_pending_context() 
             tool_call(
                 "batch",
                 "code_mode",
-                json!({"code":
+                json!({"intent":"Read subdirectory data", "code":
         "const read = tools.call('read',{paths:['sub/data.txt:2+']}); return read.content.files[0].complete;"}),
             ),
             done(),

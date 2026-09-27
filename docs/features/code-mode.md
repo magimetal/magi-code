@@ -31,7 +31,7 @@ Compact-hidden tools remain available inside Code Mode. Disabled tools, inspecti
 
 ## JavaScript and tool discovery
 
-Call `code_mode` with one field, `code`, containing a synchronous function body. Use an explicit `return`:
+Call `code_mode` with `code`, containing a synchronous function body, and optional `intent`, a short nonblank description shown on its transcript card. Use an explicit `return`:
 
 ```javascript
 const description = tools.describe("find");
@@ -101,6 +101,12 @@ Syntax and runtime errors include a redacted message, limited to 2,048 character
 The outer result contains `value`, `status`, and host-owned `execution` evidence. Missing return values become `null`. Script completion does not imply every inner call succeeded. Evidence includes successes, recoverable failures, unknown outcomes, changed-path samples, elapsed time, and required warnings. Action samples stop at 100 and changed-path samples at 50. Path counting retains up to 1,000 unique paths; `changed_paths_incomplete` indicates a lower-bound count. Shell and external effects may be untracked.
 
 Nested calls appear as child activities without adding each intermediate output to the main transcript. Session JSONL stores parent-linked call/result records for local inspection and mutation tracking. Provider replay reconstructs only the outer call/result. If interrupted before an outer result, recovery reports completed actions and calls with unknown outcomes, plus pending context and warnings. A call without a result may have run. Recovery never reruns a script automatically.
+
+## Transcript card
+
+The card shows the batch's intent, completed-call count, and four recent nested calls while running. Completed batches show tool counts, elapsed time, and up to three tracked changed paths. Inner failures and unknown outcomes stay visible even when the script completes successfully. Canceled or failed batches warn that completed actions remain applied. Full arguments and results remain available in activity details.
+
+`Model response: ≈N tokens` estimates the outer response text prepared for the model, including its result envelope, execution evidence, and any protection notice. It does not sum nested outputs; those count only if the script returns them. The estimate excludes the model's script arguments, separate injected context, and provider message framing. It is not a billed token count or confirmation of delivery. Running batches show `pending`; history reconstructs the estimate from recorded output and protection metadata before historical truncation.
 
 ## Advisory hints
 
