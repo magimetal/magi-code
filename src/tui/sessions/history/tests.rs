@@ -108,6 +108,18 @@ fn persisted_compaction_summary_is_intact_before_primary_tui_bounding() {
 }
 
 #[test]
+fn completion_only_compaction_event_creates_one_card() {
+    let mut ui_state = state::MissionControlState::default();
+    ui_state.apply_compaction_history_summary_at("summary", None);
+    let cards = crate::tui::transcript_cards::project_cards(&ui_state);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(
+        cards[0].role,
+        crate::tui::transcript_cards::TranscriptCardRole::Compaction
+    );
+}
+
+#[test]
 fn hydrate_session_history_preserves_assistant_turn_with_repeated_prefix() {
     let temp = tempfile::TempDir::new().unwrap();
     let session_id = "prefix-session";

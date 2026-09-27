@@ -379,6 +379,35 @@ fn activity_delta_drain_applies_all_queued_events_without_visible_node_gate() {
 }
 
 #[test]
+fn activity_started_then_terminal_order_is_preserved() {
+    let (sender, receiver) = bounded::<TuiEvent>(2);
+    let id = crate::output::ActivityId::new("tool-1");
+    sender
+        .send(TuiEvent::Activity(ActivityEvent::Started {
+            id: id.clone(),
+            parent_id: None,
+            kind: crate::output::ActivityKind::Tool,
+            status: ActivityStatus::Running,
+            metadata: crate::output::ActivityMetadata::new("running"),
+        }))
+        .unwrap();
+    sender
+        .send(TuiEvent::Activity(ActivityEvent::Finished {
+            id: id.clone(),
+            status: ActivityStatus::Success,
+            metadata: Some(crate::output::ActivityMetadata::new("done")),
+        }))
+        .unwrap();
+
+    let mut state = state::MissionControlState::default();
+    let _result = drain_tui_events(&receiver, &mut state);
+    assert_eq!(
+        state.nodes.get(&id).unwrap().status,
+        ActivityStatus::Success
+    );
+}
+
+#[test]
 fn activity_structural_events_drain_without_pacing() {
     let (sender, receiver) = bounded::<TuiEvent>(3);
     for index in 0..3 {
