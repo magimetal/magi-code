@@ -35,8 +35,32 @@ fn code_mode_live_calls_refresh_cached_card_and_keep_old_failures_visible() {
         "",
     );
     let before = visual_text_for_width(&state, 80);
-    assert!(before.contains("Code Mode • running"));
-    assert!(before.contains("Inspect configuration"));
+    assert!(before.contains("Code Mode • 0 calls"));
+    assert!(!before.contains("pending"));
+    assert!(before.contains("No tool calls yet"));
+    assert!(before.contains("Intent: Inspect configuration"));
+    assert_eq!(before.matches("Inspect configuration").count(), 1);
+    let lines = visual_lines(&state, 48);
+    let rendered = lines
+        .iter()
+        .map(|line| rendered_line_text(&line.line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(rendered.contains('╭'), "{rendered}");
+    assert!(
+        rendered.contains("│ Intent: Inspect configuration"),
+        "{rendered}"
+    );
+    assert!(rendered.contains('╰'), "{rendered}");
+    let intent_row = lines
+        .iter()
+        .position(|line| line.copy_text.starts_with("Intent:"))
+        .unwrap();
+    let intent_line = rendered_line_text(&lines[intent_row].line);
+    let column =
+        unicode_width::UnicodeWidthStr::width(&intent_line[..intent_line.find("Intent:").unwrap()]);
+    let position = text_position_for_visual_cell(&state, intent_row, column, 48).unwrap();
+    assert!(visual_text_for_width(&state, 48)[position.byte..].starts_with("Intent:"));
     assert!(!before.contains("hidden script"));
     nested_call(
         &mut state,
@@ -61,6 +85,17 @@ fn code_mode_live_calls_refresh_cached_card_and_keep_old_failures_visible() {
     );
     assert!(text.contains("● read  src/settings.rs"), "{text}");
     assert!(!text.contains("hidden file contents"));
+    let rendered = visual_lines(&state, 80);
+    let call = rendered
+        .iter()
+        .find(|line| line.copy_text.contains("● read  src/settings.rs"))
+        .unwrap();
+    assert!(rendered_line_text(&call.line).contains("│ ● read"));
+    assert!(call.line.spans.iter().any(|span| {
+        span.content.contains("● read")
+            && span.style.bg == Some(state.theme.surface_background())
+            && span.style.fg == Some(state.theme.text_command())
+    }));
     assert_eq!(state.transcript.len(), 1);
     let current = state.nodes[&ActivityId::new("current")]
         .tool_detail
@@ -102,9 +137,10 @@ fn code_mode_completion_shows_audit_counts_and_safe_changed_paths_in_narrow_copy
     let card = &project_cards(&state)[0];
     assert_eq!(card.role, TranscriptCardRole::CodeMode);
     assert_eq!(card.title, "Code Mode • 102 calls • 1.2s");
-    for width in [18, 80] {
+    for width in [8, 18, 80] {
         let text = visual_text_for_width(&state, width);
-        assert!(text.contains("Update 界 defaults"), "{text}");
+        assert!(text.contains("Intent: Update 界 defaults"), "{text}");
+        assert_eq!(text.matches("Update 界 defaults").count(), 1);
         assert!(text.contains("hash_edit ×1 · read ×2"), "{text}");
         assert!(text.contains("99 calls not listed"), "{text}");
         assert!(text.contains("✓ 102 succeeded"), "{text}");
@@ -137,6 +173,11 @@ fn code_mode_script_success_does_not_hide_nested_failures_or_unknown_outcomes() 
         "missing configuration file",
     );
     let text = visual_text_for_width(&state, 80);
+    assert!(!text.contains("Intent:"), "{text}");
+    assert!(
+        text.contains("Model response: token estimate unavailable"),
+        "{text}"
+    );
     assert!(
         text.contains("⚠ Script completed · 1 succeeded · 1 failed · 1 unknown outcome"),
         "{text}"
@@ -189,4 +230,97 @@ fn code_mode_termination_keeps_partial_changes_and_cancellation_visible() {
             assert!(text.contains("Script canceled"), "{text}");
         }
     }
+}
+
+#[test]
+fn code_mode_live_call_motion_matches_other_cards_without_changing_copy_or_cache() {
+    let mut state = tool_card_state(
+        "batch",
+        "code_mode",
+        ActivityStatus::Running,
+        json!({"intent":"Inspect ● configuration", "code":"hidden script"}),
+        json!({}),
+        "",
+    );
+    state.start_running_prompt("work".into());
+    state.activity_motion.run_namespace = Some("batch".into());
+    for (id, status) in [
+        ("batch/succeeded", ActivityStatus::Success),
+        ("batch/failed", ActivityStatus::Failed),
+        ("batch/canceled", ActivityStatus::Canceled),
+        ("batch/current", ActivityStatus::Running),
+    ] {
+        nested_call(&mut state, id, status, "");
+    }
+    let visible_text = |state: &MissionControlState| {
+        crate::tui::transcript_projection::visible_transcript_lines(state, 80, 40)
+            .lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let copy = state.transcript_visual_text();
+    let first = visible_text(&state);
+    assert_eq!(
+        first.matches(state.activity_spinner()).count(),
+        2,
+        "{first}"
+    );
+    assert!(first.contains("Inspect ● configuration"));
+    assert!(first.contains('✓') && first.contains('✗') && first.contains('⊘'));
+    let cached = std::sync::Arc::clone(&state.transcript_cache.borrow().visual_blocks[&80][&0]);
+    state.activity_motion.phase = 1;
+    assert_ne!(first, visible_text(&state));
+    assert_eq!(state.transcript_visual_text(), copy);
+    assert!(std::sync::Arc::ptr_eq(
+        &cached,
+        &state.transcript_cache.borrow().visual_blocks[&80][&0]
+    ));
+    for width in [1, 2, 3, 4, 8, 16] {
+        let original = visible_scrollback_visual_lines(&state, width, 40, 0);
+        let animated =
+            crate::tui::transcript_projection::visible_transcript_lines(&state, width, 40);
+        for (before, after) in original.lines.iter().zip(&animated.lines) {
+            assert_eq!(before.line.width(), after.width());
+        }
+    }
+    state.reduced_motion = true;
+    let still = visible_text(&state);
+    assert!(!still.contains(state.activity_spinner()));
+    state.reduced_motion = false;
+    state.activity_motion.run_namespace = Some("next-run/".into());
+    assert_eq!(visible_text(&state), still);
+    state.activity_motion.run_namespace = Some("batch".into());
+    let completed = ActivityEvent::Finished {
+        id: ActivityId::new("batch/current"),
+        status: ActivityStatus::Success,
+        metadata: None,
+    };
+    state.observe_live_card_completion(&completed, std::time::Instant::now());
+    state.apply_activity_event(completed);
+    let finished_call = visible_text(&state);
+    assert_eq!(finished_call.matches(state.activity_spinner()).count(), 1);
+    let accented = crate::tui::transcript_projection::visible_transcript_lines(&state, 80, 40);
+    assert_eq!(
+        accented
+            .lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .filter(|span| span.content == "✓"
+                && span.style.add_modifier.contains(Modifier::UNDERLINED))
+            .count(),
+        1
+    );
+    state.apply_activity_event(ActivityEvent::Finished {
+        id: ActivityId::new("batch"),
+        status: ActivityStatus::Success,
+        metadata: None,
+    });
+    let finished = visible_text(&state);
+    assert!(!finished.contains(state.activity_spinner()));
+    assert!(
+        finished.contains("1 failed · 1 unknown outcome"),
+        "{finished}"
+    );
 }
