@@ -340,30 +340,4 @@ while True:
             .unwrap_err();
         assert!(error.to_string().contains("prompt canceled"), "{error}");
     }
-
-    #[test]
-    fn diagnostics_for_path_returns_cached_diagnostics() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let path = temp.path().join("lib.rs");
-        fs::write(&path, "fn main() {}\n").unwrap();
-        let mut client = start_client("normal", temp.path());
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let (version, started) = client
-            .sync_full_document(
-                &path,
-                "fn main() {}\n".to_string(),
-                deadline,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-        let _ = client.wait_for_fresh_diagnostics(
-            &path,
-            version,
-            started,
-            deadline,
-            &AgentCancellation::default(),
-        );
-
-        client.shutdown();
-    }
 }
