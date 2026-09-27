@@ -45,6 +45,7 @@ pub(crate) enum TranscriptCardRole {
     UserPrompt,
     Bash,
     CodeMode,
+    MagiControl,
     Reasoning,
     Read,
     Grep,
@@ -400,6 +401,7 @@ fn normalize_projected_card(mut card: TranscriptCard) -> TranscriptCard {
             card.role,
             TranscriptCardRole::Bash
                 | TranscriptCardRole::CodeMode
+                | TranscriptCardRole::MagiControl
                 | TranscriptCardRole::Read
                 | TranscriptCardRole::Tool
                 | TranscriptCardRole::Write

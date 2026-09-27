@@ -32,6 +32,7 @@ mod grep;
 mod hash_edit;
 mod headers;
 mod list_files;
+mod magi_control;
 mod read;
 mod routing;
 mod subagent_interaction;
