@@ -613,6 +613,7 @@ fn run_child_turn_with_auto_compaction(
     let mut combined = AgentRunOutput::default();
     let mut combined_segments = 0_usize;
     let mut steering_reservation = None;
+    let mut provider_rejection_compacted = false;
 
     run.cancellation.check()?;
     let static_tokens = run
@@ -674,8 +675,16 @@ fn run_child_turn_with_auto_compaction(
                 let budget = error
                     .downcast::<ContextBudgetError>()
                     .expect("context budget error checked above");
+                if budget.provider_rejected() {
+                    if provider_rejection_compacted {
+                        return Err(budget.into());
+                    }
+                    provider_rejection_compacted = true;
+                }
                 let threshold = budget.threshold_tokens();
-                let threshold_display = if auto_policy.0 == threshold {
+                let threshold_display = if budget.provider_rejected() {
+                    "provider rejected prompt as too long".to_string()
+                } else if auto_policy.0 == threshold {
                     auto_policy.1.clone()
                 } else {
                     format!("continuation hard budget ({threshold} tokens)")

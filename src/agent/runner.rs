@@ -1934,6 +1934,198 @@ mod primary_agent_tests {
         }
     }
 
+    struct PromptRejectingProvider {
+        inner: Arc<dyn crate::providers::Provider>,
+        reject_requests: Vec<usize>,
+        request_count: std::sync::atomic::AtomicUsize,
+    }
+
+    impl crate::providers::Provider for PromptRejectingProvider {
+        fn stream_cancellable(
+            &self,
+            request: crate::providers::ProviderRequest,
+            cancellation: &AgentCancellation,
+            on_event: &mut dyn FnMut(crate::providers::ProviderEvent) -> anyhow::Result<()>,
+        ) -> anyhow::Result<()> {
+            let index = self
+                .request_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.reject_requests.contains(&index) {
+                return Err(crate::providers::error::ProviderError::prompt_too_long(
+                    "Claude CLI rejected prompt as too long; run /compact or start /new",
+                )
+                .into());
+            }
+            self.inner
+                .stream_cancellable(request, cancellation, on_event)
+        }
+    }
+
+    fn run_prompt_rejection_fixture(
+        temp: &tempfile::TempDir,
+        config: &EffectiveConfig,
+        settings: Settings,
+        session: &Session,
+        sink: &mut AutoCompactSink,
+        reject_requests: Vec<usize>,
+    ) -> (anyhow::Result<crate::agent::AgentRunOutput>, usize) {
+        let mut options = ProviderRunOptions {
+            subagent_controls: None,
+            settings: Some(settings),
+            prompt: "finish current task",
+            session: Some(session),
+            cwd: temp.path(),
+            output_sink: Some(sink),
+            selected_primary_agent: None,
+            cancellation: None,
+            session_title_notifier: None,
+            herdr_reporter: None,
+            invocation_mode: InvocationMode::MissionControl,
+            disabled_tools: None,
+            disabled_subagent_profiles: None,
+            subagent_profile_discovery: None,
+            mcp: None,
+        };
+        let mut prepared = preparation::prepare(
+            config,
+            &[],
+            &SkillDiscovery::default(),
+            &mut options,
+            AgentCancellation::default(),
+        )
+        .unwrap();
+        let provider = Arc::new(PromptRejectingProvider {
+            inner: prepared.provider,
+            reject_requests,
+            request_count: std::sync::atomic::AtomicUsize::new(0),
+        });
+        prepared.provider = provider.clone();
+        let output = auto_compaction::run(prepared, &[], &mut options, None);
+        let request_count = provider
+            .request_count
+            .load(std::sync::atomic::Ordering::Relaxed);
+        (output, request_count)
+    }
+
+    #[test]
+    fn provider_prompt_rejection_compacts_and_resumes_initial_or_tool_request() {
+        for after_tool in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            write_large_context_fixture(&temp);
+            let mut responses = Vec::new();
+            if after_tool {
+                responses.push(Ok("__read_large_tool__"));
+            }
+            responses.extend([Ok("summary"), Ok("continued done")]);
+            let (base_url, server) = start_auto_compact_server(responses, false);
+            let (config, settings, session) =
+                prepare_auto_compact_fixture_with_history(&temp, &base_url, 400_000, 100);
+            let mut sink = AutoCompactSink::default();
+            let (output, request_count) = run_prompt_rejection_fixture(
+                &temp,
+                &config,
+                settings,
+                &session,
+                &mut sink,
+                vec![usize::from(after_tool)],
+            );
+            let output = output.unwrap();
+            assert!(output.text.contains("continued done"));
+            assert_eq!(output.tool_results.len(), usize::from(after_tool));
+            assert_eq!(request_count, 2 + usize::from(after_tool));
+            let http_requests = server.join().unwrap().unwrap();
+            let summary_request = String::from_utf8_lossy(&http_requests[usize::from(after_tool)]);
+            assert_eq!(summary_request.matches("finish current task").count(), 1);
+            assert!(summary_request.contains("old answer"));
+            if after_tool {
+                assert!(summary_request.contains("IN_TURN_CONTEXT_OVERFLOW_MARKER"));
+                assert!(output.text.contains("first done"));
+            }
+            assert!(sink.events.iter().any(|event| matches!(
+                event, OutputEvent::CompactionTriggered { threshold, .. }
+                    if threshold == "provider rejected prompt as too long"
+            )));
+            assert!(sink.events.iter().any(|event| matches!(
+                event, OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+            )));
+            assert_no_failed_turn_status(&session);
+            let events = session.read_events().unwrap();
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|event| event.event_type == "compaction")
+                    .count(),
+                1
+            );
+            assert!(events.iter().any(|event| event.event_type == "user_input"
+                && event.payload["origin"] == "automatic_compaction"));
+        }
+    }
+
+    #[test]
+    fn provider_prompt_rejection_stops_after_failed_compaction_or_second_rejection() {
+        for summary_fails in [false, true] {
+            let temp = tempfile::TempDir::new().unwrap();
+            let response = if summary_fails {
+                Err("summary failed")
+            } else {
+                Ok("summary")
+            };
+            let (base_url, server) = start_auto_compact_server(vec![response], false);
+            let (config, mut settings, session) =
+                prepare_auto_compact_fixture_with_history(&temp, &base_url, 400_000, 100);
+            // Unlimited ordinary compaction must not cause repeated rejected retries.
+            settings.compaction.auto.max_compactions_per_run = Some(0);
+            let mut sink = AutoCompactSink::default();
+            let (output, request_count) = run_prompt_rejection_fixture(
+                &temp,
+                &config,
+                settings,
+                &session,
+                &mut sink,
+                vec![0, 1],
+            );
+            let error = output.unwrap_err().to_string();
+            assert_eq!(request_count, if summary_fails { 1 } else { 2 });
+            assert_eq!(server.join().unwrap().unwrap().len(), 1);
+            assert_eq!(
+                sink.events
+                    .iter()
+                    .filter(|event| matches!(event, OutputEvent::CompactionStarted))
+                    .count(),
+                1
+            );
+            let events = session.read_events().unwrap();
+            if summary_fails {
+                assert!(
+                    error.contains("old primary remains authoritative"),
+                    "{error}"
+                );
+                assert!(!events.iter().any(|event| event.event_type == "compaction"));
+                assert!(
+                    events
+                        .iter()
+                        .any(|event| event.payload["text"] == "finish current task")
+                );
+                assert!(
+                    !sink
+                        .events
+                        .iter()
+                        .any(|event| matches!(event, OutputEvent::AutomaticUserPrompt { .. }))
+                );
+            } else {
+                assert!(error.contains("prompt as too long"), "{error}");
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| event.event_type == "compaction")
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+
     #[test]
     fn auto_compaction_triggers_at_soft_threshold_inside_tool_continuation_with_both_triggers() {
         let temp = tempfile::TempDir::new().unwrap();
