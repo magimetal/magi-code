@@ -131,6 +131,11 @@ impl ClaudeAdmission {
         self.cancellation.check()?;
         self.shutdown();
         let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        // Upstream rejection first: Claude CLI may send a follow-up request after an
+        // upstream error, and denying it must not hide the original cause.
+        if let Some(result) = state.result.as_ref().filter(|result| result.status != 200) {
+            bail!("{}", upstream_error_diagnostic(result.status, &result.body));
+        }
         if state.denied != 0 {
             bail!(
                 "Claude CLI attempted {} additional model requests; magi-code admits one request per generation (claimed={}, failed={}, phase={})",
@@ -153,9 +158,6 @@ impl ClaudeAdmission {
             .take()
             .context("Claude relay missing response")?;
         result.denied = state.denied;
-        if result.status != 200 {
-            bail!("{}", upstream_error_diagnostic(result.status, &result.body));
-        }
         Ok(result)
     }
 
@@ -609,6 +611,90 @@ mod tests {
         assert!(denied.starts_with("HTTP/1.1 400"));
         let message = relay.finish().err().unwrap().to_string();
         assert!(message.contains("additional model requests"));
+    }
+
+    #[test]
+    fn upstream_error_is_reported_instead_of_follow_up_request_denial() {
+        use std::io::{BufRead, BufReader};
+
+        for (status, expected) in [
+            (400, "Claude upstream returned HTTP 400"),
+            (
+                429,
+                "Claude upstream returned HTTP 429: Claude rate limit reached; retry later",
+            ),
+            (
+                200,
+                "Claude CLI attempted 1 additional model requests; magi-code admits one request per generation (claimed=true, failed=false, phase=response complete)",
+            ),
+        ] {
+            let upstream = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            upstream.set_nonblocking(true).unwrap();
+            let relay = ClaudeAdmission::start_at(
+                format!("http://{}", upstream.local_addr().unwrap()),
+                &AgentCancellation::default(),
+                Vec::new(),
+            )
+            .unwrap();
+            let (host, route) = relay
+                .url
+                .strip_prefix("http://")
+                .unwrap()
+                .split_once('/')
+                .unwrap();
+            let request = format!(
+                "POST /{route}/v1/messages HTTP/1.1\r\nHost: {host}\r\nContent-Length: 0\r\n\r\n"
+            );
+            let mut first = TcpStream::connect(host).unwrap();
+            first
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            first.write_all(request.as_bytes()).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut received = loop {
+                match upstream.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "relay did not reach upstream");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("upstream accept failed: {error}"),
+                }
+            };
+            received.set_nonblocking(false).unwrap();
+            received
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut received);
+            loop {
+                let mut line = String::new();
+                assert!(reader.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let body = br#"{"error":{"message":"fixture-secret"}}"#;
+            write!(received, "HTTP/1.1 {status} Response\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            received.write_all(body).unwrap();
+            drop(received);
+            let mut response = String::new();
+            first.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with(&format!("HTTP/1.1 {status}")));
+
+            let mut second = TcpStream::connect(host).unwrap();
+            second
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            second.write_all(request.as_bytes()).unwrap();
+            let mut denied = String::new();
+            second.read_to_string(&mut denied).unwrap();
+            assert!(denied.contains("MODEL_ADMISSION_CONSUMED"));
+            assert_eq!(relay.finish().err().unwrap().to_string(), expected);
+            assert_eq!(
+                upstream.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
     }
 
     #[test]
