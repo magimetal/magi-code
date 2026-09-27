@@ -722,6 +722,10 @@ mod tests {
         let lines = render_markdown("before\n```rust\nfn main() {");
 
         assert_eq!(PULLDOWN_RENDER_COUNT.with(|count| count.get()), 0);
+        assert_eq!(
+            lines,
+            render_unclosed_fence_fallback("before\n```rust\nfn main() {")
+        );
         assert_eq!(lines[0].plain_text(), "before");
         assert!(
             lines

@@ -2022,6 +2022,42 @@ fn successful_read_tool_result_transcript_shows_status_label_and_lines() {
 }
 
 #[test]
+fn subagents_transcript_uses_singular_task_label_without_duplicate_metadata() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::ToolResult {
+        changed_paths: Vec::new(),
+        call: Box::new(crate::providers::ToolCall {
+            id: "call_subagents_one".to_string(),
+            name: "subagents".to_string(),
+            arguments: serde_json::json!({}),
+        }),
+        result: Box::new(crate::tools::ToolResult {
+            tool_name: "subagents".to_string(),
+            success: true,
+            content: "done".to_string(),
+            metadata: serde_json::json!({}),
+            display: crate::tools::ToolResultDisplay::default(),
+        }),
+        summary: Box::new(crate::output::ToolDisplaySummary {
+            tool_name: "subagents".to_string(),
+            status: crate::output::ToolStatus::Success,
+            unicode_mark: "✓",
+            ascii_mark: "OK",
+            label: "subagents • 1 task".to_string(),
+            metadata: vec![
+                ("tasks".to_string(), "1".to_string()),
+                ("completed".to_string(), "1".to_string()),
+            ],
+        }),
+    });
+
+    assert_eq!(
+        state.transcript,
+        vec!["tool: ✓ subagents • 1 task • 1 completed".to_string()]
+    );
+}
+
+#[test]
 fn transcript_tool_metadata_uses_singular_and_plural_count_labels() {
     assert_eq!(
         transcript_tool_metadata_part("output_lines", "1"),

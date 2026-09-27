@@ -87,6 +87,17 @@ fn subscription_refresh_falls_back_only_when_cli_ready_and_cache_only_never_prob
 }
 
 #[test]
+fn seeded_models_dev_failure_is_returned_without_refetching() {
+    let lookup = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
+        attempted: true,
+        value: None,
+    });
+
+    assert_eq!(lookup.get(), Err(ModelsDevFetchError::Transport));
+    assert_eq!(lookup.get(), Err(ModelsDevFetchError::Transport));
+}
+
+#[test]
 fn model_catalog_parses_current_reasoning_options_and_none_as_default() {
     let model = serde_json::json!({
         "reasoning": true,

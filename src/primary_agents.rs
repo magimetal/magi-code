@@ -348,7 +348,9 @@ mod tests {
                 "bad-name.md",
                 &format!("---\nname: {frontmatter_name}\ndescription: D\n---\nBody"),
             );
-            let messages = discover_primary_agent_profiles(temp.path())
+            let discovery = discover_primary_agent_profiles(temp.path());
+            assert!(discovery.profiles.is_empty(), "{frontmatter_name:?}");
+            let messages = discovery
                 .diagnostics
                 .into_iter()
                 .map(|d| d.message)
