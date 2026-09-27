@@ -1600,6 +1600,15 @@ mod tests {
         );
         assert_eq!(
             compact_activity_tree_metadata(&activity_node_for_tree_metadata(
+                ActivityKind::Tool,
+                "bash",
+                serde_json::json!({"command": "echo ok"}),
+                fields.clone(),
+            )),
+            expected
+        );
+        assert_eq!(
+            compact_activity_tree_metadata(&activity_node_for_tree_metadata(
                 ActivityKind::Hook,
                 "read",
                 serde_json::json!({"paths": ["file.rs"]}),
