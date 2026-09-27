@@ -26,7 +26,6 @@ Prompt structure:
 </SYSTEM>
 
 <USER-SYSTEM>
-  - ripgrep availability
   - operating system
   - terminal indicators
 </USER-SYSTEM>
@@ -60,7 +59,7 @@ Bundled defaults live in `prompts/`. User overrides live in `$MC_HOME/prompts/` 
 
 | Fragment | Role | Variables |
 | --- | --- | --- |
-| `system.md` | Core assistant identity, global behavior, bounded runtime facts. | `{{has_ripgrep}}`, `{{operating_system}}`, `{{terminal_environment}}` |
+| `system.md` | Core assistant identity, global behavior, bounded runtime facts. | `{{operating_system}}`, `{{terminal_environment}}` |
 | `tools.md` | General built-in tool-use guidance; it does not enumerate tool definitions. | runtime fact variables, `{{SKILLS_LIST}}` |
 | `subagents.md` | Template for generated subagent identity metadata. | `{{LIST_SUBAGENTS}}` at generation site |
 | `skills.md` | Human-readable enabled skill list and skill-use rule. | `{{SKILLS_LIST}}` |
@@ -72,7 +71,6 @@ Template variables are exact and case-sensitive. Extra whitespace inside braces 
 
 Runtime facts are local and bounded:
 
-- `{{has_ripgrep}}`: result of a timed `rg --version` probe.
 - `{{operating_system}}`: friendly Rust target OS name.
 - `{{terminal_environment}}`: sanitized `TERM_PROGRAM`, `TERM`, and `COLORTERM` values only.
 

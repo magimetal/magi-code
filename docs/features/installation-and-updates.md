@@ -4,7 +4,7 @@
 
 ## Install and start
 
-You need [Rust 1.88.0+ with Cargo](https://rustup.rs/), network access for live provider calls, and a configured provider. Built-in content search does not require ripgrep; `ffgrep` remains an alias for `grep`.
+You need [Rust 1.88.0+ with Cargo](https://rustup.rs/), network access for live provider calls, and a configured provider. `ffgrep` remains an alias for `grep`.
 
 ```sh
 rustc --version

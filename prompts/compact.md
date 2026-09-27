@@ -1,5 +1,5 @@
 # Objective and Status
-Produce a concise, continuation-ready summary of the session and state what remains to be done.
+Produce a concise, continuation-ready summary of the session and state what remains to be done. All previous messages in the session will be lost so keep everything important.
 
 # Constraints and Instructions
 - Include only factual, operational information needed for the next agent.

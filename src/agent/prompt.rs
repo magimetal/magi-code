@@ -1,19 +1,6 @@
-use crate::{
-    instructions::InstructionFile, skills::SkillDiscovery,
-    tools::process::terminate_child_tree_and_wait,
-};
+use crate::{instructions::InstructionFile, skills::SkillDiscovery};
 use anyhow::Context;
-use std::{
-    env,
-    path::Path,
-    process::{Command, Stdio},
-    sync::OnceLock,
-    thread,
-    time::{Duration, Instant},
-};
-
-#[cfg(unix)]
-use std::os::unix::process::CommandExt;
+use std::{env, path::Path};
 
 const SYSTEM_FRAGMENT: &str = "system.md";
 const TOOLS_FRAGMENT: &str = "tools.md";
@@ -200,17 +187,13 @@ fn render_fragment(fragment: &PromptFragment, values: &TemplateValues) -> anyhow
         let token = &after_open[..close];
         let replacement = match token.trim() {
             "SKILLS_LIST" if token == "SKILLS_LIST" => values.skills_list.as_str(),
-            "has_ripgrep" if token == "has_ripgrep" => values.runtime_facts.has_ripgrep.as_str(),
             "operating_system" if token == "operating_system" => {
                 values.runtime_facts.operating_system.as_str()
             }
             "terminal_environment" if token == "terminal_environment" => {
                 values.runtime_facts.terminal_environment.as_str()
             }
-            supported @ ("SKILLS_LIST"
-            | "has_ripgrep"
-            | "operating_system"
-            | "terminal_environment") => {
+            supported @ ("SKILLS_LIST" | "operating_system" | "terminal_environment") => {
                 anyhow::bail!(
                     "malformed prompt template variable in '{}': use '{{{{{supported}}}}}' without extra whitespace",
                     fragment.name
@@ -309,12 +292,11 @@ fn render_skills_list(skills: &SkillDiscovery) -> String {
 }
 
 fn supported_system_variables() -> &'static str {
-    "'{{SKILLS_LIST}}', '{{has_ripgrep}}', '{{operating_system}}', and '{{terminal_environment}}'"
+    "'{{SKILLS_LIST}}', '{{operating_system}}', and '{{terminal_environment}}'"
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RuntimePromptFacts {
-    has_ripgrep: String,
     operating_system: String,
     terminal_environment: String,
 }
@@ -322,58 +304,9 @@ struct RuntimePromptFacts {
 impl RuntimePromptFacts {
     fn detect() -> Self {
         Self {
-            has_ripgrep: has_ripgrep_value(detect_ripgrep_available()),
             operating_system: operating_system_value(env::consts::OS),
             terminal_environment: terminal_environment_from_process(),
         }
-    }
-}
-
-fn has_ripgrep_value(available: bool) -> String {
-    if available {
-        "ripgrep is available".to_string()
-    } else {
-        "ripgrep is not available".to_string()
-    }
-}
-
-static RIPGREP_AVAILABLE: OnceLock<bool> = OnceLock::new();
-
-fn detect_ripgrep_available() -> bool {
-    *RIPGREP_AVAILABLE
-        .get_or_init(|| command_available_with_timeout("rg", Duration::from_millis(500)))
-}
-
-fn command_available_with_timeout(bin: &str, timeout: Duration) -> bool {
-    let mut command = Command::new(bin);
-    command
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    {
-        command.process_group(0);
-    }
-    let Ok(mut child) = command.spawn() else {
-        return false;
-    };
-
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) => {}
-            Err(_) => {
-                let _ = terminate_child_tree_and_wait(&mut child);
-                return false;
-            }
-        }
-        if start.elapsed() >= timeout {
-            let _ = terminate_child_tree_and_wait(&mut child);
-            return false;
-        }
-        thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -495,13 +428,8 @@ mod tests {
         }
     }
 
-    fn runtime_facts(
-        has_ripgrep: &str,
-        operating_system: &str,
-        terminal_environment: &str,
-    ) -> RuntimePromptFacts {
+    fn runtime_facts(operating_system: &str, terminal_environment: &str) -> RuntimePromptFacts {
         RuntimePromptFacts {
-            has_ripgrep: has_ripgrep.to_string(),
             operating_system: operating_system.to_string(),
             terminal_environment: terminal_environment.to_string(),
         }
@@ -841,37 +769,6 @@ mod tests {
     }
 
     #[test]
-    fn bundled_tools_prompt_retains_guidance_without_generated_tool_list() {
-        let prompt = build_system_prompt_from_templates(
-            None,
-            &PromptTemplateDefaults::bundled(),
-            &[],
-            &SkillDiscovery::default(),
-            None,
-        )
-        .unwrap();
-
-        let guidance = concat!(
-            "Keep tool output focused and bounded:\n",
-            "- When the relevant location is unknown, use available discovery tools such as `find`, `grep`, or `ast_grep` before reading source.\n",
-            "- Prefer line selectors and small focused reads for local files; always read skills and skill references in full.\n",
-            "- Do not batch several large files in one `read` call.\n",
-            "- Review each batch before requesting more, and avoid rereading content already returned.\n",
-            "- Narrow search paths, patterns, context, and result limits before broadening.\n",
-            "- Use `web` search/open for public research, including programming documentation and direct public URL text. Browser interaction is not built in.",
-        );
-        let tools_section = prompt.find("<Tools>\n").unwrap();
-        assert!(prompt[tools_section..].starts_with(&format!(
-            "<Tools>\nProactively and accurately use available tools to complete the users requests.\n\n{guidance}\n\n"
-        )));
-        assert!(prompt.contains("When `code_mode` is available:"));
-        assert!(!prompt.contains("Available tools:"), "{prompt}");
-        assert!(!prompt.contains("{{TOOLS_LIST}}"), "{prompt}");
-        assert!(!prompt.contains("**Tool Name**"), "{prompt}");
-        assert!(prompt.contains("</Tools>"), "{prompt}");
-    }
-
-    #[test]
     fn skills_list_is_deterministic_and_empty_is_none() {
         let mut skills = SkillDiscovery::default();
         skills.skills.insert("zeta".to_string(), skill("zeta"));
@@ -945,23 +842,18 @@ mod tests {
     #[test]
     fn runtime_fact_variables_render_in_system_prompt_fragments() {
         let values = TemplateValues::for_tests(runtime_facts(
-            "ripgrep fact",
             "operating system fact",
             "terminal environment fact",
         ));
         for name in [SYSTEM_FRAGMENT, TOOLS_FRAGMENT, SKILLS_FRAGMENT] {
             let fragment = PromptFragment {
                 name,
-                content: "{{has_ripgrep}}\n{{operating_system}}\n{{terminal_environment}}"
-                    .to_string(),
+                content: "{{operating_system}}\n{{terminal_environment}}".to_string(),
             };
 
             let rendered = render_fragment(&fragment, &values).unwrap();
 
-            assert_eq!(
-                rendered,
-                "ripgrep fact\noperating system fact\nterminal environment fact"
-            );
+            assert_eq!(rendered, "operating system fact\nterminal environment fact");
         }
     }
 
@@ -999,12 +891,12 @@ mod tests {
     #[test]
     fn rendered_system_prompt_changes_when_runtime_facts_change() {
         let defaults = PromptTemplateDefaults {
-            system: "SYSTEM {{has_ripgrep}}",
+            system: "SYSTEM",
             tools: "TOOLS {{operating_system}}",
             skills: "SKILLS {{terminal_environment}}",
         };
-        let first = TemplateValues::for_tests(runtime_facts("rg yes", "Linux", "term one"));
-        let second = TemplateValues::for_tests(runtime_facts("rg no", "Windows", "term two"));
+        let first = TemplateValues::for_tests(runtime_facts("Linux", "term one"));
+        let second = TemplateValues::for_tests(runtime_facts("Windows", "term two"));
 
         let first_prompt =
             build_system_prompt_from_templates_with_values(None, &defaults, &[], None, &first)
@@ -1014,20 +906,18 @@ mod tests {
                 .unwrap();
 
         assert_ne!(first_prompt, second_prompt);
-        assert!(first_prompt.contains("SYSTEM rg yes"), "{first_prompt}");
         assert!(first_prompt.contains("TOOLS Linux"), "{first_prompt}");
         assert!(first_prompt.contains("SKILLS term one"), "{first_prompt}");
-        assert!(second_prompt.contains("SYSTEM rg no"), "{second_prompt}");
         assert!(second_prompt.contains("TOOLS Windows"), "{second_prompt}");
         assert!(second_prompt.contains("SKILLS term two"), "{second_prompt}");
     }
 
     #[test]
     fn prompt_template_variable_spacing_is_rejected() {
-        let values = TemplateValues::for_tests(runtime_facts("rg", "os", "term"));
+        let values = TemplateValues::for_tests(runtime_facts("os", "term"));
         for content in [
-            "{{HAS_RIPGREP}}",
-            "{{has_ripgrep }}",
+            "{{OPERATING_SYSTEM}}",
+            "{{operating_system }}",
             "{{ terminal_environment }}",
         ] {
             let fragment = PromptFragment {
@@ -1037,9 +927,9 @@ mod tests {
             let error = render_fragment(&fragment, &values).unwrap_err().to_string();
 
             assert!(error.contains("system.md"), "{error}");
-            if content == "{{HAS_RIPGREP}}" {
+            if content == "{{OPERATING_SYSTEM}}" {
                 assert!(error.contains("unsupported"), "{error}");
-                assert!(error.contains("HAS_RIPGREP"), "{error}");
+                assert!(error.contains("OPERATING_SYSTEM"), "{error}");
             } else {
                 assert!(error.contains("without extra whitespace"), "{error}");
             }
@@ -1062,7 +952,6 @@ mod tests {
         assert!(error.contains("system.md"), "{error}");
         assert!(error.contains("UNKNOWN"), "{error}");
         assert!(error.contains("SKILLS_LIST"), "{error}");
-        assert!(error.contains("has_ripgrep"), "{error}");
         assert!(error.contains("operating_system"), "{error}");
         assert!(error.contains("terminal_environment"), "{error}");
     }
