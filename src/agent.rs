@@ -957,7 +957,14 @@ impl AgentSession {
         instructions: &[InstructionFile],
         skills: &SkillDiscovery,
     ) -> anyhow::Result<Self> {
-        Self::new_with_prompt_dir_and_subagents(model, prompt_dir, instructions, skills, None)
+        Self::new_with_prompt_dir_and_subagents(
+            model,
+            prompt_dir,
+            instructions,
+            skills,
+            None,
+            false,
+        )
     }
 
     pub(crate) fn new_with_prompt_dir_and_subagents(
@@ -966,12 +973,14 @@ impl AgentSession {
         instructions: &[InstructionFile],
         skills: &SkillDiscovery,
         subagents_section: Option<&str>,
+        code_mode_enabled: bool,
     ) -> anyhow::Result<Self> {
         let system_prompt = build_system_prompt_with_prompt_dir_and_subagents(
             prompt_dir,
             instructions,
             skills,
             subagents_section,
+            code_mode_enabled,
         )?;
         Ok(Self::from_system_prompt(
             system_prompt,

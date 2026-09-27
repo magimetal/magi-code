@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Remove the `{{has_ripgrep}}` prompt template variable and its startup `rg --version` probe; custom prompt overrides using it now fail with an unsupported-variable error. Bundled prompts now push proactive `code_mode` use, autonomous continuation, and dedicated file tools over `bash`, and point to the 0.91.0 feature docs.
+- Move `code_mode` guidance from `prompts/tools.md` into a new `prompts/codemode.md` fragment. It is added to the system prompt after Tools only when Code Mode is enabled, and supports user overrides and the same variables as `tools.md`.
 
 - Remove the optional `jev` agent tool and its enable setting. Other Jev features remain available; existing `internal_tooling.jev.agent_tool` settings are ignored.
 - Consolidate tool availability under `/settings` → Tools: retire `/tools`, open the existing tool picker from Settings, include Code Mode and Magi Control, and keep tool-specific options in the same category.
