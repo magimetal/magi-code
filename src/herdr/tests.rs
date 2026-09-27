@@ -244,7 +244,6 @@ fn metadata_uses_schema_guards_and_summary_token_patch() {
 
     reporter.report_metadata(Some("Fix auth"), Some("working on auth"));
 
-    reporter.clear_metadata();
     let lines = transport.lines.lock().unwrap();
     let value = report_value(&lines[0]);
     assert_eq!(value["method"], "pane.report_metadata");
@@ -271,7 +270,6 @@ fn metadata_null_summary_clears_token_and_title_clear_uses_schema_flag() {
     let reporter = reporter_with_transport(transport.clone());
 
     reporter.report_metadata(None, None);
-    reporter.report_summary(None);
     reporter.report_title(None);
 
     let lines = transport.lines.lock().unwrap();
@@ -284,15 +282,8 @@ fn metadata_null_summary_clears_token_and_title_clear_uses_schema_flag() {
     assert_eq!(full_clear["params"]["clear_title"], true);
     assert_eq!(full_clear["params"]["clear_display_agent"], false);
     assert_eq!(full_clear["params"]["clear_state_labels"], false);
-    let token_clear = report_value(&lines[1]);
-    assert_eq!(
-        token_clear["params"]["tokens"]["summary"],
-        serde_json::Value::Null
-    );
-    assert!(token_clear["params"].get("title").is_none());
-    assert!(token_clear["params"].get("state_labels").is_none());
 
-    let title_clear = report_value(&lines[2]);
+    let title_clear = report_value(&lines[1]);
     assert_eq!(title_clear["params"]["clear_title"], true);
     assert_eq!(title_clear["params"]["display_agent"], AGENT);
     assert_eq!(title_clear["params"]["state_labels"]["working"], "working");
@@ -334,7 +325,7 @@ fn invalid_metadata_values_are_dropped_but_none_explicitly_clears() {
     let reporter = reporter_with_transport(transport.clone());
 
     reporter.report_title(Some("\n"));
-    reporter.report_summary(Some("\0"));
+    reporter.report_metadata(None, Some("\0"));
     reporter.report_metadata(Some("\n"), Some("valid summary"));
     assert!(transport.lines.lock().unwrap().is_empty());
 
@@ -435,7 +426,7 @@ fn release_is_idempotent_and_fences_all_stale_clones() {
     owner.release();
     stale_clone.report_done();
     stale_clone.report_agent_session("late-session");
-    stale_clone.report_summary(Some("late summary"));
+    stale_clone.report_metadata(None, Some("late summary"));
 
     let lines = transport.lines.lock().unwrap();
     assert_eq!(lines.len(), 3);
@@ -566,15 +557,15 @@ fn turn_reporter_terminal_outcomes_are_explicit_and_drop_is_blocked() {
     let reporter = owner.reporter();
 
     let mut done = HerdrTurnReporter::start(Some(reporter.clone()));
-    done.done();
-    done.done();
+    done.finish_done();
+    done.finish_done();
 
     let mut cancelled = HerdrTurnReporter::start(Some(reporter.clone()));
-    cancelled.cancelled();
-    cancelled.cancelled();
+    cancelled.finish_cancelled();
+    cancelled.finish_cancelled();
 
     let mut blocked = HerdrTurnReporter::start(Some(reporter));
-    blocked.blocked();
+    blocked.finish_blocked();
 
     let lines = lines.lock().unwrap();
     let states = lines

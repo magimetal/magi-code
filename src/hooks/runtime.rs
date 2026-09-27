@@ -8,7 +8,7 @@ pub(super) use super::{
     activity::hook_activity_metadata,
     payload::{
         HOOK_SCHEMA, HOOK_SCHEMA_VERSION, MAX_AFFECTED_PATHS, affected_paths_for_call,
-        build_payload, parse_provider_context_stdout, payload_ref_root,
+        parse_provider_context_stdout, payload_ref_root,
     },
 };
 use super::{activity::*, payload::*};

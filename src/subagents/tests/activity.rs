@@ -946,44 +946,6 @@ fn review_fix_subagent_activity_sink_tracks_partial_hash_edit_changes() {
 }
 
 #[test]
-fn failed_subagent_emits_one_failed_task_finish() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let provider = Arc::new(CountingProvider::new("never"));
-    let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
-    let captured = Arc::clone(&events);
-    let mut cfg = config(provider.clone(), temp.path());
-    cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
-
-    let output = run_subagents(
-        SubagentsArgs {
-            concurrency: Some(1),
-            tasks: vec![SubagentTask {
-                mode: Default::default(),
-                intent: "generic".into(),
-                agent: None,
-                identity: Some("missing".into()),
-                context: None,
-                cwd: None,
-            }],
-        },
-        cfg,
-    )
-    .unwrap();
-
-    assert_eq!(output.summary.failed, 1);
-    assert!(provider.requests.lock().unwrap().is_empty());
-    let events = events.lock().unwrap();
-    assert_eq!(
-            events
-                .iter()
-                .filter(|event| matches!(event, ActivityEvent::Finished { id, status: ActivityStatus::Failed, .. } if id.as_str() == "subagents/g1"))
-                .count(),
-            1
-        );
-    assert!(events.iter().any(|event| matches!(event, ActivityEvent::Started { id, status: ActivityStatus::Running, .. } if id.as_str() == "subagents/g1")));
-}
-
-#[test]
 fn subagent_task_activity_metadata_includes_prompt_detail() {
     let task = SubagentTask {
         mode: Default::default(),
@@ -1207,9 +1169,10 @@ fn prefinished_subagent_does_not_emit_late_started_event() {
 #[test]
 fn child_agent_resolution_failure_emits_started_before_finished_without_model_fields() {
     let temp = tempfile::TempDir::new().unwrap();
+    let provider = Arc::new(CountingProvider::new("never"));
     let events: Arc<Mutex<Vec<ActivityEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&events);
-    let mut cfg = config(Arc::new(CountingProvider::new("never")), temp.path());
+    let mut cfg = config(provider.clone(), temp.path());
     cfg.activity_sender = Some(Arc::new(move |event| captured.lock().unwrap().push(event)));
 
     let output = run_subagents(
@@ -1228,6 +1191,7 @@ fn child_agent_resolution_failure_emits_started_before_finished_without_model_fi
     )
     .unwrap();
     assert_eq!(output.summary.failed, 1);
+    assert!(provider.requests.lock().unwrap().is_empty());
 
     let events = events.lock().unwrap();
     let task_events = events
@@ -1241,7 +1205,11 @@ fn child_agent_resolution_failure_emits_started_before_finished_without_model_fi
         .collect::<Vec<_>>();
     assert_eq!(task_events.len(), 2, "{task_events:?}");
     match task_events[0] {
-        ActivityEvent::Started { metadata, .. } => {
+        ActivityEvent::Started {
+            metadata,
+            status: ActivityStatus::Running,
+            ..
+        } => {
             assert_eq!(
                 metadata.fields,
                 vec![
@@ -1363,7 +1331,6 @@ fn usage_accumulator_replaces_partials_and_finalizes_each_sequence_once() {
             latest_final: true,
         }
     );
-    assert_eq!(accumulator.snapshot().output, 6);
 }
 
 #[test]
@@ -1384,7 +1351,6 @@ fn usage_accumulator_retains_unfinalized_request_for_terminal_metrics() {
     };
     assert_eq!(accumulator.observe(7, usage, false), expected);
     assert_eq!(accumulator.metrics(), Some(expected));
-    assert_eq!(accumulator.snapshot(), usage);
 }
 
 #[test]

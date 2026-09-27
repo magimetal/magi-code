@@ -1046,5 +1046,6 @@ mod tests {
             ..CodecReports::default()
         };
         finalize_codec_reports(&mut reports);
+        assert_eq!(reports.line_rle.savings_percent, 6.67);
     }
 }

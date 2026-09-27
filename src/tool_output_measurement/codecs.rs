@@ -965,13 +965,10 @@ mod tests {
             "A\nA\nB\nA\n",
             "A\r\nA\r\nlast",
             "\n\n\0\"\\\n\n",
-            "A\nB\nA\n",
             "é\r\né\r\n",
         ] {
-            let candidate = build_line_rle(input);
-            if let Some(encoded) = candidate.output.as_deref() {
-                assert_eq!(decode_line_rle(encoded), Some(input.to_string()));
-            }
+            let encoded = build_line_rle(input).output.unwrap();
+            assert_eq!(decode_line_rle(&encoded), Some(input.to_string()));
         }
         assert!(build_line_rle("A\nB\nA\n").output.is_none());
     }

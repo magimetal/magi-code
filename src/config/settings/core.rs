@@ -442,6 +442,12 @@ pub struct JevAgentToolSettings {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct BashFileTrackingSettings {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub enabled: bool,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct JevSettings {
     #[serde(default, skip_serializing_if = "is_false")]
@@ -452,6 +458,8 @@ pub struct JevSettings {
     pub agent_tool: JevAgentToolSettings,
     #[serde(default)]
     pub bash_protection: BashProtectionSettings,
+    #[serde(default)]
+    pub bash_file_tracking: BashFileTrackingSettings,
     #[serde(default)]
     pub humanize_protection: HumanizeProtectionSettings,
     #[serde(default)]

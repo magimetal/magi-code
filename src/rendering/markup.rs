@@ -717,7 +717,15 @@ mod tests {
 
     #[test]
     fn unclosed_fence_streaming_fallback_is_stable() {
+        PULLDOWN_RENDER_COUNT.with(|count| count.set(0));
+
         let lines = render_markdown("before\n```rust\nfn main() {");
+
+        assert_eq!(PULLDOWN_RENDER_COUNT.with(|count| count.get()), 0);
+        assert_eq!(
+            lines,
+            render_unclosed_fence_fallback("before\n```rust\nfn main() {")
+        );
         assert_eq!(lines[0].plain_text(), "before");
         assert!(
             lines
@@ -787,16 +795,18 @@ mod tests {
 
     #[test]
     fn unclosed_tilde_fence_uses_streaming_fallback() {
+        PULLDOWN_RENDER_COUNT.with(|count| count.set(0));
         let lines = render_markdown("~~~rust\ncode here");
-        assert!(!lines.is_empty());
+        assert_eq!(PULLDOWN_RENDER_COUNT.with(|count| count.get()), 0);
         assert!(plain_projection(&lines).contains("code here"));
     }
 
     #[test]
     fn closed_tilde_fence_uses_pulldown_path() {
+        PULLDOWN_RENDER_COUNT.with(|count| count.set(0));
         let lines = render_markdown("~~~rust\ncode\n~~~");
-        let projection = plain_projection(&lines);
-        assert!(projection.contains("code"));
+        assert_eq!(PULLDOWN_RENDER_COUNT.with(|count| count.get()), 1);
+        assert!(lines.iter().any(|line| line.plain_text() == "│ code"));
     }
 
     #[test]
@@ -838,19 +848,6 @@ mod tests {
         assert!(projection.contains("bar"));
         assert!(!lines.iter().any(|line| line.plain_text() == "│ foo"));
         assert!(lines.iter().any(|line| line.plain_text() == "│ bar"));
-    }
-
-    #[test]
-    fn unclosed_fence_does_not_enter_pulldown_path() {
-        PULLDOWN_RENDER_COUNT.with(|count| count.set(0));
-
-        let lines = render_markdown("before\n```rust\nfn main() {");
-
-        assert_eq!(PULLDOWN_RENDER_COUNT.with(|count| count.get()), 0);
-        assert_eq!(
-            lines,
-            render_unclosed_fence_fallback("before\n```rust\nfn main() {")
-        );
     }
 }
 

@@ -58,6 +58,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "internal_tooling.jev.bash_protection.enabled",
     "internal_tooling.jev.bash_protection.protection_level",
     "internal_tooling.jev.bash_protection.failure_policy",
+    "internal_tooling.jev.bash_file_tracking.enabled",
     "internal_tooling.jev.humanize_protection.enabled",
     "internal_tooling.jev.humanize_protection.content_threshold",
     "internal_tooling.jev.humanize_protection.humanized_threshold",

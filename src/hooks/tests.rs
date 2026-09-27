@@ -4,7 +4,7 @@ use super::{
     HOOK_SCHEMA, HOOK_SCHEMA_VERSION, HookAction, HookContextInjectionRecord,
     HookContextInjectionRecordInput, HookContextInjectionStatus, HookDiagnostic,
     HookFailureCategory, HookPathPolicies, HookPhase, HookRuntime, MAX_AFFECTED_PATHS,
-    affected_paths_for_call, build_payload, hook_activity_metadata, parse_provider_context_stdout,
+    affected_paths_for_call, hook_activity_metadata, parse_provider_context_stdout,
     payload_ref_root,
 };
 use crate::providers::{ChatMessage, ProviderConversationItem, ToolCall};
@@ -43,6 +43,21 @@ fn call(name: &str, arguments: Value) -> ToolCall {
         name: name.to_string(),
         arguments,
     }
+}
+
+fn build_payload(
+    cwd: &Path,
+    phase: HookPhase,
+    hook: &HookDefinition,
+    call: &ToolCall,
+    result: Option<&crate::tools::ToolResult>,
+    settings: &HookSettings,
+) -> Value {
+    let runtime = HookRuntime::new(cwd, settings.clone(), false).unwrap();
+    let artifacts = runtime
+        .build_payload(phase, hook, 0, call, result, None)
+        .unwrap();
+    serde_json::from_str(&artifacts.stdin_json).unwrap()
 }
 
 fn affected_path_values(
@@ -1344,6 +1359,38 @@ fn oversized_full_payload_uses_payload_ref_and_spawns_hook() {
     assert!(!Path::new(ref_path).exists());
     assert_eq!(payload["request"]["status"], "moved_to_payload_ref");
     assert!(payload["request"]["original_bytes"].as_u64().unwrap() > HOOK_MAX_STDIN_BYTES as u64);
+}
+
+#[cfg(unix)]
+#[test]
+fn oversized_redacted_payload_is_omitted_with_summary_and_spawns_hook() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let settings = HookSettings {
+        enabled: true,
+        payload: HookPayloadMode::Redacted,
+        before_tool: vec![HookDefinition {
+            label: Some("large".into()),
+            command: "cat > hook.json".into(),
+            failure_policy: Some(HookFailurePolicy::Warn),
+            ..HookDefinition::default()
+        }],
+        ..HookSettings::default()
+    };
+    let runtime = HookRuntime::new(temp.path(), settings, true).unwrap();
+    let large = "x".repeat(HOOK_MAX_STDIN_BYTES + 1);
+    let outcome = runtime.run_before(&call("grep", json!({"pattern":large})));
+
+    assert!(matches!(outcome.action, HookAction::Continue));
+    assert!(outcome.diagnostics.is_empty());
+    let written = fs::read_to_string(temp.path().join("hook.json")).unwrap();
+    assert!(written.len() < HOOK_MAX_STDIN_BYTES);
+    assert!(!written.contains(&"x".repeat(128)));
+    let payload: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(payload["payload_mode"], "redacted");
+    assert_eq!(payload["payload"]["status"], "omitted_too_large");
+    assert!(payload["payload_ref"].is_null());
+    assert_eq!(payload["request"]["status"], "omitted_too_large");
+    assert!(payload["payload"]["original_bytes"].as_u64().unwrap() > HOOK_MAX_STDIN_BYTES as u64);
 }
 
 #[cfg(unix)]

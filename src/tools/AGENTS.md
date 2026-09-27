@@ -13,6 +13,7 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 | Anchored editing and content search | `hash_edit/`, `grep/`; read their local guides |
 | AST search and outline | `ast_grep.rs`; `ast_grep/search.rs`, `ast_grep/outline.rs`, `ast_grep/embedded.rs` |
 | Process execution | `bash.rs`, `process.rs` |
+| Opt-in inferred shell file activity | `bash_file_tracking.rs`; display: `../tui/state/session_files.rs` |
 | Public research and page cache | `exa.rs`; URL open uses `url_fetch.rs` |
 | Discovered skill references | `skill.rs` |
 | Regression coverage | `tests/` and module-local tests |
@@ -24,6 +25,7 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 - Resolve paths with each tool's runtime absolute-path setting and filesystem policy; neither blanket root-only checks nor string-prefix checks replace these policies.
 - Mutation locks use canonical paths, with lexical normalization for missing paths. Preserve final-symlink rejection, cross-process locks, and atomic writes. `fs.rs` rechecks parents after creation; this reduces races but is not a complete OS sandbox.
 - Keep provider content separate from local `ToolResultDisplay` data. Preserve cancellation and output-limit reporting across bridges.
+- Bash file tracking uses bounded background inference and local `inferred_file_activity` metadata. Never feed guesses into `touched_paths`, `changed_paths`, read snapshots, or provider content; preserve inferred labels on replay.
 - `read` accepts only local files and discovered skills. Use per-target line selectors only for local files; skill files and references always load in full and reject line selectors. Unselected local reads default to 400 lines. Keep runtime-only `path` alias for replay compatibility.
 - `skill.rs` reads discovered skills and contained references, not arbitrary files.
 - AST search, read-only rewrite previews, and outline are embedded: no external CLI, project configs, or custom extractors. Preserve bounded reads, bundled outline rules, and cooperative parsing deadlines.

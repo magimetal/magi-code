@@ -443,14 +443,6 @@ impl JsonSchema for CustomProviderFastMode {
     }
 }
 
-#[cfg(test)]
-impl CustomProviderFastMode {
-    pub(crate) fn supports_model(&self, model: &str) -> bool {
-        self.models
-            .iter()
-            .any(|candidate| candidate == "*" || candidate == model)
-    }
-}
 fn is_gpt_like(value: &CustomReasoningProtocol) -> bool {
     *value == CustomReasoningProtocol::GptLike
 }
@@ -554,8 +546,29 @@ mod tests {
         let fast_mode = config.fast_mode.as_ref().unwrap();
         assert_eq!(fast_mode.service_tier, "priority");
         assert_eq!(fast_mode.models, vec![" model-a ".to_string()]);
-        assert!(!fast_mode.supports_model("model-a"));
-        assert!(fast_mode.supports_model(" model-a "));
+        let mut settings = Settings::default();
+        settings.fast.enabled = true;
+        let paths = crate::config::McPaths::from_root(std::env::temp_dir().join("unused-mc"));
+        let fast_request_for = |model: &str| {
+            crate::fast::resolve_fast_capability(
+                &settings,
+                "custom",
+                model,
+                &paths,
+                Some(&config),
+                crate::fast::FastWorkload::Primary,
+            )
+        };
+        assert_eq!(
+            fast_request_for("model-a"),
+            crate::fast::FastRequestState::Standard
+        );
+        assert_eq!(
+            fast_request_for(" model-a "),
+            crate::fast::FastRequestState::Fast {
+                service_tier: "priority".to_string()
+            }
+        );
         assert!(
             validate_custom_provider_settings(&settings_with_fast_models(fast_mode.models.clone()))
                 .is_err()

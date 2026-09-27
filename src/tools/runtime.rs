@@ -35,6 +35,7 @@ pub struct ToolRuntime {
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
     pub(super) bash_protection: Option<crate::bash_protection::BashProtection>,
+    pub(super) bash_file_tracking: Option<crate::typesafe::TypeSafeClient>,
     pub(super) humanize_protection: Option<crate::humanize_protection::HumanizeProtection>,
     pub(super) prompt_injection_protection:
         Option<crate::prompt_injection_protection::PromptInjectionProtection>,
@@ -180,6 +181,7 @@ impl ToolRuntime {
             bash_absolute_paths: settings.bash.absolute_paths,
             bash_shell_expansion: settings.bash.shell_expansion,
             bash_protection: None,
+            bash_file_tracking: None,
             humanize_protection: None,
             prompt_injection_protection: None,
             jev: None,
@@ -243,6 +245,12 @@ impl ToolRuntime {
             Self::new_with_settings_and_disabled_tools(cwd, settings.tools, disabled_tools)?;
         if settings.jev.enabled && settings.jev.agent_tool.enabled {
             runtime.jev = Some(crate::typesafe::TypeSafeClient::from_environment()?);
+        }
+        if settings.jev.enabled && settings.jev.bash_file_tracking.enabled {
+            runtime.bash_file_tracking =
+                Some(crate::typesafe::TypeSafeClient::for_background_inference(
+                    super::bash_file_tracking::ASSESSMENT_TIMEOUT,
+                )?);
         }
         if settings.jev.enabled && settings.jev.bash_protection.enabled {
             runtime.bash_protection = Some(crate::bash_protection::BashProtection::from_settings(
@@ -498,6 +506,7 @@ impl ToolRuntime {
             bash_absolute_paths: self.bash_absolute_paths,
             bash_shell_expansion: self.bash_shell_expansion,
             bash_protection: self.bash_protection.clone(),
+            bash_file_tracking: self.bash_file_tracking.clone(),
             humanize_protection: self.humanize_protection.clone(),
             prompt_injection_protection: self.prompt_injection_protection.clone(),
             jev: self.jev.clone(),
@@ -847,7 +856,7 @@ mod disabled_tool_tests {
 
         let too_long = format!(
             "mcp__server__{}",
-            "x".repeat(crate::mcp::manager::MCP_QUALIFIED_NAME_MAX_BYTES)
+            "x".repeat(crate::mcp::names::MCP_QUALIFIED_NAME_MAX_BYTES)
         );
         let error = ToolRuntime::canonical_disabled_key(&too_long)
             .expect_err("qualified MCP name over the byte cap should be rejected")

@@ -567,12 +567,16 @@ mod tests {
         for root in [&mc_skills, &repo_skills, &legacy_skills] {
             fs::create_dir_all(root.join("same")).unwrap();
         }
+        fs::create_dir_all(mc_skills.join("mc_over_legacy")).unwrap();
+        fs::create_dir_all(legacy_skills.join("mc_over_legacy")).unwrap();
         fs::write(legacy_skills.join("same/SKILL.md"), "legacy").unwrap();
         fs::write(mc_skills.join("same/SKILL.md"), "mc").unwrap();
         fs::write(repo_skills.join("same/SKILL.md"), "repo").unwrap();
+        fs::write(legacy_skills.join("mc_over_legacy/SKILL.md"), "legacy").unwrap();
+        fs::write(mc_skills.join("mc_over_legacy/SKILL.md"), "mc").unwrap();
 
         let discovery = discover_skills(&SkillRoots {
-            mc_skills,
+            mc_skills: mc_skills.clone(),
             repo_skills: repo_skills.clone(),
             legacy_agents_skills: legacy_skills,
             additional_paths: Vec::new(),
@@ -582,6 +586,28 @@ mod tests {
             discovery.skills["same"].path,
             repo_skills.join("same/SKILL.md")
         );
+        assert_eq!(
+            discovery.skills["mc_over_legacy"].path,
+            mc_skills.join("mc_over_legacy/SKILL.md")
+        );
+    }
+
+    #[test]
+    fn discover_skills_tolerates_missing_repo_and_legacy_roots() {
+        let temp = TempDir::new().unwrap();
+        let mc_skills = temp.path().join("mc/skills");
+        fs::create_dir_all(mc_skills.join("review")).unwrap();
+        fs::write(mc_skills.join("review/SKILL.md"), "# Review\n").unwrap();
+
+        let discovery = discover_skills(&SkillRoots {
+            mc_skills,
+            repo_skills: temp.path().join("missing-repo"),
+            legacy_agents_skills: temp.path().join("missing-legacy"),
+            additional_paths: Vec::new(),
+        });
+
+        assert!(discovery.skills.contains_key("review"));
+        assert!(discovery.diagnostics.is_empty());
     }
 
     #[test]

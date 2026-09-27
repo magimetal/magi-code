@@ -133,7 +133,12 @@ mod clap_tests {
         ]);
         assert!(matches!(
             args.command,
-            Some(crate::cli::CliCommand::Sessions { .. })
+            Some(crate::cli::CliCommand::Sessions {
+                command: crate::cli::SessionsCommand::RepairPermissions {
+                    yes: true,
+                    dry_run: false
+                }
+            })
         ));
     }
 
@@ -327,6 +332,11 @@ mod tests {
             0o600
         );
         assert!(String::from_utf8(stderr).unwrap().contains("[y/N]"));
+        assert_eq!(
+            input.position(),
+            4,
+            "prompt must consume only the answer line"
+        );
     }
 
     #[test]

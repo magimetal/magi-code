@@ -73,6 +73,7 @@ struct MultiChoicePicker {
 enum FieldType {
     Boolean,
     Number,
+    Probability,
     Paths,
     Model,
     Choice(&'static [&'static str]),
@@ -653,7 +654,7 @@ fn parse_value(kind: FieldType, text: &str) -> Result<Value, &'static str> {
                 .collect::<Vec<_>>()
         ));
     }
-    if text.trim().is_empty() {
+    if text.trim().is_empty() && kind != FieldType::Probability {
         return Ok(Value::Null);
     }
     match kind {
@@ -662,6 +663,13 @@ fn parse_value(kind: FieldType, text: &str) -> Result<Value, &'static str> {
             .parse::<u64>()
             .map(|n| json!(n))
             .map_err(|_| "Enter a non-negative whole number, or leave blank for default."),
+        FieldType::Probability => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| (0.0..=1.0).contains(value))
+            .map(|value| json!(value))
+            .ok_or("Enter a number between 0 and 1."),
         _ => Ok(json!(text.trim())),
     }
 }
@@ -926,6 +934,15 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         4,
+        "internal_tooling.jev.bash_file_tracking.enabled",
+        "  Track Bash file activity",
+        Boolean,
+        s.jev.bash_file_tracking.enabled,
+        "Infer reads, writes, and edits for Session files. Sends bounded, redacted commands to TypeSafe; guesses never grant edit permissions. Requires restart.",
+        "  Bash file tracking"
+    );
+    field!(
+        4,
         "internal_tooling.jev.humanize_protection.enabled",
         "  Enable prose protection",
         Boolean,
@@ -1028,7 +1045,7 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         4,
         "internal_tooling.jev.completion_verification.threshold",
         "  Completion threshold",
-        Number,
+        Probability,
         s.jev.completion_verification.threshold,
         "Probability threshold from 0 to 1 for completion dimensions."
     );

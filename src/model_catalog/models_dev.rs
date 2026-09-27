@@ -15,20 +15,6 @@ pub(super) struct ModelsDevLookup {
     pub(super) value: Option<serde_json::Value>,
 }
 
-impl ModelsDevLookup {
-    #[cfg(test)]
-    pub(super) fn get_or_fetch(
-        &mut self,
-        fetch: impl FnOnce() -> anyhow::Result<serde_json::Value>,
-    ) -> Option<&serde_json::Value> {
-        if !self.attempted || self.value.is_none() {
-            self.attempted = true;
-            self.value = fetch().ok();
-        }
-        self.value.as_ref()
-    }
-}
-
 #[derive(Debug, Default)]
 pub(super) struct SharedModelsDevLookup {
     value: OnceLock<Result<serde_json::Value, ModelsDevFetchError>>,

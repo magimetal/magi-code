@@ -34,6 +34,14 @@ impl ToolRuntime {
             ShellStdin::Null,
             ShellEnvPolicy::Ambient,
         )?;
+        let file_tracking = self.bash_file_tracking.as_ref().map(|client| {
+            super::bash_file_tracking::PendingFileTracking::start(
+                &command,
+                &self.cwd,
+                cancellation,
+                client.clone(),
+            )
+        });
         let output = run_bounded_child_process(
             child,
             BoundedChildProcessLimits {
@@ -65,7 +73,7 @@ impl ToolRuntime {
             content.push_str(cleanup_warning);
             content.push(']');
         }
-        Ok(ToolResult {
+        let mut result = ToolResult {
             tool_name: tool_name::BASH.to_string(),
             success: output
                 .status
@@ -78,7 +86,22 @@ impl ToolRuntime {
             content,
             metadata: json!({(meta::EXIT_CODE): exit_code, (meta::TIMED_OUT): output.timed_out, (meta::STDOUT): stdout, (meta::STDERR): stderr, (meta::STDOUT_TRUNCATED): stdout_truncated, (meta::STDERR_TRUNCATED): stderr_truncated, (meta::STDOUT_LIMIT_BYTES): BASH_STDOUT_MAX_BYTES, (meta::STDERR_LIMIT_BYTES): BASH_STDERR_MAX_BYTES, (meta::CLEANUP_WARNING): cleanup_warning}),
             display: ToolResultDisplay::default(),
-        })
+        };
+        if let Some(tracking) = file_tracking {
+            let outcome = if exit_code == Some(0) && !output.timed_out {
+                tracking
+                    .map(|tracking| tracking.finish(cancellation))
+                    .unwrap_or_else(|outcome| outcome)
+            } else {
+                super::bash_file_tracking::FileTrackingOutcome::omitted("command_failed")
+            };
+            result.metadata["bash_file_tracking"] =
+                json!({"status": outcome.status, "source": outcome.source});
+            if !outcome.activity.is_empty() {
+                result.metadata["inferred_file_activity"] = json!(outcome.activity);
+            }
+        }
+        Ok(result)
     }
 }
 

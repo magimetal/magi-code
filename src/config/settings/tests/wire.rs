@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn bash_file_tracking_is_opt_in_and_requires_jev() {
+    assert!(!Settings::default().jev.bash_file_tracking.enabled);
+    let settings: Settings = serde_json::from_value(json!({
+        "internal_tooling": {"jev": {"bash_file_tracking": {"enabled": true}}}
+    }))
+    .unwrap();
+    let error = super::super::validation::validate_settings(&settings).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("bash_file_tracking.enabled requires internal_tooling.jev.enabled")
+    );
+    let value = serde_json::to_value(settings).unwrap();
+    assert_eq!(
+        value["internal_tooling"]["jev"]["bash_file_tracking"]["enabled"],
+        true
+    );
+}
+
+#[test]
 fn settings_deserialize_ignores_schema_metadata() {
     let settings: Settings = serde_json::from_str(
         r#"{"$schema":"./state/settings.schema.json","agent":{"model":{"provider":"openai-codex"}}}"#,

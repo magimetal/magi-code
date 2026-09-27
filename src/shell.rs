@@ -676,6 +676,7 @@ mod tests {
         let status = handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
         assert!(status.starts_with("new session: "));
         let session_id = state.active_session_id().unwrap().to_string();
+        assert!(!state.current_session.as_ref().unwrap().path().exists());
 
         let lines = lines.lock().unwrap();
         assert_eq!(lines.len(), 2);
@@ -850,16 +851,6 @@ mod tests {
     }
 
     #[test]
-    fn new_builtin_creates_and_activates_session() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let new_output = handle_builtin(BuiltInCommand::New, None, &mut state).unwrap();
-        assert!(new_output.starts_with("new session: "));
-        assert!(state.active_session_id().is_some());
-        assert!(!state.current_session.as_ref().unwrap().path().exists());
-    }
-
-    #[test]
     fn export_builtin_requires_a_persisted_session_and_rejects_arguments() {
         let temp = TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
@@ -985,16 +976,6 @@ mod tests {
     }
 
     #[test]
-    fn shell_sessions_command_reports_unsupported_or_lists_plain_text() {
-        let temp = TempDir::new().unwrap();
-        let mut state = test_state(&temp);
-        let error = handle_builtin(BuiltInCommand::Sessions, None, &mut state)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("/sessions is only available in Mission Control TUI"));
-    }
-
-    #[test]
     fn shell_sessions_command_rejects_extra_arguments() {
         let temp = TempDir::new().unwrap();
         let mut state = test_state(&temp);
@@ -1027,6 +1008,7 @@ mod tests {
             (BuiltInCommand::Mcp, "mcp"),
             (BuiltInCommand::Tools, "tools"),
             (BuiltInCommand::Subagents, "subagents"),
+            (BuiltInCommand::Sessions, "sessions"),
         ] {
             let error = handle_builtin(command, None, &mut state)
                 .unwrap_err()

@@ -189,6 +189,7 @@ fn recreated_staged_deletions_stay_edited_when_staged_again() {
     let fingerprint = change_fingerprint(&repo.root, &token).unwrap();
     repo.git(&["add", "."]);
     let after = repo.snapshot();
+    assert_eq!(after.files.len(), 3);
     for file in &after.files {
         assert_eq!(file.change, Some(ReviewFileChange::Edited));
     }
@@ -540,6 +541,7 @@ fn oversized_binary_and_symlink_sources_have_explicit_notices() {
     #[cfg(unix)]
     std::os::unix::fs::symlink("/etc/passwd", repo.root.join("link")).unwrap();
     let snapshot = repo.snapshot();
+    assert_eq!(snapshot.files.len(), if cfg!(unix) { 3 } else { 2 });
     assert!(
         snapshot
             .files

@@ -82,6 +82,10 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
             settings.jev.agent_tool.enabled,
         ),
         (
+            "internal_tooling.jev.bash_file_tracking.enabled",
+            settings.jev.bash_file_tracking.enabled,
+        ),
+        (
             "internal_tooling.jev.skill_suggestion.enabled",
             settings.jev.skill_suggestion.enabled,
         ),

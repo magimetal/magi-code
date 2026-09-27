@@ -440,34 +440,6 @@ impl HerdrReporter {
             .ok()
         });
     }
-
-    /// Patch only the owned summary token. `None` is an explicit JSON null clear.
-    #[cfg(test)]
-    pub(crate) fn report_summary(&self, summary: Option<&str>) {
-        let Some(summary) = metadata_field(summary) else {
-            return;
-        };
-        self.with_open_request(|seq, _| {
-            report_metadata_line(
-                &self.shared.pane_id,
-                MetadataUpdate {
-                    title: MetadataField::Keep,
-                    summary,
-                    presentation: PresentationUpdate::Keep,
-                },
-                seq,
-            )
-            .ok()
-        });
-    }
-
-    /// Clear every metadata field owned by the metadata source.
-    #[cfg(test)]
-    pub(crate) fn clear_metadata(&self) {
-        self.with_open_request(|seq, _| {
-            report_metadata_line(&self.shared.pane_id, MetadataUpdate::clear_all(), seq).ok()
-        });
-    }
 }
 
 fn workspace_title_slug(title: &str) -> Option<String> {
@@ -569,21 +541,6 @@ impl HerdrTurnReporter {
             }
         }
     }
-
-    #[cfg(test)]
-    pub(crate) fn done(&mut self) {
-        self.finish(HerdrTurnOutcome::Done);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn cancelled(&mut self) {
-        self.finish(HerdrTurnOutcome::Cancelled);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn blocked(&mut self) {
-        self.finish(HerdrTurnOutcome::Blocked);
-    }
 }
 
 impl Drop for HerdrTurnReporter {
@@ -665,8 +622,6 @@ enum MetadataField {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PresentationUpdate {
-    #[cfg(test)]
-    Keep,
     Replace,
     Clear,
 }
@@ -752,8 +707,6 @@ fn report_metadata_line(
 
     let (display_agent, state_labels, clear_display_agent, clear_state_labels) =
         match update.presentation {
-            #[cfg(test)]
-            PresentationUpdate::Keep => (None, BTreeMap::new(), false, false),
             PresentationUpdate::Replace => {
                 let mut state_labels = BTreeMap::new();
                 state_labels.insert("blocked", "needs attention");
