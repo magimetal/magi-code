@@ -27,7 +27,7 @@
   }
 }</code></pre>
 <p>Normal scoped merge and validation apply. Restart after changing settings. <code>compact_direct_tools: true</code> requires <code>enabled: true</code>.</p>
-<ul><li>Disabled: existing provider tool inventory.</li><li>Enabled, full: existing inventory plus <code>code_mode</code>.</li><li>Enabled, compact: enabled <code>read</code>, <code>hash_edit</code>, <code>bash</code>, <code>grep</code>, <code>view_image</code>, <code>subagents</code>, <code>web</code>, <code>magi_control</code>, <code>jev</code>, plus <code>code_mode</code>.</li></ul>
+<ul><li>Disabled: existing provider tool inventory.</li><li>Enabled, full: existing inventory plus <code>code_mode</code>.</li><li>Enabled, compact: enabled <code>read</code>, <code>hash_edit</code>, <code>bash</code>, <code>grep</code>, <code>view_image</code>, <code>subagents</code>, <code>web</code>, <code>magi_control</code>, plus <code>code_mode</code>.</li></ul>
 <p>Compact-hidden tools remain available inside Code Mode. Disabled tools, inspection restrictions, capability ceilings, and MCP approvals still apply. Inspection-only agents never receive <code>code_mode</code>, even when inherited settings enable it. <code>magi_control</code> stays direct-only; recursive <code>code_mode</code> calls are unavailable. Claude CLI uses this same inventory through its inventory-only MCP relay. Execution happens in the Magi-Code host, never in that relay.</p>
 <h2 id="javascript-and-tool-discovery"><a href="#javascript-and-tool-discovery" aria-label="Link to this section">JavaScript and tool discovery</a></h2>
 <p>Call <code>code_mode</code> with one field, <code>code</code>, containing a synchronous function body. Use an explicit <code>return</code>:</p>

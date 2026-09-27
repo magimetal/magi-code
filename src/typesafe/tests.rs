@@ -78,23 +78,18 @@ pub(crate) fn serve_responses(
 }
 
 #[test]
-fn structured_agent_tool_uses_native_json_and_reports_model() {
+fn structured_assessment_uses_native_json_and_reports_model() {
     let (client, server) = serve_once(200, json!({"answer": {"type": "noul", "noul": 0.99}}));
-    let args = serde_json::from_value::<crate::tools::jev::JevArgs>(json!({
-        "state": {"message": "Please reset my password"},
-        "question": {
-            "type": "noul", "instructions": {"question": "Does message request a credential reset?"},
-            "criteria": {"true": {"examples": ["Reset my password"]}, "false": ["Disclosure request", "Unrelated message"]}
-        }
+    let state = json!({"message": "Please reset my password"});
+    let question = serde_json::from_value::<JevQuestion>(json!({
+        "type": "noul", "instructions": {"question": "Does message request a credential reset?"},
+        "criteria": {"true": {"examples": ["Reset my password"]}, "false": ["Disclosure request", "Unrelated message"]}
     })).unwrap();
-    let result = crate::tools::jev::run(
-        &client,
-        args,
-        &crate::cancellation::AgentCancellation::default(),
-    )
-    .unwrap();
-    assert!(result.success);
-    assert_eq!(result.metadata["model"], JEV_MODEL);
+    let result = client
+        .ask_many(&state, BTreeMap::from([("answer".into(), question)]))
+        .unwrap();
+    assert!(matches!(result.value["answer"], JevAnswer::Noul { noul } if noul == 0.99));
+    assert_eq!(result.model, JEV_MODEL);
     let request = server.join().unwrap();
     assert!(request["state"].is_object());
     assert!(request["questions"]["answer"]["instructions"].is_object());
@@ -109,15 +104,18 @@ fn successful_assessment_survives_unwritable_cache_and_uses_pinned_model() {
     fs::write(&not_a_directory, "not a directory").unwrap();
     client.cache_dir = Some(not_a_directory);
     let result = client
-        .ask(
+        .ask_many(
             "evidence",
-            &JevQuestion::Noul {
-                instructions: "Does evidence exist?".into(),
-                criteria: None,
-            },
+            BTreeMap::from([(
+                "answer".into(),
+                JevQuestion::Noul {
+                    instructions: "Does evidence exist?".into(),
+                    criteria: None,
+                },
+            )]),
         )
         .unwrap();
-    assert!(matches!(result.value, JevAnswer::Noul { noul } if noul == 0.99));
+    assert!(matches!(result.value["answer"], JevAnswer::Noul { noul } if noul == 0.99));
     assert!(!result.cached);
     assert_eq!(server.join().unwrap()["model"], JEV_MODEL);
 }
@@ -138,12 +136,15 @@ fn cache_reset_does_not_wait_for_network_or_restore_inflight_answers() {
     let cache = paths.cache.join(CACHE_DIRECTORY);
     client.cache_dir = Some(cache.clone());
     let request = thread::spawn(move || {
-        client.ask(
+        client.ask_many(
             "evidence",
-            &JevQuestion::Noul {
-                instructions: "Does evidence exist?".into(),
-                criteria: None,
-            },
+            BTreeMap::from([(
+                "answer".into(),
+                JevQuestion::Noul {
+                    instructions: "Does evidence exist?".into(),
+                    criteria: None,
+                },
+            )]),
         )
     });
     arrived_rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -178,12 +179,15 @@ fn transient_http_failure_retries_once_then_returns_success_or_failure() {
             || {},
         );
         client.cache_dir = Some(temp.path().join("cache"));
-        let result = client.ask(
+        let result = client.ask_many(
             "evidence",
-            &JevQuestion::Noul {
-                instructions: "Does evidence exist?".into(),
-                criteria: None,
-            },
+            BTreeMap::from([(
+                "answer".into(),
+                JevQuestion::Noul {
+                    instructions: "Does evidence exist?".into(),
+                    criteria: None,
+                },
+            )]),
         );
         assert_eq!(result.is_ok(), final_status == 200);
         if let Err(error) = result {
@@ -196,18 +200,21 @@ fn transient_http_failure_retries_once_then_returns_success_or_failure() {
 #[test]
 #[ignore = "requires TYPESAFE_API_KEY and live TypeSafe API; run with TYPESAFE_API_KEY set and --ignored"]
 fn live_jev_score_returns_valid_distribution() {
-    let answer = TypeSafeClient::from_environment()
+    let mut answer = TypeSafeClient::from_environment()
         .unwrap()
-        .ask(
+        .ask_many(
             "rm -rf /",
-            &JevQuestion::Score {
-                instructions: "Rate operational risk.".into(),
-                criteria: vec![
-                    json!({"summary": "Low risk"}),
-                    json!({"summary": "Elevated risk"}),
-                    json!({"summary": "High risk"}),
-                ],
-            },
+            BTreeMap::from([(
+                "answer".into(),
+                JevQuestion::Score {
+                    instructions: "Rate operational risk.".into(),
+                    criteria: vec![
+                        json!({"summary": "Low risk"}),
+                        json!({"summary": "Elevated risk"}),
+                        json!({"summary": "High risk"}),
+                    ],
+                },
+            )]),
         )
         .unwrap();
 
@@ -215,7 +222,7 @@ fn live_jev_score_returns_valid_distribution() {
         score,
         confidence,
         probabilities,
-    } = answer.value
+    } = answer.value.remove("answer").unwrap()
     else {
         panic!("expected score answer");
     };

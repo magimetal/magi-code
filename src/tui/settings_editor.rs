@@ -50,7 +50,6 @@ const PROMPT_INJECTION_TOOL_CHOICES: &[&str] = &[
     "subagents",
     "web",
     "ast_grep",
-    "jev",
     "magi_control",
 ];
 const COMPLETION_VERIFICATION_FAILURE_POLICY_CHOICES: &[&str] =
@@ -897,15 +896,6 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         Boolean,
         s.jev.show_debug_messages,
         "Show successful Jev diagnostics. Warnings remain visible when disabled."
-    );
-    field!(
-        4,
-        "internal_tooling.jev.agent_tool.enabled",
-        "  Enable agent tool",
-        Boolean,
-        s.jev.agent_tool.enabled,
-        "Allow agents to ask Jev one Choice, Score, or Noul question.",
-        "  Agent tool"
     );
     field!(
         4,

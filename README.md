@@ -59,7 +59,7 @@ magi-code keeps conversations, tool activity, and code changes together in one t
 - Search and edit code with focused file, text, and AST-aware tools; run builds and checks through the shell.
 - Connect MCP tools, optional language-server diagnostics, public web research, and image inspection.
 - Use Codex, Anthropic, or custom OpenAI-compatible providers, with separate model choices for primary agents and specialists.
-- Enable optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md) for typed judgments, command and prose checks, prompt-injection protection, and completion verification.
+- Enable optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md) for skill suggestions, command and prose checks, prompt-injection protection, and completion verification.
 
 ## Documentation
 

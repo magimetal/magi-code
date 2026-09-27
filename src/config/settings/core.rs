@@ -437,12 +437,6 @@ impl Default for CompactionTimingSettings {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct JevAgentToolSettings {
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct BashFileTrackingSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     pub enabled: bool,
@@ -454,8 +448,6 @@ pub struct JevSettings {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_debug_messages: bool,
-    #[serde(default)]
-    pub agent_tool: JevAgentToolSettings,
     #[serde(default)]
     pub bash_protection: BashProtectionSettings,
     #[serde(default)]

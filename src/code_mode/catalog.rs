@@ -10,7 +10,6 @@ pub(crate) const COMPACT_DIRECT_TOOLS: &[&str] = &[
     "subagents",
     "web",
     "magi_control",
-    "jev",
 ];
 
 #[derive(Clone, Copy)]
