@@ -25,6 +25,7 @@ fn bash_jev_metadata(detail: Option<&crate::output::ToolActivityDetail>) -> Vec<
     [
         crate::tool_display::humanize_protection_summary(&detail.metadata),
         crate::tool_display::bash_protection_summary(&detail.metadata),
+        crate::tool_display::bash_file_tracking_summary(&detail.metadata),
     ]
     .into_iter()
     .flatten()

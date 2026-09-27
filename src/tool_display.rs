@@ -616,6 +616,9 @@ fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, result: &Tool
             push_meta_value(lines, label::EXIT_CODE, &result.metadata, meta::EXIT_CODE);
             push_meta_value(lines, label::TIMED_OUT, &result.metadata, meta::TIMED_OUT);
             append_bash_protection_detail(lines, &result.metadata);
+            if let Some(summary) = bash_file_tracking_summary(&result.metadata) {
+                lines.push(format!("JEV: {summary}"));
+            }
             push_meta_value(
                 lines,
                 label::CLEANUP_WARNING,
@@ -1070,6 +1073,93 @@ pub(crate) fn bash_protection_summary(metadata: &Value) -> Option<String> {
     }
 }
 
+pub(crate) fn bash_file_tracking_summary(metadata: &Value) -> Option<String> {
+    let tracking = metadata.get("bash_file_tracking");
+    let activity = metadata
+        .get("inferred_file_activity")
+        .and_then(Value::as_array);
+    if tracking.is_none() && activity.is_none() {
+        return None;
+    }
+    let status = tracking
+        .and_then(|value| value.get("status"))
+        .and_then(Value::as_str)
+        .unwrap_or("completed");
+    let omitted = match status {
+        "completed" => None,
+        "command_limit" => Some("skipped (command limit)"),
+        "canceled" => Some("skipped (canceled)"),
+        "busy" => Some("skipped (worker busy)"),
+        "unavailable" => Some("skipped (worker unavailable)"),
+        "timed_out" => Some("timed out"),
+        "error" => Some("assessment failed"),
+        "redacted" => Some("skipped (sensitive command)"),
+        "unsupported" => Some("skipped (unsupported command)"),
+        "no_candidates" => Some("skipped (no literal paths)"),
+        "command_failed" => Some("skipped (command did not succeed)"),
+        _ => return None,
+    };
+    if let Some(outcome) = omitted {
+        return Some(format!("file tracking · {outcome}"));
+    }
+    let mut files = std::collections::BTreeMap::<&str, u8>::new();
+    let mut confidence: Option<f64> = None;
+    let mut local = tracking
+        .and_then(|value| value.get("source"))
+        .and_then(Value::as_str)
+        == Some("shell");
+    for item in activity.into_iter().flatten().take(32) {
+        let Some(path) = item
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|path| !path.is_empty())
+        else {
+            continue;
+        };
+        let reasons = match item.get("operation").and_then(Value::as_str) {
+            Some("read") => 1,
+            Some("write") => 2,
+            Some("edit") => 4,
+            Some("read_write") => 3,
+            _ => continue,
+        };
+        *files.entry(path).or_default() |= reasons;
+        local |= item.get("source").and_then(Value::as_str) == Some("shell");
+        if let Some(value) = item
+            .get("confidence")
+            .and_then(Value::as_f64)
+            .filter(|value| (0.0..=1.0).contains(value))
+        {
+            confidence = Some(confidence.map_or(value, |minimum| minimum.min(value)));
+        }
+    }
+    let mut summary = if files.is_empty() {
+        "file tracking · no files inferred".to_string()
+    } else {
+        let count = |bit| {
+            files
+                .values()
+                .filter(|reasons| **reasons & bit != 0)
+                .count()
+        };
+        format!(
+            "file tracking · {} file{} inferred · R {} / W {} / E {}",
+            files.len(),
+            if files.len() == 1 { "" } else { "s" },
+            count(1),
+            count(2),
+            count(4)
+        )
+    };
+    if let Some(confidence) = confidence {
+        summary.push_str(&format!(" · min confidence {:.0}%", confidence * 100.0));
+    }
+    if local {
+        summary.push_str(" · local");
+    }
+    Some(summary)
+}
+
 pub(crate) fn prompt_injection_protection_summary(metadata: &Value) -> Option<String> {
     let protection = metadata.get("prompt_injection_protection")?;
     let action = protection.get("action")?.as_str()?;
@@ -1193,6 +1283,9 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 line_count(&result.content).to_string(),
             ));
             if let Some(summary) = bash_protection_summary(&result.metadata) {
+                metadata.push(("jev".to_string(), summary));
+            }
+            if let Some(summary) = bash_file_tracking_summary(&result.metadata) {
                 metadata.push(("jev".to_string(), summary));
             }
         }

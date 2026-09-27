@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in Bash file tracking (`internal_tooling.jev.bash_file_tracking.enabled`) adds inferred reads, writes, and edits to Session files. Literal reads use local rules; Jev classifies other supported commands within a bounded background assessment. Inferred entries survive session reloads but never grant edit anchors or count as confirmed mutations. Enable it under `/settings` → Internal Tooling with Jev enabled, then restart.
+- Bash transcript cards show a separate Jev file-tracking row with inferred file and operation counts, minimum confidence, local handling, or skipped/failed/timeout outcomes.
+
 ### Changed
 
 - Audit `src/lsp` tests: remove `diagnostics_for_path_returns_cached_diagnostics`. It asserted nothing, its name refers to a function that does not exist, and its sync-then-wait steps are already run and checked by `client_initialize_initialized_sync_diagnostics_references_shutdown` (#671, part 21; area tests 35 → 34).

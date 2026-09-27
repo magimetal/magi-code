@@ -18,7 +18,7 @@ All Jev features are optional and disabled by default.
 
 3. Open `/settings` and select **Internal Tooling**.
 4. Enable **Jev tooling**, then enable only the features you need.
-5. Save settings. Jev becomes available for future actions.
+5. Save settings and restart magi-code.
 
 Do not put the API key in `settings.json`. Enabling Jev without a non-empty `TYPESAFE_API_KEY` causes settings validation to fail.
 
@@ -50,6 +50,23 @@ Mission Control shows Jev's score, confidence, probabilities, cache status, and 
 
 - `auto_approve` allows execution. This is the default.
 - `auto_deny` blocks execution.
+
+## Bash file tracking
+
+**Track Bash file activity** adds inferred reads, writes, and edits to **Session files**. Enable it under `/settings` → **Internal Tooling**, or set `internal_tooling.jev.bash_file_tracking.enabled` to `true` with Jev enabled. Restart after saving.
+
+The tracker extracts literal path candidates without executing them. Plain `cat`, `head`, and `tail` calls with literal filenames are handled locally. Other supported commands go to Jev in one batch. Entries carry an **(inferred)** label; a later dedicated-tool operation replaces the inferred label for that operation. Inferences survive session reloads but never grant `hash_edit` anchors, load directory instructions, or count as confirmed mutations.
+
+Bash transcript cards show a separate **Jev: file tracking** row with inferred file counts, R/W/E counts, and minimum confidence among accepted classifications. Local-only reads say **local**. Empty results, skipped assessments, failures, and timeouts get an outcome instead of file counts. Disabled tracking adds no row.
+
+Limits and omissions:
+
+- At most 16 KiB of command text and 32 candidate paths per call. Jev must return both confidence and selected probability of at least `0.9`. This starting threshold has not been calibrated against shell workloads.
+- One background assessment at a time across sessions and subagents. It runs alongside Bash; short commands may wait for the remainder of a two-second assessment budget. Busy workers, cancellation, API errors, and late answers omit tracking without changing command results; the completed card reports the outcome.
+- Only commands exiting with code `0` contribute entries. Paths must identify regular files after execution. Deleted files, directories, final symlinks, computed paths, glob expansion, working-directory changes, and unsupported control flow are omitted. A successful exit still does not prove every inferred operation happened.
+- No repository scan or file-content upload. The bounded command, including inline scripts or heredocs, and literal candidate paths may be sent to TypeSafe. Commands matching secret-redaction patterns are skipped. Redaction cannot detect every secret; leave tracking disabled for commands you cannot send to TypeSafe.
+
+Tracking assessments bypass the shared Jev response cache to avoid waiting behind other features. Their results are saved as local tool-result metadata, not added to provider context.
 
 ## Prose protection
 

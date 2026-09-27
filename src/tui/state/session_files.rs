@@ -8,7 +8,7 @@ const MAX_TREE_ROWS: usize = 8192;
 const MAX_TREE_BYTES: usize = 1024 * 1024;
 const OMITTED_NOTICE: &str = "Further file paths omitted (display limit).";
 
-/// Display-only evidence from dedicated tools, never inferred from shell commands.
+/// Confirmed dedicated-tool activity and separately labeled, display-only shell inference.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct SessionFiles {
     pub(crate) session_id: Option<String>,
@@ -49,6 +49,23 @@ impl SessionFiles {
                     self.add_path(&path.to_string_lossy(), 4);
                 }
                 self.record_edit_results(metadata);
+            }
+            "bash" => {
+                if let Some(activity) = metadata
+                    .get("inferred_file_activity")
+                    .and_then(Value::as_array)
+                {
+                    for item in activity.iter().take(32) {
+                        let reasons = match item.get("operation").and_then(Value::as_str) {
+                            Some("read") => 1,
+                            Some("write") => 2,
+                            Some("edit") => 4,
+                            Some("read_write") => 3,
+                            _ => continue,
+                        };
+                        self.record_metadata_path(item.get("path"), reasons << 3);
+                    }
+                }
             }
             _ => {}
         }
@@ -173,6 +190,7 @@ impl SessionFiles {
 
 /// Edits take precedence over writes, then reads; all reason letters remain visible.
 pub(crate) fn file_reason_color(theme: MissionControlTheme, reasons: u8) -> Color {
+    let reasons = reasons | (reasons >> 3);
     if reasons & 4 != 0 {
         theme.diff_changed_color()
     } else if reasons & 2 != 0 {
@@ -216,11 +234,22 @@ impl FileTree {
         for (index, (name, node)) in self.children.iter().enumerate() {
             let last = index + 1 == self.children.len();
             let branch = if last { "└── " } else { "├── " };
-            let labels: String = [(1, " R"), (2, " W"), (4, " E")]
-                .into_iter()
-                .filter(|(bit, _)| node.labels & bit != 0)
-                .map(|(_, label)| label)
-                .collect();
+            let labels: String = [
+                (1, " R", " R (inferred)"),
+                (2, " W", " W (inferred)"),
+                (4, " E", " E (inferred)"),
+            ]
+            .into_iter()
+            .filter_map(|(bit, confirmed, inferred)| {
+                if node.labels & bit != 0 {
+                    Some(confirmed)
+                } else if node.labels & (bit << 3) != 0 {
+                    Some(inferred)
+                } else {
+                    None
+                }
+            })
+            .collect();
             let name = crate::tui::activity::sanitize_and_bound_preview(name).replace('\n', " ");
             let folder = if (node.children.is_empty() && node.labels != 0) || name == "/" {
                 ""
@@ -254,6 +283,60 @@ mod tests {
         fn text(&self) -> Text<'_> {
             self.visible_text(0, u16::MAX, MissionControlTheme::default())
         }
+    }
+
+    #[test]
+    fn inferred_bash_activity_survives_reload_and_confirmed_reads_replace_its_label() {
+        use crate::{
+            providers::ToolCall,
+            sessions::SessionEvent,
+            tools::{ToolResult, ToolResultDisplay},
+            tui::{sessions::commands, state::MissionControlState},
+        };
+        let call = ToolCall {
+            id: "bash-1".into(),
+            name: "bash".into(),
+            arguments: json!({"command": "cat src/lib.rs", "intent": "Read source"}),
+        };
+        let result = ToolResult {
+            tool_name: "bash".into(),
+            success: true,
+            content: "source".into(),
+            metadata: json!({"inferred_file_activity": [
+                {"path": "/project/src/lib.rs", "operation": "read"},
+                {"path": "/project/src/lib.rs", "operation": "edit"},
+                {"path": "/project/ignored.rs", "operation": "unknown"}
+            ]}),
+            display: ToolResultDisplay::default(),
+        };
+        let events = vec![
+            SessionEvent::new(
+                "tool_call",
+                "session".into(),
+                "/project".into(),
+                json!({"call": call}),
+            ),
+            SessionEvent::new(
+                "tool_result",
+                "session".into(),
+                "/project".into(),
+                json!({"call": call, "result": result}),
+            ),
+        ];
+        let snapshot = commands::hydrate_session_history_snapshot(&events, &Default::default());
+        let mut state = MissionControlState::default();
+        commands::apply_session_hydration_snapshot(&mut state, snapshot);
+        assert_eq!(
+            state.session_files.text().to_string(),
+            "└── src/\n    └── lib.rs R (inferred) E (inferred)"
+        );
+        state
+            .session_files
+            .record("read", true, &json!({"path": "src/lib.rs"}), &[]);
+        assert_eq!(
+            state.session_files.text().to_string(),
+            "└── src/\n    └── lib.rs R E (inferred)"
+        );
     }
 
     #[test]
