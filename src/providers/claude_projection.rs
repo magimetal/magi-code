@@ -229,4 +229,37 @@ mod tests {
         let projected = ClaudeProjection::from_request(&request).unwrap();
         assert!(projected.extra_body.get("max_tokens").is_none());
     }
+
+    #[test]
+    fn code_mode_inventory_matches_full_and_compact_host_catalogs() {
+        use crate::code_mode::catalog::{ToolCatalogSurface, effective_catalog};
+        let temp = tempfile::tempdir().unwrap();
+        let mut tools = crate::tools::ToolRuntime::new(temp.path()).unwrap();
+        for enabled in [false, true] {
+            tools.code_mode.enabled = enabled;
+            for surface in [
+                ToolCatalogSurface::DirectProviderFull,
+                ToolCatalogSurface::DirectProviderCompact,
+            ] {
+                let catalog = effective_catalog(&tools, surface);
+                let request =
+                    ProviderRequest::new("model", vec![ChatMessage::user("Inspect project")])
+                        .with_resolved_tool_catalog(catalog.clone());
+                let projection = ClaudeProjection::from_request(&request).unwrap();
+                let names: Vec<_> = projection
+                    .manifest
+                    .iter()
+                    .map(|tool| tool["name"].clone())
+                    .collect();
+                assert_eq!(
+                    names,
+                    catalog
+                        .iter()
+                        .map(|tool| tool["name"].clone())
+                        .collect::<Vec<_>>()
+                );
+                assert_eq!(names.contains(&json!("code_mode")), enabled);
+            }
+        }
+    }
 }

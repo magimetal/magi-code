@@ -298,6 +298,7 @@ struct ReplayTurn {
     provider_activity_after_user: bool,
     cwd: Option<PathBuf>,
     tool_call_ids: std::collections::HashSet<String>,
+    code_mode: super::code_mode::CodeModeRecovery,
 }
 
 #[derive(Default)]
@@ -316,6 +317,9 @@ impl ConversationReplayBuilder {
     }
 
     fn push_event(&mut self, event: &SessionEvent, assessment: &Value) {
+        if let Some(turn) = self.active_turn.as_mut() {
+            turn.code_mode.observe(event);
+        }
         match event.kind() {
             Some(SessionEventKind::AssistantChunk) => {
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
@@ -535,6 +539,9 @@ impl ConversationReplayBuilder {
         let oversized =
             turn.original_provider_visible_chars > UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT;
         let unsafe_tool_call_repair_failure = turn_has_unsafe_tool_call_progress(&turn);
+        let nested_recovery = turn
+            .code_mode
+            .pending_items(committed || turn_partial_terminal);
         if committed {
             self.items.extend(turn.items);
         } else if turn.provider_activity_after_user {
@@ -658,6 +665,7 @@ impl ConversationReplayBuilder {
         } else {
             self.items.extend(turn.items);
         }
+        self.items.extend(nested_recovery);
     }
 
     fn push_message(&mut self, message: ChatMessage) {
@@ -823,9 +831,19 @@ impl ConversationReplayBuilder {
         }
         let protected_output =
             crate::prompt_injection_protection::replay_projection(output, assessment);
+        let projection_changed_output = protected_output
+            .as_deref()
+            .is_some_and(|protected| protected != output);
         let output = protected_output.as_deref().unwrap_or(output);
         let original_chars = output.chars().count();
-        let output = compact_historical_tool_output(output, &tool_name, success);
+        let mut output = compact_historical_tool_output(output, &tool_name, success);
+        if tool_name == "code_mode"
+            && (projection_changed_output || original_chars > REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT)
+            && let Some(summary) = result.pointer("/metadata/code_mode_execution")
+        {
+            output.push_str("\nHost-owned Code Mode execution evidence and warnings:\n");
+            output.push_str(&summary.to_string());
+        }
         let skill_reads = if original_chars <= REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT {
             validated_skill_reads(
                 &tool_name,

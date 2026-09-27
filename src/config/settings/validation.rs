@@ -26,6 +26,15 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     settings.provider_stream.validate()?;
     settings.subagents.validate()?;
     settings.tui.validate()?;
+    settings.tools.code_mode.validate()?;
+    anyhow::ensure!(
+        !settings
+            .tools
+            .disabled
+            .iter()
+            .any(|name| name.trim() == "code_mode"),
+        "use capabilities.tools.code_mode.enabled instead of disabling code_mode in tools.disabled"
+    );
     for (name, threshold) in [
         (
             "internal_tooling.jev.humanize_protection.content_threshold",

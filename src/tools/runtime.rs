@@ -43,6 +43,7 @@ pub struct ToolRuntime {
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
     pub(super) magi_control_compact: bool,
+    pub(crate) code_mode: crate::config::CodeModeToolSettings,
     pub(super) subdir_discovery: bool,
     pub(super) subagent_depth: usize,
     pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
@@ -190,6 +191,7 @@ impl ToolRuntime {
                 settings.subagents.max_depth,
             ),
             magi_control_compact: settings.magi_control.compact,
+            code_mode: settings.code_mode,
             subdir_discovery: false,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -425,6 +427,13 @@ impl ToolRuntime {
         self
     }
 
+    pub(crate) fn prompt_injection_enforcement(&self, tool_name: &str) -> Option<bool> {
+        self.prompt_injection_protection
+            .as_ref()
+            .filter(|protection| protection.applies_to(tool_name))
+            .map(|protection| protection.enforcement_enabled())
+    }
+
     #[cfg(test)]
     pub(crate) fn with_prompt_injection_protection(
         mut self,
@@ -432,13 +441,6 @@ impl ToolRuntime {
     ) -> Self {
         self.prompt_injection_protection = Some(protection);
         self
-    }
-
-    pub(crate) fn prompt_injection_enforcement(&self, tool_name: &str) -> Option<bool> {
-        self.prompt_injection_protection
-            .as_ref()
-            .filter(|protection| protection.applies_to(tool_name))
-            .map(|protection| protection.enforcement_enabled())
     }
 
     pub(crate) fn assess_tool_result_for_prompt_injection(
@@ -514,6 +516,7 @@ impl ToolRuntime {
             subagents_absolute_paths: self.subagents_absolute_paths,
             subagents_max_depth: self.subagents_max_depth,
             magi_control_compact: self.magi_control_compact,
+            code_mode: self.code_mode.clone(),
             subdir_discovery: self.subdir_discovery,
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
@@ -594,6 +597,21 @@ impl ToolRuntime {
         self.lsp_manager.as_deref()
     }
 
+    pub(crate) fn dynamic_tool_output_schemas(&self) -> std::collections::HashMap<String, Value> {
+        self.mcp
+            .as_ref()
+            .and_then(|manager| manager.lock().ok())
+            .map(|manager| {
+                manager
+                    .list_tool_definitions()
+                    .into_iter()
+                    .filter_map(|(name, tool)| {
+                        tool.output_schema.map(|schema| (name.to_string(), schema))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
         if self.inspection {
             return Vec::new();

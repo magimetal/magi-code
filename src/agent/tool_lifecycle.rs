@@ -266,15 +266,74 @@ fn request_bash_approval_if_needed(
     Ok((allowed, Some(display)))
 }
 
+/// Dispatch result plus agent-owned follow-up work that low-level tools cannot express.
+pub(super) struct AgentDispatchOutcome {
+    pub(super) dispatch: ToolDispatchOutcome,
+    /// Provider context payloads recorded after the result (Code Mode inner contexts).
+    pub(super) context_payloads: Vec<serde_json::Value>,
+    /// Error that ends the turn after the result and hooks are recorded.
+    pub(super) fatal: Option<anyhow::Error>,
+}
+
+impl From<ToolDispatchOutcome> for AgentDispatchOutcome {
+    fn from(dispatch: ToolDispatchOutcome) -> Self {
+        Self {
+            dispatch,
+            context_payloads: Vec::new(),
+            fatal: None,
+        }
+    }
+}
+
+fn dispatch_agent_tool(
+    tools: Option<&ToolRuntime>,
+    hooks: Option<&HookRuntime>,
+    session_persistence: &SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    subdir_instruction_state: Option<&mut super::subdir_instructions::SubdirInstructionState>,
+    call: &ToolCall,
+    context: &ToolDispatchContext,
+) -> AgentDispatchOutcome {
+    let Some(tools) = tools else {
+        return ToolDispatchOutcome {
+            result: ToolResult {
+                tool_name: call.name.clone(),
+                success: false,
+                content: "tool runtime is not configured".to_string(),
+                metadata: json!({"call_id": call.id.clone()}),
+                display: ToolResultDisplay::default(),
+            },
+            touched_paths: Vec::new(),
+            changed_paths: Vec::new(),
+        }
+        .into();
+    };
+    if call.name == crate::code_mode::TOOL_NAME {
+        return super::code_mode::execute(
+            tools,
+            hooks,
+            session_persistence,
+            output_sink,
+            subdir_instruction_state,
+            call,
+            context,
+        );
+    }
+    tools
+        .dispatch_with_context_outcome(&call.name, call.arguments.clone(), context.clone())
+        .into()
+}
+
 pub(crate) fn execute_tool_call(
     tools: Option<&ToolRuntime>,
     hooks: Option<&HookRuntime>,
     session_persistence: &mut SessionPersistence<'_>,
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
-    subdir_instruction_state: Option<&mut super::subdir_instructions::SubdirInstructionState>,
+    mut subdir_instruction_state: Option<&mut super::subdir_instructions::SubdirInstructionState>,
     call: ToolCall,
     mut context: ToolDispatchContext,
 ) -> anyhow::Result<ToolExecutionOutcome> {
+    context.cancellation.check()?;
     context.provider_call_id = Some(call.id.clone());
     if let Some(hooks) = hooks {
         let outcome = hooks.run_before_with_activity(&call, &context);
@@ -387,21 +446,18 @@ pub(crate) fn execute_tool_call(
         return Err(crate::bash_protection::BashProtectionDenied.into());
     }
 
-    let dispatch_outcome = tools.map_or_else(
-        || ToolDispatchOutcome {
-            result: ToolResult {
-                tool_name: call.name.clone(),
-                success: false,
-                content: "tool runtime is not configured".to_string(),
-                metadata: json!({"call_id": call.id.clone()}),
-                display: ToolResultDisplay::default(),
-            },
-            touched_paths: Vec::new(),
-            changed_paths: Vec::new(),
-        },
-        |tools| {
-            tools.dispatch_with_context_outcome(&call.name, call.arguments.clone(), context.clone())
-        },
+    let AgentDispatchOutcome {
+        dispatch: dispatch_outcome,
+        context_payloads,
+        fatal,
+    } = dispatch_agent_tool(
+        tools,
+        hooks,
+        session_persistence,
+        output_sink,
+        subdir_instruction_state.as_deref_mut(),
+        &call,
+        &context,
     );
     let mut result = dispatch_outcome.result;
     if let Some(display) = bash_protection_display {
@@ -432,8 +488,17 @@ pub(crate) fn execute_tool_call(
     session_persistence.record_required(
         SessionEventKind::ToolResult,
         json!({"call_id": call.id.clone(), "result": result.clone(),
+            "changed_paths": dispatch_outcome.changed_paths,
             "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
     )?;
+    let mut dispatch_context_items = Vec::new();
+    for payload in context_payloads {
+        session_persistence
+            .record_required(SessionEventKind::ProviderContextItem, payload.clone())?;
+        if let Some(item) = super::code_mode::context_item(&payload) {
+            dispatch_context_items.push(item);
+        }
+    }
     let assessment_content = tools
         .and_then(|_| failed_search_diagnostic_output(&call, &result))
         .unwrap_or_else(|| result.content.clone());
@@ -442,12 +507,22 @@ pub(crate) fn execute_tool_call(
         &result.metadata["prompt_injection_protection"],
     )
     .unwrap_or_else(|| assessment_content.clone());
-    if let Some((assessment, enforcement_enabled)) = tools.filter(|_| !context.cancellation.is_canceled()).and_then(|tools| {
-        tools.assess_tool_result_for_prompt_injection(&result.tool_name, &assessment_content, &json!({
-            "user_context": context.request_context,
-            "tool_arguments": crate::typesafe::evidence::excerpt(&call.arguments.to_string(), 4096),
-        }))
-    }) {
+    if let Some((assessment, enforcement_enabled)) = tools
+        .filter(|_| {
+            !context.cancellation.is_canceled()
+                && !super::code_mode::assesses_structured_content(session_persistence, &result)
+        })
+        .and_then(|tools| {
+            tools.assess_tool_result_for_prompt_injection(
+                &result.tool_name,
+                &assessment_content,
+                &json!({
+                    "user_context": context.request_context,
+                    "tool_arguments": crate::typesafe::evidence::excerpt(&call.arguments.to_string(), 4096),
+                }),
+            )
+        })
+    {
         provider_output = assessment.provider_projection(&assessment_content, enforcement_enabled);
         result.metadata["prompt_injection_protection"] = assessment.metadata(enforcement_enabled);
         result.metadata["prompt_injection_protection"]["result_id"] = json!(result_id);
@@ -474,6 +549,7 @@ pub(crate) fn execute_tool_call(
             metadata.clone(),
         )?;
     }
+    super::code_mode::preserve_execution_evidence(&result, &mut provider_output);
     if let Some(sink) = output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::ToolResult {
             summary: Box::new(tool_display_summary(&call, &result)),
@@ -527,6 +603,11 @@ pub(crate) fn execute_tool_call(
         )?;
         let mut phase_diagnostics = outcome.diagnostics;
         after_hook_context_items = outcome.context_items;
+        if session_persistence.code_mode_parent.is_some() {
+            for item in after_hook_context_items.drain(..) {
+                record_provider_context_item(session_persistence, output_sink, &item)?;
+            }
+        }
         match outcome.action {
             HookAction::Continue => {}
             HookAction::Block(diagnostic) | HookAction::Fail(diagnostic) => {
@@ -542,6 +623,15 @@ pub(crate) fn execute_tool_call(
             return Err(AgentRunCanceled.into());
         }
     }
+
+    if let Some(error) = fatal {
+        if let Some(activity_id) = context.parent_activity_id.clone() {
+            emit_tool_finished(output_sink, activity_id, &call, &result)?;
+        }
+        return Err(error);
+    }
+    dispatch_context_items.extend(subdir_context_items);
+    let subdir_context_items = dispatch_context_items;
 
     Ok(ToolExecutionOutcome::Dispatched {
         provider_result,
@@ -1165,7 +1255,7 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
                 tool_result,
                 after_hook_failure,
                 subdir_context_items,
-                after_hook_context_items,
+                mut after_hook_context_items,
             } => {
                 emit_tool_finished(
                     run.output_sink,
@@ -1173,11 +1263,20 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
                     &call,
                     &tool_result,
                 )?;
+                let nudge = run.tools.and_then(|tools| {
+                    run.turn_state
+                        .direct_tool_usage
+                        .observe(&tools.code_mode, &provider_result)
+                });
                 run.turn_state.append_tool_result(provider_result);
 
                 run.turn_state
                     .append_provider_context_items(subdir_context_items);
 
+                // Persisted as user context so replay reproduces the hint.
+                after_hook_context_items.extend(nudge.map(|hint| {
+                    ProviderConversationItem::Message(crate::providers::ChatMessage::user(hint))
+                }));
                 for item in &after_hook_context_items {
                     record_provider_context_item(run.session_persistence, run.output_sink, item)?;
                 }
@@ -2812,6 +2911,7 @@ mod bash_approval_workflow_tests {
 
     fn run_protected_bash(
         allowed: bool,
+        code_mode: bool,
     ) -> (
         anyhow::Result<ToolExecutionOutcome>,
         bool,
@@ -2826,9 +2926,10 @@ mod bash_approval_workflow_tests {
             ..Default::default()
         };
         let protection = crate::bash_protection::BashProtection::for_test(settings, client);
-        let tools = ToolRuntime::new(temp.path())
+        let mut tools = ToolRuntime::new(temp.path())
             .unwrap()
             .with_bash_protection(protection);
+        tools.code_mode.enabled = code_mode;
         let requested = Arc::new(Mutex::new(false));
         let mut sink = ApprovalSink {
             allowed,
@@ -2836,11 +2937,18 @@ mod bash_approval_workflow_tests {
         };
         let mut output_sink: Option<&mut dyn AgentOutputSink> = Some(&mut sink);
         let mut persistence = SessionPersistence::new(None, temp.path());
-        let call = ToolCall {
+        let mut call = ToolCall {
             id: "bash-approval".into(),
             name: tool_name::BASH.into(),
             arguments: json!({"command": format!("printf ok > '{}'", marker.display()), "intent": "test approval"}),
         };
+        if code_mode {
+            call = ToolCall {
+                id: "batch".into(),
+                name: "code_mode".into(),
+                arguments: json!({"code":format!("return tools.call('bash', {});", call.arguments)}),
+            };
+        }
         let result = execute_tool_call(
             Some(&tools),
             None,
@@ -2867,7 +2975,7 @@ mod bash_approval_workflow_tests {
 
     #[test]
     fn risky_bash_executes_only_after_approval() {
-        let (allowed, requested, marker_exists, metadata) = run_protected_bash(true);
+        let (allowed, requested, marker_exists, metadata) = run_protected_bash(true, false);
         assert!(allowed.is_ok());
         assert!(requested);
         assert!(marker_exists);
@@ -2878,7 +2986,7 @@ mod bash_approval_workflow_tests {
             Some("allowed by user")
         );
 
-        let (denied, requested, marker_exists, _) = run_protected_bash(false);
+        let (denied, requested, marker_exists, _) = run_protected_bash(false, false);
         assert!(matches!(
             denied,
             Err(error)
@@ -2888,5 +2996,15 @@ mod bash_approval_workflow_tests {
         ));
         assert!(requested);
         assert!(!marker_exists);
+    }
+
+    #[test]
+    fn code_mode_bash_uses_existing_approval_and_denial() {
+        for allowed in [true, false] {
+            let (result, requested, marker_exists, _) = run_protected_bash(allowed, true);
+            assert_eq!(result.is_ok(), allowed);
+            assert!(requested);
+            assert_eq!(marker_exists, allowed);
+        }
     }
 }

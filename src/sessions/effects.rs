@@ -121,12 +121,25 @@ impl ExecutionEffects {
     }
 
     pub(crate) fn observe_tool_result(&mut self, event: &SessionEvent) {
-        if event.kind() != Some(SessionEventKind::ToolResult) {
+        if !matches!(
+            event.kind(),
+            Some(SessionEventKind::ToolResult | SessionEventKind::CodeModeToolResult)
+        ) {
             return;
         }
         let payload = &event.payload;
+        // Nested records without dispatch evidence were never executed (hook-blocked or unavailable).
+        if event.kind() == Some(SessionEventKind::CodeModeToolResult)
+            && payload.get("execution_effects").is_none()
+        {
+            return;
+        }
         let result = &payload["result"];
         let name = result["tool_name"].as_str().unwrap_or("");
+        // Nested records own mutation counts; the parent repeats paths for UI display only.
+        if name == "code_mode" {
+            return;
+        }
         if name == "bash" {
             self.shell_calls = self.shell_calls.saturating_add(1);
         }

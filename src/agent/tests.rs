@@ -1,3 +1,4 @@
+mod code_mode;
 use super::*;
 use crate::{
     context::project_provider_request_input_tokens,

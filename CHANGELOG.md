@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add opt-in Code Mode for synchronous JavaScript tool batches, with tool discovery, optional compact direct inventory, and configurable execution, memory, and output limits. Enable it under `/settings` → Tools → Code Mode, then restart.
+- Keep Code Mode calls on the existing guarded tool path, with approvals, hooks, cancellation, and parent-linked session records. Nested activities remain inspectable; replay includes the outer result and recovery evidence without every intermediate output. Completed effects remain applied after failure.
 - Rework Mission Control around Transcript and Changes tabs, a bordered Transcript, and right-aligned header controls. `Alt-1`, `Alt-2`, and `Alt-3` toggle Activities, Files, and Summary; open panels stack in opening order while Prompt stays available.
 - Add `Alt-A` pinning for header panels. Pinned panels sit beside Transcript, join the Tab focus cycle, and hide on Changes without closing. Pinning an empty stack opens all three; unpinning closes that stack.
 - Save panel visibility, order, and pin behavior automatically in global `interface.tui.panel_layout` settings. Session switches preserve the layout; application restarts restore it with Prompt focused. This replaces `interface.tui.show_panel_on_startup`; existing values remain in JSON but no longer affect startup.
@@ -16,6 +18,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Increase the Bash tool's default timeout from 30 to 600 seconds and its maximum from 300 to 600 seconds. Code Mode host-tool waits do not consume its JavaScript execution budget.
 - Jev accepts structured state and question descriptions, pins `jev-1.13.0`, and records the returned model. Bash protection checks destructive effects, credential exposure, privilege, and untrusted execution independently.
 - Completion verification separates passed, failed, unknown, and unavailable assessments using bounded history and current-turn evidence. Only supported failures trigger corrective continuation; compaction timing excludes the incoming prompt from historical evidence.
 - Fix the ignored `content_search_benchmark_compares_ffgrep_native_and_candidate_engine` harness. Its grep limit check counted file-header lines in ranked output as matches and accepted only `truncated`, but a page cut off by `limit` reports `has_more`. The check now compares `matches_returned` and accepts either flag. It failed the same way at the audit baseline. The other credential-free ignored tests pass; `render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing_visible` still fails on tui-textarea-2 0.13.2, as its ignore reason says (#671, ignored-test audit).
@@ -75,6 +78,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Document Code Mode configuration, synchronous SDK, limits, partial-effect recovery, and batching guidance; regenerate the technical documentation site.
 - Move retired design RFCs from `docs/rfc/` to `docs/archive/rfc/`, rename `docs/documentation-audit.md` to `docs/documentation-guide.md`, and move the build-time dependency inventory to `docs/build-proc-macro-inventory.md`.
 - `AGENTS.md`: new modules use `foo.rs` + `foo/`, not `foo/mod.rs`; existing files migrate under #675.
 

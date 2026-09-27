@@ -3,13 +3,14 @@ use super::find::{FIND_DEADLINE_SECS, FIND_MAX_VISITED_ENTRIES};
 use super::{
     args::{
         AST_GREP_DEFAULT_LIMIT, AST_GREP_MAX_LIMIT, AST_GREP_STDOUT_MAX_BYTES,
-        AST_GREP_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES,
-        FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_DEFAULT_LINES,
-        FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT,
-        FIND_MAX_LIMIT, GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT,
-        GREP_MAX_FILE_BYTES, GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET,
-        GREP_MAX_PATTERN_BYTES, GREP_MAX_PATTERN_CHARS, GREP_MAX_PATTERN_TOTAL_BYTES,
-        GREP_MAX_PATTERNS, GREP_MAX_SCAN_BYTES, GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE,
+        AST_GREP_TIMEOUT_SECS, BASH_DEFAULT_TIMEOUT_SECS, BASH_MAX_TIMEOUT_SECS,
+        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_TARGET_MAX_BYTES,
+        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES,
+        FILE_READ_MAX_FILES, FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT,
+        GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES,
+        GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET, GREP_MAX_PATTERN_BYTES,
+        GREP_MAX_PATTERN_CHARS, GREP_MAX_PATTERN_TOTAL_BYTES, GREP_MAX_PATTERNS,
+        GREP_MAX_SCAN_BYTES, GREP_OUTPUT_MAX_BYTES, GREP_RANKED_PER_FILE,
         VIEW_IMAGE_RESPONSE_MAX_BYTES,
     },
     contract::{
@@ -63,6 +64,26 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
 ];
 
 impl ToolCapability {
+    pub(crate) fn output_schema(self) -> Value {
+        let content = match self {
+            Self::Read => json!({"type":"object", "properties":{"files":{"type":"array","items":{
+                "type":"object", "properties":{"path":{"type":"string"},"text":{"type":"string"},"complete":{"type":"boolean"},"error":{"type":"string"}},
+                "required":["path","text","complete"]
+            }},"complete":{"type":"boolean"}},"required":["files"]}),
+            Self::Find => json!({"type":"object","properties":{
+                "files":{"type":"array","items":{"type":"string"}},"complete":{"type":"boolean"},
+                "scan_complete":{"type":"boolean"},"next_offset":{"type":["integer","null"]},"has_more":{"type":["boolean","null"]}
+            },"required":["files","complete","scan_complete","next_offset"]}),
+            _ => {
+                json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]})
+            }
+        };
+        json!({"type":"object","properties":{
+            "success":{"type":"boolean"},"content":content,
+            "error":{"type":"object","properties":{"code":{"type":"string"},"message":{"type":"string"}},"required":["code","message"]}
+        },"required":["success"]})
+    }
+
     pub fn canonical_name(self) -> &'static str {
         match self {
             Self::Read => tool_name::READ,
@@ -185,7 +206,7 @@ impl ToolCapability {
                         "minLength": 1,
                         "description": "Shell command to run."
                     },
-                    (arg_key::TIMEOUT): {"type": "integer", "minimum": 1, "maximum": 300, "description": "Timeout in seconds; defaults to 30."}
+                    (arg_key::TIMEOUT): {"type": "integer", "minimum": 1, "maximum": BASH_MAX_TIMEOUT_SECS, "description": format!("Timeout in seconds; defaults to {BASH_DEFAULT_TIMEOUT_SECS}. Use a shorter timeout only when needed.")}
                 },
                 "required": [arg_key::COMMAND, arg_key::INTENT],
                 "additionalProperties": false,

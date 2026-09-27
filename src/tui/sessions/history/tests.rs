@@ -1,3 +1,45 @@
+#[test]
+fn code_mode_history_keeps_nested_failures_inspectable_without_transcript_rows() {
+    let temp = tempfile::tempdir().unwrap();
+    let event = |kind, payload| {
+        SessionEvent::new(kind, "batch-history".into(), temp.path().into(), payload)
+    };
+    let events = vec![
+        event(
+            "tool_call",
+            serde_json::json!({"id":"batch","name":"code_mode","arguments":{"code":"return tools.call('read', {});"}}),
+        ),
+        event(
+            "code_mode_tool_call",
+            serde_json::json!({"id":"inner","parent_call_id":"batch","sequence":1,"name":"read","arguments":{}}),
+        ),
+        event(
+            "code_mode_tool_result",
+            serde_json::json!({"call_id":"inner","parent_call_id":"batch","sequence":1,"result":{"tool_name":"read","success":false,"content":"missing paths","metadata":{}}}),
+        ),
+        event(
+            "tool_result",
+            serde_json::json!({"call_id":"batch","result":{"tool_name":"code_mode","success":true,"content":"completed with one failure","metadata":{}}}),
+        ),
+    ];
+    let mut ui = state::MissionControlState::default();
+    hydrate_session_history(&mut ui, &events, &InjectedContentSettings::default());
+    assert_eq!(ui.roots, vec![ActivityId::new("batch")]);
+    assert_eq!(
+        ui.nodes[&ActivityId::new("inner")].status,
+        ActivityStatus::Failed
+    );
+    assert_eq!(
+        ui.nodes[&ActivityId::new("inner")].parent_id,
+        Some(ActivityId::new("batch"))
+    );
+    assert!(
+        !ui.transcript
+            .iter()
+            .any(|line| line.contains("missing paths"))
+    );
+}
+
 use super::*;
 
 #[test]

@@ -210,6 +210,7 @@ pub struct ProviderRequest {
     subagents_tool_enabled: bool,
     dynamic_tool_definitions: Arc<[Value]>,
     disabled_tool_names: Arc<[String]>,
+    resolved_tool_catalog: Option<Arc<[Value]>>,
 }
 
 impl ProviderRequest {
@@ -300,6 +301,9 @@ impl ProviderRequest {
         .with_disabled_tool_names(self.disabled_tool_names.to_vec())
         .with_dynamic_tool_definitions(self.dynamic_tool_definitions.to_vec());
         request.conversation_id.clone_from(&self.conversation_id);
+        request
+            .resolved_tool_catalog
+            .clone_from(&self.resolved_tool_catalog);
         request.stream = self.stream;
         request.semantic_progress_timeout = self.semantic_progress_timeout;
         request.prompt_cache_key.clone_from(&self.prompt_cache_key);
@@ -530,6 +534,7 @@ impl ProviderRequest {
 
     pub(crate) fn static_tool_definitions_variant(&self) -> Option<bool> {
         (self.tools_enabled()
+            && self.resolved_tool_catalog.is_none()
             && self.dynamic_tool_definitions.is_empty()
             && self.disabled_tool_names.is_empty())
         .then_some(self.subagents_tool_enabled)
@@ -556,7 +561,15 @@ impl ProviderRequest {
             .then_some(definitions)
     }
 
+    pub(crate) fn with_resolved_tool_catalog(mut self, definitions: Vec<Value>) -> Self {
+        self.resolved_tool_catalog = Some(Arc::from(definitions));
+        self
+    }
+
     pub(crate) fn tool_definitions_json(&self) -> Value {
+        if let Some(definitions) = &self.resolved_tool_catalog {
+            return Value::Array(definitions.to_vec());
+        }
         let disabled = self
             .disabled_tool_names
             .iter()
@@ -615,6 +628,7 @@ impl ProviderRequest {
             subagents_tool_enabled: true,
             dynamic_tool_definitions: Arc::from(Vec::<Value>::new().into_boxed_slice()),
             disabled_tool_names: Arc::from(Vec::<String>::new().into_boxed_slice()),
+            resolved_tool_catalog: None,
         }
     }
 

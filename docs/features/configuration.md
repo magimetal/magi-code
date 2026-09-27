@@ -23,7 +23,7 @@ Run `/settings` to open the editor. It starts in **Global** scope. **Project** s
 | Context | **Compaction:** automatic compaction, auto-compact thresholds, subagent auto compact limit, and compaction provider/model overrides. **Fallback context:** fallback context budgets. **Skill directories:** additional skill directories. |
 | Agent settings | **Subagents:** outside-project access and nesting depth. **Side agent:** separate conversation provider/model. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
 | Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
-| Tools | **View image:** image access/size limits and image provider/model. |
+| Tools | **View image:** image access/size limits and image provider/model. **Code Mode:** enable JavaScript batches, compact direct inventory, advisory hints, and resource limits. |
 | Internal Tooling | Optional [Jev features](jev-and-internal-tooling.md), including agent judgments and protection settings. |
 | Other | **Integrations:** Herdr. **Appearance:** show panel on startup, subagent card rows, and whether file autocomplete respects gitignore. |
 
@@ -285,6 +285,10 @@ Subdirectory discovery supports `read`, `view_image`, `hash_edit`, `write`, `lis
 See [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md).
 
 ## Tools and integrations
+
+### Code Mode
+
+`capabilities.tools.code_mode` controls opt-in JavaScript tool batches. Defaults: `enabled: false`, `compact_direct_tools: false`, `nudges_enabled: true`. Compact mode requires Code Mode enabled; hiding tools from direct inventory does not disable them internally. Resource budgets live under `limits` and require positive finite values. All fields support global/project settings and the Tools editor tab; restart to apply runtime changes. See [Code Mode](code-mode.md) for defaults, SDK methods, cancellation behavior, and partial-effect recovery.
 
 ### File paths and shell commands
 

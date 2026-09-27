@@ -279,7 +279,7 @@ pub(crate) fn hydrate_session_history(
                     }
                 }
             }
-            Some(SessionEventKind::ToolCall) => {
+            Some(SessionEventKind::ToolCall | SessionEventKind::CodeModeToolCall) => {
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
@@ -292,19 +292,36 @@ pub(crate) fn hydrate_session_history(
                     continue;
                 };
                 let activity_id = ActivityId::new(history_tool_activity_id(&call));
+                let nested = event.kind() == Some(SessionEventKind::CodeModeToolCall);
+                let parent_id = event.payload["parent_call_id"]
+                    .as_str()
+                    .and_then(|parent| tool_activity_ids.get(parent))
+                    .cloned();
                 if !call.id.trim().is_empty() {
                     tool_activity_ids.insert(call.id.clone(), activity_id.clone());
                     tool_calls.insert(call.id.clone(), call.clone());
                 }
                 ui_state.apply_historical_activity_event(ActivityEvent::Started {
                     id: activity_id.clone(),
-                    parent_id: None,
+                    parent_id,
                     kind: ActivityKind::Tool,
                     status: crate::output::pending_activity_status(&call),
                     metadata: ActivityMetadata::new(crate::output::tool_display_label(&call)),
                 });
                 let mut display_call = call.clone();
                 display_call.id = activity_id.as_str().to_string();
+                if nested {
+                    ui_state.apply_historical_activity_event(ActivityEvent::ToolStartedDetail {
+                        id: activity_id.clone(),
+                        detail: crate::tool_display::tool_activity_detail_pending(
+                            &display_call,
+                            crate::output::tool_display_label(&call),
+                            crate::output::pending_activity_status(&call),
+                        ),
+                    });
+                    hydrate_subagent_tool_call(&mut *ui_state, &activity_id, &call);
+                    continue;
+                }
                 ui_state.apply_output_event_at(
                     &OutputEvent::ToolStarted {
                         label: crate::output::tool_display_label(&call),
@@ -314,7 +331,11 @@ pub(crate) fn hydrate_session_history(
                 );
                 hydrate_subagent_tool_call(&mut *ui_state, &activity_id, &call);
             }
-            Some(SessionEventKind::ToolResult | SessionEventKind::ToolDisplayResult) => {
+            Some(
+                SessionEventKind::ToolResult
+                | SessionEventKind::ToolDisplayResult
+                | SessionEventKind::CodeModeToolResult,
+            ) => {
                 flush_pending_assistant_history(
                     ui_state,
                     &mut pending_assistant_text,
@@ -344,6 +365,30 @@ pub(crate) fn hydrate_session_history(
                         }
                         let mut display_call = call.clone();
                         display_call.id = activity_id.as_str().to_string();
+                        if event.kind() == Some(SessionEventKind::CodeModeToolResult) {
+                            let status = if result.success {
+                                ActivityStatus::Success
+                            } else {
+                                ActivityStatus::Failed
+                            };
+                            ui_state.apply_historical_activity_event(
+                                ActivityEvent::ToolResultDetail {
+                                    id: activity_id.clone(),
+                                    detail: crate::tool_display::tool_activity_detail(
+                                        &display_call,
+                                        &result,
+                                        crate::output::tool_display_label(&call),
+                                        status,
+                                    ),
+                                },
+                            );
+                            ui_state.apply_historical_activity_event(ActivityEvent::Finished {
+                                id: activity_id,
+                                status,
+                                metadata: None,
+                            });
+                            continue;
+                        }
                         ui_state.apply_output_event_at(
                             &OutputEvent::ToolResult {
                                 changed_paths: Vec::new(),

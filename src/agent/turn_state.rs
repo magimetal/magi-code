@@ -16,6 +16,7 @@ pub(super) struct AgentTurnState {
     pending_segment_separator: bool,
     iteration: usize,
     completion_verification_attempts: u8,
+    pub(super) direct_tool_usage: crate::code_mode::usage::DirectToolUsage,
 }
 
 impl AgentTurnState {

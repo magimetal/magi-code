@@ -15,6 +15,11 @@ pub(crate) enum SessionEventKind {
     ToolResult,
     ToolResultAssessment,
     ToolDisplayResult,
+    CodeModeToolCall,
+    CodeModeToolResult,
+    CodeModeContext,
+    CodeModeWarning,
+    CodeModeAssessment,
     SubagentSession,
     TaskScope,
     ProviderContextItem,
@@ -48,6 +53,11 @@ impl SessionEventKind {
             Self::ToolResult => "tool_result",
             Self::ToolResultAssessment => "tool_result_assessment",
             Self::ToolDisplayResult => "tool_display_result",
+            Self::CodeModeToolCall => "code_mode_tool_call",
+            Self::CodeModeToolResult => "code_mode_tool_result",
+            Self::CodeModeContext => "code_mode_context",
+            Self::CodeModeWarning => "code_mode_warning",
+            Self::CodeModeAssessment => "code_mode_assessment",
             Self::SubagentSession => "subagent_session",
             Self::TaskScope => "task_scope",
             Self::ProviderContextItem => "provider_context_item",
@@ -81,6 +91,11 @@ impl SessionEventKind {
             "tool_result" => Some(Self::ToolResult),
             "tool_result_assessment" => Some(Self::ToolResultAssessment),
             "tool_display_result" => Some(Self::ToolDisplayResult),
+            "code_mode_tool_call" => Some(Self::CodeModeToolCall),
+            "code_mode_tool_result" => Some(Self::CodeModeToolResult),
+            "code_mode_context" => Some(Self::CodeModeContext),
+            "code_mode_warning" => Some(Self::CodeModeWarning),
+            "code_mode_assessment" => Some(Self::CodeModeAssessment),
             "subagent_session" => Some(Self::SubagentSession),
             "task_scope" => Some(Self::TaskScope),
             "provider_context_item" => Some(Self::ProviderContextItem),
@@ -109,6 +124,11 @@ impl SessionEventKind {
             self,
             Self::HookDiagnostic
                 | Self::ToolDisplayResult
+                | Self::CodeModeToolCall
+                | Self::CodeModeToolResult
+                | Self::CodeModeContext
+                | Self::CodeModeWarning
+                | Self::CodeModeAssessment
                 | Self::ToolResultAssessment
                 | Self::SubagentSession
                 | Self::TaskScope

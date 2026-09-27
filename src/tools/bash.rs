@@ -1,6 +1,6 @@
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
-    args::{BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, BashArgs},
+    args::{BASH_DEFAULT_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, BashArgs},
     contract::{metadata_key as meta, tool_name},
     process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
@@ -27,7 +27,7 @@ impl ToolRuntime {
             self.bash_absolute_paths,
             self.bash_shell_expansion,
         )?;
-        let timeout = Duration::from_secs(args.timeout.unwrap_or(30));
+        let timeout = Duration::from_secs(args.timeout.unwrap_or(BASH_DEFAULT_TIMEOUT_SECS));
         let child = runtime::spawn_platform_shell(
             &command,
             &self.cwd,

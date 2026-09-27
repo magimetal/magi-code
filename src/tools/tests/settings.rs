@@ -359,7 +359,7 @@ fn bash_requires_nonblank_intent_before_executing_commands() {
 }
 
 #[test]
-fn bash_argument_validation_rejects_empty_command_and_invalid_timeout() {
+fn bash_argument_validation_accepts_generous_timeouts_and_rejects_invalid_arguments() {
     let (_temp, runtime) = runtime();
     let empty = runtime.dispatch("bash", json!({"command":"   ", "intent":"Run a command"}));
     assert!(!empty.success);
@@ -369,13 +369,22 @@ fn bash_argument_validation_rejects_empty_command_and_invalid_timeout() {
     assert!(!empty_cmd.success);
     assert!(empty_cmd.content.contains("command must not be empty"));
 
-    for timeout in [0, 301] {
+    for timeout in [0, 601] {
         let result = runtime.dispatch(
             "bash",
             json!({"command":"printf no-run", "intent":"Print a message", "timeout": timeout}),
         );
         assert!(!result.success, "accepted timeout {timeout}");
-        assert!(result.content.contains("timeout must be between 1 and 300"));
+        assert!(result.content.contains("timeout must be between 1 and 600"));
+    }
+
+    for timeout in [301, 600] {
+        let result = runtime.dispatch(
+            "bash",
+            json!({"command":"printf ok", "intent":"Check long command allowance", "timeout": timeout}),
+        );
+        assert!(result.success, "{}", result.content);
+        assert_eq!(result.metadata["stdout"], "ok");
     }
 }
 

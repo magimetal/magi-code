@@ -627,14 +627,31 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
         ),
         (
             3,
-            vec![(
-                "View image",
-                vec![
-                    "capabilities.tools.view_image.absolute_paths",
-                    "capabilities.tools.view_image.max_image_bytes",
-                    "capabilities.tools.view_image.vision_model.model",
-                ],
-            )],
+            vec![
+                (
+                    "View image",
+                    vec![
+                        "capabilities.tools.view_image.absolute_paths",
+                        "capabilities.tools.view_image.max_image_bytes",
+                        "capabilities.tools.view_image.vision_model.model",
+                    ],
+                ),
+                (
+                    "Code Mode",
+                    vec![
+                        "capabilities.tools.code_mode.enabled",
+                        "capabilities.tools.code_mode.compact_direct_tools",
+                        "capabilities.tools.code_mode.nudges_enabled",
+                        "capabilities.tools.code_mode.limits.max_source_bytes",
+                        "capabilities.tools.code_mode.limits.max_inner_calls",
+                        "capabilities.tools.code_mode.limits.max_runtime_ms",
+                        "capabilities.tools.code_mode.limits.max_memory_bytes",
+                        "capabilities.tools.code_mode.limits.max_inner_result_bytes",
+                        "capabilities.tools.code_mode.limits.max_total_result_bytes",
+                        "capabilities.tools.code_mode.limits.max_return_bytes",
+                    ],
+                ),
+            ],
         ),
     ] {
         editor.tab = tab;

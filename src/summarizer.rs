@@ -489,7 +489,10 @@ fn discover_children(
         }
         return;
     }
-    if event.event_type != "tool_result" {
+    if !matches!(
+        event.event_type.as_str(),
+        "tool_result" | "code_mode_tool_result"
+    ) {
         return;
     }
     let result = &event.payload["result"];

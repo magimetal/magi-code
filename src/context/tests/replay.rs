@@ -72,6 +72,53 @@ fn injection_projection_precedes_history_compaction_and_rejects_incomplete_clear
 }
 
 #[test]
+fn protected_code_mode_replay_preserves_completed_actions_without_untrusted_output() {
+    for action in ["pending", "quarantine"] {
+        let temp = TempDir::new().unwrap();
+        let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+            .create()
+            .unwrap();
+        let execution = json!({"successful": 1, "changed_paths": ["done.txt"]});
+        for (kind, payload) in [
+            (
+                "user_input",
+                json!({"text": "Write done.txt and inspect output"}),
+            ),
+            (
+                "tool_call",
+                json!({"id": "batch", "name": "code_mode", "arguments": {}}),
+            ),
+            (
+                "tool_result",
+                json!({"call_id": "batch", "result": {
+                    "tool_name": "code_mode", "success": true,
+                    "content": json!({"value": "UNTRUSTED_CONTENT", "execution": execution}).to_string(),
+                    "metadata": {
+                        "code_mode_execution": execution,
+                        "prompt_injection_protection": {"action": action, "enforced": true}
+                    }
+                }}),
+            ),
+            ("turn_status", json!({"status": "complete"})),
+        ] {
+            append_test_event(&session, temp.path(), kind, payload);
+        }
+        let replay = build_conversation_replay(Some(&session)).unwrap();
+        let result = replay
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ProviderConversationItem::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .unwrap();
+        assert!(result.output.contains("withheld"));
+        assert!(!result.output.contains("UNTRUSTED_CONTENT"));
+        assert!(result.output.contains(&execution.to_string()));
+    }
+}
+
+#[test]
 fn durable_full_text_repairs_missing_chunks_across_tool_continuations() {
     for status in ["complete", "cancelled", "failed"] {
         for lost_output in [false, true] {

@@ -5,6 +5,7 @@ mod bash_protection;
 mod cancellation;
 mod checkpoints;
 mod cli;
+mod code_mode;
 mod commands;
 mod compaction;
 pub mod config;
