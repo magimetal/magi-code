@@ -104,7 +104,7 @@ class InteractionChecks(unittest.TestCase):
             binary.chmod(0o700)
             out = root / "report"
             args = SimpleNamespace(binary=str(binary), out_dir=str(out), cycles=1, idle_seconds=1,
-                                   diagnostics=sys.platform == "darwin")
+                                   diagnostics=sys.platform == "darwin", trace_timing=True)
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(run(args), 1)
             report = json.loads((out / "results.json").read_text())
@@ -120,7 +120,7 @@ class InteractionChecks(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 run(args)  # Failed evidence is not overwritten either.
 
-    def test_requested_lifecycle_must_complete_before_report_is_valid(self):
+    def test_requested_workflows_and_traces_must_complete_before_report_is_valid(self):
         report = {
             "cycles": [{}], "typing": [{}] * 10, "cancellations": [{}, {}],
             "plain_buffering": {}, "final_idle": {},
@@ -134,6 +134,8 @@ class InteractionChecks(unittest.TestCase):
             self.assertIn("lifecycle workflows did not complete", validation_errors(report, 1))
         report["lifecycle"]["completed"] = True
         self.assertEqual(validation_errors(report, 1), [])
+        report["timing_trace_dropped"] = 1
+        self.assertIn("observer timing trace exceeded its row bound", validation_errors(report, 1))
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS ps/lsof counters")
     def test_resource_counts_follow_live_thread_and_pipe_lifetimes(self):

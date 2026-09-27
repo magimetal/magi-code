@@ -502,3 +502,75 @@ fn streaming_viewport_large_response_workload() {
         );
     }
 }
+
+#[test]
+#[ignore = "manual first-display/resize workload; projection only; run with --release --ignored --nocapture"]
+fn profile_large_response_first_display_and_resize() {
+    // Fresh display state per sample; ingestion and checks stay outside timing.
+    // Returning to width 80 tests retained-width reuse, not cache invalidation.
+    let fixtures = [
+        (
+            "large_ascii",
+            "streaming response with completed rows\n".repeat(10000),
+        ),
+        (
+            "large_unicode",
+            "streaming 界 response with completed rows\n".repeat(10000),
+        ),
+        (
+            "unbroken_unicode",
+            "界 cafe\u{301} 👩\u{200d}💻 ".repeat(12000),
+        ),
+    ];
+    for sample in 0..10 {
+        // Rotate fixture order so Unicode is not always measured second.
+        for offset in 0..fixtures.len() {
+            let (label, body) = &fixtures[(sample + offset) % fixtures.len()];
+            let mut state = MissionControlState::default();
+            state.apply_output_event(&OutputEvent::AssistantDelta { text: body.clone() });
+            let mut timings = Vec::new();
+            let mut original_text = None;
+            for width in [80, 80, 120, 120, 40, 80] {
+                let start = std::time::Instant::now();
+                let visible = visible_scrollback_visual_lines(&state, width, 24, 0);
+                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                assert!(visible.lines.len() <= 24 && visible.has_overflow_above);
+                let text = visible
+                    .lines
+                    .iter()
+                    .map(|line| line.copy_text.as_str())
+                    .collect::<String>();
+                let expected_body = if *label == "unbroken_unicode" {
+                    "cafe\u{301}"
+                } else {
+                    "streaming"
+                };
+                assert!(
+                    text.contains(expected_body),
+                    "latest response body must remain visible after resize"
+                );
+                if width == 80 {
+                    if let Some(original) = &original_text {
+                        assert_eq!(
+                            &text, original,
+                            "returning to a retained width must preserve visible text"
+                        );
+                    } else {
+                        original_text = Some(text);
+                    }
+                }
+                timings.push(elapsed);
+                drop(std::hint::black_box(visible));
+            }
+            println!(
+                "first_display_resize {}",
+                serde_json::json!({
+                    "schema": 1, "sample": sample, "fixture": label, "source_bytes": body.len(),
+                    "height": 24, "widths": [80, 80, 120, 120, 40, 80],
+                    "phases": ["first_80", "cached_80", "first_120", "cached_120", "first_40", "retained_80"],
+                    "projection_ms": timings, "physical_terminal": false,
+                })
+            );
+        }
+    }
+}

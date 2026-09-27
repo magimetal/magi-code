@@ -152,6 +152,10 @@ python3 scripts/profile_interaction.py --cycles 60 --idle-seconds 10 --diagnosti
 
 Add `--reduced-motion` to disable animation in the disposable fixture only. Compare both orders when attributing output to animation; this does not change user settings or measure physical-terminal cost.
 
+For observer-side delay attribution, add `--trace-timing` to ordinary or diagnostic runs. It records monotonic select/read/processing timestamps, processing-thread CPU, byte counts, input-write completion and first literal reply-marker bytes for the initial scheduled cycles only. Timelines end when reconstructed output confirms the reply; idle, cancellation and lifecycle rounds are excluded. Differential ANSI output can split a marker with escapes, so absent literal bytes do not mean absent feedback. The observer is not an independent clock on the application: select waits include scheduling, and processing wall time can include descheduling or cursor-query writes. These traces cannot alone distinguish application waiting, kernel delivery and host contention.
+
+Trace storage is capped at 20,000 pump rows across the run; truncation is reported and invalidates the run. Keep traced and untraced repetitions separate and compare both orders. Native `sample` output remains an aggregate, not a timestamped record of individual slow turns.
+
 Optional paced session lifecycle/resource measurement on macOS:
 
 ```sh
@@ -164,7 +168,7 @@ python3 scripts/profile_interaction.py --cycles 20 --idle-seconds 10 \
 
 `--lifecycle-pause` accepts 1-60 seconds (default 30) after each compaction and switch. Lifecycle mode also waits one second before provider submissions, outside latency timing; it does not test rapid resubmission. macOS `ps -M` and `lsof` provide thread and numeric file-descriptor counts at workflow boundaries and approximately every five seconds during these pauses. Each counter command has a five-second timeout. Counts are sequential, application-only samples and can miss brief resources; mapped-file and working-directory entries are not numeric descriptors. Active JSONL byte counts exclude archives. Synthetic session inspection is capped at 32 MiB per active file.
 
-Measured results and limitations: [PTY interaction baseline](../archive/pty-interaction-baseline-2026-09-27.md), [paired profiling and 200-turn follow-up](../archive/pty-profiling-followup-2026-09-27.md), [eight-minute session lifecycle runs](../archive/session-lifecycle-resources-2026-09-27.md).
+Measured results and limitations: [PTY interaction baseline](../archive/pty-interaction-baseline-2026-09-27.md), [paired profiling and 200-turn follow-up](../archive/pty-profiling-followup-2026-09-27.md), [eight-minute session lifecycle runs](../archive/session-lifecycle-resources-2026-09-27.md), [first-display/resize, observer tracing and 19.5-minute investigation](../archive/performance-investigation-2026-09-27.md).
 
 ## Large-response and text-modal comparisons
 
@@ -176,6 +180,15 @@ cargo test --release --locked --lib text_modal_large_document_workload -- --igno
 ```
 
 Streaming uses independent states with identical synthetic events and alternates measurement order. It reports initial indexing separately, then medians across 30 appends. `rebuild` disables only completed-prefix reuse; `full_reference` materializes and measures every line. Text-modal results include `Terminal::draw` with `TestBackend`, across 21 top/middle/end draws.
+
+For repeated first-display and resize observations:
+
+```sh
+cargo test --release --locked --lib profile_large_response_first_display_and_resize \
+  -- --ignored --nocapture --test-threads=1
+```
+
+The diagnostic rotates three fixture types across ten fresh display states each. For every state it measures widths `80, 80, 120, 120, 40, 80` at 24 rows: first projection, cached projection, two newly encountered widths, and return to retained width. Ingestion, assertions and result cleanup are outside timing. It verifies visible content survives resize and returns unchanged at width 80. These are projection costs, not complete frame/input latency; no performance threshold gates tests. Repeat fresh process invocations and report their medians separately from single samples.
 
 Representative local results on macOS with Rust 1.98.1, release profile, September 2026:
 

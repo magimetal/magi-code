@@ -1,6 +1,6 @@
 # Unknowns Map — magi-code benchmarking and profiling
 
-Mode: discovery walk. Depth: deep. Context: source revision `c046bf18`, package `0.91.0`; working tree clean before this document.
+Mode: map update/review. Depth: deep. Context: initial source revision `c046bf18`, delivered baseline `7a62c8c7`, package `0.91.0`; follow-up investigation authorized on 2026-09-27.
 
 Scope: candidate measurements affecting speed, reliability, stability, resource use, cost, and user experience. Coverage: runtime architecture, existing measurement scripts and ignored tests, provider streaming, tools, persistence, Mission Control, integrations, and CI. Source inspection was targeted, not every-file review.
 
@@ -23,6 +23,7 @@ Reading routes: [existing assets](#existing-measurement-assets) · [150-item cat
 | Item | Status | Evidence and consequence |
 | --- | --- | --- |
 | Broad, educational benchmark/profiling catalog requested | CONFIRMED | User request covers speed, reliability, stability, performance, and UX; include quality and failures, not CPU alone. |
+| Investigate response stalls, cold Unicode layout and longer-session memory | CONFIRMED | User requested deeper investigation after the baseline review. Continue bounded offline measurements and source attribution; no speculative runtime fix, paid provider or private capture. |
 | Reuse existing harnesses before introducing infrastructure | EVIDENCE-BACKED | Existing CPU/memory scripts, ignored Rust measurements, and render fixtures below. No dedicated `[[bench]]` target or Criterion dependency in inspected [Cargo.toml](../Cargo.toml). |
 | UI and execution have separate owners | EVIDENCE-BACKED | [TUI guide](../src/tui/AGENTS.md), [controller guide](../src/tui/controller/AGENTS.md), [agent guide](../src/agent/AGENTS.md). Measure queue wait, worker work, application drawing, and terminal display separately. |
 | Durable ordering constrains optimizations | EVIDENCE-BACKED | [Session guide](../src/sessions/AGENTS.md), [agent guide](../src/agent/AGENTS.md). Input/call/result persistence and partial outcomes are correctness requirements, not optional benchmark overhead. |
@@ -31,6 +32,7 @@ Reading routes: [existing assets](#existing-measurement-assets) · [150-item cat
 | Existing measurements are partial evidence | EVIDENCE-BACKED | Harnesses cover selected paths, not every OS, physical terminal, integration, or realistic failure combination. Successful tests alone do not establish performance or model accuracy. |
 | Welcome animation explains initial-screen output in the measured fixture | EVIDENCE-BACKED | [Paired profiling](archive/pty-profiling-followup-2026-09-27.md): about 99 kB/s animated versus 156 B/s with reduced motion; roughly 82% style-command bytes. Not evidence of physical-terminal energy cost. |
 | Paced compaction/switching resource workflow completed | EVIDENCE-BACKED | [Two eight-minute runs](archive/session-lifecycle-resources-2026-09-27.md) passed 12 checkpoints/switches, ended at 40.3-40.5 MiB RSS, and returned to 8 threads / 9 numeric descriptors. Synthetic two-session workload, not multi-hour leak proof. |
+| Cold Unicode layout is a repeatable UI-thread cost | EVIDENCE-BACKED | [Deeper investigation](archive/performance-investigation-2026-09-27.md): three process runs of first-display/resize diagnostics show 30.44-39.18 ms median ranges at widths 80/120, versus 0.132-0.166 ms cached. Source path and native samples identify exact non-ASCII row measurement during drawing. |
 
 ### Existing measurement assets
 
@@ -63,6 +65,7 @@ All items below are **OPEN-NONBLOCKING** for discovery. They become prerequisite
 | Who maintains measurements? | Existing subsystem owns its scenario and correctness checks | Maintainer: assign owners and recurring review | Enforced continuous benchmark program |
 | Can private sessions ever be used? | Public/synthetic fixtures first; explicit consent, redaction, retention policy before private captures | Data owner: approve scope | Private replay, profiling dumps, shared artifacts |
 | Which regressions should stop a release? | Correctness/safety failures first; noisy timing changes initially advisory | Release owner: approve statistical rules | Release-blocking performance automation |
+| Which waits explain the original 1.86-second reply delay? | Add bounded observer timelines and repeated controls; capture native stacks on a reproducible application-side stall | Runtime/harness owner: distinguish waiting, observer work and application work | Attributing the original stall or choosing a fix |
 
 ## 3. Unknown knowns surfaced
 
@@ -74,6 +77,7 @@ All items below are **OPEN-NONBLOCKING** for discovery. They become prerequisite
 | Existing testing philosophy favors observable contracts | EVIDENCE-BACKED | [Risk-based testing](features/risk-based-testing.md): use realistic workflows and canonical owners; avoid timing-sensitive correctness tests and duplicate tests. |
 | Mac/Ghostty context is available, user-population mix is not | EVIDENCE-BACKED | Current execution environment provides one useful manual lane; it does not establish supported-platform coverage or representativeness. |
 | Recommendations are not accepted defaults | OPEN-NONBLOCKING | No stakeholder responses collected on workload weights, hosts, thresholds, or spend. Catalog proceeds without silently treating silence as agreement. |
+| Successful workflow checks are not an all-clear on performance | EVIDENCE-BACKED | Baseline passed cancellation and shutdown while retaining slow replies and cold layout cost; user requested further investigation rather than treating passes as proof of no red flags. |
 
 ## 4. Unknown unknowns and measurement traps
 
@@ -91,9 +95,10 @@ All items below are **OPEN-NONBLOCKING** for discovery. They become prerequisite
 | Test builds can differ from production even in release mode | EVIDENCE-BACKED | [openai_stream.rs](../src/providers/openai_stream.rs) has test-specific semantic timeout; TUI counters also depend on `cfg(test)`. Harness owner records overrides and verifies production binary workflows separately. |
 | Confidence is not task correctness | EVIDENCE-BACKED | [Jev reference](features/jev-and-internal-tooling.md), [TypeSafe confidence](https://docs.typesafe.ai/confidence.md). Evaluation owner uses independently labeled outcomes; never converts confidence directly into success rate. |
 | Background work may move cost rather than remove it | PROVISIONAL | Early readiness can coexist with CPU/disk spikes, input jank, or shutdown delay later. Runtime owner measures startup plus first interaction and cleanup. |
-| Response-delay cause remains unresolved after further runs | OPEN-NONBLOCKING | [Follow-up](archive/pty-profiling-followup-2026-09-27.md): earlier 1.86-second outlier absent from 640 further scheduled turns. Runtime/harness owner: retain original evidence; capture time-resolved application and observer activity on recurrence before optimizing. |
-| Retained-memory ownership and multi-hour stability remain unresolved | OPEN-NONBLOCKING | [200-turn runs](archive/pty-profiling-followup-2026-09-27.md) grew with history; [eight-minute lifecycle runs](archive/session-lifecycle-resources-2026-09-27.md) stayed near 40-41 MiB after compaction/switching with settled resource counts. Different workloads prevent attributing savings to compaction alone. Runtime owner: longer duration, realistic histories and allocation ownership before leak claims. |
+| Response-delay cause remains unresolved after further runs | OPEN-NONBLOCKING | [Deeper investigation](archive/performance-investigation-2026-09-27.md): 644 ms tool delay and clustered text delays recurred in the 19.5-minute lifecycle run, but not in 800 subsequent scheduled turns. Normal-run observer traces cannot explain an unobserved stall. Runtime/harness owner: capture concurrent application/observer activity on recurrence; do not attribute ASCII stalls to Unicode layout. |
+| Retained-memory ownership and multi-hour stability remain unresolved | OPEN-NONBLOCKING | [Deeper investigation](archive/performance-investigation-2026-09-27.md): 12-round, 19.5-minute lifecycle run ended at 40.56 MiB with 8 threads / 9 numeric descriptors after transient extra counts. Different history and pacing prevent attributing savings to compaction alone. Runtime owner: allocation ownership, longer uncompressed histories and multi-hour workloads before leak claims. |
 | Instrumentation and benchmark coordination can change behavior | PROVISIONAL | Logging, locks, allocation hooks, parallel tests, and profilers perturb results. Harness owner measures overhead and runs comparison lanes in isolation. |
+| Original slow interval did not consume proportionately more application CPU | EVIDENCE-BACKED | `target/profiling/pty-interaction/run-3/results.json`: turn-45 to turn-50 snapshots span 5.208 seconds and 0.16 CPU seconds, versus neighboring five-turn CPU deltas of 0.15-0.17 seconds. Sustained app computation alone is not supported; the waiting/scheduling boundary remains unknown. |
 
 ## Measurement vocabulary
 
@@ -579,6 +584,8 @@ Profiling follow-up completed: four 60-turn sessions in animated/reduced/reduced
 
 Session lifecycle follow-up completed: two roughly eight-minute runs, each with six compactions and six session switches. Persisted checkpoints, summary consumption and subsequent prompts in the selected session were verified. RSS ended at 40.3-40.5 MiB; transient extra threads/descriptors returned to 8/9. Slower turns remain recorded, including 575 ms for a quick-tool turn. Evidence: [resource report](archive/session-lifecycle-resources-2026-09-27.md). Approved offline phase complete; no speculative runtime optimization justified. Optional next work: multi-hour duration and allocation ownership, or time-resolved delay tracing. User subsequently requested commit delivery and a local HTML results summary; physical-terminal testing remains separate.
 
+Deeper investigation completed: 12 compactions/switches over 19.5 minutes; four control/traced/traced/control 200-turn sessions; five repeats of the original projection workload; three first-display/resize runs plus one native sample. All workflow and cleanup checks passed. [Evidence and interpretation](archive/performance-investigation-2026-09-27.md) establish repeatable cold Unicode cost, retained reply delays and settled resource counts without claiming leak freedom. Runtime code unchanged during investigation. User approved committing this evidence, a narrow cold-layout optimization preserving exact Unicode/copy correctness, and paired application/observer capture during lifecycle stalls. Memory fixes remain deferred; runtime/harness owner retains unresolved stall attribution and allocation ownership.
+
 A hard CI performance gate, live-model campaign, private-session capture, or physical-terminal latency guarantee still needs corresponding owner decisions in section 2. Approval to begin offline measurements does not authorize those extensions.
 
 ### Deviation log
@@ -601,6 +608,11 @@ A hard CI performance gate, live-model campaign, private-session capture, or phy
 | Reuse shared release executable | Probe binary hash differed despite unchanged source revision; rapid submission hit worker-shutdown guard | Record mismatch, rebuild, pace resource workload; current harness executes a private hashed snapshot | No causal comparison across differing binaries; guard is not presented as fixed |
 | Track resource stability beyond one minute | Two eight-minute runs returned transient extra threads/descriptors to baseline; RSS stayed near 40-41 MiB | Report settled counts and sample limits, not leak freedom | Multi-hour behavior and allocation ownership remain open |
 | Review report validity before commit | Incomplete-lifecycle error was recorded after validation | Move completion check into validation and add regression coverage | Incomplete requested workflows cannot pass; completed recorded runs remain valid |
+| Investigate original reply outliers as possible rendering work | Five-turn interval has ordinary app CPU but much longer wall time | Preserve cause as unresolved; add observer select/read/processing timeline before choosing a runtime fix | Avoid optimizing CPU code on unsupported attribution |
+| Run longer resource measurement without overlapping CPU benchmarks | Shell-background supervisor ended before recording status | Check missing status and departed supervisor, relaunch detached, queue other benchmarks after completion | No lost measurement presented as successful; private application snapshot retained |
+| Repeat the single cold-Unicode observation | Cold and new-width layout repeatedly take tens of milliseconds; native sample includes exact row measurement and reflow | Promote cold layout from lead to measured UI cost; recommend scoped optimization, not guessed Unicode widths | Cache reuse works; first display/new widths remain costly |
+| Resolve reply delays with observer traces | 800 traced/control turns passed without a large stall; lifecycle run retained a 644 ms tool turn | Keep cause open and trace absence explicit | No all-clear and no speculative runtime fix |
+| Extend resource duration and repetitions | 182 samples over 19.5 minutes, 12 compactions/switches; final 40.56 MiB and 8/9 counts | Report plateau and transient counts, not allocation ownership or multi-hour stability | Memory concern reduced within tested workload |
 
 Next-work bounds: offline measurements only, no hard gate, new dependency, live call, private input or implied physical-terminal guarantee.
 

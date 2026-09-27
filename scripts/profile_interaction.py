@@ -32,6 +32,7 @@ import uuid
 
 from fixtures.interaction_screen import MarkerScreen
 MAX_OUTPUT = 2 * 1024 * 1024
+MAX_TIMING_TRACE_ROWS = 20000
 
 
 class FixtureServer(http.server.ThreadingHTTPServer):
@@ -177,6 +178,11 @@ class TerminalProcess:
         self.screen_error = None
         self.eof = False
         self.diagnostics_dir = None
+        self.timing_trace = None
+        self.timing_trace_rows = 0
+        self.timing_trace_dropped = 0
+        self.trace_marker = b""
+        self.trace_tail = b""
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 48, 160, 0, 0))
             self.process = subprocess.Popen([str(binary), "--provider", "fixture", "--model", "fixture-model"],
@@ -191,7 +197,14 @@ class TerminalProcess:
         if self.eof:
             time.sleep(seconds)
             return
-        if select.select([self.master], [], [], seconds)[0]:
+        trace = self.timing_trace
+        started = time.monotonic() if trace is not None else 0
+        ready = select.select([self.master], [], [], seconds)[0]
+        selected = time.monotonic() if trace is not None else 0
+        chunk = b""
+        read_at = selected
+        parse_cpu = 0
+        if ready:
             try:
                 chunk = os.read(self.master, 65536)
             except OSError as error:
@@ -200,12 +213,18 @@ class TerminalProcess:
                     return
                 raise
             self.output_bytes += len(chunk)
+            if trace is not None:
+                read_at = time.monotonic()
+                if trace["first_reply_bytes_at"] is None and self.trace_marker in self.trace_tail + chunk:
+                    trace["first_reply_bytes_at"] = read_at
+                self.trace_tail = (self.trace_tail + chunk)[-len(self.trace_marker):]
             self.raw.extend(chunk)
             if len(self.raw) > MAX_OUTPUT:
                 del self.raw[:-MAX_OUTPUT]
             if not chunk:
                 self.eof = True
             if self.screen_error is None:
+                parse_cpu = time.thread_time() if trace is not None else 0
                 try:
                     self.screen.feed(chunk)
                 except ValueError as error:
@@ -214,6 +233,17 @@ class TerminalProcess:
                 for _ in range(self.screen.cursor_queries):
                     os.write(self.master, b"\x1b[1;1R")
                 self.screen.cursor_queries = 0
+                if trace is not None:
+                    parse_cpu = (time.thread_time() - parse_cpu) * 1000
+        if trace is not None:
+            if self.timing_trace_rows < MAX_TIMING_TRACE_ROWS:
+                trace["pumps"].append({"started_at": started, "selected_at": selected,
+                    "read_at": read_at, "finished_at": time.monotonic(), "bytes": len(chunk),
+                    "parse_thread_cpu_ms": parse_cpu,
+                    "synchronized_output_pending": self.screen.synchronized})
+                self.timing_trace_rows += 1
+            else:
+                self.timing_trace_dropped += 1
 
     def wait(self, predicate, label, seconds=15):
         deadline = time.monotonic() + seconds
@@ -235,6 +265,8 @@ class TerminalProcess:
     def send(self, value):
         started = time.monotonic()
         os.write(self.master, value)
+        if self.timing_trace is not None:
+            self.timing_trace["input_written_at"] = time.monotonic()
         return started
 
     def settle(self, seconds):
@@ -349,6 +381,8 @@ def validation_errors(report, cycles):
         errors.append("fixture server failed")
     if report.get("diagnostics_error"):
         errors.append(report["diagnostics_error"])
+    if report.get("timing_trace_dropped", 0):
+        errors.append("observer timing trace exceeded its row bound")
     if (len(report["cycles"]) != cycles or len(report["typing"]) != 10
             or len(report["cancellations"]) != 2 or "plain_buffering" not in report or "final_idle" not in report):
         errors.append("incomplete workflow measurements")
@@ -358,6 +392,7 @@ def validation_errors(report, cycles):
 def run(args):
     diagnostics = getattr(args, "diagnostics", False)
     reduced_motion = getattr(args, "reduced_motion", False)
+    trace_timing = getattr(args, "trace_timing", False)
     lifecycle_rounds = getattr(args, "lifecycle_rounds", 0)
     lifecycle_pause = getattr(args, "lifecycle_pause", 30)
     if lifecycle_rounds and sys.platform != "darwin":
@@ -374,6 +409,9 @@ def run(args):
                   requested_cycles=args.cycles, idle_seconds=args.idle_seconds)
     report.update(diagnostics=diagnostics, reduced_motion=reduced_motion)
     report.update(lifecycle_rounds=lifecycle_rounds, lifecycle_pause=lifecycle_pause)
+    report["trace_timing"] = trace_timing
+    if trace_timing:
+        report["timing_traces"] = []
     script = Path(__file__).resolve()
     report["script_sha256"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                for p in (script, helper, helper.with_name("interaction_screen.py"))}
@@ -428,11 +466,18 @@ def run(args):
                     report["typing"].append({"scenario": label, "input_to_output_ms": (finish - start) * 1000})
                     terminal.clear(marker)
 
-                def turn(mode):
+                def turn(mode, trace_cycle=None):
                     if lifecycle_rounds:
                         terminal.settle(1)  # Paced soak, not rapid resubmission/readiness testing.
+                    if trace_cycle is not None:
+                        terminal.timing_trace = {"cycle": trace_cycle, "first_reply_bytes_at": None, "pumps": []}
+                        report["timing_traces"].append(terminal.timing_trace)
                     identifier = uuid.uuid4().hex[:16]
                     terminal.raw.clear()
+                    if terminal.timing_trace is not None:
+                        terminal.timing_trace["id"] = identifier
+                        terminal.trace_marker = f"REPLY_{identifier}".encode()
+                        terminal.trace_tail = b""
                     start = terminal.send(f"MEASURE {mode} {identifier}\r".encode())
                     terminal.wait(lambda: server.matching("request", identifier), "provider request")
                     request = server.matching("request", identifier)[0]
@@ -444,9 +489,10 @@ def run(args):
                 report["resources"].append({"phase": "before_turns", **report["idle"]["end"]})
                 for cycle in range(args.cycles):
                     observer_cpu_start = time.thread_time()
-                    identifier, start, request = turn("quick" if cycle % 5 == 4 else "text")
+                    identifier, start, request = turn("quick" if cycle % 5 == 4 else "text", cycle if trace_timing else None)
                     observed = terminal.marker(f"REPLY_{identifier}")
                     observer_cpu_ms = (time.thread_time() - observer_cpu_start) * 1000
+                    terminal.timing_trace = None  # Exclude settle, resource counters and later workflows.
                     terminal.settle(0.15)
                     terminal.wait(lambda: bool(server.matching("response_finished", identifier)), "response completion")
                     delta = server.matching("first_delta", identifier)[0]
@@ -510,6 +556,7 @@ def run(args):
             finally:
                 try:
                     if terminal:
+                        terminal.timing_trace = None  # Cleanup must not extend a failed turn's trace.
                         report["shutdown"] = terminal.close()
                 except Exception as error:
                     report["error"] = f"shutdown: {error}"
@@ -540,6 +587,9 @@ def run(args):
                             report["diagnostics_error"] = "application sample missing or sampler failed; see sample.log"
                     if profiler:
                         profiler.dump_stats(str(out / "observer.prof"))
+    if trace_timing:
+        report["timing_trace_rows"] = terminal.timing_trace_rows if terminal else 0
+        report["timing_trace_dropped"] = terminal.timing_trace_dropped if terminal else 0
     report["validation_errors"] = validation_errors(report, args.cycles)
     report["valid"] = not report["validation_errors"]
     (out / "results.json").write_text(json.dumps(report, indent=2) + "\n")
@@ -558,6 +608,7 @@ if __name__ == "__main__":
     parser.add_argument("--lifecycle-rounds", type=int, default=0, help="0..12 rounds of 20 turns, compaction, and switching between two sessions (macOS)")
     parser.add_argument("--lifecycle-pause", type=float, default=30, help="1..60 seconds idle after each compaction and switch")
     parser.add_argument("--diagnostics", action="store_true", help="macOS application sample, observer cProfile, and bounded idle captures; perturbs timing")
+    parser.add_argument("--trace-timing", action="store_true", help="bounded observer select/read/parse timeline for scheduled cycles; perturbs timing")
     parser.add_argument("--reduced-motion", action="store_true", help="disable animation in disposable fixture settings only")
     parser.add_argument("--out-dir", default=f"target/profiling/pty-interaction/{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}")
     args = parser.parse_args()
