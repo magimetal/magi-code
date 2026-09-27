@@ -2011,6 +2011,7 @@ mod tests {
             .unwrap()
             .join("outside-rewind-victim.txt");
         fs::write(&outside, "unchanged").unwrap();
+        fs::create_dir_all(temp.path().join(".git")).unwrap();
         let pre = store.write_blob(b"before").unwrap();
         let expected_current = SnapshotBlobRef {
             sha256: sha256_hex(b"unchanged"),
@@ -2037,6 +2038,10 @@ mod tests {
                 },
                 RestoreOperation {
                     relative_path: PathBuf::from("auth.json"),
+                    kind: RestoreOperationKind::ResurrectDeleted { pre: pre.clone() },
+                },
+                RestoreOperation {
+                    relative_path: PathBuf::from(".git/config"),
                     kind: RestoreOperationKind::ResurrectDeleted { pre },
                 },
             ],
@@ -2049,6 +2054,7 @@ mod tests {
                 .all(|result| result.status == RestoreStatus::SkipUnavailable)
         );
         assert_eq!(fs::read_to_string(outside).unwrap(), "unchanged");
+        assert!(!temp.path().join(".git/config").exists());
     }
 
     #[test]
@@ -2545,25 +2551,5 @@ mod tests {
         fs::write(&file, "changed").unwrap();
         let execution = context.store.execute_plan(&plan, temp.path());
         assert_eq!(execution.results[0].status, RestoreStatus::SkipConflict);
-    }
-
-    #[test]
-    fn executor_skips_denied_path() {
-        let temp = TempDir::new().unwrap();
-        let store = store(&temp);
-        let plan = RestorePlan {
-            session_id: "session".to_string(),
-            target_turn: 1,
-            latest_turn: Some(1),
-            diagnostics: Vec::new(),
-            operations: vec![RestoreOperation {
-                relative_path: PathBuf::from(".git/config"),
-                kind: RestoreOperationKind::SkipUnavailable {
-                    reason: "denied".to_string(),
-                },
-            }],
-        };
-        let execution = store.execute_plan(&plan, temp.path());
-        assert_eq!(execution.results[0].status, RestoreStatus::SkipUnavailable);
     }
 }
