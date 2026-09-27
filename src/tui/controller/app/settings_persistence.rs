@@ -15,6 +15,10 @@ pub(super) enum SettingsChange {
         name: String,
         enabled: bool,
     },
+    ToggleCodeMode {
+        scope: SettingsScope,
+        enabled: bool,
+    },
     Mcp {
         name: String,
         enabled: bool,
@@ -52,6 +56,19 @@ impl SettingsChange {
                     }
                 };
             }
+            Self::ToggleCodeMode { scope, enabled } => {
+                let mut changes = vec![(
+                    "capabilities.tools.code_mode.enabled",
+                    serde_json::json!(enabled),
+                )];
+                if !enabled {
+                    changes.push((
+                        "capabilities.tools.code_mode.compact_direct_tools",
+                        serde_json::json!(false),
+                    ));
+                }
+                return crate::config::save_settings_editor(paths, *scope, &changes);
+            }
             Self::Mcp { name, enabled } => {
                 crate::config::set_mcp_server_enabled(paths, name, *enabled)?
             }
@@ -88,6 +105,11 @@ impl SettingsChange {
                     _ => {}
                 }
             }
+            Self::ToggleCodeMode { scope, enabled } if ui.tools_modal_scope() == Some(*scope) => ui
+                .set_tool_row_enabled(
+                    crate::code_mode::TOOL_NAME,
+                    if saved { *enabled } else { !enabled },
+                ),
             Self::Mcp { name, enabled } => {
                 ui.set_mcp_server_row_enabled(name, if saved { *enabled } else { !enabled })
             }
@@ -215,6 +237,9 @@ impl MissionControlApp {
             EditorRequest::ResetJevCache => {
                 self.start_settings_persistence(SettingsChange::ResetJevCache, ui);
                 self.update_settings_editor_pending(ui);
+            }
+            EditorRequest::OpenTools => {
+                self.open_tools_modal(ui, ratatui::layout::Rect::default());
             }
             EditorRequest::Save => {
                 let change = SettingsChange::EditorSave {
@@ -516,6 +541,13 @@ impl MissionControlApp {
                             )
                         }
                     },
+                    SettingsChange::ToggleCodeMode { .. } => {
+                        if let Some(editor) = &mut ui.modals.settings_editor {
+                            editor.sync_code_mode_settings(&settings.tools.code_mode);
+                        }
+                        self.settings.tools.code_mode = settings.tools.code_mode;
+                        self.settings_persistence.runtime_refresh_requested = true;
+                    }
                     SettingsChange::Thinking(level) => {
                         self.config.thinking_level = *level;
                         self.summarizer.refresh_config(&self.config, &self.settings);
@@ -547,6 +579,12 @@ impl MissionControlApp {
                         format!("primary agent selected: {id}")
                     }
                     SettingsChange::PrimaryAgent(None) => "primary agent selection cleared".into(),
+                    SettingsChange::ToggleCodeMode { scope, enabled } => format!(
+                        "tool {} in {} settings: {}",
+                        if enabled { "enabled" } else { "disabled" },
+                        scope.label().to_ascii_lowercase(),
+                        crate::code_mode::TOOL_NAME,
+                    ),
                     SettingsChange::Toggle {
                         kind,
                         scope,

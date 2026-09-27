@@ -72,7 +72,9 @@ impl ToolCeiling {
         );
         anyhow::ensure!(
             self.disabled_tools.len() <= 1024
-                && self.enabled_builtins.len() <= MVP_TOOL_CAPABILITIES.len(),
+                && self.enabled_builtins.len()
+                    <= MVP_TOOL_CAPABILITIES.len()
+                        + usize::from(self.enabled_builtins.contains("jev")),
             "oversized task tool ceiling"
         );
         for name in self.enabled_builtins.iter().chain(&self.disabled_tools) {
@@ -119,5 +121,51 @@ impl ToolCeiling {
             .subagents_max_depth
             .min(tools.subagent_depth.saturating_add(self.remaining_depth));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn saved_task_permissions_accept_removed_jev_tool_without_restoring_it() {
+        let temp = tempfile::tempdir().unwrap();
+        for enabled in [false, true] {
+            let mut tools = ToolRuntime::new(temp.path()).unwrap();
+            let mut saved = serde_json::to_value(ToolCeiling::capture(&tools).unwrap()).unwrap();
+            let names = if enabled {
+                "enabled_builtins"
+            } else {
+                "disabled_tools"
+            };
+            saved[names].as_array_mut().unwrap().push(json!("jev"));
+            saved["disabled_tools"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("write"));
+            let ceiling: ToolCeiling = serde_json::from_value(saved).unwrap();
+            ceiling.apply(&mut tools).unwrap();
+
+            assert!(!tools.dispatch("jev", json!({})).success);
+            assert!(
+                !tools
+                    .dispatch(
+                        "write",
+                        json!({"path": "blocked.txt", "content": "blocked"})
+                    )
+                    .success
+            );
+            assert!(!temp.path().join("blocked.txt").exists());
+            assert!(
+                tools
+                    .dispatch(
+                        "list_files",
+                        json!({"path": ".", "include_directories": false})
+                    )
+                    .success
+            );
+        }
     }
 }

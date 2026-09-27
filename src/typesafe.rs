@@ -16,6 +16,7 @@ pub(crate) const TYPESAFE_API_KEY_ENV: &str = "TYPESAFE_API_KEY";
 const SYSTEM_ONE_URL: &str = "https://api.typesafe.ai/v1/systemone";
 const CACHE_DIRECTORY: &str = "jev";
 pub(crate) const JEV_MODEL: &str = "jev-1.13.0";
+const MAX_INSTRUCTIONS_BYTES: usize = 4 * 1024;
 static CACHE_LOCK: OnceLock<Mutex<u64>> = OnceLock::new();
 
 #[derive(Debug, Clone)]
@@ -66,14 +67,6 @@ pub(crate) struct NoulCriteriaOwned {
 }
 
 impl JevQuestion {
-    pub(crate) fn kind(&self) -> &'static str {
-        match self {
-            Self::Choice { .. } => "choice",
-            Self::Score { .. } => "score",
-            Self::Noul { .. } => "noul",
-        }
-    }
-
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         let (instructions, count) = match self {
             Self::Choice {
@@ -88,7 +81,7 @@ impl JevQuestion {
         };
         validate_description(instructions)?;
         anyhow::ensure!(
-            serde_json::to_vec(instructions)?.len() <= crate::tools::jev::MAX_INSTRUCTIONS_BYTES,
+            serde_json::to_vec(instructions)?.len() <= MAX_INSTRUCTIONS_BYTES,
             "instructions too large"
         );
         match self {
@@ -329,29 +322,6 @@ impl TypeSafeClient {
         }
     }
 
-    pub(crate) fn ask<S: Serialize + ?Sized>(
-        &self,
-        state: &S,
-        question: &JevQuestion,
-    ) -> anyhow::Result<JevResult<JevAnswer>> {
-        question.validate()?;
-        let request = SystemOneRequest {
-            state,
-            model: JEV_MODEL,
-            questions: BTreeMap::from([("answer", question)]),
-        };
-        let mut response = cached_response::<JevAnswer>(self, &request)?;
-        let answer = response
-            .value
-            .answers
-            .remove("answer")
-            .ok_or_else(|| anyhow::anyhow!("TypeSafe response omitted answer"))?;
-        Ok(JevResult {
-            value: answer,
-            cached: response.cached,
-            model: response.model,
-        })
-    }
     pub(crate) fn ask_many<S: Serialize + ?Sized>(
         &self,
         state: &S,

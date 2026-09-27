@@ -53,6 +53,40 @@ fn settings_with_removed_compaction_verification_still_load() {
 }
 
 #[test]
+fn removed_jev_agent_tool_setting_preserves_other_features() {
+    let settings: Settings = serde_json::from_value(json!({
+        "internal_tooling": {"jev": {
+            "enabled": true,
+            "agent_tool": {"enabled": true},
+            "show_debug_messages": true,
+            "bash_protection": {"enabled": true},
+            "bash_file_tracking": {"enabled": true},
+            "humanize_protection": {"enabled": true},
+            "prompt_injection_protection": {"enabled": true},
+            "completion_verification": {"enabled": true},
+            "skill_suggestion": {"enabled": true},
+            "compaction_timing": {"enabled": true}
+        }}
+    }))
+    .unwrap();
+    assert!(settings.jev.enabled);
+    assert!(settings.jev.show_debug_messages);
+    assert!(settings.jev.bash_protection.enabled);
+    assert!(settings.jev.bash_file_tracking.enabled);
+    assert!(settings.jev.humanize_protection.enabled);
+    assert!(settings.jev.prompt_injection_protection.enabled);
+    assert!(settings.jev.completion_verification.enabled);
+    assert!(settings.jev.skill_suggestion.enabled);
+    assert!(settings.jev.compaction_timing.enabled);
+    let serialized = serde_json::to_value(settings).unwrap();
+    assert!(
+        serialized["internal_tooling"]["jev"]
+            .get("agent_tool")
+            .is_none()
+    );
+}
+
+#[test]
 fn settings_default_serialization_omits_empty_groups() {
     let value = serde_json::to_value(Settings::default()).unwrap();
     assert_eq!(value, json!({"schema_version": 2}));

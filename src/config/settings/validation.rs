@@ -87,10 +87,6 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
 
     for (name, enabled) in [
         (
-            "internal_tooling.jev.agent_tool.enabled",
-            settings.jev.agent_tool.enabled,
-        ),
-        (
             "internal_tooling.jev.bash_file_tracking.enabled",
             settings.jev.bash_file_tracking.enabled,
         ),

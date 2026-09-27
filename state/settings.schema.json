@@ -979,7 +979,6 @@
         "jev": {
           "$ref": "#/$defs/JevSettings",
           "default": {
-            "agent_tool": {},
             "bash_file_tracking": {},
             "bash_protection": {
               "failure_policy": "auto_approve",
@@ -1016,21 +1015,9 @@
         }
       }
     },
-    "JevAgentToolSettings": {
-      "type": "object",
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        }
-      }
-    },
     "JevSettings": {
       "type": "object",
       "properties": {
-        "agent_tool": {
-          "$ref": "#/$defs/JevAgentToolSettings",
-          "default": {}
-        },
         "bash_file_tracking": {
           "$ref": "#/$defs/BashFileTrackingSettings",
           "default": {}

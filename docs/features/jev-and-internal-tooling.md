@@ -22,18 +22,6 @@ All Jev features are optional and disabled by default.
 
 Do not put the API key in `settings.json`. Enabling Jev without a non-empty `TYPESAFE_API_KEY` causes settings validation to fail.
 
-## Agent tool
-
-**Enable agent tool** gives the agent a `jev` tool for one bounded semantic question. Supported question types follow TypeSafe's [primitives](https://docs.typesafe.ai/primitives):
-
-- `Choice` selects one defined option.
-- `Score` rates state against ordered descriptive levels.
-- `Noul` returns probability of yes.
-
-The agent must supply all evidence in the tool's state. The tool is intended for judgment, routing, ranking, and verification. It is not a text generator, factual lookup service, permission check, or substitute for deterministic code.
-
-State accepts text, objects, or arrays. Instructions and Choice, Score, and Noul descriptions accept text, objects, arrays, or `null`; see TypeSafe's [advanced structure](https://docs.typesafe.ai/primitives/advanced). State is limited to 64 KiB of serialized JSON, instructions to 4 KiB, and each complete request to 128 KiB.
-
 ## Bash protection
 
 **Bash protection** scores overall operational risk and four independent hazards: destructive effects, credential exposure, privilege or persistence, and untrusted code execution. Any dimension reaching the selected risk threshold or falling below its confidence threshold requires approval. State includes command text, working directory, workspace, and explicit unknowns; scripts and environment values are not inspected.
@@ -97,7 +85,7 @@ Assessment defaults to observe-only. Enable **Enforce decisions** to apply the r
 
 Choose a protection level from `permissive`, `relaxed`, `balanced` (default), `cautious`, or `strict`. **Maximum assessed bytes** bounds content sent for one assessment; default is 32 KiB. **Protected tools** defaults to `web`.
 
-`write`, `hash_edit`, `magi_control`, and `jev` results are trusted control output and bypass this assessment.
+`write`, `hash_edit`, and `magi_control` results are trusted control output and bypass this assessment.
 
 With enforcement enabled, output exceeding the assessment budget is withheld in full, without an API call. Observe-only mode preserves it unchanged. The `annotate` failure policy can forward unassessed output with a warning after an API failure; it does not override the oversized-output rule. `escalate`, like `quarantine`, withholds output; it does not open an approval prompt.
 

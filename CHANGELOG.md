@@ -18,6 +18,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Remove the optional `jev` agent tool and its enable setting. Other Jev features remain available; existing `internal_tooling.jev.agent_tool` settings are ignored.
+- Consolidate tool availability under `/settings` → Tools: retire `/tools`, open the existing tool picker from Settings, include Code Mode and Magi Control, and keep tool-specific options in the same category.
 - Increase the Bash tool's default timeout from 30 to 600 seconds and its maximum from 300 to 600 seconds. Code Mode host-tool waits do not consume its JavaScript execution budget.
 - Jev accepts structured state and question descriptions, pins `jev-1.13.0`, and records the returned model. Bash protection checks destructive effects, credential exposure, privilege, and untrusted execution independently.
 - Completion verification separates passed, failed, unknown, and unavailable assessments using bounded history and current-turn evidence. Only supported failures trigger corrective continuation; compaction timing excludes the incoming prompt from historical evidence.

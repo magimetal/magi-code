@@ -5,7 +5,6 @@ use super::{
         ViewImageArgs,
     },
     exa::WebArgs,
-    jev::JevArgs,
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
 use serde_json::{Value, json};
@@ -175,13 +174,6 @@ impl ToolRuntime {
             }
             ToolCapability::AstGrep => self.ast_grep(
                 serde_json::from_value::<AstGrepArgs>(arguments)?.validate()?,
-                &context.cancellation,
-            ),
-            ToolCapability::Jev => super::jev::run(
-                self.jev
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Jev agent tool is not enabled"))?,
-                serde_json::from_value::<JevArgs>(arguments)?,
                 &context.cancellation,
             ),
             ToolCapability::MagiControl => {

@@ -81,6 +81,7 @@ impl MissionControlApp {
             scope,
             SettingsListKind::Tools,
         )?;
+        let settings = crate::config::load_settings_editor(&self.config.paths, scope)?;
         let mut rows = MVP_TOOL_CAPABILITIES
             .iter()
             .map(|tool| state::ToolToggleRow {
@@ -89,6 +90,11 @@ impl MissionControlApp {
                 enabled: !disabled.contains(tool.canonical_name()),
             })
             .collect::<Vec<_>>();
+        rows.push(state::ToolToggleRow {
+            name: crate::code_mode::TOOL_NAME.to_string(),
+            kind: "built-in".to_string(),
+            enabled: settings.tools.code_mode.enabled,
+        });
         if let Some(manager) = &self.mcp
             && let Ok(manager) = manager.lock()
         {
@@ -265,7 +271,11 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        let scope = SettingsScope::Global;
+        let scope = ui_state
+            .modals
+            .settings_editor
+            .as_ref()
+            .map_or(SettingsScope::Global, |editor| editor.scope);
         let rows = match self.tool_rows_for_scope(scope) {
             Ok(rows) => rows,
             Err(error) => {
@@ -464,15 +474,17 @@ impl MissionControlApp {
         let scope = ui_state
             .tools_modal_scope()
             .unwrap_or(SettingsScope::Global);
-        self.start_settings_persistence(
+        let change = if name == crate::code_mode::TOOL_NAME {
+            super::settings_persistence::SettingsChange::ToggleCodeMode { scope, enabled }
+        } else {
             super::settings_persistence::SettingsChange::Toggle {
                 kind: SettingsListKind::Tools,
                 scope,
                 name: name.to_string(),
                 enabled,
-            },
-            ui_state,
-        );
+            }
+        };
+        self.start_settings_persistence(change, ui_state);
     }
 
     pub(crate) fn set_subagent_profile_enabled(

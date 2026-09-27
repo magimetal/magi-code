@@ -70,10 +70,12 @@ fn shell_alias_dispatches_to_bash_and_unknown_tool_reports_original_name() {
             .contains("alias")
     );
 
-    let unknown = runtime.dispatch("nope", json!({}));
-    assert!(!unknown.success);
-    assert_eq!(unknown.tool_name, "nope");
-    assert!(unknown.content.contains("unknown tool 'nope'"));
+    for name in ["nope", "jev"] {
+        let unknown = runtime.dispatch(name, json!({}));
+        assert!(!unknown.success);
+        assert_eq!(unknown.tool_name, name);
+        assert!(unknown.content.contains(&format!("unknown tool '{name}'")));
+    }
 }
 
 #[test]
@@ -95,7 +97,6 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
             "subagents",
             "web",
             "ast_grep",
-            "jev",
             "magi_control"
         ]
     );
@@ -106,7 +107,7 @@ fn mvp_tool_specs_define_provider_order_and_bash_alias() {
     assert_eq!(ToolCapability::from_dispatch_name("missing"), None);
     let definitions = mvp_tool_definitions_json();
     let definitions = definitions.as_array().unwrap();
-    assert_eq!(definitions.len(), 13);
+    assert_eq!(definitions.len(), 12);
     assert!(
         !definitions
             .iter()
