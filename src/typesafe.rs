@@ -169,10 +169,17 @@ where
             crate::hex::lower_hex(Sha256::digest(&request_bytes))
         ))
     });
-    let _guard = CACHE_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .map_err(|_| anyhow::anyhow!("Jev cache lock poisoned"))?;
+    // Uncached background assessments must not wait behind another feature's request.
+    let _guard = client
+        .cache_dir
+        .as_ref()
+        .map(|_| {
+            CACHE_LOCK
+                .get_or_init(|| Mutex::new(()))
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Jev cache lock poisoned"))
+        })
+        .transpose()?;
     if let Some(path) = &cache_path
         && let Ok(bytes) = fs::read(path)
         && let Ok(response) = serde_json::from_slice(&bytes)
@@ -207,6 +214,17 @@ where
 
 impl TypeSafeClient {
     pub(crate) fn from_environment() -> anyhow::Result<Self> {
+        Self::from_environment_with_options(Duration::from_secs(15), Some(cache_directory()?))
+    }
+
+    pub(crate) fn for_background_inference(timeout: Duration) -> anyhow::Result<Self> {
+        Self::from_environment_with_options(timeout, None)
+    }
+
+    fn from_environment_with_options(
+        timeout: Duration,
+        cache_dir: Option<PathBuf>,
+    ) -> anyhow::Result<Self> {
         let api_key = std::env::var(TYPESAFE_API_KEY_ENV).map_err(|_| {
             anyhow::anyhow!("{TYPESAFE_API_KEY_ENV} is required when Jev tooling is enabled")
         })?;
@@ -215,10 +233,10 @@ impl TypeSafeClient {
             "{TYPESAFE_API_KEY_ENV} must not be empty"
         );
         Ok(Self {
-            http: Client::builder().timeout(Duration::from_secs(15)).build()?,
+            http: Client::builder().timeout(timeout).build()?,
             api_key,
             endpoint: SYSTEM_ONE_URL.to_string(),
-            cache_dir: Some(cache_directory()?),
+            cache_dir,
         })
     }
 

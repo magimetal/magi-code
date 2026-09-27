@@ -926,6 +926,15 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         4,
+        "internal_tooling.jev.bash_file_tracking.enabled",
+        "  Track Bash file activity",
+        Boolean,
+        s.jev.bash_file_tracking.enabled,
+        "Infer reads, writes, and edits for Session files. Sends bounded, redacted commands to TypeSafe; guesses never grant edit permissions. Requires restart.",
+        "  Bash file tracking"
+    );
+    field!(
+        4,
         "internal_tooling.jev.humanize_protection.enabled",
         "  Enable prose protection",
         Boolean,

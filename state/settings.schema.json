@@ -236,6 +236,14 @@
         }
       }
     },
+    "BashFileTrackingSettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    },
     "BashProtectionFailurePolicy": {
       "type": "string",
       "enum": [
@@ -930,6 +938,7 @@
           "$ref": "#/$defs/JevSettings",
           "default": {
             "agent_tool": {},
+            "bash_file_tracking": {},
             "bash_protection": {
               "failure_policy": "auto_approve",
               "protection_level": "relaxed"
@@ -978,6 +987,10 @@
       "properties": {
         "agent_tool": {
           "$ref": "#/$defs/JevAgentToolSettings",
+          "default": {}
+        },
+        "bash_file_tracking": {
+          "$ref": "#/$defs/BashFileTrackingSettings",
           "default": {}
         },
         "bash_protection": {

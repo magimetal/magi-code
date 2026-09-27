@@ -8,6 +8,7 @@ pub(crate) use crate::config::{
 mod args;
 mod ast_grep;
 mod bash;
+mod bash_file_tracking;
 mod capability;
 mod ceiling;
 pub(crate) mod contract;

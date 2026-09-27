@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in Bash file tracking (`internal_tooling.jev.bash_file_tracking.enabled`) adds inferred reads, writes, and edits to Session files. Literal reads use local rules; Jev classifies other supported commands within a bounded background assessment. Inferred entries survive session reloads but never grant edit anchors or count as confirmed mutations. Enable it under `/settings` → Internal Tooling with Jev enabled, then restart.
+- Bash transcript cards show a separate Jev file-tracking row with inferred file and operation counts, minimum confidence, local handling, or skipped/failed/timeout outcomes.
+
 ### Changed
 
 - Audit `src/model_catalog` tests and test-only code: remove the test-only `ModelsDevLookup::get_or_fetch` and its only test. The helper refetched models.dev after a failure, but the real `SharedModelsDevLookup` keeps its first result, including failures, so the test checked a rule production doesn't have (#671, part 15; area tests 70 → 69).

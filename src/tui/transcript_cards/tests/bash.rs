@@ -313,7 +313,12 @@ fn bash_card_shows_compact_jev_decisions() {
                 "score": 1.92,
                 "confidence": 0.94,
                 "decision": "allowed by user"
-            }
+            },
+            "bash_file_tracking": {"status": "completed", "source": "jev"},
+            "inferred_file_activity": [
+                {"path": "src/a.rs", "operation": "read", "confidence": 0.97},
+                {"path": "src/b.rs", "operation": "edit", "confidence": 0.94}
+            ]
         }),
         "",
     );
@@ -323,8 +328,59 @@ fn bash_card_shows_compact_jev_decisions() {
         [
             "Jev: prose 87% · humanized 91% · allowed",
             "Jev: risk 1.92/2 · confidence 94% · allowed by user",
+            "Jev: file tracking · 2 files inferred · R 1 / W 0 / E 1 · min confidence 94%",
         ]
     );
+}
+
+#[test]
+fn bash_card_shows_file_tracking_empty_skipped_failed_and_local_outcomes() {
+    for (tracking, activity, expected) in [
+        (
+            serde_json::json!({"status": "completed", "source": "jev"}),
+            serde_json::json!([]),
+            "no files inferred",
+        ),
+        (
+            serde_json::json!({"status": "busy"}),
+            serde_json::json!([]),
+            "skipped (worker busy)",
+        ),
+        (
+            serde_json::json!({"status": "error"}),
+            serde_json::json!([]),
+            "assessment failed",
+        ),
+        (
+            serde_json::json!({"status": "timed_out"}),
+            serde_json::json!([]),
+            "timed out",
+        ),
+        (
+            serde_json::json!({"status": "completed", "source": "shell"}),
+            serde_json::json!([{"path":"src/a.rs", "operation":"read", "source":"shell"}]),
+            "1 file inferred · R 1 / W 0 / E 0 · local",
+        ),
+    ] {
+        let state = bash_card_state(
+            "tracking",
+            "bash",
+            ActivityStatus::Success,
+            serde_json::json!({"command": "cat src/a.rs"}),
+            serde_json::json!({"bash_file_tracking": tracking, "inferred_file_activity": activity}),
+            "",
+        );
+        let row = format!("Jev: file tracking · {expected}");
+        assert_eq!(
+            project_cards(&state)[0].metadata,
+            std::slice::from_ref(&row)
+        );
+        assert!(
+            visual_lines(&state, 160)
+                .iter()
+                .any(|line| line.copy_text == row)
+        );
+    }
 }
 
 #[test]
