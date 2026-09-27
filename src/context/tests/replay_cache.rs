@@ -1,4 +1,5 @@
 use super::*;
+use crate::sessions::Session;
 use std::io::Write;
 
 fn append_completed_turn(session: &Session, cwd: &Path, user: &str, assistant: &str) {

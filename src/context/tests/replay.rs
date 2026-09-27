@@ -896,13 +896,11 @@ fn provider_stream_trace_is_local_only_and_not_replayed() {
 
     let replay = build_conversation_replay(Some(&session)).unwrap();
     let material = conversation_cache_material("p", "m", "sys", &replay.items);
-    let recent =
-        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
     let debug = format!("{replay:?}");
 
     assert!(material.contains("visible"));
     assert!(material.contains("done"));
-    for provider_context in [material, recent, debug] {
+    for provider_context in [material, debug] {
         assert!(!provider_context.contains("provider_stream_trace"));
         assert!(!provider_context.contains("trace_hash_marker_123"));
     }
@@ -943,8 +941,6 @@ fn hook_context_injection_audit_is_local_only_but_provider_context_replays() {
 
     let replay = build_conversation_replay(Some(&session)).unwrap();
     let material = replay_material(&replay);
-    let recent =
-        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
 
     assert!(replay.items.windows(2).any(|pair| matches!(
         (&pair[0], &pair[1]),
@@ -954,12 +950,10 @@ fn hook_context_injection_audit_is_local_only_but_provider_context_replays() {
         ) if result.output == "file text" && message.content == "injected memory note"
     )));
     assert!(material.contains("injected memory note"));
-    assert!(recent.contains("injected memory note"));
     assert!(!material.contains("hook_context_injection"));
-    assert!(!recent.contains("hook_context_injection"));
 }
 #[test]
-fn recent_context_exposes_only_compaction_summary_not_checkpoint_aggregate() {
+fn conversation_replay_exposes_only_compaction_summary_not_checkpoint_aggregate() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
     let session = manager.create().unwrap();
@@ -983,23 +977,19 @@ fn recent_context_exposes_only_compaction_summary_not_checkpoint_aggregate() {
         }),
     );
 
-    let recent =
-        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
     let replay = build_conversation_replay(Some(&session)).unwrap();
     let replay_payload = serde_json::to_string(&replay.items).unwrap();
-    for value in [recent, replay_payload] {
-        assert!(value.contains("intended summary boundary"));
-        for marker in [
-            "first-user-marker",
-            "session-path-marker",
-            "title-marker",
-            "aggregate-marker",
-            "sk-compaction-secret-marker",
-            "provider-marker",
-            "model-marker",
-        ] {
-            assert!(!value.contains(marker), "leaked marker: {marker}");
-        }
+    assert!(replay_payload.contains("intended summary boundary"));
+    for marker in [
+        "first-user-marker",
+        "session-path-marker",
+        "title-marker",
+        "aggregate-marker",
+        "sk-compaction-secret-marker",
+        "provider-marker",
+        "model-marker",
+    ] {
+        assert!(!replay_payload.contains(marker), "leaked marker: {marker}");
     }
 }
 
@@ -1176,6 +1166,7 @@ fn unknown_provider_visible_legacy_event_becomes_replay_note() {
         ProviderConversationItem::Message(message)
             if message.role == crate::providers::MessageRole::User && message.content == "new request"
     ));
+    assert!(!replay_material(&replay).contains("Latest compacted session summary"));
 }
 
 #[test]
@@ -1212,149 +1203,6 @@ fn conversation_replay_tolerates_truncated_session_tail() {
 }
 
 #[test]
-fn recent_events_context_tolerates_malformed_legacy_line() {
-    let temp = TempDir::new().unwrap();
-    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-    let session = manager.open("safe").unwrap();
-    let first = SessionEvent::new(
-        "user_input",
-        session.id().to_string(),
-        temp.path().to_path_buf(),
-        json!({"text":"before"}),
-    );
-    let second = SessionEvent::new(
-        "user_input",
-        session.id().to_string(),
-        temp.path().to_path_buf(),
-        json!({"text":"after"}),
-    );
-    fs::create_dir_all(session.path().parent().unwrap()).unwrap();
-    fs::write(
-        session.path(),
-        format!(
-            "{}\nlegacy damaged line\n{}\n",
-            serde_json::to_string(&first).unwrap(),
-            serde_json::to_string(&second).unwrap()
-        ),
-    )
-    .unwrap();
-    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
-
-    let report =
-        recent_events_context_report(&session, ContextBudget::default().keep_recent_tokens)
-            .unwrap();
-
-    assert!(report.text.contains("before"));
-    assert!(report.text.contains("after"));
-    assert_eq!(report.diagnostics[0].line, 2);
-    assert!(
-        !report.diagnostics[0]
-            .message
-            .contains("legacy damaged line")
-    );
-}
-
-#[test]
-fn recent_events_context_tail_omits_older_large_session_and_reports_diagnostic() {
-    let temp = TempDir::new().unwrap();
-    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-    let session = manager.open("safe").unwrap();
-    let early = SessionEvent::new(
-        "user_input",
-        session.id().to_string(),
-        temp.path().to_path_buf(),
-        json!({"text":"EARLY_SHOULD_BE_OMITTED"}),
-    );
-    let recent = SessionEvent::new(
-        "user_input",
-        session.id().to_string(),
-        temp.path().to_path_buf(),
-        json!({"text":"TAIL_SHOULD_SURVIVE"}),
-    );
-    fs::create_dir_all(session.path().parent().unwrap()).unwrap();
-    fs::write(
-        session.path(),
-        format!(
-            "{}\n{}\n{}\n",
-            serde_json::to_string(&early).unwrap(),
-            "x".repeat(2 * 1024 * 1024),
-            serde_json::to_string(&recent).unwrap()
-        ),
-    )
-    .unwrap();
-    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
-
-    let report = recent_events_context_report(&session, usize::MAX).unwrap();
-
-    assert!(report.text.contains("TAIL_SHOULD_SURVIVE"));
-    assert!(!report.text.contains("EARLY_SHOULD_BE_OMITTED"));
-    assert!(
-        report
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("bounded tail window"))
-    );
-}
-
-#[test]
-fn recent_events_context_report_surfaces_malformed_tail_diagnostics_without_text_leak() {
-    let temp = TempDir::new().unwrap();
-    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-    let session = manager.open("safe").unwrap();
-    let visible = SessionEvent::new(
-        "user_input",
-        session.id().to_string(),
-        temp.path().to_path_buf(),
-        json!({"text":"visible after malformed tail"}),
-    );
-    fs::create_dir_all(session.path().parent().unwrap()).unwrap();
-    fs::write(
-        session.path(),
-        format!(
-            "{}\nmalformed tail secret-token-should-not-leak\n{}\n",
-            "x".repeat(2 * 1024 * 1024),
-            serde_json::to_string(&visible).unwrap()
-        ),
-    )
-    .unwrap();
-    crate::sessions::secure_test_session_root(session.path().parent().unwrap());
-
-    let report = recent_events_context_report(&session, usize::MAX).unwrap();
-
-    assert!(report.text.contains("visible after malformed tail"));
-    assert!(!report.text.contains("secret-token-should-not-leak"));
-    assert!(report.diagnostics.iter().any(|diagnostic| {
-        diagnostic.message.contains("failed to parse session JSONL")
-            && !diagnostic.message.contains("secret-token-should-not-leak")
-    }));
-}
-
-#[test]
-fn recent_events_context_report_has_no_diagnostics_for_small_valid_session() {
-    let temp = TempDir::new().unwrap();
-    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-    let session = manager.create().unwrap();
-    append_test_event(
-        &session,
-        temp.path(),
-        "user_input",
-        json!({"text":"small one"}),
-    );
-    append_test_event(
-        &session,
-        temp.path(),
-        "assistant_output",
-        json!({"text":"small two"}),
-    );
-
-    let report = recent_events_context_report(&session, usize::MAX).unwrap();
-
-    assert!(report.text.contains("small one"));
-    assert!(report.text.contains("small two"));
-    assert!(report.diagnostics.is_empty());
-}
-
-#[test]
 fn provider_session_context_excludes_hook_diagnostics() {
     let temp = TempDir::new().unwrap();
     let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
@@ -1377,8 +1225,6 @@ fn provider_session_context_excludes_hook_diagnostics() {
         ))
         .unwrap();
 
-    let recent =
-        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
     let replay = build_conversation_replay(Some(&session)).unwrap();
     let replay_material = conversation_cache_material("p", "m", "sys", &replay.items);
     let persisted = session.read_events().unwrap();
@@ -1388,11 +1234,9 @@ fn provider_session_context_excludes_hook_diagnostics() {
             .iter()
             .any(|event| event.event_type == "hook_diagnostic")
     );
-    for provider_context in [recent, replay_material] {
-        assert!(provider_context.contains("provider-visible continuity"));
-        assert!(!provider_context.contains(marker));
-        assert!(!provider_context.contains("hook_diagnostic"));
-    }
+    assert!(replay_material.contains("provider-visible continuity"));
+    assert!(!replay_material.contains(marker));
+    assert!(!replay_material.contains("hook_diagnostic"));
 }
 
 #[test]
@@ -1425,48 +1269,12 @@ fn provider_session_context_excludes_hook_lifecycle() {
         ))
         .unwrap();
 
-    let recent =
-        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
     let replay = build_conversation_replay(Some(&session)).unwrap();
     let replay_material = conversation_cache_material("p", "m", "sys", &replay.items);
 
-    for provider_context in [recent, replay_material] {
-        assert!(provider_context.contains("provider-visible continuity"));
-        assert!(!provider_context.contains(marker));
-        assert!(!provider_context.contains("hook_lifecycle"));
-    }
-}
-
-#[test]
-fn historical_summary_events_do_not_change_recent_context() {
-    let temp = TempDir::new().unwrap();
-    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-    let session = manager.create().unwrap();
-    let old_type = format!("{}_{}", "context", "compaction");
-    let old_heading = ["Latest", " compacted", " session", " summary"].concat();
-    session
-        .append(&SessionEvent::new(
-            old_type.clone(),
-            session.id().to_string(),
-            temp.path().to_path_buf(),
-            serde_json::json!({"summary":"old summary line"}),
-        ))
-        .unwrap();
-    session
-        .append(&SessionEvent::new(
-            "user_input",
-            session.id().to_string(),
-            temp.path().to_path_buf(),
-            serde_json::json!({"text":"newer line"}),
-        ))
-        .unwrap();
-
-    let recent =
-        recent_events_context(&session, ContextBudget::default().keep_recent_tokens).unwrap();
-
-    assert!(!recent.contains(&old_heading));
-    assert!(recent.contains(&old_type));
-    assert!(recent.contains("newer line"));
+    assert!(replay_material.contains("provider-visible continuity"));
+    assert!(!replay_material.contains(marker));
+    assert!(!replay_material.contains("hook_lifecycle"));
 }
 
 #[test]
