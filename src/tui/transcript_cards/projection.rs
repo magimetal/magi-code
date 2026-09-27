@@ -18,6 +18,7 @@ use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+mod code_mode;
 mod span_cache;
 mod subagent_aggregation;
 mod tool_adapters;
@@ -43,6 +44,7 @@ pub(crate) struct TranscriptCardId {
 pub(crate) enum TranscriptCardRole {
     UserPrompt,
     Bash,
+    CodeMode,
     Reasoning,
     Read,
     Grep,
@@ -387,6 +389,7 @@ fn normalize_projected_card(mut card: TranscriptCard) -> TranscriptCard {
         && matches!(
             card.role,
             TranscriptCardRole::Bash
+                | TranscriptCardRole::CodeMode
                 | TranscriptCardRole::Read
                 | TranscriptCardRole::Tool
                 | TranscriptCardRole::Write

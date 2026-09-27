@@ -25,8 +25,25 @@ Keep intermediate data here; return only what further model reasoning needs. Pre
 
 No filesystem, process, network, or environment APIs except through exposed Magi-Code tools. Completed actions are not rolled back after failure or cancellation."#,
         "parameters": {
-            "type": "object", "properties": {"code": {"type": "string"}},
+            "type": "object", "properties": {
+                "code": {"type": "string"},
+                "intent": {"type": "string", "minLength": 1, "description": "Short explanation of this batch's purpose, shown on the transcript card. Include for user-visible progress."}
+            },
             "required": ["code"], "additionalProperties": false
         }
     })
+}
+
+/// Protection may replace script output, but must not erase host evidence.
+pub(crate) fn preserve_execution_evidence(
+    result: &crate::tools::ToolResult,
+    provider_output: &mut String,
+) {
+    if result.tool_name != TOOL_NAME || *provider_output == result.content {
+        return;
+    }
+    if let Some(summary) = result.metadata.get("code_mode_execution") {
+        provider_output.push_str("\nHost-owned Code Mode execution evidence and warnings:\n");
+        provider_output.push_str(&summary.to_string());
+    }
 }

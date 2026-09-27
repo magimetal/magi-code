@@ -47,15 +47,31 @@ pub(crate) fn tool_activity_detail(
     status: ActivityStatus,
 ) -> ToolActivityDetail {
     let read = is_tool(&call.name, ToolCapability::Read);
+    let mut metadata = if read {
+        sanitize_read_metadata(&result.metadata)
+    } else {
+        sanitize_detail_json(&result.metadata)
+    };
+    if call.name == crate::code_mode::TOOL_NAME {
+        // Count the outer provider projection before display sanitization. Nested
+        // outputs are not model context unless the script returns them.
+        let mut response = crate::prompt_injection_protection::replay_projection(
+            &result.content,
+            &result.metadata["prompt_injection_protection"],
+        )
+        .unwrap_or_else(|| result.content.clone());
+        crate::code_mode::preserve_execution_evidence(result, &mut response);
+        if !metadata.is_object() {
+            metadata = serde_json::json!({});
+        }
+        metadata["code_mode_response_token_estimate"] =
+            serde_json::json!(crate::context::estimate_text_tokens(&response));
+    }
     ToolActivityDetail {
         tool_name: Arc::from(sanitize_display_text(&call.name)),
         label: Arc::from(sanitize_tool_label(call, &label.into())),
         params: sanitize_tool_params(call),
-        metadata: if read {
-            sanitize_read_metadata(&result.metadata)
-        } else {
-            sanitize_detail_json(&result.metadata)
-        },
+        metadata,
         status,
         output: Arc::from(if read && !result.success {
             sanitize_read_target(&result.content)

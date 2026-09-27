@@ -38,6 +38,17 @@ fn code_mode_history_keeps_nested_failures_inspectable_without_transcript_rows()
             .iter()
             .any(|line| line.contains("missing paths"))
     );
+    let text = ui.transcript_visual_text();
+    assert!(
+        text.contains("Script completed · 0 succeeded · 1 failed"),
+        "{text}"
+    );
+    assert!(text.contains("read: missing paths"), "{text}");
+    let tokens = crate::context::estimate_text_tokens("completed with one failure");
+    assert!(
+        text.contains(&format!("Model response: ≈{tokens} tokens")),
+        "{text}"
+    );
 }
 
 use super::*;
