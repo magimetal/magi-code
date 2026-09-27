@@ -156,6 +156,7 @@ fn write_card(
         body,
         body_lines,
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -253,6 +254,7 @@ fn view_image_card(
         body: response,
         body_lines: Vec::new(),
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -459,6 +461,7 @@ fn hash_edit_card(
         body: lines.join("\n"),
         body_lines,
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -710,6 +713,7 @@ fn read_card(
         body: card_body,
         body_lines,
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -907,6 +911,7 @@ fn bash_card(
         body: body_rows.join("\n"),
         body_lines: display_lines,
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -1083,6 +1088,7 @@ fn grep_card(
         body: lines.join("\n"),
         body_lines,
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -1381,6 +1387,7 @@ fn ast_grep_card(
         body: lines.join("\n"),
         body_lines: Vec::new(),
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -1517,6 +1524,7 @@ fn list_files_card(
         body: lines.join("\n"),
         body_lines: Vec::new(),
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -1621,6 +1629,7 @@ fn find_card(
         body: lines.join("\n"),
         body_lines: Vec::new(),
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -1769,6 +1778,7 @@ fn web_card(
         body: lines.join("\n"),
         body_lines: Vec::new(),
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -1900,6 +1910,7 @@ fn generic_tool_card(
         body: preview,
         body_lines: Vec::new(),
         children,
+        activity_rows: Vec::new(),
         subagent_card,
     }
 }
