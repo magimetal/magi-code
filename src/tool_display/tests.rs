@@ -91,6 +91,8 @@ fn hash_edit_display_label_pending_summary_and_diff_match_edit_shape() {
     );
     let summary = tool_summary_metadata(&hash_call, &result);
     assert_eq!(summary, vec![("bytes".to_string(), "26".to_string())]);
+    let detail = tool_activity_detail(&hash_call, &result, "hash edit", ActivityStatus::Success);
+    assert_eq!(detail.applied_diff.as_deref(), Some(diff));
 }
 
 #[test]
