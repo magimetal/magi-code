@@ -1372,6 +1372,14 @@ mod tests {
     }
 
     #[test]
+    fn truncated_output_respects_max_bytes_including_marker() {
+        let long = "x".repeat(VIEW_IMAGE_RESPONSE_MAX_BYTES + 1000);
+        let (result, truncated) = truncate_utf8_response(&long);
+        assert!(truncated);
+        assert!(result.len() <= VIEW_IMAGE_RESPONSE_MAX_BYTES);
+    }
+
+    #[test]
     fn validation_and_config_errors_happen_before_http() {
         let temp = tempfile::TempDir::new().unwrap();
         let fake = FakeVisionHttpClient::with_response(openai_response("ok"));
