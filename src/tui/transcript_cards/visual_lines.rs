@@ -1187,6 +1187,7 @@ fn card_token_footer(
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
         | TranscriptCardRole::Web
+        | TranscriptCardRole::MagiControl
         | TranscriptCardRole::Tool
         | TranscriptCardRole::Write
         | TranscriptCardRole::HashEdit
@@ -2942,6 +2943,7 @@ fn role_label_style(role: TranscriptCardRole, active: bool, theme: MissionContro
         TranscriptCardRole::Reasoning => theme.dim(active).add_modifier(Modifier::BOLD),
         TranscriptCardRole::Tool
         | TranscriptCardRole::CodeMode
+        | TranscriptCardRole::MagiControl
         | TranscriptCardRole::HashEdit
         | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
@@ -2962,6 +2964,7 @@ fn role_body_style(role: TranscriptCardRole, _active: bool, theme: MissionContro
         TranscriptCardRole::UserPrompt | TranscriptCardRole::Bash => theme.transcript_user_body(),
         TranscriptCardRole::Tool
         | TranscriptCardRole::CodeMode
+        | TranscriptCardRole::MagiControl
         | TranscriptCardRole::HashEdit
         | TranscriptCardRole::Write
         | TranscriptCardRole::ViewImage
