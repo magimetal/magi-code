@@ -40,6 +40,7 @@ impl MissionControlApp {
             .unwrap_or_else(|| self.config.clone());
         run_config.model = Some(self.state.model.clone());
         let disabled_tools = self.disabled_tools.clone();
+        let code_mode_setting_enabled = self.settings.tools.code_mode.enabled;
         let disabled_profiles = self.disabled_subagent_profiles.clone();
         let discovery = self.subagent_profile_discovery.clone();
         let instructions = self.instructions.clone();
@@ -83,6 +84,8 @@ impl MissionControlApp {
                         &instructions,
                         &skills,
                         section.as_deref(),
+                        code_mode_setting_enabled
+                            && !disabled_tools.contains(crate::code_mode::TOOL_NAME),
                     )
                     .map_err(|error| error.to_string())?;
                 if let Some(profile) = primary_agent.as_ref() {

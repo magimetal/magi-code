@@ -4,11 +4,13 @@ use std::{env, path::Path};
 
 const SYSTEM_FRAGMENT: &str = "system.md";
 const TOOLS_FRAGMENT: &str = "tools.md";
+const CODE_MODE_FRAGMENT: &str = "codemode.md";
 const SKILLS_FRAGMENT: &str = "skills.md";
 const COMPACT_FRAGMENT: &str = "compact.md";
 
 const DEFAULT_SYSTEM_TEMPLATE: &str = include_str!("../../prompts/system.md");
 const DEFAULT_TOOLS_TEMPLATE: &str = include_str!("../../prompts/tools.md");
+const DEFAULT_CODE_MODE_TEMPLATE: &str = include_str!("../../prompts/codemode.md");
 const DEFAULT_SKILLS_TEMPLATE: &str = include_str!("../../prompts/skills.md");
 const DEFAULT_COMPACT_TEMPLATE: &str = include_str!("../../prompts/compact.md");
 
@@ -17,12 +19,14 @@ pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
     instructions: &[InstructionFile],
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
+    code_mode_enabled: bool,
 ) -> anyhow::Result<String> {
     Ok(build_system_prompt_sections_with_prompt_dir_and_subagents(
         prompt_dir,
         instructions,
         skills,
         subagents_section,
+        code_mode_enabled,
     )?
     .into_iter()
     .map(|section| section.content)
@@ -40,14 +44,17 @@ pub(crate) fn build_system_prompt_sections_with_prompt_dir_and_subagents(
     instructions: &[InstructionFile],
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
+    code_mode_enabled: bool,
 ) -> anyhow::Result<Vec<SystemPromptSection>> {
     let defaults = PromptTemplateDefaults::bundled();
-    build_system_prompt_sections_from_templates(
+    let values = TemplateValues::from_skills(skills);
+    build_system_prompt_sections_from_templates_with_values(
         prompt_dir,
         &defaults,
         instructions,
-        skills,
         subagents_section,
+        code_mode_enabled,
+        &values,
     )
 }
 
@@ -62,6 +69,7 @@ pub(crate) fn load_compact_prompt(prompt_dir: Option<&Path>) -> anyhow::Result<S
     )
 }
 
+#[cfg(test)]
 fn build_system_prompt_sections_from_templates(
     prompt_dir: Option<&Path>,
     defaults: &PromptTemplateDefaults<'_>,
@@ -75,6 +83,7 @@ fn build_system_prompt_sections_from_templates(
         defaults,
         instructions,
         subagents_section,
+        false,
         &values,
     )
 }
@@ -84,6 +93,7 @@ fn build_system_prompt_sections_from_templates_with_values(
     defaults: &PromptTemplateDefaults<'_>,
     instructions: &[InstructionFile],
     subagents_section: Option<&str>,
+    code_mode_enabled: bool,
     values: &TemplateValues,
 ) -> anyhow::Result<Vec<SystemPromptSection>> {
     let mut sections = Vec::new();
@@ -103,6 +113,16 @@ fn build_system_prompt_sections_from_templates_with_values(
             values,
         )?,
     );
+    if code_mode_enabled {
+        push_prompt_section(
+            &mut sections,
+            "Code mode",
+            render_fragment(
+                &load_fragment(prompt_dir, CODE_MODE_FRAGMENT, defaults.code_mode)?,
+                values,
+            )?,
+        );
+    }
     push_prompt_section(
         &mut sections,
         "Subagents",
@@ -364,6 +384,7 @@ struct PromptFragment {
 struct PromptTemplateDefaults<'a> {
     system: &'a str,
     tools: &'a str,
+    code_mode: &'a str,
     skills: &'a str,
 }
 
@@ -372,6 +393,7 @@ impl PromptTemplateDefaults<'static> {
         Self {
             system: DEFAULT_SYSTEM_TEMPLATE,
             tools: DEFAULT_TOOLS_TEMPLATE,
+            code_mode: DEFAULT_CODE_MODE_TEMPLATE,
             skills: DEFAULT_SKILLS_TEMPLATE,
         }
     }
@@ -424,6 +446,7 @@ mod tests {
         PromptTemplateDefaults {
             system: "SYSTEM",
             tools: "TOOLS",
+            code_mode: "CODE MODE",
             skills: "SKILLS\n{{SKILLS_LIST}}",
         }
     }
@@ -475,6 +498,7 @@ mod tests {
             defaults,
             instructions,
             subagents_section,
+            false,
             values,
         )?
         .into_iter()
@@ -557,6 +581,7 @@ mod tests {
             &instructions,
             &skills,
             Some("CUSTOM SUBAGENTS\n"),
+            false,
         )
         .unwrap();
         let provider_prompt = sections
@@ -597,6 +622,7 @@ mod tests {
                 &instructions,
                 &skills,
                 Some("CUSTOM SUBAGENTS\n"),
+                false,
             )
             .unwrap()
         );
@@ -893,6 +919,7 @@ mod tests {
         let defaults = PromptTemplateDefaults {
             system: "SYSTEM",
             tools: "TOOLS {{operating_system}}",
+            code_mode: "CODE MODE",
             skills: "SKILLS {{terminal_environment}}",
         };
         let first = TemplateValues::for_tests(runtime_facts("Linux", "term one"));

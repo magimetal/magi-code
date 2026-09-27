@@ -12,9 +12,10 @@ Explain how `magi-code` builds provider-visible prompt context: static templates
 
 1. `prompts/system.md`
 2. `prompts/tools.md`
-3. optional generated subagent identity section
-4. `prompts/skills.md`
-5. generated dynamic `AGENTS.md` context files
+3. `prompts/codemode.md`, only when `code_mode` is enabled (`capabilities.tools.code_mode.enabled`) and not disabled
+4. optional generated subagent identity section
+5. `prompts/skills.md`
+6. generated dynamic `AGENTS.md` context files
 
 Empty sections are skipped. Non-empty sections are joined with one blank line and the final prompt ends with `\n`.
 
@@ -61,6 +62,7 @@ Bundled defaults live in `prompts/`. User overrides live in `$MC_HOME/prompts/` 
 | --- | --- | --- |
 | `system.md` | Core assistant identity, global behavior, bounded runtime facts. | `{{operating_system}}`, `{{terminal_environment}}` |
 | `tools.md` | General built-in tool-use guidance; it does not enumerate tool definitions. | runtime fact variables, `{{SKILLS_LIST}}` |
+| `codemode.md` | `code_mode` tool guidance; included only when `code_mode` is enabled. | runtime fact variables, `{{SKILLS_LIST}}` |
 | `subagents.md` | Template for generated subagent identity metadata. | `{{LIST_SUBAGENTS}}` at generation site |
 | `skills.md` | Human-readable enabled skill list and skill-use rule. | `{{SKILLS_LIST}}` |
 | `compact.md` | `/compact` summary instruction prompt, not part of normal system prompt. | runtime fact variables |
@@ -177,7 +179,7 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 | Prompt section order, template loading, variable rendering, dynamic context delimiters | `src/agent/prompt.rs` |
 | Agent session prompt creation and primary-agent append hook | `src/agent.rs` |
 | `AGENTS.md` discovery order | `src/instructions.rs` |
-| Bundled prompt text | `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, `prompts/subagents.md`, `prompts/compact.md` |
+| Bundled prompt text | `prompts/system.md`, `prompts/tools.md`, `prompts/codemode.md`, `prompts/skills.md`, `prompts/subagents.md`, `prompts/compact.md` |
 | Tool names, descriptions, provider schemas | `src/tools/capability.rs` |
 | Skill discovery, frontmatter parsing, priority | `src/skills.rs` |
 | Chat/Responses/Codex request bodies | `src/providers/openai.rs` |
