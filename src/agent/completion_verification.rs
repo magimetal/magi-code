@@ -277,12 +277,18 @@ mod tests {
                 .decision,
             CompletionVerificationDecision::Continue { .. }
         ));
+        let exhausted = completion_decision(&settings, &answers("fail"), 1).unwrap();
         assert!(matches!(
-            completion_decision(&settings, &answers("fail"), 1)
-                .unwrap()
-                .decision,
+            exhausted.decision,
             CompletionVerificationDecision::FinishWithLimitation { .. }
         ));
+        assert_eq!(exhausted.diagnostic["attempt"], 1);
+        assert_eq!(
+            exhausted.diagnostic["failed_conditions"]
+                .as_array()
+                .map(Vec::len),
+            Some(4)
+        );
         assert_eq!(
             completion_decision(&settings, &answers("pass"), 0)
                 .unwrap()
