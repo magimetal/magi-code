@@ -2359,6 +2359,63 @@ fn settings_save_does_not_wait_for_derived_settings_lock_and_rejects_overlap() {
 }
 
 #[test]
+fn settings_tool_availability_opens_nested_picker_and_enables_code_mode() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(2);
+    let mut app = test_app(&temp, sender);
+    drop(receiver);
+    let mut editor =
+        crate::tui::settings_editor::SettingsEditor::loading(crate::config::SettingsScope::Global);
+    editor.loaded(&crate::config::Settings::default());
+    editor.tab = 3;
+    editor.selected = editor
+        .visible_fields()
+        .iter()
+        .position(|field| field.path == "capabilities.tools.manage")
+        .unwrap();
+    let mut ui = state::MissionControlState::default();
+    ui.modals.settings_editor = Some(editor);
+
+    app.handle_settings_editor_key(
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+        &mut ui,
+    );
+
+    assert_eq!(ui.top_modal(), Some(state::ModalKind::Tools));
+    let rows = &ui.modals.tools_modal.as_ref().unwrap().rows;
+    assert!(rows.iter().any(|row| row.name == "magi_control"));
+    assert!(
+        rows.iter()
+            .any(|row| row.name == "code_mode" && !row.enabled)
+    );
+
+    app.set_tool_enabled("code_mode", true, &mut ui);
+    finish_settings_save(&mut app, &mut ui);
+    assert!(app.settings.tools.code_mode.enabled);
+    assert!(
+        crate::config::read_settings(&app.config.paths)
+            .unwrap()
+            .tools
+            .code_mode
+            .enabled
+    );
+    assert!(
+        ui.modals
+            .tools_modal
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .any(|row| { row.name == "code_mode" && row.enabled })
+    );
+    ui.close_tools_modal();
+    assert_eq!(ui.top_modal(), Some(state::ModalKind::Settings));
+}
+
+#[test]
 fn settings_failure_rolls_back_rows_and_is_reported_at_cleanup() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(1);

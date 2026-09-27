@@ -121,6 +121,7 @@ pub(crate) enum EditorRequest {
     Save,
     RefreshCatalog,
     ResetJevCache,
+    OpenTools,
 }
 
 impl SettingsEditor {
@@ -205,6 +206,17 @@ impl SettingsEditor {
         }
         self.restart_required = true;
         self.notice = "Settings saved. Restart magi-code to apply changes.".into();
+    }
+    pub fn sync_code_mode_settings(&mut self, settings: &crate::config::CodeModeToolSettings) {
+        if let Some(field) = self
+            .fields
+            .iter_mut()
+            .find(|field| field.path == "capabilities.tools.code_mode.compact_direct_tools")
+        {
+            let value = json!(settings.compact_direct_tools);
+            field.original = value.clone();
+            field.value = value;
+        }
     }
 
     pub fn insert_paste(&mut self, text: &str) {
@@ -497,11 +509,21 @@ impl SettingsEditor {
                     } else {
                         self.toggle_selected_model_control();
                     }
-                } else if self
+                } else if let Some(index) = self
                     .current_index()
-                    .is_some_and(|index| self.fields[index].kind == FieldType::Action)
+                    .filter(|index| self.fields[*index].kind == FieldType::Action)
                 {
-                    return EditorRequest::ResetJevCache;
+                    return if self.fields[index].path == "capabilities.tools.manage" {
+                        if dirty {
+                            self.notice =
+                                "Save or discard changes before managing tool availability.".into();
+                            EditorRequest::None
+                        } else {
+                            EditorRequest::OpenTools
+                        }
+                    } else {
+                        EditorRequest::ResetJevCache
+                    };
                 } else {
                     self.begin_edit();
                 }
@@ -1136,6 +1158,15 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         3,
+        "capabilities.tools.manage",
+        "Enable/disable tools",
+        Action,
+        "Open",
+        "Choose which built-in, Code Mode, and MCP tools are available.",
+        "Tool availability"
+    );
+    field!(
+        3,
         "capabilities.tools.view_image.absolute_paths",
         "Images outside project",
         Boolean,
@@ -1169,20 +1200,12 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         3,
-        "capabilities.tools.code_mode.enabled",
-        "Enable Code Mode",
-        Boolean,
-        s.tools.code_mode.enabled,
-        "Allow sandboxed JavaScript batches through guarded tools.",
-        "Code Mode"
-    );
-    field!(
-        3,
         "capabilities.tools.code_mode.compact_direct_tools",
         "Compact direct tools",
         Boolean,
         s.tools.code_mode.compact_direct_tools,
-        "Hide inventory and MCP tools from direct calls; requires Code Mode."
+        "Hide inventory and MCP tools from direct calls; requires Code Mode.",
+        "Code Mode"
     );
     field!(
         3,
@@ -1292,13 +1315,13 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         "Seconds without semantic progress; blank uses default."
     );
     field!(
-        4,
+        3,
         "capabilities.tools.magi_control.compact",
         "Allow agent-requested compaction",
         Boolean,
         s.tools.magi_control.compact,
-        "Allow compact through magi_control. Context usage remains available; disable the whole tool through disabled tools.",
-        "Magi control actions"
+        "Allow compact through magi_control. Context usage remains available; disable the whole tool through tool availability.",
+        "Magi control"
     );
     fields
 }

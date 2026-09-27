@@ -23,7 +23,6 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Model(Option<&'a str>),
     Usage(Option<&'a str>),
     Mcp(Option<&'a str>),
-    Tools(Option<&'a str>),
     Subagents(Option<&'a str>),
     Skills,
     Sessions(Option<&'a str>),
@@ -54,7 +53,6 @@ impl TuiSubmitCommand<'_> {
                 | Self::Model(_)
                 | Self::Usage(_)
                 | Self::Mcp(_)
-                | Self::Tools(_)
                 | Self::Subagents(_)
                 | Self::Skills
                 | Self::Sessions(_)
@@ -77,7 +75,6 @@ impl TuiSubmitCommand<'_> {
             Self::Model(_) => Some("cannot change model while a prompt is running"),
             Self::Usage(_) => Some("wait for the active run to finish before opening usage"),
             Self::Mcp(_) => Some("cannot manage MCP servers while a prompt is running"),
-            Self::Tools(_) => Some("cannot manage tools while a prompt is running"),
             Self::Subagents(_) => Some("cannot manage subagents while a prompt is running"),
             Self::Skills => Some("cannot manage skills while a prompt is running"),
             Self::Sessions(_) => Some("cannot switch sessions while a prompt is running"),
@@ -132,7 +129,6 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Model => TuiSubmitCommand::Model(arg),
             BuiltInCommand::Usage => TuiSubmitCommand::Usage(arg),
             BuiltInCommand::Mcp => TuiSubmitCommand::Mcp(arg),
-            BuiltInCommand::Tools => TuiSubmitCommand::Tools(arg),
             BuiltInCommand::Subagents => TuiSubmitCommand::Subagents(arg),
             BuiltInCommand::SystemPrompt => TuiSubmitCommand::SystemPrompt,
             BuiltInCommand::Skills => TuiSubmitCommand::Skills,

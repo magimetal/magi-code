@@ -913,6 +913,9 @@ impl MissionControlState {
     }
 
     pub(crate) fn top_modal(&self) -> Option<ModalKind> {
+        if self.modals.tools_modal.is_some() {
+            return Some(ModalKind::Tools);
+        }
         if self.modals.settings_editor.is_some() {
             return Some(ModalKind::Settings);
         }
@@ -924,8 +927,6 @@ impl MissionControlState {
             Some(ModalKind::Skills)
         } else if self.modals.mcp_modal.is_some() {
             Some(ModalKind::Mcp)
-        } else if self.modals.tools_modal.is_some() {
-            Some(ModalKind::Tools)
         } else if self.modals.subagents_modal.is_some() {
             Some(ModalKind::Subagents)
         } else if self.modals.usage_modal.is_some() {

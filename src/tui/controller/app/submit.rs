@@ -277,14 +277,6 @@ impl MissionControlApp {
                 self.open_mcp_modal(ui_state, terminal_area);
                 return false;
             }
-            TuiSubmitCommand::Tools(Some(_)) => {
-                ui_state.status = "usage: /tools".to_string();
-                return false;
-            }
-            TuiSubmitCommand::Tools(None) => {
-                self.open_tools_modal(ui_state, terminal_area);
-                return false;
-            }
             TuiSubmitCommand::Subagents(Some(_)) => {
                 ui_state.status = "usage: /subagents".to_string();
                 return false;

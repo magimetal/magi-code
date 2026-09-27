@@ -23,7 +23,6 @@ pub enum BuiltInCommand {
     Model,
     Usage,
     Mcp,
-    Tools,
     Subagents,
     SystemPrompt,
     Skills,
@@ -53,7 +52,7 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 24] = [
         Self::Help,
         Self::Update,
         Self::Login,
@@ -72,7 +71,6 @@ impl BuiltInCommand {
         Self::Model,
         Self::Usage,
         Self::Mcp,
-        Self::Tools,
         Self::Subagents,
         Self::SystemPrompt,
         Self::Skills,
@@ -102,7 +100,6 @@ impl BuiltInCommand {
 
             Self::Usage => "usage",
             Self::Mcp => "mcp",
-            Self::Tools => "tools",
             Self::Subagents => "subagents",
             Self::SystemPrompt => "system-prompt",
             Self::Skills => "skills",
@@ -135,7 +132,6 @@ impl BuiltInCommand {
 
             Self::Usage => "show provider usage and quota remaining",
             Self::Mcp => "manage MCP server availability",
-            Self::Tools => "manage session tool availability",
             Self::Subagents => "manage subagent profile availability",
             Self::SystemPrompt => "show the current computed system prompt",
             Self::Skills => "manage assistant skill availability",
@@ -348,7 +344,6 @@ mod tests {
                 "summarize-stop",
                 "system-prompt",
                 "theme",
-                "tools",
                 "update",
                 "usage"
             ]
@@ -437,10 +432,7 @@ mod tests {
                 .map(|command| command.command),
             Some(BuiltInCommand::PruneSessions)
         );
-        assert_eq!(
-            registry.get("/tools").map(|command| command.command),
-            Some(BuiltInCommand::Tools)
-        );
+        assert_eq!(registry.get("/tools").map(|command| command.command), None);
         assert_eq!(
             registry.get("/quit").map(|command| command.command),
             Some(BuiltInCommand::Quit)

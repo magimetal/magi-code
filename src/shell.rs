@@ -199,9 +199,6 @@ pub fn handle_builtin(
         BuiltInCommand::Skills => {
             anyhow::bail!("/skills is only available in Mission Control TUI")
         }
-        BuiltInCommand::Tools => {
-            anyhow::bail!("/tools is only available in Mission Control TUI")
-        }
         BuiltInCommand::Subagents => {
             anyhow::bail!("/subagents is only available in Mission Control TUI")
         }
@@ -1016,7 +1013,6 @@ mod tests {
         for (command, name) in [
             (BuiltInCommand::Usage, "usage"),
             (BuiltInCommand::Mcp, "mcp"),
-            (BuiltInCommand::Tools, "tools"),
             (BuiltInCommand::Subagents, "subagents"),
             (BuiltInCommand::Sessions, "sessions"),
         ] {

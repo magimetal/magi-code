@@ -32,10 +32,16 @@ fn settings_editor_exposes_all_backend_fields_and_command_is_idle_only() {
     let expected: std::collections::BTreeSet<_> = crate::config::EDITABLE_SETTINGS_PATHS
         .iter()
         .copied()
-        .filter(|path| *path != "capabilities.tools.view_image.vision_model")
+        .filter(|path| {
+            !matches!(
+                *path,
+                "capabilities.tools.view_image.vision_model"
+                    | "capabilities.tools.code_mode.enabled"
+            )
+        })
         .collect();
     assert_eq!(actual, expected);
-    assert_eq!(actual.len() + 1, editor.fields.len());
+    assert_eq!(actual.len() + 2, editor.fields.len());
     let command = crate::tui::input::submit_command::tui_submit_command(
         "/settings",
         &crate::commands::CommandRegistry::mvp(),
@@ -628,6 +634,7 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
         (
             3,
             vec![
+                ("Tool availability", vec!["capabilities.tools.manage"]),
                 (
                     "View image",
                     vec![
@@ -639,7 +646,6 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
                 (
                     "Code Mode",
                     vec![
-                        "capabilities.tools.code_mode.enabled",
                         "capabilities.tools.code_mode.compact_direct_tools",
                         "capabilities.tools.code_mode.nudges_enabled",
                         "capabilities.tools.code_mode.limits.max_source_bytes",
@@ -650,6 +656,10 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
                         "capabilities.tools.code_mode.limits.max_total_result_bytes",
                         "capabilities.tools.code_mode.limits.max_return_bytes",
                     ],
+                ),
+                (
+                    "Magi control",
+                    vec!["capabilities.tools.magi_control.compact"],
                 ),
             ],
         ),
@@ -672,7 +682,7 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
             .collect();
         assert_eq!(actual, expected);
 
-        let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(120, 60)).unwrap();
         terminal
             .draw(|frame| draw(frame, frame.area(), &editor))
             .unwrap();
@@ -690,6 +700,22 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
             assert!(text.contains(field.label), "missing {}", field.label);
         }
     }
+}
+
+#[test]
+fn tool_availability_action_opens_tool_picker() {
+    let mut editor = ready_editor();
+    editor.tab = 3;
+    editor.selected = editor
+        .visible_fields()
+        .iter()
+        .position(|field| field.path == "capabilities.tools.manage")
+        .unwrap();
+
+    assert!(matches!(
+        editor.key(key(KeyCode::Enter)),
+        EditorRequest::OpenTools
+    ));
 }
 
 #[test]

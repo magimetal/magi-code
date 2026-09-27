@@ -238,7 +238,6 @@ mod tests {
                 "summarize-stop",
                 "system-prompt",
                 "theme",
-                "tools",
                 "update",
                 "usage",
                 "tree",
