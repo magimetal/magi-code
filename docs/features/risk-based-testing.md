@@ -52,6 +52,8 @@ cargo test --locked --quiet
 
 CI checks public Rust API compatibility with `cargo semver-checks` against the pull request's base branch. New public exports need an intended external use, covered by `tests/foundation.rs` or equivalent evidence.
 
+Ignored tests have separate costs and prerequisites. See [ignored-test inventory and runners](ignored-tests.md) for each retained scenario, exact commands, live/private safeguards, and the known cursor regression.
+
 ## Test health and CI
 
 `cargo test --quiet` is the canonical full-suite command. CI runs root library, binary, foundation, CLI smoke, and doctest partitions in named failure-isolated steps. Each step appends one TSV row with status, duration, run id, attempt, and SHA; the combined per-attempt artifact is named `test-health-${{ github.run_attempt }}`, so failed workflow reruns remain available for flake comparison. Artifacts across run history expose these fields for later analysis, but the workflow does not create an automatic historical graph. A flake means fail then pass on an explicit workflow rerun; there are no automatic retries.
