@@ -199,6 +199,25 @@ fn side_escape_dismisses_autocomplete_before_closing_conversation() {
 }
 
 #[test]
+fn side_shift_tab_moves_focus_between_prompt_and_transcript() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (mut app, mut ui) = ready_app(&temp);
+    let modal = ui.conversation_modal.as_mut().unwrap();
+    modal.state.set_prompt_text("draft", 5);
+    assert!(modal.state.is_prompt_focused());
+
+    key(&mut app, &mut ui, KeyCode::BackTab, KeyModifiers::SHIFT);
+    let modal = ui.conversation_modal.as_ref().unwrap();
+    assert!(modal.visible);
+    assert!(modal.state.is_transcript_focused());
+
+    key(&mut app, &mut ui, KeyCode::BackTab, KeyModifiers::SHIFT);
+    let modal = ui.conversation_modal.as_ref().unwrap();
+    assert!(modal.state.is_prompt_focused());
+    assert_eq!(modal.state.prompt_plain_text(), "draft");
+}
+
+#[test]
 fn side_close_click_hides_without_losing_draft_and_respects_nested_modal() {
     use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
     let temp = tempfile::TempDir::new().unwrap();
