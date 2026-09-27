@@ -92,7 +92,15 @@ pub(crate) struct TranscriptCard {
     // is wrapped through the viewport index, not a response-sized line vector.
     pub(crate) body_lines: Vec<DisplayLine>,
     pub(crate) children: Vec<TranscriptCardChild>,
+    pub(crate) activity_rows: Vec<TranscriptCardActivityRow>,
     pub(crate) subagent_card: Option<SubagentCardSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TranscriptCardActivityRow {
+    pub(crate) label: String,
+    pub(crate) status: TranscriptCardStatus,
+    pub(crate) activity_id: ActivityId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +276,7 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             body: "Transcript will appear here. Type a prompt below.".to_string(),
             body_lines: Vec::new(),
             children: Vec::new(),
+            activity_rows: Vec::new(),
             subagent_card: None,
         }];
     }
@@ -373,6 +382,7 @@ fn basic_card(
         body,
         body_lines: Vec::new(),
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }
@@ -449,6 +459,7 @@ fn assistant_card(
         body,
         body_lines,
         children: Vec::new(),
+        activity_rows: Vec::new(),
         subagent_card: None,
     }
 }

@@ -1386,16 +1386,18 @@ fn push_bordered_text_box(
     );
 }
 
-fn bash_card_has_intent(state: &MissionControlState, card: &TranscriptCard) -> bool {
-    card.role == TranscriptCardRole::Bash
-        && state
-            .transcript_absolute_index(card.id.entry_index)
-            .and_then(|index| state.transcript.activity_links().get(&index))
-            .and_then(|link| state.nodes.get(&link.activity_id))
-            .and_then(|node| node.tool_detail.as_ref())
-            .and_then(|detail| detail.params.get(crate::tools::contract::arg_key::INTENT))
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|intent| !intent.trim().is_empty())
+fn card_has_bordered_intent(state: &MissionControlState, card: &TranscriptCard) -> bool {
+    matches!(
+        card.role,
+        TranscriptCardRole::Bash | TranscriptCardRole::CodeMode
+    ) && state
+        .transcript_absolute_index(card.id.entry_index)
+        .and_then(|index| state.transcript.activity_links().get(&index))
+        .and_then(|link| state.nodes.get(&link.activity_id))
+        .and_then(|node| node.tool_detail.as_ref())
+        .and_then(|detail| detail.params.get(crate::tools::contract::arg_key::INTENT))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|intent| !intent.trim().is_empty())
 }
 
 fn append_card_body_lines(
@@ -1411,7 +1413,7 @@ fn append_card_body_lines(
         append_subagent_card_body_lines(lines, state, card, active, width, body_style);
         return;
     }
-    let bash_intent = bash_card_has_intent(state, card);
+    let has_bordered_intent = card_has_bordered_intent(state, card);
     let metadata_style = theme.dim(active).bg(card_body_background(card.role, theme));
     let jev_metadata = card
         .metadata
@@ -1421,7 +1423,7 @@ fn append_card_body_lines(
         .collect::<Vec<_>>();
     if !jev_metadata.is_empty() {
         push_bordered_text_box(lines, card, jev_metadata, metadata_style, width, body_style);
-        if !bash_intent {
+        if !has_bordered_intent {
             push_body_blank(lines, card, width, theme);
         }
     }
@@ -1440,29 +1442,40 @@ fn append_card_body_lines(
             body_style,
         );
     }
-    if bash_intent && let Some(intent) = card.body.lines().next() {
+    if has_bordered_intent && let Some(intent) = card.body.lines().next() {
         let intent_style = theme
             .transcript_tool_body()
             .bg(card_body_background(card.role, theme));
-        push_bordered_text_box(
-            lines,
-            card,
-            [format!("Intent: {intent}")],
-            intent_style,
-            width,
-            body_style,
-        );
-        push_body_blank(lines, card, width, theme);
+        if card.role == TranscriptCardRole::CodeMode && activity_card_content_width(width) >= 5 {
+            push_activity_card_text_box(
+                lines,
+                &format!("Intent: {intent}"),
+                intent_style,
+                width,
+                body_style,
+            );
+        } else {
+            push_bordered_text_box(
+                lines,
+                card,
+                [format!("Intent: {intent}")],
+                intent_style,
+                width,
+                body_style,
+            );
+            push_body_blank(lines, card, width, theme);
+        }
     }
     if streaming::is_windowed(card) {
         return;
     }
     if !card.body_lines.is_empty() {
-        for line in &card.body_lines {
+        let skip_intent = has_bordered_intent && card.role == TranscriptCardRole::CodeMode;
+        for line in card.body_lines.iter().skip(usize::from(skip_intent)) {
             append_display_body_line(lines, card, line, theme, body_style, width);
         }
     } else {
-        for body_line in card.body.lines().skip(usize::from(bash_intent)) {
+        for body_line in card.body.lines().skip(usize::from(has_bordered_intent)) {
             push_text_line(
                 lines,
                 card,
@@ -1473,6 +1486,9 @@ fn append_card_body_lines(
                 body_style,
             );
         }
+    }
+    if card.role == TranscriptCardRole::CodeMode && card.status == TranscriptCardStatus::Running {
+        append_activity_feed_lines(lines, card, width, body_style, theme);
     }
     for child in &card.children {
         let child_status = status_mark(child.status);
@@ -1493,6 +1509,31 @@ fn append_card_body_lines(
             body_style,
         );
     }
+}
+
+fn append_activity_feed_lines(
+    lines: &mut Vec<TranscriptVisualLine>,
+    card: &TranscriptCard,
+    width: u16,
+    body_style: Style,
+    theme: MissionControlTheme,
+) {
+    push_body_blank(lines, card, width, theme);
+    push_activity_card_box_edge(lines, width, body_style, theme, true, Vec::new());
+    for row in &card.activity_rows {
+        let segment = ActivityCardSegment::plain(
+            format!("{} {}", activity_card_status_glyph(row.status), row.label),
+            activity_card_status_style(row.status, theme).bg(theme.surface_background()),
+        )
+        .with_status_indicator(row.status, Some(0), Some(row.activity_id.clone()));
+        push_activity_card_feed_row(lines, Some(segment), width, body_style, theme);
+    }
+    for index in card.activity_rows.len()..super::TOOL_PREVIEW_LINES {
+        let placeholder = (index == 0)
+            .then(|| ActivityCardSegment::plain("No tool calls yet", theme.muted(false)));
+        push_activity_card_feed_row(lines, placeholder, width, body_style, theme);
+    }
+    push_activity_card_box_edge(lines, width, body_style, theme, false, Vec::new());
 }
 
 fn append_user_prompt_lines(
@@ -1843,28 +1884,27 @@ fn wrap_user_prompt_spans_to_width(
     rows
 }
 
-fn push_subagent_text_box(
+fn push_activity_card_text_box(
     lines: &mut Vec<TranscriptVisualLine>,
     text: &str,
     style: Style,
     width: u16,
     body_style: Style,
-    _theme: MissionControlTheme,
 ) {
-    let available = subagent_card_content_width(width);
+    let available = activity_card_content_width(width);
     if available < 5 {
-        push_subagent_card_row(
+        push_activity_card_row(
             lines,
-            vec![SubagentCardSegment::plain(text, style)],
+            vec![ActivityCardSegment::plain(text, style)],
             width,
             body_style,
         );
-        push_subagent_card_row(lines, Vec::new(), width, body_style);
+        push_activity_card_row(lines, Vec::new(), width, body_style);
         return;
     }
-    push_subagent_card_row(
+    push_activity_card_row(
         lines,
-        vec![SubagentCardSegment::plain(
+        vec![ActivityCardSegment::plain(
             format!("╭{}╮", "─".repeat(available - 2)),
             style,
         )],
@@ -1883,9 +1923,9 @@ fn push_subagent_text_box(
     {
         let text = spans_text(&wrapped);
         let padding = inner_width.saturating_sub(UnicodeWidthStr::width(text.as_str()));
-        push_subagent_card_row(
+        push_activity_card_row(
             lines,
-            vec![SubagentCardSegment::plain(
+            vec![ActivityCardSegment::plain(
                 format!("│ {text}{} │", " ".repeat(padding)),
                 style,
             )],
@@ -1895,11 +1935,13 @@ fn push_subagent_text_box(
         if let Some(line) = lines.last_mut() {
             line.copy_text = text;
             line.copy_continuation = index > 0;
+            line.visual_copy_column_offset =
+                body_line_copy_offset(width, (ACTIVITY_CARD_CONTENT_INDENT + 2) as u16);
         }
     }
-    push_subagent_card_row(
+    push_activity_card_row(
         lines,
-        vec![SubagentCardSegment::plain(
+        vec![ActivityCardSegment::plain(
             format!("╰{}╯", "─".repeat(available - 2)),
             style,
         )],
@@ -1910,7 +1952,7 @@ fn push_subagent_text_box(
         line.copy_text.clear();
         line.copyable = false;
     }
-    push_subagent_card_row(lines, Vec::new(), width, body_style);
+    push_activity_card_row(lines, Vec::new(), width, body_style);
     if let Some(line) = lines.last_mut() {
         line.copy_text.clear();
         line.copyable = false;
@@ -1944,18 +1986,18 @@ fn append_subagent_card_body_lines(
         body_style,
         theme,
     );
-    push_subagent_card_row(lines, Vec::new(), width, body_style);
+    push_activity_card_row(lines, Vec::new(), width, body_style);
 
     let selected = selected_id
         .and_then(|selected| card.children.iter().find(|child| child.task_id == selected));
     if let Some(selected) = selected {
-        push_subagent_card_row(
+        push_activity_card_row(
             lines,
             vec![
-                SubagentCardSegment::plain(
+                ActivityCardSegment::plain(
                     format!(
                         "{} {}{}{}",
-                        subagent_card_status_glyph(selected.status),
+                        activity_card_status_glyph(selected.status),
                         selected.task_id,
                         selected
                             .identity
@@ -1968,7 +2010,7 @@ fn append_subagent_card_body_lines(
                             .map(|model| format!(" · {model}"))
                             .unwrap_or_default(),
                     ),
-                    subagent_card_status_style(selected.status, theme),
+                    activity_card_status_style(selected.status, theme),
                 )
                 .with_status_indicator(
                     selected.status,
@@ -1988,10 +2030,10 @@ fn append_subagent_card_body_lines(
             .transcript_tool_body()
             .bg(card_body_background(card.role, theme));
         let intent = format!("Intent: {intent}");
-        push_subagent_text_box(lines, &intent, intent_style, width, body_style, theme);
+        push_activity_card_text_box(lines, &intent, intent_style, width, body_style);
     } else {
-        push_subagent_card_row(lines, Vec::new(), width, body_style);
-        push_subagent_card_row(lines, Vec::new(), width, body_style);
+        push_activity_card_row(lines, Vec::new(), width, body_style);
+        push_activity_card_row(lines, Vec::new(), width, body_style);
     }
 
     let mut usage_title = Vec::new();
@@ -2008,12 +2050,12 @@ fn append_subagent_card_body_lines(
             theme,
         );
     }
-    push_subagent_box_edge(lines, width, body_style, theme, true, usage_title);
+    push_activity_card_box_edge(lines, width, body_style, theme, true, usage_title);
     let mut activity_rows = selected
         .into_iter()
         .flat_map(|selected| &selected.live_tail)
         .map(|tail| {
-            SubagentCardSegment::plain(tail, theme.muted(active).bg(theme.surface_background()))
+            ActivityCardSegment::plain(tail, theme.muted(active).bg(theme.surface_background()))
         })
         .collect::<Vec<_>>();
     if activity_rows.is_empty()
@@ -2021,26 +2063,26 @@ fn append_subagent_card_body_lines(
             .map(|selected| selected.body.as_str())
             .filter(|body| !body.is_empty())
     {
-        activity_rows.push(SubagentCardSegment::plain(
+        activity_rows.push(ActivityCardSegment::plain(
             format!("✗ {body}"),
             theme.transcript_error_body().bg(theme.surface_background()),
         ));
     }
     let activity_row_count = activity_rows.len().min(state.subagent_card_rows());
     for row in activity_rows.into_iter().take(state.subagent_card_rows()) {
-        push_subagent_feed_row(lines, Some(row), width, body_style, theme);
+        push_activity_card_feed_row(lines, Some(row), width, body_style, theme);
     }
     for _ in activity_row_count..state.subagent_card_rows() {
-        push_subagent_feed_row(lines, None, width, body_style, theme);
+        push_activity_card_feed_row(lines, None, width, body_style, theme);
     }
-    push_subagent_box_edge(lines, width, body_style, theme, false, Vec::new());
-    push_subagent_card_row(lines, Vec::new(), width, body_style);
+    push_activity_card_box_edge(lines, width, body_style, theme, false, Vec::new());
+    push_activity_card_row(lines, Vec::new(), width, body_style);
 
     let open = "[View Subagent ↗]";
     let open_target = selected
         .and_then(|selected| selected.activity_id.clone())
         .map(|task_id| {
-            SubagentCardSegment::control(
+            ActivityCardSegment::control(
                 open,
                 theme.accent(active).add_modifier(Modifier::BOLD),
                 TranscriptHitTarget::OpenTranscript {
@@ -2051,83 +2093,83 @@ fn append_subagent_card_body_lines(
         });
     if let Some(open_target) = open_target {
         let spacer = " ".repeat(
-            subagent_card_content_width(width).saturating_sub(UnicodeWidthStr::width(open)),
+            activity_card_content_width(width).saturating_sub(UnicodeWidthStr::width(open)),
         );
-        push_subagent_card_row(
+        push_activity_card_row(
             lines,
-            vec![SubagentCardSegment::plain(spacer, body_style), open_target],
+            vec![ActivityCardSegment::plain(spacer, body_style), open_target],
             width,
             body_style,
         );
     }
 }
 
-fn push_subagent_box_edge(
+fn push_activity_card_box_edge(
     lines: &mut Vec<TranscriptVisualLine>,
     width: u16,
     body_style: Style,
     theme: MissionControlTheme,
     top: bool,
-    title: Vec<SubagentCardSegment>,
+    title: Vec<ActivityCardSegment>,
 ) {
-    let available = subagent_card_content_width(width);
+    let available = activity_card_content_width(width);
     if available < 4 {
         return;
     }
     let border_style = body_style.fg(theme.border_alternate());
     let (left, right) = if top { ("╭", "╮") } else { ("╰", "╯") };
-    let mut segments = vec![SubagentCardSegment::plain(left, border_style)];
+    let mut segments = vec![ActivityCardSegment::plain(left, border_style)];
     let mut remaining = available - 2;
     if !title.is_empty() {
-        segments.push(SubagentCardSegment::plain(" ", body_style));
+        segments.push(ActivityCardSegment::plain(" ", body_style));
         remaining -= 2;
         for segment in title {
             let text = truncate_to_display_width(&segment.text, remaining);
             remaining = remaining.saturating_sub(UnicodeWidthStr::width(text.as_str()));
-            segments.push(SubagentCardSegment::plain(text, segment.style));
+            segments.push(ActivityCardSegment::plain(text, segment.style));
         }
-        segments.push(SubagentCardSegment::plain(" ", body_style));
+        segments.push(ActivityCardSegment::plain(" ", body_style));
     }
-    segments.push(SubagentCardSegment::plain(
+    segments.push(ActivityCardSegment::plain(
         format!("{}{right}", "─".repeat(remaining)),
         border_style,
     ));
-    push_subagent_card_row(lines, segments, width, body_style);
+    push_activity_card_row(lines, segments, width, body_style);
 }
 
-fn push_subagent_box_row(
+fn push_activity_card_box_row(
     lines: &mut Vec<TranscriptVisualLine>,
-    row: Vec<SubagentCardSegment>,
+    row: Vec<ActivityCardSegment>,
     width: u16,
     body_style: Style,
     row_style: Style,
     theme: MissionControlTheme,
 ) {
-    let available = subagent_card_content_width(width);
+    let available = activity_card_content_width(width);
     if available < 4 {
-        push_subagent_card_row(lines, Vec::new(), width, body_style);
+        push_activity_card_row(lines, Vec::new(), width, body_style);
         return;
     }
     let border_style = body_style.fg(theme.border_alternate());
     let mut segments = vec![
-        SubagentCardSegment::plain("│", border_style),
-        SubagentCardSegment::plain(" ", row_style),
+        ActivityCardSegment::plain("│", border_style),
+        ActivityCardSegment::plain(" ", row_style),
     ];
     let mut remaining = available - 4;
-    for segment in row {
-        let text = truncate_to_display_width(&segment.text, remaining);
-        remaining = remaining.saturating_sub(UnicodeWidthStr::width(text.as_str()));
-        segments.push(SubagentCardSegment::plain(text, segment.style));
+    for mut segment in row {
+        segment.text = truncate_to_display_width(&segment.text, remaining);
+        remaining = remaining.saturating_sub(UnicodeWidthStr::width(segment.text.as_str()));
+        segments.push(segment);
     }
-    segments.push(SubagentCardSegment::plain(
+    segments.push(ActivityCardSegment::plain(
         " ".repeat(remaining + 1),
         row_style,
     ));
-    segments.push(SubagentCardSegment::plain("│", border_style));
-    push_subagent_card_row(lines, segments, width, body_style);
+    segments.push(ActivityCardSegment::plain("│", border_style));
+    push_activity_card_row(lines, segments, width, body_style);
     // Card padding uses the body background; shade only the box interior.
     if let Some(line) = lines.last_mut() {
-        let interior_start = horizontal_padding(width).0 + SUBAGENT_CARD_CONTENT_INDENT + 1;
+        let interior_start = horizontal_padding(width).0 + ACTIVITY_CARD_CONTENT_INDENT + 1;
         let interior_end = interior_start + available - 2;
         let mut column = 0;
         for span in &mut line.line.spans {
@@ -2140,7 +2182,7 @@ fn push_subagent_box_row(
     }
 }
 
-fn subagent_card_status_style(status: TranscriptCardStatus, theme: MissionControlTheme) -> Style {
+fn activity_card_status_style(status: TranscriptCardStatus, theme: MissionControlTheme) -> Style {
     let style = match status {
         TranscriptCardStatus::Running => Style::default().fg(theme.text_command()),
         TranscriptCardStatus::None => Style::default().fg(theme.text_status()),
@@ -2155,7 +2197,7 @@ fn format_subagent_usage(
     width: u16,
     style: Style,
     theme: MissionControlTheme,
-) -> Vec<SubagentCardSegment> {
+) -> Vec<ActivityCardSegment> {
     use crate::tui::{activity::cache_read_percent, usage_format::compact_tokens};
 
     let whole_run = cache_read_percent(usage.whole_run).or(child.last_known_cache_percent);
@@ -2218,24 +2260,24 @@ fn format_subagent_usage(
         (" • Ctx ", context, style),
         (" • Elapsed: ", elapsed, style),
     ];
-    let mut remaining = subagent_card_content_width(width).saturating_sub(4);
+    let mut remaining = activity_card_content_width(width).saturating_sub(4);
     let mut segments = Vec::new();
     for (label, value, field_style) in fields {
         let used = UnicodeWidthStr::width(label) + UnicodeWidthStr::width(value.as_str());
         if used > remaining {
             break;
         }
-        segments.push(SubagentCardSegment::plain(
+        segments.push(ActivityCardSegment::plain(
             label,
             style.fg(theme.text_muted()),
         ));
-        segments.push(SubagentCardSegment::plain(value, field_style));
+        segments.push(ActivityCardSegment::plain(value, field_style));
         remaining -= used;
     }
     segments
 }
 
-fn subagent_card_status_glyph(status: TranscriptCardStatus) -> &'static str {
+fn activity_card_status_glyph(status: TranscriptCardStatus) -> &'static str {
     match status {
         TranscriptCardStatus::Success => "✓",
         TranscriptCardStatus::Failed => "✗",
@@ -2256,7 +2298,7 @@ fn subagent_card_chip_text(child: &TranscriptCardChild) -> String {
             format!(
                 "[{} {}]",
                 child.task_id,
-                subagent_card_status_glyph(child.status)
+                activity_card_status_glyph(child.status)
             )
         },
         |name| {
@@ -2264,7 +2306,7 @@ fn subagent_card_chip_text(child: &TranscriptCardChild) -> String {
                 "[{} {} {}]",
                 child.task_id,
                 name,
-                subagent_card_status_glyph(child.status)
+                activity_card_status_glyph(child.status)
             )
         },
     )
@@ -2281,7 +2323,7 @@ fn append_subagent_card_roster(
     body_style: Style,
     theme: MissionControlTheme,
 ) {
-    let available = subagent_card_content_width(width);
+    let available = activity_card_content_width(width);
     let mut rows: Vec<Vec<&super::projection::TranscriptCardChild>> = vec![Vec::new()];
     let mut row_width = 0usize;
     let mut omitted = 0usize;
@@ -2326,10 +2368,10 @@ fn append_subagent_card_roster(
         let mut segments = Vec::new();
         for (index, child) in row.iter().enumerate() {
             if index > 0 {
-                segments.push(SubagentCardSegment::plain(" ", body_style));
+                segments.push(ActivityCardSegment::plain(" ", body_style));
             }
             let selected = selected_id == Some(child.task_id.as_str());
-            let style = subagent_card_status_style(child.status, theme)
+            let style = activity_card_status_style(child.status, theme)
                 .bg(card_body_background(
                     TranscriptCardRole::SubagentBatch,
                     theme,
@@ -2341,9 +2383,9 @@ fn append_subagent_card_roster(
                 });
             if let Some(task_id) = child.activity_id.clone() {
                 let chip_text = subagent_card_chip_text(child);
-                let indicator_byte = chip_text.rfind(subagent_card_status_glyph(child.status));
+                let indicator_byte = chip_text.rfind(activity_card_status_glyph(child.status));
                 segments.push(
-                    SubagentCardSegment::control(
+                    ActivityCardSegment::control(
                         chip_text,
                         style,
                         TranscriptHitTarget::SelectTask {
@@ -2361,9 +2403,9 @@ fn append_subagent_card_roster(
         }
         if row_index + 1 == rows.len() && omitted > 0 {
             if !segments.is_empty() {
-                segments.push(SubagentCardSegment::plain(" ", body_style));
+                segments.push(ActivityCardSegment::plain(" ", body_style));
             }
-            segments.push(SubagentCardSegment::plain(
+            segments.push(ActivityCardSegment::plain(
                 format!("+{omitted} more"),
                 theme.dim(active).bg(card_body_background(
                     TranscriptCardRole::SubagentBatch,
@@ -2371,18 +2413,18 @@ fn append_subagent_card_roster(
                 )),
             ));
         }
-        push_subagent_card_row(lines, segments, width, body_style);
+        push_activity_card_row(lines, segments, width, body_style);
     }
 }
 
-struct SubagentCardSegment {
+struct ActivityCardSegment {
     text: String,
     style: Style,
     target: Option<TranscriptHitTarget>,
     status_indicator: Option<(usize, Option<crate::output::ActivityId>)>,
 }
 
-impl SubagentCardSegment {
+impl ActivityCardSegment {
     fn with_status_indicator(
         mut self,
         status: TranscriptCardStatus,
@@ -2417,20 +2459,20 @@ impl SubagentCardSegment {
     }
 }
 
-const SUBAGENT_CARD_CONTENT_INDENT: usize = 2;
+const ACTIVITY_CARD_CONTENT_INDENT: usize = 2;
 
-fn subagent_card_content_width(width: u16) -> usize {
-    body_wrap_width(width).saturating_sub(SUBAGENT_CARD_CONTENT_INDENT)
+fn activity_card_content_width(width: u16) -> usize {
+    body_wrap_width(width).saturating_sub(ACTIVITY_CARD_CONTENT_INDENT)
 }
 
-fn push_subagent_feed_row(
+fn push_activity_card_feed_row(
     lines: &mut Vec<TranscriptVisualLine>,
-    segment: Option<SubagentCardSegment>,
+    segment: Option<ActivityCardSegment>,
     width: u16,
     body_style: Style,
     theme: MissionControlTheme,
 ) {
-    push_subagent_box_row(
+    push_activity_card_box_row(
         lines,
         segment.into_iter().collect(),
         width,
@@ -2440,9 +2482,9 @@ fn push_subagent_feed_row(
     );
 }
 
-fn push_subagent_card_row(
+fn push_activity_card_row(
     lines: &mut Vec<TranscriptVisualLine>,
-    segments: Vec<SubagentCardSegment>,
+    segments: Vec<ActivityCardSegment>,
     width: u16,
     body_style: Style,
 ) {
@@ -2451,7 +2493,7 @@ fn push_subagent_card_row(
     let mut spans = Vec::new();
     let mut hit_regions = Vec::new();
     let mut status_indicators = Vec::new();
-    let indent = " ".repeat(SUBAGENT_CARD_CONTENT_INDENT.min(available));
+    let indent = " ".repeat(ACTIVITY_CARD_CONTENT_INDENT.min(available));
     let mut used = UnicodeWidthStr::width(indent.as_str());
     if !indent.is_empty() {
         spans.push(Span::styled(indent, body_style));

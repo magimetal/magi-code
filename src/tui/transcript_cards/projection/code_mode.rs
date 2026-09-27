@@ -63,11 +63,7 @@ pub(super) fn project_code_mode_card(
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let mut title = if running {
-        "Code Mode • running".to_string()
-    } else {
-        format!("Code Mode • {}", counted(calls, "call", "calls"))
-    };
+    let mut title = format!("Code Mode • {}", counted(calls, "call", "calls"));
     if let Some(elapsed) = execution.and_then(|value| value["elapsed_ms"].as_u64()) {
         title.push_str(&if elapsed < 1000 {
             format!(" • {elapsed} ms")
@@ -84,17 +80,15 @@ pub(super) fn project_code_mode_card(
     {
         rows.push(compact_line(intent));
     }
-    if running {
-        rows.push("Model response: pending".into());
-    } else if let Some(tokens) = detail
-        .and_then(|detail| detail.metadata.get("code_mode_response_token_estimate"))
-        .and_then(Value::as_u64)
-    {
-        rows.push(format!("Model response: ≈{tokens} tokens"));
-    } else {
-        rows.push("Model response: token estimate unavailable".into());
-    }
     if !running {
+        if let Some(tokens) = detail
+            .and_then(|detail| detail.metadata.get("code_mode_response_token_estimate"))
+            .and_then(Value::as_u64)
+        {
+            rows.push(format!("Model response: ≈{tokens} tokens"));
+        } else {
+            rows.push("Model response: token estimate unavailable".into());
+        }
         let mut tools = BTreeMap::<&str, usize>::new();
         if let Some(actions) = execution.and_then(|value| value["actions"].as_array()) {
             for name in actions.iter().filter_map(|action| action["tool"].as_str()) {
@@ -196,6 +190,7 @@ pub(super) fn project_code_mode_card(
             warnings.len() - 2
         ));
     }
+    let mut activity_rows = Vec::new();
     if running {
         for child in children.iter().rev().take(TOOL_PREVIEW_LINES).rev() {
             let name = child.transcript_tool_name.as_deref().unwrap_or("tool");
@@ -206,17 +201,13 @@ pub(super) fn project_code_mode_card(
             } else {
                 String::new()
             };
-            let mark = match child.status {
-                ActivityStatus::Success => "✓",
-                ActivityStatus::Failed => "✗",
-                ActivityStatus::Canceled => "⊘",
-                _ => "●",
-            };
-            rows.push(
-                format!("{mark} {}  {target}", compact_line(name))
+            activity_rows.push(TranscriptCardActivityRow {
+                label: format!("{}  {target}", compact_line(name))
                     .trim_end()
                     .to_string(),
-            );
+                status: transcript_status_from_activity(child.status),
+                activity_id: child.id.clone(),
+            });
         }
     }
     if let Some(execution) = execution {
@@ -252,6 +243,7 @@ pub(super) fn project_code_mode_card(
         body: rows.join("\n"),
         body_lines: rows.into_iter().map(DisplayLine::plain).collect(),
         children: Vec::new(),
+        activity_rows,
         subagent_card: None,
     }
 }
