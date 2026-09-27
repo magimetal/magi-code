@@ -138,6 +138,70 @@ fn settings_editor_rejects_invalid_numbers_without_losing_text() {
 }
 
 #[test]
+fn settings_editor_saves_and_reopens_completion_threshold() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
+    let mut editor = ready_editor();
+    editor.tab = 4;
+    editor.selected = editor
+        .visible_fields()
+        .iter()
+        .position(|field| field.path == "internal_tooling.jev.completion_verification.threshold")
+        .unwrap();
+    for (text, expected) in [("0.85", json!(0.85)), ("0", json!(0.0)), ("1", json!(1.0))] {
+        editor.key(key(KeyCode::Enter));
+        editor.key(key(KeyCode::End));
+        let previous_length = editor.editing.as_ref().unwrap().value().len();
+        for _ in 0..previous_length {
+            editor.key(key(KeyCode::Backspace));
+        }
+        for character in text.chars() {
+            editor.key(key(KeyCode::Char(character)));
+        }
+        editor.key(key(KeyCode::Enter));
+        assert!(editor.editing.is_none(), "{}", editor.notice);
+        assert_eq!(
+            editor.changes(),
+            vec![(
+                "internal_tooling.jev.completion_verification.threshold",
+                expected.clone()
+            )]
+        );
+        assert!(matches!(
+            editor.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
+            EditorRequest::Save
+        ));
+        crate::config::save_settings_editor(&paths, editor.scope, &editor.changes()).unwrap();
+        editor.loaded(&crate::config::load_settings_editor(&paths, editor.scope).unwrap());
+        assert_eq!(editor.visible_fields()[editor.selected].value, expected);
+        assert!(editor.changes().is_empty());
+    }
+}
+
+#[test]
+fn settings_editor_rejects_invalid_completion_thresholds_without_losing_text() {
+    let mut editor = ready_editor();
+    editor.tab = 4;
+    editor.selected = editor
+        .visible_fields()
+        .iter()
+        .position(|field| field.path == "internal_tooling.jev.completion_verification.threshold")
+        .unwrap();
+    editor.key(key(KeyCode::Enter));
+    for text in ["", " ", "abc", "-0.1", "1.1", "NaN", "inf", "-inf", "1e999"] {
+        editor.editing.as_mut().unwrap().set_value(text);
+        editor.key(key(KeyCode::Enter));
+        assert_eq!(editor.editing.as_ref().unwrap().value(), text);
+        assert!(editor.notice.contains("between 0 and 1"));
+        assert!(editor.changes().is_empty());
+    }
+    editor.editing.as_mut().unwrap().set_value("0.85");
+    editor.key(key(KeyCode::Enter));
+    assert!(editor.editing.is_none());
+    assert_eq!(editor.visible_fields()[editor.selected].value, json!(0.85));
+}
+
+#[test]
 fn protected_tools_uses_multi_select_picker() {
     let mut editor = ready_editor();
     editor.tab = 4;
