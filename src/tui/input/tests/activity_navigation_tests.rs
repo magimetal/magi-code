@@ -124,55 +124,66 @@ fn changing_activity_selection_resets_detail() {
 }
 
 #[test]
-fn collapse_all_clamps_child_selection_and_preserves_valid_detail() {
-    let mut state = MissionControlState {
-        prompt_editor: crate::tui::state::PromptEditor::new("draft stays", "draft stays".len()),
-        transcript: vec!["you: existing".to_string()].into(),
-        ..Default::default()
-    };
-    state.focus_activity_tree();
-    let parent = ActivityId::new("parent");
-    let child = ActivityId::new("child");
-    state.apply_activity_event(ActivityEvent::Started {
-        id: parent.clone(),
-        parent_id: None,
-        kind: ActivityKind::SubagentBatch,
-        status: ActivityStatus::Running,
-        metadata: ActivityMetadata::new("parent activity"),
-    });
-    state.apply_activity_event(ActivityEvent::Started {
-        id: child,
-        parent_id: Some(parent),
-        kind: ActivityKind::Tool,
-        status: ActivityStatus::Success,
-        metadata: ActivityMetadata::new("child activity"),
-    });
-    state.apply_activity_event(ActivityEvent::Delta {
-        id: ActivityId::new("child"),
-        preview: "detail row 1\ndetail row 2".to_string(),
-    });
-    assert_eq!(state.visible_nodes().len(), 2);
-    state.selected = 1;
-    assert!(state.scroll_detail_down_by(1, 1, 80));
+fn collapse_all_preserves_parent_or_clamps_child_selection() {
+    for selected in [0, 1] {
+        let prompt = if selected == 0 { "" } else { "draft stays" };
+        let transcript = if selected == 0 {
+            Vec::new()
+        } else {
+            vec!["you: existing".to_string()]
+        };
+        let mut state = MissionControlState {
+            prompt_editor: crate::tui::state::PromptEditor::new(prompt, prompt.len()),
+            transcript: transcript.clone().into(),
+            ..Default::default()
+        };
+        state.focus_activity_tree();
+        let parent = ActivityId::new("parent");
+        let child = ActivityId::new("child");
+        state.apply_activity_event(ActivityEvent::Started {
+            id: parent.clone(),
+            parent_id: None,
+            kind: ActivityKind::SubagentBatch,
+            status: ActivityStatus::Running,
+            metadata: ActivityMetadata::new("parent activity"),
+        });
+        state.apply_activity_event(ActivityEvent::Started {
+            id: child,
+            parent_id: Some(parent),
+            kind: ActivityKind::Tool,
+            status: ActivityStatus::Success,
+            metadata: ActivityMetadata::new("child activity"),
+        });
+        assert_eq!(state.visible_nodes().len(), 2);
+        state.selected = selected;
+        if selected == 1 {
+            state.apply_activity_event(ActivityEvent::Delta {
+                id: ActivityId::new("child"),
+                preview: "detail row 1\ndetail row 2".to_string(),
+            });
+            assert!(state.scroll_detail_down_by(1, 1, 80));
+        }
 
-    assert!(matches!(
-        handle_key(
-            modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
-            &mut state
-        ),
-        InputAction::None
-    ));
+        assert!(matches!(
+            handle_key(
+                modified_key(KeyCode::Char('c'), KeyModifiers::ALT),
+                &mut state
+            ),
+            InputAction::None
+        ));
 
-    assert_eq!(state.visible_nodes().len(), 1);
-    assert_eq!(state.prompt_plain_text(), "draft stays");
-    assert_eq!(state.prompt_cursor(), "draft stays".len());
-    assert_eq!(state.transcript, vec!["you: existing".to_string()]);
-    assert_eq!(state.selected, 0);
-    assert_eq!(state.detail_offset(), 0);
-    let detail = state.selected_activity_text();
-    assert!(detail.contains("id: parent"));
-    assert!(detail.contains("label: parent activity"));
-    assert!(!detail.contains("No activity selected"));
+        assert!(state.expanded.is_empty(), "selected index {selected}");
+        assert_eq!(state.visible_nodes().len(), 1);
+        assert_eq!(state.prompt_plain_text(), prompt);
+        assert_eq!(state.prompt_cursor(), prompt.len());
+        assert_eq!(state.transcript, transcript);
+        assert_eq!(state.selected, 0);
+        assert_eq!(state.detail_offset(), 0);
+        let detail = state.selected_activity_text();
+        assert!(detail.contains("id: parent"));
+        assert!(detail.contains("label: parent activity"));
+        assert!(!detail.contains("No activity selected"));
+    }
 }
 
 #[test]
