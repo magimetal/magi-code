@@ -456,29 +456,40 @@ mod tests {
 
     #[test]
     fn activity_tree_renders_scrolled_viewport_without_mutating_scroll_state() {
-        let mut state = state_with_activity(6);
-        state.selected = 3;
-        state.set_scroll_offset(&state.scroll_views.activity_tree, 2);
-        state.focus_activity_tree();
-        let before = *state.scroll_views.activity_tree.borrow();
-        let area = Rect::new(0, 0, 80, 6);
-        let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
+        for (selected_label, selected_row, manual_scroll) in
+            [("tool 5", 4, false), ("tool 3", 2, true)]
+        {
+            let mut state = state_with_activity(6);
+            if manual_scroll {
+                state.selected = 3;
+                state.set_scroll_offset(&state.scroll_views.activity_tree, 2);
+                state.focus_activity_tree();
+            }
+            let before = *state.scroll_views.activity_tree.borrow();
+            let area = Rect::new(0, 0, 80, 6);
+            let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
 
-        terminal
-            .draw(|frame| draw_tree(frame, area, &state))
-            .unwrap();
+            terminal
+                .draw(|frame| draw_tree(frame, area, &state))
+                .unwrap();
 
-        let buffer = terminal.backend().buffer();
-        assert!(find_text(buffer, "tool 1").is_none());
-        assert_eq!(find_text(buffer, "tool 2").expect("first visible row").1, 1);
-        let selected = find_text(buffer, "tool 3").expect("selected visible row");
-        assert_eq!(selected.1, 2);
-        assert_eq!(
-            buffer[selected].bg,
-            state.theme.label(true, true).bg.unwrap()
-        );
-        assert_eq!(find_text(buffer, "tool 5").expect("last visible row").1, 4);
-        assert_eq!(*state.scroll_views.activity_tree.borrow(), before);
+            let buffer = terminal.backend().buffer();
+            assert!(find_text(buffer, "tool 0").is_none());
+            assert!(find_text(buffer, "tool 1").is_none());
+            assert_eq!(find_text(buffer, "tool 2").expect("first visible row").1, 1);
+            let selected = find_text(buffer, selected_label).expect("selected visible row");
+            assert_eq!(selected.1, selected_row);
+            assert_eq!(
+                buffer[selected].bg,
+                state
+                    .theme
+                    .label(true, state.is_activity_tree_focused())
+                    .bg
+                    .unwrap()
+            );
+            assert_eq!(find_text(buffer, "tool 5").expect("last visible row").1, 4);
+            assert_eq!(*state.scroll_views.activity_tree.borrow(), before);
+        }
     }
     #[test]
     fn activity_tree_virtualization_bounds_large_projection_and_preserves_selection_index() {
