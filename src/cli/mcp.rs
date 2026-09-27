@@ -346,6 +346,7 @@ mod tests {
     fn http_list_output_redacts_header_values_and_url_query() {
         let temp = tempfile::TempDir::new().unwrap();
         let env = crate::test_support::env::env_lock();
+        let _mc_home = env.save("MC_HOME");
         env.set_var("MC_HOME", temp.path());
         std::fs::write(
             temp.path().join(".mcp.json"),
@@ -377,13 +378,13 @@ mod tests {
         assert!(!output.contains("literal-secret-value"), "{output}");
         assert!(!output.contains("url-secret"), "{output}");
         assert!(!output.contains("token="), "{output}");
-        env.remove_var("MC_HOME");
     }
 
     #[test]
     fn list_reports_oauth_auth_status_and_logout_deletes_token() {
         let temp = tempfile::TempDir::new().unwrap();
         let env = crate::test_support::env::env_lock();
+        let _mc_home = env.save("MC_HOME");
         env.set_var("MC_HOME", temp.path());
         std::fs::write(
             temp.path().join(".mcp.json"),
@@ -437,13 +438,13 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        env.remove_var("MC_HOME");
     }
 
     #[test]
     fn unapproved_definition_is_listed_but_cannot_be_tested() {
         let temp = tempfile::TempDir::new().unwrap();
         let env = crate::test_support::env::env_lock();
+        let _mc_home = env.save("MC_HOME");
         env.set_var("MC_HOME", temp.path());
         std::fs::write(
             temp.path().join(".mcp.json"),
