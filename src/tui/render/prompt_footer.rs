@@ -43,7 +43,12 @@ pub(super) fn draw_prompt_footer(frame: &mut Frame<'_>, area: Rect, state: &Miss
 }
 
 fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
-    let auto = state.auto_compaction.for_provider(&state.provider);
+    let auto = state.compaction_settings.auto_for_provider(
+        &state.provider,
+        state
+            .context_usage
+            .map_or(usize::MAX, |usage| usage.max_tokens),
+    );
     let policy = state
         .context_usage
         .and_then(|usage| crate::agent::runner::auto_compaction_policy(&auto, usage.max_tokens));
@@ -206,11 +211,7 @@ mod tests {
                 source: crate::output::ContextUsageSource::ProviderExact,
                 request_sequence: 1,
             }),
-            auto_compaction: crate::config::AutoCompactionSettings {
-                enabled: true,
-                threshold_percent: Some(80),
-                ..Default::default()
-            },
+            compaction_settings: crate::config::CompactionSettings::default(),
             ..Default::default()
         }
     }
@@ -401,19 +402,19 @@ mod tests {
     #[test]
     fn auto_label_and_marker_choose_earliest_configured_threshold() {
         let mut state = footer_state();
-        state.auto_compaction.threshold_tokens = Some(100_000);
+        state.compaction_settings.auto.threshold_tokens = Some(100_000);
         let text = footer_text(&state, true).to_string();
         assert!(
             text.contains("Current Ctx: 62% [#####|....] 200k • Compact at 100k tokens"),
             "{text}"
         );
-        state.auto_compaction.threshold_tokens = Some(180_000);
+        state.compaction_settings.auto.threshold_tokens = Some(180_000);
         let text = footer_text(&state, true).to_string();
         assert!(
             text.contains("Current Ctx: 62% [######..|.] 200k • Compact at 80%"),
             "{text}"
         );
-        state.auto_compaction.enabled = false;
+        state.compaction_settings.auto.enabled = false;
         let text = footer_text(&state, true).to_string();
         assert!(
             text.contains("Current Ctx: 62% [######....] 200k • Auto off"),
@@ -429,14 +430,55 @@ mod tests {
     }
 
     #[test]
-    fn claude_subscription_footer_shows_enforced_policy_and_restores_other_provider_settings() {
+    fn claude_subscription_footer_tracks_reserve_thresholds_and_provider_switches() {
         let mut state = footer_state();
         state.provider = crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER.to_string();
-        state.auto_compaction.enabled = false;
-        state.auto_compaction.threshold_percent = None;
-        state.auto_compaction.threshold_tokens = Some(900_000);
+        let mut settings = crate::config::Settings::default();
+        settings.compaction.auto.enabled = false;
+        state.refresh_compaction_settings(&settings);
         let text = footer_text(&state, true).to_string();
-        assert!(text.contains("Compact at 202k tokens"), "{text}");
+        assert!(
+            text.contains("Current Ctx: 66% [######...|] 186k • Compact at 100%"),
+            "{text}"
+        );
+
+        settings.compaction.claude_subscription.threshold_percent = None;
+        state.refresh_compaction_settings(&settings);
+        let text = footer_text(&state, true).to_string();
+        assert!(text.contains("Compact at 186k tokens"), "{text}");
+        settings.compaction.claude_subscription.threshold_tokens = Some(100_000);
+        state.refresh_compaction_settings(&settings);
+        let text = footer_text(&state, true).to_string();
+        assert!(text.contains("Compact at 100k tokens"), "{text}");
+
+        settings.compaction.provider = Some("anthropic".into());
+        settings.compaction.model = Some("claude-test".into());
+        settings.compaction.claude_subscription.allow_compaction = false;
+        settings.compaction.claude_subscription.threshold_tokens = Some(202_000);
+        state.refresh_compaction_settings(&settings);
+        let text = footer_text(&state, true).to_string();
+        assert!(
+            text.contains("Current Ctx: 61% [######...|] 202k • Compact at 202k tokens"),
+            "{text}"
+        );
+
+        settings.context = Some(crate::context::ContextBudget {
+            model_overrides: std::collections::BTreeMap::from([(
+                format!("{}/{}", state.provider, state.model),
+                crate::context::ContextBudgetOverride {
+                    max_tokens: Some(150_000),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        });
+        state.refresh_compaction_settings(&settings);
+        let text = footer_text(&state, true).to_string();
+        assert!(
+            text.contains("Current Ctx: 82% [########.|] 150k • Compact at 150k tokens"),
+            "{text}"
+        );
+
         state.provider = crate::providers::ANTHROPIC_PROVIDER.to_string();
         let text = footer_text(&state, true).to_string();
         assert!(text.contains("Auto off"), "{text}");

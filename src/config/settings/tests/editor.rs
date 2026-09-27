@@ -392,6 +392,100 @@ fn settings_editor_compaction_pair_roundtrip_inheritance_and_clear() {
 }
 
 #[test]
+fn claude_subscription_compaction_requires_alternative_model_and_saves_scoped_thresholds() {
+    let temp = tempfile::tempdir().unwrap();
+    let (paths, _) = paths_with_local_settings(&temp);
+    let allow = "agent.compaction.claude_subscription.allow_compaction";
+    for scope in [SettingsScope::Global, SettingsScope::Project] {
+        assert!(save_settings_editor(&paths, scope, &[(allow, json!(false))]).is_err());
+        assert!(
+            save_settings_editor(
+                &paths,
+                scope,
+                &[
+                    (allow, json!(false)),
+                    ("agent.compaction.provider", json!("claude-subscription")),
+                    ("agent.compaction.model", json!("claude-test")),
+                ]
+            )
+            .is_err()
+        );
+        for (field, value) in [
+            ("agent.compaction.claude_subscription.reserve_tokens", 0),
+            (
+                "agent.compaction.claude_subscription.reserve_tokens",
+                202000,
+            ),
+            (
+                "agent.compaction.claude_subscription.threshold_percent",
+                101,
+            ),
+            ("agent.compaction.claude_subscription.threshold_tokens", 0),
+        ] {
+            assert!(save_settings_editor(&paths, scope, &[(field, json!(value))]).is_err());
+        }
+        let saved = save_settings_editor(
+            &paths,
+            scope,
+            &[
+                (allow, json!(false)),
+                ("agent.compaction.provider", json!("anthropic")),
+                ("agent.compaction.model", json!("claude-test")),
+                (
+                    "agent.compaction.claude_subscription.reserve_tokens",
+                    json!(20000),
+                ),
+                (
+                    "agent.compaction.claude_subscription.threshold_percent",
+                    json!(90),
+                ),
+                (
+                    "agent.compaction.claude_subscription.threshold_tokens",
+                    json!(180000),
+                ),
+            ],
+        )
+        .unwrap();
+        let loaded = load_settings_editor(&paths, scope).unwrap();
+        assert_eq!(loaded.compaction, saved.compaction);
+        assert_eq!(
+            loaded.compaction.claude_subscription_context_limit(),
+            202_000
+        );
+        assert_eq!(
+            loaded
+                .compaction
+                .resolve_config("claude-subscription", "active")
+                .unwrap()
+                .provider,
+            "anthropic"
+        );
+        assert_eq!(loaded.compaction.auto.threshold_percent, Some(80));
+        assert!(
+            save_settings_editor(
+                &paths,
+                scope,
+                &[
+                    ("agent.compaction.provider", Value::Null),
+                    ("agent.compaction.model", Value::Null),
+                ]
+            )
+            .is_err()
+        );
+        save_settings_editor(
+            &paths,
+            scope,
+            &[
+                (allow, json!(true)),
+                ("agent.compaction.provider", Value::Null),
+                ("agent.compaction.model", Value::Null),
+            ],
+        )
+        .unwrap();
+    }
+}
+
+#[test]
 fn settings_editor_model_exclusions_save_in_selected_scope_and_preserve_unknown_fields() {
     let temp = tempfile::tempdir().unwrap();
     let (paths, _) = paths_with_local_settings(&temp);

@@ -106,6 +106,11 @@ impl SettingsEditor {
 
     pub(super) fn open_model_picker(&mut self, field_index: usize) {
         let field = &self.fields[field_index];
+        let require_other_compaction_provider = field.path == "agent.compaction.model"
+            && self.fields.iter().any(|field| {
+                field.path == "agent.compaction.claude_subscription.allow_compaction"
+                    && field.value == json!(false)
+            });
         let allow_clear = field.path != "sessions.titles.model"
             || self
                 .fields
@@ -113,13 +118,17 @@ impl SettingsEditor {
                 .find(|field| field.path == "sessions.titles.enabled")
                 .is_some_and(|field| field.value == json!(false));
         let mut choices = Vec::new();
-        if allow_clear {
+        if allow_clear && !require_other_compaction_provider {
             choices.push(None);
         }
         choices.extend(
             self.model_choices
                 .iter()
                 .filter(|choice| self.model_enabled(&choice.id))
+                .filter(|choice| {
+                    !require_other_compaction_provider
+                        || choice.provider != crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER
+                })
                 .cloned()
                 .map(Some),
         );
