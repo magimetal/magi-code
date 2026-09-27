@@ -1133,40 +1133,58 @@ fn legacy_lossy_tool_event_is_marked_not_exact() {
 
 #[test]
 fn unknown_provider_visible_legacy_event_becomes_replay_note() {
-    let temp = TempDir::new().unwrap();
-    let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
-    let session = manager.create().unwrap();
-    session
-        .append(&SessionEvent::new(
+    for (legacy_type, payload, expected_content) in [
+        (
             "context_compaction",
-            session.id().to_string(),
-            temp.path().to_path_buf(),
             json!({"summary":"old compacted facts"}),
-        ))
-        .unwrap();
-    session
-        .append(&SessionEvent::new(
-            "user_input",
-            session.id().to_string(),
-            temp.path().to_path_buf(),
-            json!({"text":"new request"}),
-        ))
-        .unwrap();
+            "old compacted facts",
+        ),
+        (
+            "legacy_text",
+            json!({"text":"retained legacy text"}),
+            "legacy_text: retained legacy text",
+        ),
+        (
+            "legacy_message",
+            json!({"message":"retained legacy message"}),
+            "legacy_message: retained legacy message",
+        ),
+    ] {
+        let temp = TempDir::new().unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("sessions"));
+        let session = manager.create().unwrap();
+        session
+            .append(&SessionEvent::new(
+                legacy_type,
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                payload,
+            ))
+            .unwrap();
+        session
+            .append(&SessionEvent::new(
+                "user_input",
+                session.id().to_string(),
+                temp.path().to_path_buf(),
+                json!({"text":"new request"}),
+            ))
+            .unwrap();
 
-    let replay = build_conversation_replay(Some(&session)).unwrap();
+        let replay = build_conversation_replay(Some(&session)).unwrap();
 
-    assert_eq!(replay.legacy_lossy_events, vec!["context_compaction"]);
-    assert!(matches!(
-        &replay.items[0],
-        ProviderConversationItem::LegacyReplayNote { event_type, content }
-            if event_type == "context_compaction" && content.contains("old compacted facts")
-    ));
-    assert!(matches!(
-        &replay.items[1],
-        ProviderConversationItem::Message(message)
-            if message.role == crate::providers::MessageRole::User && message.content == "new request"
-    ));
-    assert!(!replay_material(&replay).contains("Latest compacted session summary"));
+        assert_eq!(replay.legacy_lossy_events, vec![legacy_type]);
+        assert!(matches!(
+            &replay.items[0],
+            ProviderConversationItem::LegacyReplayNote { event_type, content }
+                if event_type == legacy_type && content.contains(expected_content)
+        ));
+        assert!(matches!(
+            &replay.items[1],
+            ProviderConversationItem::Message(message)
+                if message.role == crate::providers::MessageRole::User && message.content == "new request"
+        ));
+        assert!(!replay_material(&replay).contains("Latest compacted session summary"));
+    }
 }
 
 #[test]
