@@ -208,6 +208,15 @@ pub(crate) fn anthropic_messages_body_with_cache_ttl(
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
+    // Host hints can land between tool results. Anthropic requires results before
+    // text; stable sorting preserves relative result and text order without editing history.
+    for message in &mut state.messages {
+        if message["role"] == "user"
+            && let Some(content) = message["content"].as_array_mut()
+        {
+            content.sort_by_key(|block| block["type"] != "tool_result");
+        }
+    }
     state.trace_dropped_replay_items();
     let max_tokens = max_output_tokens.unwrap_or(DEFAULT_MAX_TOKENS);
     let mut body = json!({
@@ -912,6 +921,47 @@ mod tests {
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
         assert_eq!(body["messages"][2]["content"][0]["content"], "boom");
         assert_eq!(body["messages"][2]["content"][0]["is_error"], true);
+    }
+    #[test]
+    fn anthropic_request_orders_tool_results_before_interleaved_context_text() {
+        let request = ProviderRequest::from_conversation(
+            "claude-test",
+            vec![
+                ProviderConversationItem::Message(ChatMessage::user("hello")),
+                ProviderConversationItem::ResponseItem(
+                    json!({"type":"function_call","call_id":"call_1","name":"read","arguments":{}}),
+                ),
+                ProviderConversationItem::ResponseItem(
+                    json!({"type":"function_call","call_id":"call_2","name":"grep","arguments":{}}),
+                ),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_1".into(),
+                    tool_name: "read".into(),
+                    success: true,
+                    output: "one".into(),
+                    skill_reads: Vec::new(),
+                }),
+                ProviderConversationItem::Message(ChatMessage::user("context nudge")),
+                ProviderConversationItem::ToolResult(ProviderToolResult {
+                    call_id: "call_2".into(),
+                    tool_name: "grep".into(),
+                    success: true,
+                    output: "two".into(),
+                    skill_reads: Vec::new(),
+                }),
+                ProviderConversationItem::Message(ChatMessage::user("Continue")),
+            ],
+        );
+        let body = anthropic_messages_body("claude-test", &request, None);
+        assert_eq!(
+            body["messages"][2]["content"],
+            json!([
+                {"type":"tool_result","tool_use_id":"call_1","content":"one","is_error":false},
+                {"type":"tool_result","tool_use_id":"call_2","content":"two","is_error":false},
+                {"type":"text","text":"context nudge"},
+                {"type":"text","text":"Continue"}
+            ])
+        );
     }
     #[test]
     fn anthropic_request_preserves_raw_tool_result_output_verbatim() {
