@@ -253,25 +253,31 @@ fn accepted_prompt_burst_is_one_undo_step() {
 
 #[test]
 fn prompt_key_burst_autofocus_preserves_full_text_and_undo_grouping() {
-    for focus_pane in [
-        state::TuiFocusPane::Transcript,
-        state::TuiFocusPane::ActivityTree,
-        state::TuiFocusPane::ActivityDetail,
-        state::TuiFocusPane::Summary,
-    ] {
+    for modal in [None, Some('1'), Some('2'), Some('3')] {
         for text in ["Hello, world!", "7 + 2", "界é\t\nrest", "/n"] {
             let mut state = state::MissionControlState {
-                focus_pane,
+                focus_pane: state::TuiFocusPane::Transcript,
                 show_help: true,
                 ..Default::default()
             };
+            if let Some(number) = modal {
+                input::test_support::handle_key(
+                    crossterm::event::KeyEvent::new(
+                        crossterm::event::KeyCode::Char(number),
+                        crossterm::event::KeyModifiers::ALT,
+                    ),
+                    &mut state,
+                );
+            }
+            let before = state.top_modal();
             assert!(apply_prompt_key_burst_event(
                 TerminalInputEvent::KeyBurst(text.to_string()),
                 &mut state,
                 test_area(),
                 &[],
             ));
-            assert_eq!(state.focus_pane, state::TuiFocusPane::Prompt);
+            assert!(state.prompt_accepts_input());
+            assert_eq!(state.top_modal(), before);
             assert!(!state.show_help);
             assert_eq!(state.prompt_plain_text(), text);
             assert_eq!(state.undo_prompt_edit(), state::PromptEditResult::Changed);
@@ -1460,6 +1466,10 @@ fn session_switch_result_applies_snapshot_and_preserves_critical_events() {
         transcript: vec!["old".to_string()].into(),
         ..Default::default()
     };
+    ui_state.toggle_header_modals_pinned();
+    ui_state.toggle_activity_tree_modal();
+    ui_state.focus_summary();
+    let panels = ui_state.modals.header_modals.clone();
     let mut result = DrainResult::default();
     result
         .session_switch_loaded
@@ -1469,6 +1479,12 @@ fn session_switch_result_applies_snapshot_and_preserves_critical_events() {
 
     assert_eq!(app.state.active_session_id(), Some(target.id()));
     assert_eq!(ui_state.transcript, vec!["you: target prompt".to_string()]);
+    assert_eq!(ui_state.modals.header_modals, panels);
+    assert!(ui_state.modals.header_modals_pinned);
+    assert!(ui_state.is_summary_focused());
+    ui_state.toggle_header_modals_pinned();
+    assert!(ui_state.modals.header_modals.is_empty());
+    assert!(!ui_state.modals.header_modals_pinned);
     assert!(matches!(
         app.pending_critical_events.pop_front(),
         Some(TuiEvent::RunFinished {

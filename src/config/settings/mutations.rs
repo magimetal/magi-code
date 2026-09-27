@@ -118,6 +118,32 @@ pub(crate) fn fast_mode_enabled(paths: &McPaths) -> anyhow::Result<bool> {
         .enabled)
 }
 
+pub(crate) fn set_panel_layout(
+    paths: &McPaths,
+    layout: &super::agent::PanelLayoutSettings,
+) -> anyhow::Result<()> {
+    update_settings_json(paths, SettingsScope::Global, |raw| {
+        validate_settings_schema_version(raw)?;
+        // Patch only owned leaves under the storage lock; retain newer settings
+        // and unknown fields, including those inside panel_layout.
+        for (field, value) in [
+            ("open", serde_json::to_value(&layout.open)?),
+            ("pinned", serde_json::Value::Bool(layout.pinned)),
+            (
+                "opened_by_pin",
+                serde_json::Value::Bool(layout.opened_by_pin),
+            ),
+        ] {
+            set_path(raw, &["interface", "tui", "panel_layout", field], value)?;
+        }
+        let settings: Settings = serde_json::from_value(raw.clone())?;
+        validate_settings(&settings)?;
+        insert_default_schema_ref_if_absent(raw);
+        Ok(())
+    })?;
+    Ok(())
+}
+
 pub(crate) fn set_fast_mode(paths: &McPaths, enabled: bool) -> anyhow::Result<bool> {
     update_settings_for_scope_preserving_unknown_top_level_fields(
         paths,

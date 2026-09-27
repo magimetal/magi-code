@@ -2,36 +2,6 @@ use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl MissionControlState {
-    pub(crate) fn activity_column_visible(&self) -> bool {
-        !self.transcript_only_layout && !self.activity_column_hidden
-    }
-
-    pub(crate) fn show_activity_column(&mut self) {
-        self.activity_column_hidden = false;
-    }
-
-    pub(crate) fn toggle_activity_column(&mut self) {
-        if self.activity_column_visible() {
-            self.remember_current_activity_focus();
-            self.activity_column_hidden = true;
-            if self.is_right_column_focused() {
-                self.focus_transcript();
-            }
-        } else {
-            self.show_activity_column();
-        }
-    }
-
-    pub(crate) fn focus_activity_layout(&mut self) {
-        self.remember_current_activity_focus();
-        self.show_activity_column();
-        self.layout_mode = TuiLayoutMode::ActivityFocused;
-    }
-
-    pub(crate) fn focus_transcript_layout(&mut self) {
-        self.layout_mode = TuiLayoutMode::TranscriptFocused;
-    }
-
     pub(crate) fn is_prompt_focused(&self) -> bool {
         self.focus_pane == TuiFocusPane::Prompt
     }
@@ -41,143 +11,181 @@ impl MissionControlState {
     }
 
     pub(crate) fn is_activity_tree_focused(&self) -> bool {
-        self.focus_pane == TuiFocusPane::ActivityTree
+        self.header_modal_visible()
+            && self.modals.focused_header_modal == Some(ModalKind::ActivityTree)
     }
 
     pub(crate) fn is_activity_detail_focused(&self) -> bool {
-        self.focus_pane == TuiFocusPane::ActivityDetail
+        self.top_modal() == Some(ModalKind::ActivityDetail)
     }
 
+    #[cfg(test)]
     pub(crate) fn is_summary_focused(&self) -> bool {
-        self.focus_pane == TuiFocusPane::Summary
+        self.header_modal_visible() && self.modals.focused_header_modal == Some(ModalKind::Summary)
     }
 
-    pub(crate) fn is_right_column_focused(&self) -> bool {
-        self.is_activity_tree_focused()
-            || self.is_activity_detail_focused()
-            || self.is_summary_focused()
+    pub(crate) fn header_modals_allowed_on_tab(&self) -> bool {
+        !self.transcript_only_layout
+            && (!self.modals.header_modals_pinned
+                || self.right_column_tab == RightColumnTab::Activity)
+    }
+
+    pub(crate) fn toggle_header_modals_pinned(&mut self) {
+        if self.transcript_only_layout {
+            return;
+        }
+        self.modals.header_modals_pinned = !self.modals.header_modals_pinned;
+        if self.modals.header_modals_pinned && self.modals.header_modals.is_empty() {
+            self.modals.header_modals_opened_by_pin = true;
+            self.modals.header_modals.extend([
+                ModalKind::ActivityTree,
+                ModalKind::SessionFiles,
+                ModalKind::Summary,
+            ]);
+        }
+        if !self.modals.header_modals_pinned && self.modals.header_modals_opened_by_pin {
+            self.modals.header_modals.clear();
+            self.modals.focused_header_modal = None;
+            self.modals.header_modals_opened_by_pin = false;
+        }
+        if !self.header_modals_allowed_on_tab() {
+            self.focus_prompt();
+        }
+    }
+
+    pub(crate) fn header_modal_visible(&self) -> bool {
+        matches!(
+            self.top_modal(),
+            Some(ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles)
+        )
+    }
+
+    pub(crate) fn prompt_accepts_input(&self) -> bool {
+        self.is_prompt_focused()
+            && self.diff.dialog.is_none()
+            && (self.top_modal().is_none()
+                || (self.header_modal_visible() && self.modals.focused_header_modal.is_none()))
     }
 
     pub(crate) fn focus_prompt(&mut self) {
-        self.remember_current_activity_focus();
         self.focus_pane = TuiFocusPane::Prompt;
-        self.session_files.focused = false;
+        self.modals.focused_header_modal = None;
         self.prompt_editor.set_cursor_visible(true);
     }
 
     pub(crate) fn focus_transcript(&mut self) {
-        self.remember_current_activity_focus();
         self.focus_pane = TuiFocusPane::Transcript;
-        self.session_files.focused = false;
+        self.modals.focused_header_modal = None;
         self.prompt_editor.set_cursor_visible(false);
     }
 
     pub(crate) fn focus_next_primary_pane(&mut self) {
-        if self.transcript_only_layout || self.activity_column_hidden {
-            if self.is_prompt_focused() {
+        if self.modals.header_modals_pinned && self.header_modal_visible() {
+            if self.prompt_accepts_input() {
                 self.focus_transcript();
+                return;
+            }
+            let next = self
+                .modals
+                .focused_header_modal
+                .and_then(|focused| {
+                    self.modals
+                        .header_modals
+                        .iter()
+                        .position(|&modal| modal == focused)
+                })
+                .map_or(0, |index| index + 1);
+            if let Some(&modal) = self.modals.header_modals.get(next) {
+                self.focus_header_modal(modal);
             } else {
                 self.focus_prompt();
             }
             return;
         }
-        match (self.right_column_tab, self.focus_pane) {
-            (_, TuiFocusPane::Prompt) => self.focus_transcript(),
-            (RightColumnTab::Activity, TuiFocusPane::Transcript) => self.focus_activity_tree(),
-            (RightColumnTab::Summary, TuiFocusPane::Transcript) => self.focus_summary(),
-            (RightColumnTab::Activity, TuiFocusPane::ActivityTree)
-                if !self.session_files.focused =>
-            {
-                self.session_files.focused = true;
-            }
-            _ => self.focus_prompt(),
+        if self.is_prompt_focused() {
+            self.focus_transcript();
+        } else {
+            self.focus_prompt();
         }
     }
 
     pub(crate) fn focus_previous_primary_pane(&mut self) {
-        if self.transcript_only_layout || self.activity_column_hidden {
-            self.focus_next_primary_pane();
+        self.focus_next_primary_pane();
+    }
+
+    pub(crate) fn focus_header_modal(&mut self, modal: ModalKind) {
+        if self.transcript_only_layout
+            || !matches!(
+                modal,
+                ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles
+            )
+        {
             return;
         }
-        match (self.right_column_tab, self.focus_pane) {
-            (RightColumnTab::Activity, TuiFocusPane::Prompt) => {
-                self.focus_activity_tree();
-                self.session_files.focused = true;
+        if !self.modals.header_modals.contains(&modal) {
+            self.modals.header_modals.push(modal);
+        }
+        if self.header_modals_allowed_on_tab() {
+            self.modals.focused_header_modal = Some(modal);
+        }
+    }
+
+    fn toggle_header_modal(&mut self, modal: ModalKind) {
+        if let Some(index) = self
+            .modals
+            .header_modals
+            .iter()
+            .position(|&open| open == modal)
+        {
+            self.modals.header_modals.remove(index);
+            if self.modals.focused_header_modal == Some(modal) {
+                self.modals.focused_header_modal = self.modals.header_modals.last().copied();
             }
-            (RightColumnTab::Summary, TuiFocusPane::Prompt) => self.focus_summary(),
-            (_, TuiFocusPane::Transcript) => self.focus_prompt(),
-            (RightColumnTab::Activity, TuiFocusPane::ActivityTree)
-                if self.session_files.focused =>
-            {
-                self.session_files.focused = false;
+            if self.modals.header_modals.is_empty() {
+                self.modals.header_modals_pinned = false;
+                self.modals.header_modals_opened_by_pin = false;
             }
-            _ => self.focus_transcript(),
+        } else {
+            self.focus_header_modal(modal);
         }
     }
 
     pub(crate) fn focus_activity_tree(&mut self) {
-        if self.transcript_only_layout {
-            return;
-        }
-        self.show_activity_column();
-        self.right_column_tab = RightColumnTab::Activity;
-        self.last_activity_focus = ActivityFocusPane::Tree;
-        self.focus_pane = TuiFocusPane::ActivityTree;
-        self.session_files.focused = false;
-        self.prompt_editor.set_cursor_visible(false);
+        self.focus_header_modal(ModalKind::ActivityTree);
     }
 
-    pub(crate) fn focus_activity_detail(&mut self) {
-        if self.transcript_only_layout {
-            return;
-        }
-        self.show_activity_column();
-        self.right_column_tab = RightColumnTab::Activity;
-        self.last_activity_focus = ActivityFocusPane::Tree;
-        self.focus_pane = TuiFocusPane::ActivityDetail;
-        self.prompt_editor.set_cursor_visible(false);
+    pub(crate) fn toggle_activity_tree_modal(&mut self) {
+        self.toggle_header_modal(ModalKind::ActivityTree);
+    }
+
+    pub(crate) fn toggle_session_files_modal(&mut self) {
+        self.toggle_header_modal(ModalKind::SessionFiles);
     }
 
     pub(crate) fn focus_summary(&mut self) {
-        if self.transcript_only_layout {
-            return;
-        }
-        self.remember_current_activity_focus();
-        self.show_activity_column();
-        self.right_column_tab = RightColumnTab::Summary;
-        self.focus_pane = TuiFocusPane::Summary;
-        self.session_files.focused = false;
-        self.prompt_editor.set_cursor_visible(false);
+        self.focus_header_modal(ModalKind::Summary);
+    }
+
+    pub(crate) fn toggle_summary_modal(&mut self) {
+        self.toggle_header_modal(ModalKind::Summary);
+    }
+
+    pub(crate) fn can_switch_main_tabs(&self) -> bool {
+        !self.transcript_only_layout
+            && self.diff.dialog.is_none()
+            && (self.top_modal().is_none() || self.header_modal_visible())
     }
 
     pub(crate) fn select_right_column_tab(&mut self, tab: RightColumnTab) -> bool {
+        if self.transcript_only_layout {
+            return false;
+        }
         let before = (self.right_column_tab, self.focus_pane);
-        self.remember_current_activity_focus();
         self.right_column_tab = tab;
-        if self.activity_column_visible() {
-            match tab {
-                RightColumnTab::Activity if self.is_summary_focused() => {
-                    match self.last_activity_focus {
-                        ActivityFocusPane::Tree => self.focus_activity_tree(),
-                        ActivityFocusPane::Files => {
-                            self.focus_activity_tree();
-                            self.session_files.focused = true;
-                        }
-                    }
-                }
-                RightColumnTab::Activity => {}
-                RightColumnTab::Summary | RightColumnTab::Diff => self.focus_prompt(),
-            }
+        if tab == RightColumnTab::Diff && !self.header_modal_visible() {
+            self.focus_prompt();
         }
         before != (self.right_column_tab, self.focus_pane)
-    }
-
-    fn remember_current_activity_focus(&mut self) {
-        self.last_activity_focus = match self.focus_pane {
-            TuiFocusPane::ActivityTree if self.session_files.focused => ActivityFocusPane::Files,
-            TuiFocusPane::ActivityTree | TuiFocusPane::ActivityDetail => ActivityFocusPane::Tree,
-            _ => return,
-        };
     }
 
     pub(crate) fn clear_pending_standalone_ctrl(&mut self) {
@@ -639,7 +647,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn toggle_prompt_cursor(&mut self) {
-        if !self.is_prompt_focused() {
+        if !self.prompt_accepts_input() {
             self.prompt_editor.set_cursor_visible(false);
         } else {
             self.prompt_editor.toggle_cursor();

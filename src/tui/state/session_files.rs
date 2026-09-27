@@ -19,7 +19,6 @@ pub(crate) struct SessionFiles {
     paths: BTreeMap<String, u8>,
     lines: Vec<(String, u8)>,
     pub(crate) scroll: u16,
-    pub(crate) focused: bool,
 }
 
 impl SessionFiles {
@@ -265,7 +264,7 @@ mod tests {
             .session_files
             .record("write", true, &json!({"path":"old.rs"}), &[]);
         state.session_files.scroll = 12;
-        state.session_files.focused = true;
+        state.toggle_session_files_modal();
         state.reset_for_new_session();
         assert_eq!(
             state.session_files.text().to_string(),
@@ -274,7 +273,10 @@ mod tests {
         assert!(state.session_files.session_id.is_none());
         assert!(state.session_files.cwd.as_os_str().is_empty());
         assert_eq!(state.session_files.scroll, 0);
-        assert!(!state.session_files.focused);
+        assert_eq!(
+            state.modals.header_modals,
+            [crate::tui::state::ModalKind::SessionFiles]
+        );
     }
 
     #[test]

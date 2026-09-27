@@ -71,41 +71,6 @@ fn settings_editor_requires_explicit_save_and_confirms_discard() {
 }
 
 #[test]
-fn settings_editor_saves_and_reopens_panel_startup_preference() {
-    let temp = tempfile::tempdir().unwrap();
-    let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-    let mut editor = SettingsEditor::loading(SettingsScope::Global);
-    editor.loaded(&crate::config::load_settings_editor(&paths, editor.scope).unwrap());
-    for _ in 0..5 {
-        editor.key(key(KeyCode::Tab));
-    }
-    editor.key(key(KeyCode::Down));
-    assert_eq!(
-        editor.visible_fields()[editor.selected].label,
-        "Show panel on startup"
-    );
-
-    for show in [false, true] {
-        editor.key(key(KeyCode::Enter));
-        assert!(matches!(
-            editor.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)),
-            EditorRequest::Save
-        ));
-        crate::config::save_settings_editor(&paths, editor.scope, &editor.changes()).unwrap();
-        let raw: Value =
-            serde_json::from_slice(&std::fs::read(&paths.settings_file).unwrap()).unwrap();
-        assert_eq!(raw["interface"]["tui"]["show_panel_on_startup"], show);
-
-        editor = SettingsEditor::loading(SettingsScope::Global);
-        editor.loaded(&crate::config::load_settings_editor(&paths, editor.scope).unwrap());
-        editor.tab = 5;
-        editor.selected = 1;
-        assert_eq!(editor.visible_fields()[editor.selected].value, json!(show));
-        assert!(editor.changes().is_empty());
-    }
-}
-
-#[test]
 fn settings_editor_scope_changes_do_not_discard_drafts() {
     let mut editor = ready_editor();
     let switch = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
@@ -507,7 +472,6 @@ fn settings_editor_other_groups_preserve_field_membership() {
             .collect::<Vec<_>>(),
         [
             "automation.integrations.herdr.enabled",
-            "interface.tui.show_panel_on_startup",
             "interface.tui.subagent_card_rows",
             "interface.tui.autocomplete.respects_gitignore",
         ]

@@ -404,6 +404,7 @@ impl MissionControlApp {
         redraw_requested |= self.reap_session_maintenance(ui_state);
         redraw_requested |= self.reap_auth_worker(ui_state);
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
+        redraw_requested |= self.reap_panel_layout_persistence(ui_state);
         if self.reap_settings_persistence_worker(ui_state) {
             refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);
             if self.settings_persistence.take_runtime_refresh_requested() {
@@ -731,6 +732,7 @@ pub(crate) struct MissionControlApp {
     pending_session_switch: Option<PendingSessionSwitch>,
     fast_mode_persistence: fast_mode_persistence::FastModePersistenceRuntime,
     settings_persistence: settings_persistence::SettingsPersistenceRuntime,
+    panel_layout_persistence: panel_layout_persistence::PanelLayoutPersistenceRuntime,
     session_maintenance: session_maintenance::SessionMaintenanceRuntime,
     system_prompt: system_prompt::SystemPromptRuntime,
     theme_catalog: Option<crate::appearance::ThemeCatalog>,
@@ -765,6 +767,7 @@ mod codex_quota;
 mod compaction;
 mod completion_worker;
 mod fast_mode_persistence;
+mod panel_layout_persistence;
 mod session_maintenance;
 mod settings_persistence;
 mod system_prompt;
@@ -893,6 +896,8 @@ impl MissionControlApp {
             pending_session_switch: None,
             fast_mode_persistence: FastModePersistenceRuntime::new(),
             settings_persistence: settings_persistence::SettingsPersistenceRuntime::default(),
+            panel_layout_persistence:
+                panel_layout_persistence::PanelLayoutPersistenceRuntime::default(),
             session_maintenance: session_maintenance::SessionMaintenanceRuntime::default(),
             system_prompt: system_prompt::SystemPromptRuntime::default(),
             theme_catalog: None,

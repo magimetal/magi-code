@@ -607,6 +607,14 @@
         }
       }
     },
+    "HeaderPanel": {
+      "type": "string",
+      "enum": [
+        "summary",
+        "activity_tree",
+        "session_files"
+      ]
+    },
     "HerdrSettings": {
       "type": "object",
       "properties": {
@@ -907,9 +915,8 @@
         "autocomplete": {
           "$ref": "#/$defs/AutocompleteSettingsSchema"
         },
-        "show_panel_on_startup": {
-          "type": "boolean",
-          "default": true
+        "panel_layout": {
+          "$ref": "#/$defs/PanelLayoutSettings"
         },
         "subagent_card_rows": {
           "type": [
@@ -1159,6 +1166,27 @@
           ]
         }
       }
+    },
+    "PanelLayoutSettings": {
+      "type": "object",
+      "properties": {
+        "open": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/HeaderPanel"
+          }
+        },
+        "opened_by_pin": {
+          "type": "boolean",
+          "default": false
+        },
+        "pinned": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": true
     },
     "PromptInjectionFailurePolicy": {
       "type": "string",

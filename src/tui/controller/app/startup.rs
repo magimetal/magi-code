@@ -361,6 +361,7 @@ impl MissionControlApp {
         errors.extend(export_worker_errors);
         errors.extend(self.fast_mode_persistence.cleanup());
         errors.extend(self.settings_persistence.cleanup());
+        errors.extend(self.panel_layout_persistence.cleanup(&self.config.paths));
         errors.extend(self.session_maintenance.cleanup());
         errors.extend(self.system_prompt.cleanup());
         errors.extend(self.side.cleanup());
@@ -1614,7 +1615,7 @@ mod tests {
         let mut ui_state = state::MissionControlState {
             pending_startup_critical_request_id: Some(1),
             prompt_editor: state::PromptEditor::new("typed before load", 5),
-            focus_pane: state::TuiFocusPane::ActivityTree,
+            focus_pane: state::TuiFocusPane::Transcript,
             ..Default::default()
         };
         ui_state.open_connect_provider(Vec::new(), None);
@@ -1634,7 +1635,7 @@ mod tests {
 
         assert_eq!(ui_state.prompt_plain_text(), "typed before load");
         assert_eq!(ui_state.prompt_cursor(), 5);
-        assert_eq!(ui_state.focus_pane, state::TuiFocusPane::ActivityTree);
+        assert_eq!(ui_state.focus_pane, state::TuiFocusPane::Transcript);
         assert!(ui_state.modals.connect_provider.is_some());
         assert!(ui_state.running_prompt.is_none());
     }

@@ -36,13 +36,13 @@ fn tui_alt_p_cycles_primary_agent() {
         InputAction::PrimaryAgentSelectionChanged(None)
     );
     assert_eq!(state.selected_primary_agent_name(), "None");
-    state.focus_activity_tree();
+    state.focus_transcript();
     state.show_help = true;
     assert_eq!(
         handle_key(key(KeyCode::Char('p'), KeyModifiers::ALT), &mut state),
         InputAction::PrimaryAgentSelectionChanged(Some("alpha".to_string()))
     );
-    assert!(state.is_activity_tree_focused());
+    assert!(state.is_transcript_focused());
     assert!(state.show_help);
 }
 

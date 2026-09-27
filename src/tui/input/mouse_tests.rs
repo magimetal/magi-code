@@ -75,9 +75,10 @@ fn rendered_close_click(
         .draw(|frame| render::draw_in_area(frame, area, state))
         .unwrap();
     let buffer = terminal.backend().buffer();
-    let (column, row) = (area.y..area.bottom())
+    let search = render::top_modal_close_control_area(area, state).unwrap_or(area);
+    let (column, row) = (search.y..search.bottom())
         .find_map(|y| {
-            (area.x + 1..area.right().saturating_sub(1)).find_map(|x| {
+            (search.x.max(1)..search.right().min(area.right().saturating_sub(1))).find_map(|x| {
                 (buffer[(x, y)].symbol() == "X"
                     && buffer[(x - 1, y)].symbol() == "["
                     && buffer[(x + 1, y)].symbol() == "]")
@@ -90,6 +91,392 @@ fn rendered_close_click(
         column,
         row,
     )
+}
+
+#[test]
+fn summary_header_toggle_blocks_click_through_and_preserves_running_summary() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let area = ratatui::layout::Rect::new(3, 2, 100, 40);
+    for tab in [state::RightColumnTab::Activity, state::RightColumnTab::Diff] {
+        let mut state = state::MissionControlState::default();
+        state.select_right_column_tab(tab);
+        state.summary.enabled = true;
+        state.summary.running = true;
+        state.summary.entries = vec!["summary line\n".repeat(100)];
+        let original = render::layout_for(area, &state);
+        let toggle = render::summary_toggle_area(original.header, &state).unwrap();
+        let click = mouse(MouseEventKind::Down(MouseButton::Left), toggle.x, toggle.y);
+        assert!(handle_mouse_event(click, area, &mut state));
+        assert!(state.is_summary_focused());
+        let summary = render::layout_for(area, &state).summary.unwrap();
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::ScrollDown,
+        ] {
+            let command = classify_mouse_event(
+                mouse(kind, original.transcript.x, original.transcript.y),
+                area,
+                &state,
+                1,
+            );
+            assert_eq!(
+                command,
+                Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+            );
+        }
+        assert!(handle_mouse_event(
+            mouse(MouseEventKind::ScrollDown, summary.x + 2, summary.y + 4),
+            area,
+            &mut state
+        ));
+        let scroll = state.summary.scroll;
+        assert!(scroll > 0);
+        assert!(handle_mouse_event(click, area, &mut state));
+        assert_eq!(render::layout_for(area, &state), original);
+        assert!(state.summary.enabled && state.summary.running);
+        assert_eq!(state.summary.requested_enabled, None);
+        assert!(handle_mouse_event(click, area, &mut state));
+        assert_eq!(state.summary.scroll, scroll);
+        let close = rendered_close_click(&state, area);
+        let (_, command) = classify_mouse_input(close, area, &state, 1).into_parts();
+        crate::tui::controller::apply_display_command_for_test(command.unwrap(), &mut state, &[]);
+        assert_eq!(render::layout_for(area, &state), original);
+        assert!(state.summary.enabled && state.summary.running);
+        state.open_system_prompt_modal("blocking modal".into());
+        assert!(!handle_mouse_event(click, area, &mut state));
+        assert!(state.modals.header_modals.is_empty());
+    }
+}
+
+#[test]
+fn activity_and_files_header_clicks_preserve_summary_and_block_underlying_panes() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    for width in [60, 100] {
+        let area = ratatui::layout::Rect::new(3, 2, width, 40);
+        for tab in [state::RightColumnTab::Activity, state::RightColumnTab::Diff] {
+            let mut state = state::MissionControlState::default();
+            state.select_right_column_tab(tab);
+            state.focus_transcript();
+            state.set_prompt_text("draft", 3);
+            state.focus_summary();
+            let original = render::layout_for(area, &state);
+            let toggles = render::header_toggle_areas(original.header, &state);
+            for (index, modal) in [
+                (0, state::ModalKind::ActivityTree),
+                (1, state::ModalKind::SessionFiles),
+            ] {
+                let toggle = toggles[index].unwrap();
+                let click = mouse(MouseEventKind::Down(MouseButton::Left), toggle.x, toggle.y);
+                assert!(handle_mouse_event(click, area, &mut state));
+                assert_eq!(state.top_modal(), Some(modal));
+                assert!(
+                    state
+                        .modals
+                        .header_modals
+                        .contains(&state::ModalKind::Summary)
+                );
+                for kind in [
+                    MouseEventKind::Down(MouseButton::Left),
+                    MouseEventKind::Drag(MouseButton::Left),
+                    MouseEventKind::ScrollDown,
+                ] {
+                    assert_eq!(
+                        classify_mouse_event(
+                            mouse(kind, original.transcript.x, original.transcript.y),
+                            area,
+                            &state,
+                            1
+                        ),
+                        Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+                    );
+                }
+                assert!(handle_mouse_event(click, area, &mut state));
+                assert_eq!(render::layout_for(area, &state), original);
+                assert!(handle_mouse_event(click, area, &mut state));
+                let close = rendered_close_click(&state, area);
+                let (_, command) = classify_mouse_input(close, area, &state, 1).into_parts();
+                crate::tui::controller::apply_display_command_for_test(
+                    command.unwrap(),
+                    &mut state,
+                    &[],
+                );
+                assert_eq!(state.top_modal(), Some(state::ModalKind::Summary));
+                assert_eq!(render::layout_for(area, &state), original);
+                assert!(state.is_transcript_focused());
+                assert_eq!(state.right_column_tab, tab);
+                assert_eq!(state.prompt_plain_text(), "draft");
+                assert_eq!(state.prompt_cursor(), 3);
+                state.open_system_prompt_modal("blocking modal".into());
+                assert!(!handle_mouse_event(click, area, &mut state));
+                assert_eq!(state.modals.header_modals, [state::ModalKind::Summary]);
+                state.close_system_prompt_modal();
+            }
+        }
+    }
+}
+#[test]
+fn close_click_targets_unfocused_stacked_modal_without_disturbing_prompt() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    use state::ModalKind;
+    let area = ratatui::layout::Rect::new(3, 2, 120, 40);
+    let mut state = state::MissionControlState::default();
+    for modal in [
+        ModalKind::Summary,
+        ModalKind::SessionFiles,
+        ModalKind::ActivityTree,
+    ] {
+        state.focus_header_modal(modal);
+    }
+    // A resize can leave only borders; hidden Summary controls must not activate.
+    for height in 9..=12 {
+        let small = ratatui::layout::Rect { height, ..area };
+        let summary = render::layout_for(small, &state).summary.unwrap();
+        handle_mouse_event(
+            mouse(
+                MouseEventKind::Down(MouseButton::Left),
+                summary.x + 2,
+                summary.bottom() - 1,
+            ),
+            small,
+            &mut state,
+        );
+        assert_eq!(state.summary.requested_enabled, None);
+        assert_eq!(state.modals.header_modals.len(), 3);
+    }
+    state.focus_prompt();
+    state.set_prompt_text("draft", 3);
+    for (closing, remaining) in [
+        (
+            ModalKind::SessionFiles,
+            vec![ModalKind::Summary, ModalKind::ActivityTree],
+        ),
+        (ModalKind::Summary, vec![ModalKind::ActivityTree]),
+        (ModalKind::ActivityTree, vec![]),
+    ] {
+        let panel = render::layout_for(area, &state)
+            .header_modal_area(closing)
+            .unwrap();
+        let close = render::header_modal_close_control_area(panel, closing).unwrap();
+        let click = mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            close.right() - 2,
+            close.y,
+        );
+        let (_, command) = classify_mouse_input(click, area, &state, 1).into_parts();
+        crate::tui::controller::apply_display_command_for_test(command.unwrap(), &mut state, &[]);
+        assert_eq!(state.modals.header_modals, remaining);
+        assert!(state.prompt_accepts_input());
+        assert_eq!(state.prompt_plain_text(), "draft");
+        assert_eq!(state.prompt_cursor(), 3);
+    }
+}
+
+#[test]
+fn pinned_hide_controls_close_focused_and_unfocused_panels() {
+    use crossterm::event::{MouseButton::Left, MouseEventKind::Down};
+    use state::ModalKind;
+    let area = ratatui::layout::Rect::new(0, 0, 150, 40);
+    for focused in [false, true] {
+        let mut state = state::MissionControlState::default();
+        let header = render::layout_for(area, &state).header;
+        let pin = render::header_pin_toggle_area(header, &state).unwrap();
+        assert!(handle_mouse_event(
+            mouse(Down(Left), pin.x, pin.y),
+            area,
+            &mut state
+        ));
+        assert!(state.modals.header_modals_pinned);
+        let modals = [
+            ModalKind::ActivityTree,
+            ModalKind::SessionFiles,
+            ModalKind::Summary,
+        ];
+        assert_eq!(state.modals.header_modals, modals);
+        for modal in modals {
+            if focused {
+                state.focus_header_modal(modal);
+            } else {
+                state.focus_prompt();
+            }
+            let panel = render::layout_for(area, &state)
+                .header_modal_area(modal)
+                .unwrap();
+            let close = render::header_modal_close_control_area(panel, modal).unwrap();
+            let (_, command) =
+                classify_mouse_input(mouse(Down(Left), close.x, close.y), area, &state, 1)
+                    .into_parts();
+            crate::tui::controller::apply_display_command_for_test(
+                command.unwrap(),
+                &mut state,
+                &[],
+            );
+            assert!(!state.modals.header_modals.contains(&modal));
+            assert_eq!(
+                state.modals.header_modals_pinned,
+                !state.modals.header_modals.is_empty()
+            );
+        }
+        assert!(state.modals.header_modals.is_empty());
+    }
+}
+
+#[test]
+fn pin_toggle_click_keeps_transcript_interactive_and_restores_stack_after_changes() {
+    use crossterm::event::{MouseButton::Left, MouseEventKind::*};
+    let area = ratatui::layout::Rect::new(0, 0, 120, 40);
+    let mut state = state::MissionControlState::default();
+    for line in 0..80 {
+        state.apply_output_event(&crate::output::OutputEvent::UserPrompt {
+            text: format!("transcript line {line}"),
+        });
+    }
+    state.focus_summary();
+    state.toggle_session_files_modal();
+    let opened = state.modals.header_modals.clone();
+    let layout = render::layout_for(area, &state);
+    let pin = render::header_pin_toggle_area(layout.header, &state).unwrap();
+    let click = mouse(Down(Left), pin.x, pin.y);
+    assert!(handle_mouse_event(click, area, &mut state));
+    assert!(state.modals.header_modals_pinned);
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+            .unwrap();
+    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
+    let layout = render::layout_for(area, &state);
+    let transcript =
+        render::content_text_area_for_pane(render::TuiPane::Transcript, layout.transcript);
+    let wheel = mouse(ScrollUp, transcript.x, transcript.y);
+    assert_eq!(
+        mouse_scroll_batch(wheel, area, &state).unwrap().target,
+        MouseScrollTarget::Transcript
+    );
+    assert!(handle_mouse_event(wheel, area, &mut state));
+    assert!(state.transcript_scroll_offset() > 0);
+    let scroll = state.transcript_scroll_offset();
+    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
+    assert!(handle_mouse_event(
+        mouse(Down(Left), transcript.x, transcript.y),
+        area,
+        &mut state
+    ));
+    assert!(state.is_transcript_focused());
+    assert_eq!(state.modals.focused_header_modal, None);
+    assert_eq!(state.modals.header_modals, opened);
+    for tab in [state::RightColumnTab::Diff, state::RightColumnTab::Activity] {
+        let target = render::layout_for(area, &state)
+            .right_column_tab_area(tab)
+            .unwrap();
+        assert!(handle_mouse_event(
+            mouse(Down(Left), target.x, target.y),
+            area,
+            &mut state
+        ));
+        assert_eq!(state.right_column_tab, tab);
+        assert_eq!(
+            state.header_modal_visible(),
+            tab == state::RightColumnTab::Activity
+        );
+        assert_eq!(state.modals.header_modals, opened);
+        assert_eq!(state.transcript_scroll_offset(), scroll);
+    }
+    state.open_system_prompt_modal("blocking dialog".into());
+    handle_mouse_event(click, area, &mut state);
+    assert!(state.modals.header_modals_pinned);
+    state.close_system_prompt_modal();
+    assert!(handle_mouse_event(click, area, &mut state));
+    assert!(!state.modals.header_modals_pinned);
+    assert_eq!(state.modals.header_modals, opened);
+    assert_eq!(
+        classify_mouse_event(wheel, area, &state, 3),
+        Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume))
+    );
+}
+
+#[test]
+fn rail_clicks_switch_views_while_header_modals_are_open() {
+    use crossterm::event::{MouseButton, MouseEventKind};
+    let area = ratatui::layout::Rect::new(3, 2, 100, 40);
+    for modal_index in 0..3 {
+        let mut state = state::MissionControlState::default();
+        state.set_prompt_text("draft", 3);
+        let layout = render::layout_for(area, &state);
+        let toggle = render::header_toggle_areas(layout.header, &state)[modal_index].unwrap();
+        assert!(handle_mouse_event(
+            mouse(MouseEventKind::Down(MouseButton::Left), toggle.x, toggle.y),
+            area,
+            &mut state,
+        ));
+        let modal = state.top_modal();
+        for tab in [state::RightColumnTab::Diff, state::RightColumnTab::Activity] {
+            let layout = render::layout_for(area, &state);
+            let target = layout.right_column_tab_area(tab).unwrap();
+            let click = mouse(MouseEventKind::Down(MouseButton::Left), target.x, target.y);
+            state.open_system_prompt_modal("blocking dialog".into());
+            assert!(!handle_mouse_event(click, area, &mut state));
+            assert_ne!(state.right_column_tab, tab);
+            state.close_system_prompt_modal();
+            assert!(handle_mouse_event(click, area, &mut state));
+            assert_eq!(state.right_column_tab, tab);
+            assert_eq!(state.top_modal(), modal);
+            assert_eq!(state.prompt_plain_text(), "draft");
+            assert_eq!(state.prompt_cursor(), 3);
+        }
+    }
+}
+
+#[test]
+fn prompt_clicks_focus_editor_without_closing_header_modals() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
+    let area = ratatui::layout::Rect::new(0, 0, 100, 40);
+    for number in ['1', '2', '3'] {
+        let mut state = state::MissionControlState::default();
+        state.set_prompt_text("draft", 5);
+        input::test_support::handle_key(
+            KeyEvent::new(KeyCode::Char(number), KeyModifiers::ALT),
+            &mut state,
+        );
+        let modal = state.top_modal();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(area.width, area.height))
+                .unwrap();
+        terminal
+            .draw(|frame| render::draw_in_area(frame, area, &state))
+            .unwrap();
+        let prompt = render::content_text_area_for_pane(
+            render::TuiPane::Prompt,
+            render::layout_for(area, &state).prompt,
+        );
+        assert!(handle_mouse_event(
+            mouse(MouseEventKind::Down(MouseButton::Left), prompt.x, prompt.y),
+            area,
+            &mut state
+        ));
+        assert!(state.prompt_accepts_input());
+        assert_eq!(state.top_modal(), modal);
+        terminal
+            .draw(|frame| render::draw_in_area(frame, area, &state))
+            .unwrap();
+        assert!(state.prompt_editor.rendered_cursor_position().is_some());
+        input::test_support::handle_key(
+            KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE),
+            &mut state,
+        );
+        assert_eq!(state.prompt_plain_text(), "7draft");
+        assert_eq!(state.top_modal(), modal);
+        state.set_prompt_text("/n", 2);
+        state.recompute_autocomplete(&[state::AutocompleteCandidate::slash_command(
+            "new",
+            "start a new session",
+        )]);
+        assert!(state.autocomplete_visible());
+        let close = rendered_close_click(&state, area);
+        let (_, command) = classify_mouse_input(close, area, &state, 1).into_parts();
+        crate::tui::controller::apply_display_command_for_test(command.unwrap(), &mut state, &[]);
+        assert_eq!(state.top_modal(), None);
+        assert!(state.autocomplete_visible());
+        assert_eq!(state.prompt_plain_text(), "/n");
+    }
 }
 
 #[test]
@@ -463,9 +850,13 @@ fn usage_wheel_scrolls_content_and_gutter_without_reaching_underlying_panes() {
 #[test]
 fn main_pane_wheel_gutters_match_content_but_do_not_start_selection() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-    let state = state::MissionControlState::default();
-    let layout = render::layout_for(area, &state);
+    let mut state = state::MissionControlState::default();
     for pane in [render::TuiPane::Transcript, render::TuiPane::ActivityTree] {
+        if pane == render::TuiPane::ActivityTree {
+            state.focus_activity_tree();
+            state.focus_summary();
+        }
+        let layout = render::layout_for(area, &state);
         let text = render::content_text_area_for_pane(pane, layout.pane_area(pane).unwrap());
         for kind in [
             crossterm::event::MouseEventKind::ScrollUp,
@@ -495,10 +886,14 @@ fn main_pane_wheel_gutters_match_content_but_do_not_start_selection() {
                 3,
             ),
             Some(input::DisplayCommand::Mouse(
-                input::MouseCommand::ClearSelection
+                input::MouseCommand::ClearSelection | input::MouseCommand::Consume
+            )) | Some(input::DisplayCommand::Focus(
+                input::FocusCommand::HeaderModal(state::ModalKind::ActivityTree,)
             ))
         ));
     }
+    state.toggle_activity_tree_modal();
+    let layout = render::layout_for(area, &state);
     let prompt = render::content_text_area_for_pane(
         render::TuiPane::Prompt,
         layout.pane_area(render::TuiPane::Prompt).unwrap(),
@@ -522,7 +917,7 @@ fn main_pane_wheel_gutters_match_content_but_do_not_start_selection() {
 #[test]
 fn mouse_scroll_batch_classifies_same_target_batches_and_excludes_clicks() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-    let state = state::MissionControlState::default();
+    let mut state = state::MissionControlState::default();
 
     let first = mouse(crossterm::event::MouseEventKind::ScrollUp, 1, 4);
     let second = mouse(crossterm::event::MouseEventKind::ScrollUp, 1, 5);
@@ -532,7 +927,6 @@ fn mouse_scroll_batch_classifies_same_target_batches_and_excludes_clicks() {
         4,
     );
     let other_direction = mouse(crossterm::event::MouseEventKind::ScrollDown, 1, 4);
-    let detail = mouse(crossterm::event::MouseEventKind::ScrollUp, 61, 18);
 
     let first_batch = mouse_scroll_batch(first, area, &state).expect("scroll batch");
     assert!(
@@ -541,6 +935,12 @@ fn mouse_scroll_batch_classifies_same_target_batches_and_excludes_clicks() {
     assert!(!first_batch.coalesces_with(
         mouse_scroll_batch(other_direction, area, &state).expect("direction differs")
     ));
+    state.focus_activity_tree();
+    let tree = render::content_text_area_for_pane(
+        render::TuiPane::ActivityTree,
+        render::layout_for(area, &state).activity_tree.unwrap(),
+    );
+    let detail = mouse(crossterm::event::MouseEventKind::ScrollUp, tree.x, tree.y);
     assert!(
         !first_batch
             .coalesces_with(mouse_scroll_batch(detail, area, &state).expect("target differs"))
@@ -906,7 +1306,8 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
         ),
         &mut state,
     );
-    for index in 0..20 {
+    state.focus_activity_tree();
+    for index in 0..40 {
         state.apply_activity_event(crate::output::ActivityEvent::Started {
             id: crate::output::ActivityId::new(format!("tree-{index}")),
             parent_id: None,
@@ -920,11 +1321,15 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
     let detail_before = state.selected_activity_text();
     state.set_scroll_offset(&state.scroll_views.activity_tree, 0);
     state.set_scroll_offset(&state.scroll_views.detail, 2);
+    let tree = render::content_text_area_for_pane(
+        render::TuiPane::ActivityTree,
+        render::layout_for(area, &state).activity_tree.unwrap(),
+    );
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollDown,
-            column: 61,
-            row: 4,
+            column: tree.x,
+            row: tree.y,
             modifiers: crossterm::event::KeyModifiers::NONE,
         },
         area,
@@ -941,8 +1346,8 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollUp,
-            column: 61,
-            row: 4,
+            column: tree.x,
+            row: tree.y,
             modifiers: crossterm::event::KeyModifiers::NONE,
         },
         area,
@@ -952,6 +1357,7 @@ fn mouse_wheel_scrolls_hovered_scrollable_pane() {
     assert_eq!(state.selected, 0);
     assert_eq!(state.detail_offset(), 2);
 
+    state.toggle_activity_tree_modal();
     assert!(handle_mouse_event(
         crossterm::event::MouseEvent {
             kind: crossterm::event::MouseEventKind::ScrollUp,
@@ -1140,7 +1546,7 @@ fn prompt_wheel_is_a_no_op_and_does_not_replace_the_real_hit_map() {
 }
 
 #[test]
-fn hidden_activity_column_routes_former_right_side_to_transcript() {
+fn default_layout_routes_right_side_to_transcript() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState::default();
     for line in 0..40 {
@@ -1148,7 +1554,6 @@ fn hidden_activity_column_routes_former_right_side_to_transcript() {
             text: format!("line {line}"),
         });
     }
-    state.toggle_activity_column();
 
     let layout = render::layout_for(area, &state);
     assert_eq!(layout.pane_at(90, 4), Some(render::TuiPane::Transcript));
@@ -1206,6 +1611,7 @@ fn mouse_activity_tree_opens_details_and_keyboard_preserves_expansion_access() {
         metadata: crate::output::ActivityMetadata::new("sibling item"),
     });
 
+    state.focus_activity_tree();
     let tree = render::layout_for(area, &state)
         .pane_area(render::TuiPane::ActivityTree)
         .unwrap();
@@ -1524,7 +1930,7 @@ fn mouse_transcript_drag_copies_visible_text_without_soft_wrap_newline() {
 
 #[test]
 fn mouse_transcript_word_wrap_selection_keeps_spaces_and_no_soft_newline() {
-    let area = ratatui::layout::Rect::new(0, 0, 38, 24);
+    let area = ratatui::layout::Rect::new(0, 0, 28, 24);
     let mut state = state::MissionControlState {
         transcript: vec!["you: alpha beta gamma delta".to_string()].into(),
         ..Default::default()
@@ -2054,9 +2460,9 @@ fn subagent_card_mouse_routes_typed_chip_at_nonzero_transcript_scrollback() {
 
 #[test]
 fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
-    let area = ratatui::layout::Rect::new(0, 0, 100, 35);
+    let area = ratatui::layout::Rect::new(0, 0, 100, 37);
     let mut state = state::MissionControlState::default();
-    state.focus_activity_detail();
+    state.focus_transcript();
     let layout = render::layout_for(area, &state);
     let rail = layout
         .pane_area(render::TuiPane::RightColumnRail)
@@ -2064,7 +2470,6 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
 
     for tab in [
         crate::tui::state::RightColumnTab::Activity,
-        crate::tui::state::RightColumnTab::Summary,
         crate::tui::state::RightColumnTab::Diff,
     ] {
         let tab_area = layout.right_column_tab_area(tab).expect("tab area");
@@ -2121,19 +2526,17 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
         );
     }
 
-    let summary_tab = layout
-        .right_column_tab_area(crate::tui::state::RightColumnTab::Summary)
-        .expect("summary tab area");
+    let summary_toggle = render::summary_toggle_area(layout.header, &state).unwrap();
     assert!(handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            summary_tab.x,
-            summary_tab.y,
+            summary_toggle.x,
+            summary_toggle.y,
         ),
         area,
         &mut state,
     ));
-    assert!(state.is_prompt_focused());
+    assert!(state.is_summary_focused());
 
     let summary = render::layout_for(area, &state)
         .pane_area(render::TuiPane::Summary)
@@ -2170,19 +2573,18 @@ fn right_column_tab_rail_clicks_use_tab_edges_and_consume_other_hits() {
     ));
     assert!(state.summary.scroll > 0);
 
-    let activity_tab = render::layout_for(area, &state)
-        .right_column_tab_area(crate::tui::state::RightColumnTab::Activity)
-        .expect("activity tab area");
+    let summary_toggle = render::summary_toggle_area(layout.header, &state).unwrap();
     assert!(handle_mouse_event(
         mouse(
             crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
-            activity_tab.x,
-            activity_tab.y,
+            summary_toggle.x,
+            summary_toggle.y,
         ),
         area,
         &mut state,
     ));
-    assert!(state.is_activity_tree_focused());
+    assert!(state.modals.header_modals.is_empty());
+    assert!(state.is_transcript_focused());
 }
 
 fn assert_modal_owns_right_column_rail_click(
@@ -2190,8 +2592,8 @@ fn assert_modal_owns_right_column_rail_click(
     area: ratatui::layout::Rect,
 ) {
     let tab_area = render::layout_for(area, state)
-        .right_column_tab_area(crate::tui::state::RightColumnTab::Summary)
-        .expect("summary rail tab area");
+        .right_column_tab_area(crate::tui::state::RightColumnTab::Diff)
+        .expect("diff rail tab area");
     let column = tab_area.x;
     let row = tab_area.y;
     let before = (state.right_column_tab, state.focus_pane);
@@ -2286,7 +2688,7 @@ fn subagent_viewer_mouse_scrolls_timeline_and_switches_tabs_without_fallthrough(
     });
     assert!(state.open_subagent_viewer(batch, first.clone()));
     state.selected = 7;
-    state.focus_pane = state::TuiFocusPane::ActivityDetail;
+    state.focus_pane = state::TuiFocusPane::Transcript;
     let underlying_before = (
         state.selected_activity_id(),
         state.focus_pane,
@@ -2485,8 +2887,8 @@ fn summary_files_mouse_scroll_targets_hovered_section() {
         );
     }
     let area = ratatui::layout::Rect::new(0, 0, 120, 50);
+    state.toggle_session_files_modal();
     let summary = render::layout_for(area, &state).summary.unwrap();
-    state.focus_activity_tree();
     let files =
         render::summary_section_body(render::layout_for(area, &state).detail.unwrap(), true);
     let log = render::summary_section_body(summary, false);
@@ -2508,11 +2910,16 @@ fn summary_files_mouse_scroll_targets_hovered_section() {
     assert!(state.summary.scroll > 0);
     assert_eq!(state.session_files.scroll, before);
     let click = crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left);
-    state.focus_activity_tree();
-    assert!(handle_mouse_event(
-        mouse(click, files.x, files.y),
-        area,
-        &mut state
-    ));
-    assert!(state.session_files.focused);
+    assert_eq!(
+        classify_mouse_event(mouse(click, files.x, files.y), area, &state, 1),
+        Some(input::DisplayCommand::Focus(
+            input::FocusCommand::HeaderModal(state::ModalKind::SessionFiles)
+        ))
+    );
+    assert!(
+        state
+            .modals
+            .header_modals
+            .contains(&state::ModalKind::SessionFiles)
+    );
 }

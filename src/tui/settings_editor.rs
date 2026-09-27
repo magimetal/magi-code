@@ -1162,20 +1162,12 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         5,
-        "interface.tui.show_panel_on_startup",
-        "Show panel on startup",
-        Boolean,
-        s.tui.show_panel_on_startup,
-        "Initial visibility only; Alt-A always shows/hides the panel.",
-        "Appearance"
-    );
-    field!(
-        5,
         "interface.tui.subagent_card_rows",
         "Subagent card rows",
         Number,
         s.tui.subagent_card_rows,
-        "1–50 rows; blank uses default."
+        "1–50 rows; blank uses default.",
+        "Appearance"
     );
     field!(
         5,

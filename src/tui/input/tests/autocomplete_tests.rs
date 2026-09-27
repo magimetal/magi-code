@@ -22,6 +22,55 @@ fn autocomplete_tab_or_enter_accepts_when_visible_without_submitting() {
 }
 
 #[test]
+fn header_modals_keep_prompt_autocomplete_and_escape_order() {
+    use crate::tui::state::RightColumnTab;
+
+    for (tab, pinned) in [
+        (RightColumnTab::Activity, false),
+        (RightColumnTab::Diff, false),
+        (RightColumnTab::Activity, true),
+    ] {
+        for number in ['1', '2', '3'] {
+            for completion_key in [KeyCode::Tab, KeyCode::Enter, KeyCode::Esc] {
+                let mut state = state_with_activity();
+                state.modals.header_modals_pinned = pinned;
+                state.select_right_column_tab(tab);
+                state.focus_transcript();
+                handle_key(
+                    modified_key(KeyCode::Char(number), KeyModifiers::ALT),
+                    &mut state,
+                );
+                let modal = state.top_modal();
+                handle_key_with_candidates(key(KeyCode::Char('/')), &mut state);
+                handle_key_with_candidates(key(KeyCode::Char('n')), &mut state);
+                assert!(state.prompt_accepts_input());
+                assert!(state.autocomplete_visible());
+                assert!(matches!(
+                    handle_key_with_candidates(key(completion_key), &mut state),
+                    InputAction::None
+                ));
+                assert_eq!(
+                    state.prompt_plain_text(),
+                    if completion_key == KeyCode::Esc {
+                        "/n"
+                    } else {
+                        "/new"
+                    }
+                );
+                assert!(!state.autocomplete_visible());
+                assert_eq!(state.top_modal(), modal);
+                assert!(state.prompt_accepts_input());
+                assert_eq!(state.right_column_tab, tab);
+                assert_eq!(state.summary.requested_enabled, None);
+                handle_key_with_candidates(key(KeyCode::Esc), &mut state);
+                assert_eq!(state.top_modal(), if pinned { modal } else { None });
+                assert!(state.prompt_accepts_input());
+            }
+        }
+    }
+}
+
+#[test]
 fn newline_shortcuts_insert_without_accepting_visible_autocomplete() {
     for newline_key in [
         modified_key(KeyCode::Enter, KeyModifiers::SHIFT),
@@ -91,7 +140,7 @@ fn autocomplete_esc_dismisses_before_focus_and_help_behavior() {
     assert!(state.show_help);
     assert!(state.is_prompt_focused());
 
-    state.focus_activity_tree();
+    state.focus_transcript();
     assert!(matches!(
         handle_key(key(KeyCode::Esc), &mut state),
         InputAction::None

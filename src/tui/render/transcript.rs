@@ -1,101 +1,32 @@
 mod welcome;
 
 use super::{
-    hotkey_line_with_theme, render_scroll_view_persistent_with_metrics_and_theme,
-    transcript_scroll_view_content_width,
+    render_scroll_view_persistent_with_metrics_and_theme, transcript_scroll_view_content_width,
 };
 use crate::tui::state::MissionControlState;
 use ratatui::{
     Frame,
     layout::Rect,
-    text::Line,
-    widgets::{Block, Paragraph, Wrap},
+    widgets::{Paragraph, Wrap},
 };
 
 pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    frame.render_widget(Block::default().style(theme.pane()), area);
-    let title_area = super::transcript_title_area_for_pane(area);
-    let text_area = super::transcript_text_area_for_pane(area);
-    if title_area.width > 0 && title_area.height > 0 {
-        let panel_toggle_label = panel_toggle_label(state);
-        let toggle_width = if state.transcript_only_layout {
-            0
-        } else {
-            u16::try_from(panel_toggle_label.len())
-                .unwrap_or(u16::MAX)
-                .min(title_area.width)
-        };
-        let session_area = Rect::new(
-            title_area.x,
-            title_area.y,
-            title_area.width.saturating_sub(toggle_width),
-            title_area.height,
-        );
-        let toggle_area = Rect::new(
-            title_area.x.saturating_add(session_area.width),
-            title_area.y,
-            toggle_width,
-            title_area.height,
-        );
-        frame.render_widget(
-            Paragraph::new(transcript_title(state)).style(theme.pane()),
-            session_area,
-        );
-        if toggle_width > 0 {
-            frame.render_widget(
-                Paragraph::new(panel_toggle_title(state)).style(theme.pane()),
-                toggle_area,
-            );
-        }
-    }
-    let secondary_title_y = title_area.y.saturating_add(1);
-    if secondary_title_y < area.bottom() {
-        let cycle_tabs_width = if state.transcript_only_layout {
-            0
-        } else {
-            u16::try_from(CYCLE_TABS_LABEL.len())
-                .unwrap_or(u16::MAX)
-                .min(title_area.width)
-        };
-        let branch_area = Rect::new(
-            title_area.x,
-            secondary_title_y,
-            title_area.width.saturating_sub(cycle_tabs_width),
-            1,
-        );
-        frame.render_widget(
-            Paragraph::new(Line::styled(
-                super::header::branch_text(state),
-                theme.muted(false),
+    let focused = state.is_transcript_focused()
+        && state.diff.dialog.is_none()
+        && (state.top_modal().is_none()
+            || (state.header_modal_visible() && state.modals.focused_header_modal.is_none()));
+    frame.render_widget(
+        super::bordered_block()
+            .title(ratatui::text::Line::styled(
+                "Transcript",
+                theme.title(focused),
             ))
+            .border_style(theme.border(focused))
             .style(theme.pane()),
-            branch_area,
-        );
-        if cycle_tabs_width > 0 {
-            let cycle_tabs_area =
-                Rect::new(branch_area.right(), secondary_title_y, cycle_tabs_width, 1);
-            frame.render_widget(
-                Paragraph::new(hotkey_line_with_theme(
-                    state.theme,
-                    CYCLE_TABS_LABEL,
-                    state.theme.title(state.is_transcript_focused()),
-                ))
-                .style(theme.pane()),
-                cycle_tabs_area,
-            );
-        }
-    }
-    let separator_y = title_area.y.saturating_add(2);
-    if separator_y < area.bottom() && title_area.width > 0 {
-        frame.render_widget(
-            Paragraph::new(Line::styled(
-                "─".repeat(usize::from(title_area.width)),
-                ratatui::style::Style::new().fg(theme.border_alternate()),
-            )),
-            Rect::new(title_area.x, separator_y, title_area.width, 1),
-        );
-    }
+        area,
+    );
+    let text_area = super::transcript_text_area_for_pane(area);
     if state.transcript.is_empty() || crate::tui::release_notes::shows_restart_welcome(state) {
         welcome::draw_welcome(frame, text_area, state);
         return;
@@ -152,32 +83,6 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         theme,
     );
 }
-const SHOW_PANEL_LABEL: &str = "[Alt-A] Show Panel";
-const HIDE_PANEL_LABEL: &str = "[Alt-A] Hide Panel";
-const CYCLE_TABS_LABEL: &str = "[Alt-[1-3]] Cycle Tabs";
-
-fn transcript_title(state: &MissionControlState) -> Line<'static> {
-    Line::styled(
-        format!("Session: {} ", state.footer_session),
-        state.theme.title(state.is_transcript_focused()),
-    )
-}
-
-fn panel_toggle_label(state: &MissionControlState) -> &'static str {
-    if state.activity_column_visible() {
-        HIDE_PANEL_LABEL
-    } else {
-        SHOW_PANEL_LABEL
-    }
-}
-
-fn panel_toggle_title(state: &MissionControlState) -> Line<'static> {
-    hotkey_line_with_theme(
-        state.theme,
-        panel_toggle_label(state),
-        state.theme.title(state.is_transcript_focused()),
-    )
-}
 
 #[cfg(test)]
 mod tests {
@@ -187,46 +92,8 @@ mod tests {
     use crate::tui::theme::MissionControlTheme;
     use crate::tui::transcript_projection::visual_line_with_selection_for_test;
     use ratatui::backend::TestBackend;
-    use ratatui::text::Span;
+    use ratatui::text::{Line, Span};
     use unicode_segmentation::UnicodeSegmentation;
-
-    #[test]
-    fn branch_header_sits_below_session_with_separator_before_content() {
-        let state = MissionControlState {
-            footer_session: "session-a".into(),
-            footer_cwd: "/repo".into(),
-            footer_git_branch: Some("main".into()),
-            transcript: vec!["transcript body".to_string()].into(),
-            ..Default::default()
-        };
-        let area = Rect::new(0, 0, 80, 12);
-        let mut terminal = ratatui::Terminal::new(TestBackend::new(80, 12)).unwrap();
-        terminal
-            .draw(|frame| draw_transcript(frame, area, &state))
-            .unwrap();
-        let buffer = terminal.backend().buffer();
-        let session = find_text(buffer, "Session: session-a").unwrap();
-        let branch = find_text(buffer, "Branch: main").unwrap();
-        assert!(find_text(buffer, "Cwd:").is_none());
-        assert!(find_text(buffer, "/repo").is_none());
-        assert_eq!(branch, (session.0, session.1 + 1));
-        assert_eq!(Some(buffer[branch].fg), state.theme.muted(false).fg);
-        for x in super::super::transcript_title_area_for_pane(area).x
-            ..super::super::transcript_title_area_for_pane(area).right()
-        {
-            assert_eq!(buffer[(x, branch.1 + 1)].symbol(), "─");
-            assert_eq!(
-                buffer[(x, branch.1 + 1)].fg,
-                state.theme.border_alt().fg.unwrap()
-            );
-            assert_eq!(
-                buffer[(x, branch.1 + 1)].bg,
-                state.theme.surface_background()
-            );
-        }
-        let body = find_text(buffer, "transcript body").unwrap();
-        assert!(body.1 > branch.1 + 1);
-    }
 
     #[test]
     fn draw_transcript_renders_read_with_stacked_background_bands() {
@@ -273,8 +140,8 @@ mod tests {
             MissionControlTheme::default().surface_panel()
         );
         assert!(find_text(buffer, "[view-activity]").is_none());
-        assert!(find_text(buffer, "┌").is_none());
-        assert!(find_text(buffer, "└").is_none());
+        assert_eq!(find_text(buffer, "┌Transcript"), Some((0, 0)));
+        assert_eq!(find_text(buffer, "└"), Some((0, 11)));
     }
 
     #[test]
@@ -756,51 +623,6 @@ mod tests {
     }
 
     #[test]
-    fn transcript_title_omits_running_prompt_preview() {
-        let mut state = MissionControlState::default();
-        state.start_running_prompt("inspect\nrepo".to_string());
-
-        let title = transcript_title(&state);
-        let text = title
-            .spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect::<String>();
-
-        assert_eq!(text, "Session:  ");
-    }
-
-    #[test]
-    fn panel_toggle_title_tracks_visibility_and_dims_hotkey() {
-        for (column_visible, expected_label) in
-            [(true, HIDE_PANEL_LABEL), (false, SHOW_PANEL_LABEL)]
-        {
-            let mut state = MissionControlState::default();
-            if !column_visible {
-                state.toggle_activity_column();
-            }
-
-            let title = panel_toggle_title(&state);
-            let text = title
-                .spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>();
-
-            assert_eq!(text, expected_label);
-            let hotkey = title
-                .spans
-                .iter()
-                .find(|span| span.content.as_ref() == "[Alt-A]")
-                .expect("panel toggle hotkey");
-            assert_eq!(
-                hotkey.style.fg,
-                Some(MissionControlTheme::default().text_dim())
-            );
-        }
-    }
-
-    #[test]
     fn draw_transcript_omits_running_status_and_cancel_hint() {
         let mut state = MissionControlState {
             status: "running prompt…".to_string(),
@@ -816,8 +638,7 @@ mod tests {
             .unwrap();
 
         let buffer = terminal.backend().buffer();
-        let title = find_text(buffer, "Session:").expect("top title");
-        assert_eq!(title.1, area.y);
+        assert!(find_text(buffer, "Session:").is_none());
         assert!(find_text(buffer, "running prompt…").is_none());
         assert!(find_text(buffer, "[Alt-C]").is_none());
     }

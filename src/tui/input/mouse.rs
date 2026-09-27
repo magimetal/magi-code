@@ -67,6 +67,25 @@ pub(crate) fn mouse_scroll_batch(
         });
     }
 
+    if state.header_modal_visible() {
+        let layout = render::layout_for(terminal_area, state);
+        if state.modals.header_modals_pinned
+            && layout.pane_at(mouse.column, mouse.row) == Some(render::TuiPane::Transcript)
+        {
+            return Some(MouseScrollBatch {
+                target: MouseScrollTarget::Transcript,
+                kind: mouse.kind,
+            });
+        }
+        return layout
+            .activity_tree
+            .map(|area| render::content_text_area_for_pane(render::TuiPane::ActivityTree, area))
+            .filter(|area| area.contains((mouse.column, mouse.row).into()))
+            .map(|_| MouseScrollBatch {
+                target: MouseScrollTarget::ActivityTree,
+                kind: mouse.kind,
+            });
+    }
     if top_modal == Some(state::ModalKind::ActivityDetail) {
         return render::activity_detail_modal_area(terminal_area)
             .contains((mouse.column, mouse.row).into())
@@ -157,6 +176,22 @@ pub(crate) fn classify_mouse_input(
     state: &state::MissionControlState,
     scroll_rows: u16,
 ) -> input::InputCommand {
+    if state.header_modal_visible() {
+        let layout = render::layout_for(area, state);
+        if let Some(modal) = layout.header_modal_at(mouse.column, mouse.row)
+            && let Some(area) = layout.header_modal_area(modal)
+            && crate::tui::modal_container::close_control_clicked(
+                mouse,
+                render::header_modal_close_control_area(area, modal),
+            )
+        {
+            return input::InputCommand::display(match modal {
+                state::ModalKind::Summary => input::DisplayCommand::ToggleSummaryModal,
+                state::ModalKind::ActivityTree => input::DisplayCommand::ToggleActivityTreeModal,
+                _ => input::DisplayCommand::ToggleSessionFilesModal,
+            });
+        }
+    }
     let control = if mouse.kind
         != crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
     {
@@ -242,6 +277,145 @@ pub(crate) fn classify_mouse_event(
     }
 
     let top_modal = state.top_modal();
+    let layout = render::layout_for(terminal_area, state);
+    if state.can_switch_main_tabs()
+        && !state.show_help
+        && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+        && let Some(tab) = layout.right_column_tab_at(mouse.column, mouse.row)
+    {
+        return Some(input::DisplayCommand::Focus(
+            input::FocusCommand::RightColumnTab(tab),
+        ));
+    }
+    if (matches!(
+        top_modal,
+        Some(
+            state::ModalKind::Summary
+                | state::ModalKind::ActivityTree
+                | state::ModalKind::SessionFiles
+        )
+    ) || (top_modal.is_none() && !state.show_help && state.diff.dialog.is_none()))
+        && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+    {
+        if render::header_pin_toggle_area(layout.header, state)
+            .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+        {
+            return Some(input::DisplayCommand::ToggleHeaderModalsPinned);
+        }
+        for (area, command) in render::header_toggle_areas(layout.header, state)
+            .into_iter()
+            .zip([
+                input::DisplayCommand::ToggleActivityTreeModal,
+                input::DisplayCommand::ToggleSessionFilesModal,
+                input::DisplayCommand::ToggleSummaryModal,
+            ])
+        {
+            if area.is_some_and(|area| area.contains((mouse.column, mouse.row).into())) {
+                return Some(command);
+            }
+        }
+    }
+    // Header overlays share mouse input by geometry, not keyboard focus.
+    let top_modal = if state.header_modal_visible() {
+        if layout.pane_at(mouse.column, mouse.row) == Some(render::TuiPane::Prompt)
+            || (state.modals.header_modals_pinned
+                && layout.pane_at(mouse.column, mouse.row) == Some(render::TuiPane::Transcript))
+        {
+            None
+        } else if let Some(modal) = layout.header_modal_at(mouse.column, mouse.row) {
+            Some(modal)
+        } else {
+            return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
+        }
+    } else {
+        top_modal
+    };
+    if top_modal == Some(state::ModalKind::ActivityTree) {
+        if let Some(area) = layout.activity_tree {
+            let text = render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
+            if text.contains((mouse.column, mouse.row).into()) {
+                if matches!(
+                    mouse.kind,
+                    MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+                ) {
+                    return Some(input::DisplayCommand::Scroll(input::ScrollCommand {
+                        target: input::ScrollTarget::ActivityTree,
+                        down: mouse.kind == MouseEventKind::ScrollDown,
+                        rows: scroll_rows,
+                        visible_rows: text.height,
+                        wrap_width: render::scroll_view_content_width(text).max(1),
+                    }));
+                }
+                if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                    && mouse.column
+                        < text
+                            .x
+                            .saturating_add(render::scroll_view_content_width(text))
+                {
+                    return Some(input::DisplayCommand::Mouse(
+                        input::MouseCommand::ClickActivityTree {
+                            row: mouse.row.saturating_sub(text.y),
+                            visible_rows: text.height,
+                        },
+                    ));
+                }
+            }
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                return Some(input::DisplayCommand::Focus(
+                    input::FocusCommand::HeaderModal(state::ModalKind::ActivityTree),
+                ));
+            }
+        }
+        return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
+    }
+    if matches!(
+        top_modal,
+        Some(state::ModalKind::Summary | state::ModalKind::SessionFiles)
+    ) {
+        let files = top_modal == Some(state::ModalKind::SessionFiles);
+        if let Some(area) = if files { layout.detail } else { layout.summary }
+            && point_in_rect(mouse.column, mouse.row, area)
+        {
+            let text = render::content_text_area_for_pane(render::TuiPane::Summary, area);
+            if !files
+                && text.height > 0
+                && mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && mouse.row == text.y
+                && mouse.column >= text.x
+                && mouse.column < text.x.saturating_add(9).min(text.right())
+            {
+                return Some(input::DisplayCommand::batch([
+                    input::DisplayCommand::Focus(input::FocusCommand::HeaderModal(
+                        state::ModalKind::Summary,
+                    )),
+                    input::DisplayCommand::ToggleSummary,
+                ]));
+            }
+            if matches!(
+                mouse.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            ) {
+                let body = render::summary_section_body(area, files);
+                return Some(input::DisplayCommand::ScrollSummary {
+                    files,
+                    down: mouse.kind == MouseEventKind::ScrollDown,
+                    rows: scroll_rows,
+                    width: body.width,
+                    height: body.height,
+                });
+            }
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+                return Some(input::DisplayCommand::Focus(
+                    input::FocusCommand::HeaderModal(if files {
+                        state::ModalKind::SessionFiles
+                    } else {
+                        state::ModalKind::Summary
+                    }),
+                ));
+            }
+        }
+        return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
+    }
     if top_modal.is_none()
         && (state.diff.dialog.is_some()
             || (state.right_column_tab == state::RightColumnTab::Diff
@@ -462,49 +636,10 @@ pub(crate) fn classify_mouse_event(
         return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
     }
 
-    let layout = render::layout_for(terminal_area, state);
     if crate::tui::release_notes::shows_restart_welcome(state)
         && layout.pane_at(mouse.column, mouse.row) == Some(render::TuiPane::Transcript)
     {
         return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
-    }
-    if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-        && let Some(tab) = layout.right_column_tab_at(mouse.column, mouse.row)
-    {
-        return Some(input::DisplayCommand::Focus(
-            input::FocusCommand::RightColumnTab(tab),
-        ));
-    }
-    if let Some(area) = layout.summary.or(layout.detail) {
-        let files = layout.detail.is_some();
-        let text = render::content_text_area_for_pane(render::TuiPane::Summary, area);
-        if !files
-            && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && mouse.row == text.y
-            && mouse.column >= text.x
-            && mouse.column < text.x.saturating_add(9).min(text.right())
-        {
-            return Some(input::DisplayCommand::ToggleSummary);
-        }
-        if point_in_rect(mouse.column, mouse.row, area)
-            && matches!(
-                mouse.kind,
-                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-            )
-        {
-            return Some(input::DisplayCommand::ScrollSummary {
-                files,
-                down: mouse.kind == MouseEventKind::ScrollDown,
-                rows: scroll_rows,
-                width: render::summary_section_body(area, files).width,
-                height: render::summary_section_body(area, files).height,
-            });
-        }
-        if mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && point_in_rect(mouse.column, mouse.row, area)
-        {
-            return Some(input::DisplayCommand::FocusSummarySection { files });
-        }
     }
     if matches!(
         layout.pane_at(mouse.column, mouse.row),
@@ -548,20 +683,6 @@ pub(crate) fn classify_mouse_event(
                 })
             })
         }
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollUp)
-        | (Some(render::TuiPane::ActivityTree), MouseEventKind::ScrollDown) => {
-            layout.pane_area(render::TuiPane::ActivityTree).map(|area| {
-                let text_area =
-                    render::content_text_area_for_pane(render::TuiPane::ActivityTree, area);
-                input::DisplayCommand::Scroll(input::ScrollCommand {
-                    target: input::ScrollTarget::ActivityTree,
-                    down: mouse.kind == MouseEventKind::ScrollDown,
-                    rows: scroll_rows,
-                    visible_rows: text_area.height,
-                    wrap_width: render::scroll_view_content_width(text_area).max(1),
-                })
-            })
-        }
         (Some(render::TuiPane::Help), MouseEventKind::ScrollUp)
         | (Some(render::TuiPane::Help), MouseEventKind::ScrollDown) => {
             layout.pane_area(render::TuiPane::Help).map(|area| {
@@ -589,18 +710,6 @@ pub(crate) fn classify_mouse_event(
             })
             .map(|byte| {
                 input::DisplayCommand::Mouse(input::MouseCommand::StartPromptSelection { byte })
-            })
-            .or_else(|| Some(clear_selection_command())),
-        (Some(render::TuiPane::ActivityTree), MouseEventKind::Down(MouseButton::Left)) => layout
-            .pane_area(render::TuiPane::ActivityTree)
-            .and_then(|area| {
-                text_cell(mouse.column, mouse.row, render::TuiPane::ActivityTree, area)
-            })
-            .map(|(row, _, text_area)| {
-                input::DisplayCommand::Mouse(input::MouseCommand::ClickActivityTree {
-                    row,
-                    visible_rows: text_area.height.max(1),
-                })
             })
             .or_else(|| Some(clear_selection_command())),
         (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => {

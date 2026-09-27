@@ -2,8 +2,8 @@ use super::super::*;
 use super::support::*;
 
 #[test]
-fn active_modals_ignore_layout_shortcuts() {
-    let modal_key = modified_key(KeyCode::Right, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+fn active_modals_ignore_header_toggles() {
+    let modal_key = modified_key(KeyCode::Char('2'), KeyModifiers::ALT);
 
     let mut session = MissionControlState::default();
     session.open_session_picker(
@@ -16,10 +16,7 @@ fn active_modals_ignore_layout_shortcuts() {
         1,
     );
     handle_key(modal_key, &mut session);
-    assert_eq!(
-        session.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
+    assert!(session.modals.header_modals.is_empty());
 
     let mut skills = MissionControlState::default();
     skills.open_skills_modal(
@@ -31,10 +28,7 @@ fn active_modals_ignore_layout_shortcuts() {
         1,
     );
     handle_key(modal_key, &mut skills);
-    assert_eq!(
-        skills.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
+    assert!(skills.modals.header_modals.is_empty());
 
     let mut subagents = MissionControlState::default();
     subagents.open_subagents_modal(
@@ -46,10 +40,7 @@ fn active_modals_ignore_layout_shortcuts() {
         1,
     );
     handle_key(modal_key, &mut subagents);
-    assert_eq!(
-        subagents.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
+    assert!(subagents.modals.header_modals.is_empty());
 
     let mut mcp = MissionControlState::default();
     mcp.open_mcp_modal(
@@ -61,18 +52,12 @@ fn active_modals_ignore_layout_shortcuts() {
         1,
     );
     handle_key(modal_key, &mut mcp);
-    assert_eq!(
-        mcp.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
+    assert!(mcp.modals.header_modals.is_empty());
 
     let mut system = MissionControlState::default();
     system.open_system_prompt_modal("modal".into());
     handle_key(modal_key, &mut system);
-    assert_eq!(
-        system.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
+    assert!(system.modals.header_modals.is_empty());
 
     let mut connect = MissionControlState::default();
     connect.open_connect_provider(
@@ -85,19 +70,13 @@ fn active_modals_ignore_layout_shortcuts() {
         None,
     );
     handle_key(modal_key, &mut connect);
-    assert_eq!(
-        connect.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
+    assert!(connect.modals.header_modals.is_empty());
 
     let mut oauth = MissionControlState::default();
     oauth.open_connect_provider(Vec::new(), None);
     oauth.start_connect_oauth("openai-codex".into());
     handle_key(modal_key, &mut oauth);
-    assert_eq!(
-        oauth.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
+    assert!(oauth.modals.header_modals.is_empty());
 
     let mut model = MissionControlState {
         provider: "openai-codex".to_string(),
@@ -111,10 +90,7 @@ fn active_modals_ignore_layout_shortcuts() {
         1,
     );
     handle_key(modal_key, &mut model);
-    assert_eq!(
-        model.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
+    assert!(model.modals.header_modals.is_empty());
 }
 
 #[test]

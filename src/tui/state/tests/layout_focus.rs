@@ -2,39 +2,6 @@ use super::*;
 use crate::output::{ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus};
 
 #[test]
-fn layout_mode_defaults_and_switches_without_touching_display_state() {
-    let mut state = MissionControlState {
-        prompt_editor: PromptEditor::new("draft", 3),
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
-        show_help: true,
-        ..Default::default()
-    };
-
-    assert_eq!(state.layout_mode, TuiLayoutMode::TranscriptFocused);
-    state.focus_activity_layout();
-    state.focus_activity_layout();
-    assert_eq!(state.layout_mode, TuiLayoutMode::ActivityFocused);
-    assert_eq!(state.prompt_plain_text(), "draft");
-    assert!(state.is_activity_tree_focused());
-    assert_eq!(state.prompt_cursor(), 3);
-    assert_eq!(state.transcript_scroll_offset(), 0);
-    assert_eq!(state.activity_scroll_offset(), 0);
-    assert_eq!(state.detail_offset(), 0);
-    assert!(state.show_help);
-
-    state.focus_transcript_layout();
-    state.focus_transcript_layout();
-    assert_eq!(state.layout_mode, TuiLayoutMode::TranscriptFocused);
-    assert_eq!(state.prompt_plain_text(), "draft");
-    assert!(state.is_activity_tree_focused());
-    assert_eq!(state.prompt_cursor(), 3);
-    assert_eq!(state.transcript_scroll_offset(), 0);
-    assert_eq!(state.activity_scroll_offset(), 0);
-    assert_eq!(state.detail_offset(), 0);
-    assert!(state.show_help);
-}
-
-#[test]
 fn pane_focus_defaults_and_switches_without_touching_display_state() {
     let mut state = MissionControlState {
         prompt_editor: PromptEditor::new_with_visibility("draft", 3, false),
@@ -47,8 +14,8 @@ fn pane_focus_defaults_and_switches_without_touching_display_state() {
     assert!(state.is_transcript_focused());
     state.focus_activity_tree();
     assert!(state.is_activity_tree_focused());
-    state.focus_activity_detail();
-    assert!(state.is_activity_detail_focused());
+    state.toggle_activity_tree_modal();
+    assert!(state.is_transcript_focused());
     state.focus_prompt();
     assert!(state.is_prompt_focused());
     assert!(state.prompt_cursor_visible());

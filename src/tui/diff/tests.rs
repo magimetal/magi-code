@@ -119,16 +119,12 @@ fn diff_rail_dot_has_color_and_clickable_rows_without_a_file_count() {
     let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
     for unseen in [true, false] {
         state.diff.has_unseen_changes = unseen;
-        for selected in [
-            RightColumnTab::Activity,
-            RightColumnTab::Summary,
-            RightColumnTab::Diff,
-        ] {
+        for selected in [RightColumnTab::Activity, RightColumnTab::Diff] {
             state.right_column_tab = selected;
             let label = if unseen && selected != RightColumnTab::Diff {
-                "●Diff"
+                "●Changes"
             } else {
-                " Diff"
+                " Changes"
             };
             let layout = crate::tui::layout::layout_for(area, &state);
             let tab = layout.right_column_tab_area(RightColumnTab::Diff).unwrap();
@@ -136,7 +132,7 @@ fn diff_rail_dot_has_color_and_clickable_rows_without_a_file_count() {
                 .draw(|frame| crate::tui::render::draw(frame, &state))
                 .unwrap();
             let buffer = terminal.backend().buffer();
-            assert_eq!(tab.height, 6);
+            assert_eq!(tab.height, 9);
             assert!(tab.bottom() <= layout.prompt.y);
             assert_eq!(buffer[(tab.x + 2, tab.y - 1)].symbol(), "─");
             assert_eq!(layout.right_column_tab_at(tab.x + 2, tab.y - 1), None);
@@ -164,12 +160,8 @@ fn diff_rail_dot_has_color_and_clickable_rows_without_a_file_count() {
                     );
                 }
             }
-            assert_eq!(buffer[(tab.x + 2, tab.bottom())].symbol(), "─");
             assert_eq!(layout.right_column_tab_at(tab.x + 2, tab.bottom()), None);
-            let summary = layout
-                .right_column_tab_area(RightColumnTab::Summary)
-                .unwrap();
-            for row in summary.bottom()..layout.prompt.y {
+            for row in tab.bottom()..layout.prompt.y {
                 assert_eq!(buffer[(tab.x + 2, row)].symbol(), " ");
                 assert_eq!(layout.right_column_tab_at(tab.x + 2, row), None);
             }
@@ -182,7 +174,7 @@ fn diff_rail_dot_switches_to_compact_labels_without_clipping() {
     let mut state = state();
     state.diff.has_unseen_changes = true;
     state.right_column_tab = RightColumnTab::Activity;
-    for height in [6, 30, 31, 32, 34] {
+    for height in [9, 27, 28, 29, 30] {
         let area = Rect::new(0, 0, 100, height);
         let layout = crate::tui::layout::layout_for(area, &state);
         let mut terminal = Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
@@ -190,23 +182,19 @@ fn diff_rail_dot_switches_to_compact_labels_without_clipping() {
             .draw(|frame| crate::tui::render::draw(frame, &state))
             .unwrap();
         let buffer = terminal.backend().buffer();
-        for (tab, initial) in [
-            (RightColumnTab::Activity, "A"),
-            (RightColumnTab::Summary, "S"),
-            (RightColumnTab::Diff, "D"),
-        ] {
+        for (tab, initial) in [(RightColumnTab::Activity, "T"), (RightColumnTab::Diff, "C")] {
             let tab_area = layout.right_column_tab_area(tab).unwrap();
             assert!(tab_area.bottom() <= layout.prompt.y);
-            if height < 31 {
+            if height < 28 {
                 assert_eq!(tab_area.height, 1);
                 assert_eq!(buffer[(tab_area.x, tab_area.y)].symbol(), initial);
                 if tab == RightColumnTab::Diff {
                     assert_eq!(buffer[(tab_area.x + 4, tab_area.y)].symbol(), "●");
                 }
             } else if tab == RightColumnTab::Diff {
-                assert_eq!(tab_area.height, 6);
+                assert_eq!(tab_area.height, 9);
                 assert_eq!(buffer[(tab_area.x + 2, tab_area.y)].symbol(), "●");
-                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 1)].symbol(), "D");
+                assert_eq!(buffer[(tab_area.x + 2, tab_area.y + 1)].symbol(), "C");
             }
             assert_eq!(
                 layout.right_column_tab_at(tab_area.x, tab_area.bottom() - 1),
@@ -298,7 +286,9 @@ fn diff_focus_cycle_preserves_prompt_and_routes_comments() {
         assert_eq!(state.diff.focus, expected);
     }
     assert!(state.is_prompt_focused());
-    key(&mut state, KeyCode::BackTab);
+    for _ in 0..3 {
+        key(&mut state, KeyCode::Tab);
+    }
     key(&mut state, KeyCode::Down);
     key(&mut state, KeyCode::Enter);
     let dialog = state.diff.dialog.as_ref().unwrap();
@@ -771,10 +761,12 @@ fn diff_plain_unknown_source_uses_themed_change_foregrounds() {
 }
 
 #[test]
-fn diff_dialog_keeps_alt_tab_shortcuts_while_normal_diff_releases_them() {
+fn diff_dialog_keeps_navigation_shortcuts_while_normal_diff_releases_them() {
     use crate::tui::input::{KeyViewports, test_support::handle_key_with_all_viewports};
     let mut state = state();
-    key(&mut state, KeyCode::BackTab);
+    for _ in 0..3 {
+        key(&mut state, KeyCode::Tab);
+    }
     key(&mut state, KeyCode::Enter);
     assert!(state.diff.dialog.is_some());
     for number in ['1', '2', '3'] {
@@ -787,15 +779,28 @@ fn diff_dialog_keeps_alt_tab_shortcuts_while_normal_diff_releases_them() {
         assert_eq!(state.right_column_tab, RightColumnTab::Diff);
         assert!(state.diff.dialog.is_some());
     }
+    handle_key_with_all_viewports(
+        KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT),
+        &mut state,
+        KeyViewports::default(),
+        &[],
+    );
+    assert_eq!(state.right_column_tab, RightColumnTab::Diff);
+    assert!(state.diff.dialog.is_some());
     key(&mut state, KeyCode::Esc);
-    for (number, expected) in [('2', RightColumnTab::Diff), ('1', RightColumnTab::Activity)] {
+    for (number, modal) in [
+        ('1', super::super::state::ModalKind::ActivityTree),
+        ('2', super::super::state::ModalKind::SessionFiles),
+        ('3', super::super::state::ModalKind::Summary),
+    ] {
         handle_key_with_all_viewports(
             KeyEvent::new(KeyCode::Char(number), KeyModifiers::ALT),
             &mut state,
             KeyViewports::default(),
             &[],
         );
-        assert_eq!(state.right_column_tab, expected);
+        assert_eq!(state.right_column_tab, RightColumnTab::Diff);
+        assert_eq!(state.top_modal(), Some(modal));
     }
 }
 
@@ -887,7 +892,9 @@ fn compact_comment_keeps_cursor_visible_for_wrapped_paragraph_and_trailing_newli
 fn assert_compact_comment_cursor_visible(trailing_newline: bool) {
     for width in [38, 80, 120] {
         let mut state = state();
-        key(&mut state, KeyCode::BackTab);
+        for _ in 0..3 {
+            key(&mut state, KeyCode::Tab);
+        }
         key(&mut state, KeyCode::Down);
         key(&mut state, KeyCode::Enter);
         for character in "Review 界 e\u{301} carefully. ".repeat(30).chars() {

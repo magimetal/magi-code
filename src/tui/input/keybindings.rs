@@ -1,10 +1,15 @@
-use crate::tui::state::RightColumnTab;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::LazyLock;
 
 pub(crate) const REWIND_MODE_KEY: KeyCode = KeyCode::Tab;
 pub(crate) const REWIND_MODE_HELP: &str = "[Tab] mode";
 pub(crate) const THEME_VARIANT_HELP: &str = "[Tab/Shift-Tab] tabs";
+
+pub(crate) fn is_main_tab_cycle_key(key: KeyEvent) -> bool {
+    (key.code == KeyCode::BackTab
+        && (key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT))
+        || (key.code == KeyCode::Tab && key.modifiers == KeyModifiers::SHIFT)
+}
 
 pub(super) fn is_theme_variant_switch_key(key: KeyEvent) -> bool {
     matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
@@ -21,9 +26,10 @@ pub(crate) enum KeyCommand {
     FocusPrompt,
     FocusActivityTree,
     CyclePrimaryAgent,
-    SelectRightColumnTab(RightColumnTab),
     ToggleHelp,
-    ToggleActivityColumn,
+    ToggleActivityTreeModal,
+    ToggleSessionFilesModal,
+    ToggleHeaderModalsPinned,
     MoveSelectionUp,
     MoveSelectionDown,
     CollapseSelected,
@@ -38,8 +44,6 @@ pub(crate) enum KeyCommand {
     PageDetailDown,
     ScrollTranscriptUp,
     ScrollTranscriptDown,
-    FocusTranscriptLayout,
-    FocusActivityLayout,
     MovePromptCursorLeft,
     MovePromptCursorRight,
     MovePromptCursorUp,
@@ -58,6 +62,7 @@ pub(crate) enum KeyCommand {
     CycleThinkingLevel,
     OpenModel,
     ToggleSummary,
+    ToggleSummaryModal,
     ScrollSummaryUp,
     ScrollSummaryDown,
     PageSummaryUp,
@@ -143,13 +148,6 @@ pub(super) const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "toggle help",
     },
     KeyBinding {
-        action: KeyCommand::ToggleActivityColumn,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('a'), KeyModifiers::ALT),
-        label: "Alt-A",
-        description: "toggle entire right column",
-    },
-    KeyBinding {
         action: KeyCommand::Exit,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('d'), KeyModifiers::CONTROL),
@@ -168,7 +166,7 @@ pub(super) const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('t'), KeyModifiers::CONTROL),
         label: "Ctrl-T",
-        description: "focus activity tree pane",
+        description: "open Activity Tree modal",
     },
     KeyBinding {
         action: KeyCommand::CyclePrimaryAgent,
@@ -178,25 +176,32 @@ pub(super) const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         description: "cycle primary agent selection",
     },
     KeyBinding {
-        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Activity),
+        action: KeyCommand::ToggleActivityTreeModal,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('1'), KeyModifiers::ALT),
         label: "Alt-1",
-        description: "select Activity tab",
+        description: "show/hide Activity Tree",
     },
     KeyBinding {
-        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Diff),
+        action: KeyCommand::ToggleSessionFilesModal,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
         label: "Alt-2",
-        description: "select Diff tab",
+        description: "show/hide Session Files",
     },
     KeyBinding {
-        action: KeyCommand::SelectRightColumnTab(RightColumnTab::Summary),
+        action: KeyCommand::ToggleSummaryModal,
         context: KeyContext::Global,
         key: KeyPattern::new(KeyCode::Char('3'), KeyModifiers::ALT),
         label: "Alt-3",
-        description: "select Summary tab",
+        description: "show/hide Summary",
+    },
+    KeyBinding {
+        action: KeyCommand::ToggleHeaderModalsPinned,
+        context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('a'), KeyModifiers::ALT),
+        label: "Alt-A",
+        description: "pin/unpin all column modals beside Transcript; pinned modals hide on Changes",
     },
     KeyBinding {
         action: KeyCommand::FocusPrompt,
@@ -218,40 +223,6 @@ pub(super) const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
         key: KeyPattern::new(KeyCode::Char('m'), KeyModifiers::ALT),
         label: "Alt-M",
         description: "open model picker",
-    },
-    KeyBinding {
-        action: KeyCommand::FocusActivityLayout,
-        context: KeyContext::Global,
-        key: KeyPattern::new(
-            KeyCode::Right,
-            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
-        ),
-        label: "Ctrl-Shift-Right",
-        description: "activity-focused layout",
-    },
-    KeyBinding {
-        action: KeyCommand::FocusTranscriptLayout,
-        context: KeyContext::Global,
-        key: KeyPattern::new(
-            KeyCode::Left,
-            KeyModifiers::CONTROL.union(KeyModifiers::SHIFT),
-        ),
-        label: "Ctrl-Shift-Left",
-        description: "transcript-focused layout",
-    },
-    KeyBinding {
-        action: KeyCommand::FocusActivityLayout,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Right, KeyModifiers::ALT),
-        label: "Alt-Right",
-        description: "activity-focused layout alias",
-    },
-    KeyBinding {
-        action: KeyCommand::FocusTranscriptLayout,
-        context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Left, KeyModifiers::ALT),
-        label: "Alt-Left",
-        description: "transcript-focused layout alias",
     },
     KeyBinding {
         action: KeyCommand::SubmitPrompt,
@@ -563,19 +534,16 @@ fn build_help_text() -> String {
     let mut lines = vec![
         "Mission Control Help".to_string(),
         "".to_string(),
-        "Focus: [Tab] cycles Prompt, Transcript, then Activity Tree and Session files or Summary; [Shift-Tab] cycles panes backwards. Tabs: [Alt-1] Activity, [Alt-2] Summary, [Alt-3] Diff; selecting Activity preserves focus unless Summary is focused; selecting Summary or Diff keeps focus on Prompt."
-            .to_string(),
+        "Focus: [Tab] cycles Prompt, Transcript or the Changes columns. Unpinned header modals stay outside the Prompt/Transcript cycle. When pinned, [Tab] cycles Prompt, Transcript, then open modals in opening order. [Shift-Tab] switches Transcript/Changes without closing header modals.".to_string(),
         "Prompt: type normally when focused; [Enter] submits; [Shift-Enter] inserts a newline; arrows move the cursor; [Ctrl-Z]/[Ctrl-Y] undo/redo; [Ctrl-Left]/[Ctrl-Right] move by word; [Ctrl-Backspace]/[Ctrl-Delete] delete by word; [Shift-Arrow] selects; [Ctrl-A] selects all.".to_string(),
         "Newline compatibility: [Ctrl-J] is the portable fallback; [Ctrl-Enter] is another newline shortcut where supported. Some terminals send [Shift-Enter] and [Ctrl-Enter] as plain [Enter], which submits instead.".to_string(),
         "Running prompt: [Alt-C] restores queued steering to the editor, joined by newlines; with none queued, it cancels the run.".to_string(),
         "Transcript: [Alt-Up]/[Alt-Down] scroll transcript while Prompt is focused; mouse wheel over Transcript also scrolls transcript.".to_string(),
-        "Activity Tree: click a row or press [Enter] to open details; [Up]/[Down] move selection; [Left]/[Right] collapse/expand; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running.".to_string(),
+        "Activity Tree: click a row or press [Enter] to open details; [Up]/[Down] move selection; [Left]/[Right] collapse/expand; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. [Ctrl-T] opens Activity Tree; [Esc] closes it only when unpinned.".to_string(),
         "Selected Activity Detail modal: [Up]/[Down]/[PageUp]/[PageDown] or mouse wheel scroll detail; [Esc] closes and returns to the tree.".to_string(),
         "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel.".to_string(),
-        "Activity: [Up]/[Down] move selection; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. Shortcuts: [Ctrl-T] focuses activity tree; [Esc] focuses prompt and closes help; [Alt-P] cycles primary agent selection; [Alt-T] cycles reasoning level; [Alt-M] opens the model picker when no prompt is running."
-            .to_string(),
-        "Layout: [Alt-A] hide/show the entire right column, including the Activity/Summary rail; [Ctrl-Shift-Right] uses activity-focused columns; [Ctrl-Shift-Left] restores transcript-focused columns. [Alt-Right]/[Alt-Left] remain secondary aliases where terminals deliver them."
-            .to_string(),
+        "Header: Panels shows [Alt-1] Activities, [Alt-2] Files, [Alt-3] Summary; a filled dot marks each open panel. Open modals stack in opening order and share height equally. Closing one expands the others; reopening adds it at the bottom. Hide shortcuts stay visible regardless of focus or pinning. When unpinned, [Esc] closes the focused modal, or the last opened when no modal has focus, after dismissing autocomplete. Letters, numbers, or / focus Prompt; editing, paste, and submission keep modals open. Click a rail tab or press [Shift-Tab] to switch views.".to_string(),
+        "Pin: [Alt-A] or the header Pin toggle pins/unpins all column modals. Pinning with none open opens all three; unpinning then closes them. Otherwise unpinning restores overlays. Pinned modals reserve a column beside Transcript and hide on Changes without closing. They ignore [Esc]. Other shortcut hints and focused border color follow modal focus. Closing the last modal turns pin off. Open panels, their order, and pin behavior survive session switches and save globally for restart. Startup focuses Prompt; focus and scroll are not saved.".to_string(),
         "Help: [F1] toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
         "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),
@@ -634,12 +602,10 @@ mod tests {
     fn help_text_includes_current_bindings_and_rail_controls() {
         let help = help_text();
         for label in [
-            "[Alt-A]",
             "[Shift-Enter]",
             "[Ctrl-J]",
             "[Ctrl-Enter]",
             "[Alt-C]",
-            "[Ctrl-Shift-Right]",
             "[Enter]",
             "[Alt-P]",
             "[Alt-1]",
@@ -653,37 +619,12 @@ mod tests {
             assert!(help.contains(label), "missing {label}");
         }
         assert!(help.contains("[Tab] cycles Prompt, Transcript"));
-        assert!(help.contains("[Alt-1] Activity, [Alt-2] Summary, [Alt-3] Diff"));
-        assert!(help.contains("including the Activity/Summary rail"));
+        assert!(help.contains("[Shift-Tab] switches Transcript/Changes"));
+        assert!(help.contains("[Alt-A]"));
         assert!(help.contains("  [Enter]"));
         assert!(!help.contains("[Ctrl-P] Prompt"));
         assert!(!help.contains("[Ctrl Ctrl] Prompt"));
         assert!(!help.contains("focus transcript pane"));
-    }
-
-    #[test]
-    fn right_column_binding_is_global_and_unique() {
-        let key = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::ALT);
-        assert_eq!(
-            DEFAULT_KEYBINDINGS
-                .iter()
-                .filter(|binding| binding.action == KeyCommand::ToggleActivityColumn)
-                .count(),
-            1
-        );
-        for context in [
-            KeyContext::Global,
-            KeyContext::Prompt,
-            KeyContext::Transcript,
-            KeyContext::ActivityTree,
-            KeyContext::ActivityDetail,
-            KeyContext::Summary,
-        ] {
-            assert_eq!(
-                action_for_key(key, context),
-                Some(KeyCommand::ToggleActivityColumn)
-            );
-        }
     }
 
     #[test]

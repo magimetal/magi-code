@@ -23,13 +23,17 @@ Find where configuration is loaded. Explain current precedence, then add support
 
 ## Follow work
 
-The transcript shows your prompts and the agent's responses. The right side has three views:
+The transcript shows your prompts and the agent's responses. Use `Shift-Tab` to switch between Transcript and Changes, which shows worktree changes and review comments. `Tab` moves between Prompt and Transcript, or between the Changes columns.
 
-- Activity shows tools and subagents. Select an activity to inspect its captured output.
-- Summary shows optional session progress summaries.
-- Diff shows current worktree changes and review comments.
+The header shows `[Alt+1-3] [ ] Activities, [ ] Files, [ ] Summary • [Alt-A] Pin` on the first row and `[Shift-Tab] Cycle Tabs` on the second, both right-aligned. Open panels use `[•]` and the active color. Click a label or use its shortcut to toggle a right-side modal:
 
-Use `Alt-1`, `Alt-2`, and `Alt-3` to switch views. `Tab` moves between visible panes. `Alt-A` hides or shows the right column.
+- `Alt-1`: Activity Tree, with tools and subagents. Select an activity to inspect its captured output.
+- `Alt-2`: Session Files, with recorded reads, writes, and edits.
+- `Alt-3`: Summary, with optional session progress summaries.
+
+Open several header modals to stack them top-to-bottom in opening order, sharing available height equally. Closing one expands the others; reopening adds it at the bottom. Letters, numbers, and `/` focus Prompt without closing them; clicking Prompt also focuses it. With modals unpinned, `Tab` cycles only Prompt and Transcript unless autocomplete accepts it. Rail clicks and `Shift-Tab` switch views while keeping the stack open. A close button or header toggle closes only its modal. `Esc` dismisses prompt autocomplete first, then closes the focused unpinned modal, or the last opened when no modal has focus.
+
+Click **Pin** in the header or press `Alt-A` to pin all column modals beside Transcript. If none are open, pinning opens all three and unpinning closes them. Otherwise unpinning restores overlays. Transcript narrows to make room instead of sitting behind them. Pinned modals hide on Changes and return when you switch back, keeping their order and scroll positions. `Tab` then cycles Prompt, Transcript, and open modals in opening order. Pinned modals ignore `Esc`; use their top-right Hide control or `Alt-1/2/3`. Hide shortcuts stay visible whether pinned or not; other shortcut hints and the focused border color appear only on the focused modal. Closing the last modal turns pin off. Switching sessions keeps your panel layout and pin state while replacing session content. Open panels, their order, and pin behavior save automatically in global settings and return on restart. Startup focuses Prompt; scroll positions and keyboard focus are not saved.
 
 ## Add repository context
 
@@ -53,7 +57,7 @@ The command still uses magi-code's shell guardrails, but those guardrails are no
 
 ## Review changes
 
-Select Diff on the right rail or press `Alt-2`. Choose a file to compare its current content with `HEAD`.
+Select Changes on the right rail or press `Shift-Tab` from Transcript. Choose a file to compare its current content with `HEAD`.
 
 Select a changed line and press `Enter` to leave a review comment. Comments stay local until you include `#diff-changes` in a prompt. Review comments may contain source context, so do not put secrets in them.
 
@@ -90,11 +94,12 @@ Run `/help` for the complete list.
 | --- | --- |
 | `Enter` | Submit prompt. |
 | `Ctrl-J` | Insert newline. |
-| `Tab` / `Shift-Tab` | Move between panes. |
+| `Tab` | Move between panes. |
+| `Shift-Tab` | Switch Transcript/Changes. |
 | `F1` | Open help. |
-| `Alt-A` | Hide or show right column. |
+| `Alt-1` / `Alt-2` / `Alt-3` | Toggle Activity Tree / Session Files / Summary. |
 | `Alt-C` | Recall queued guidance or request cancellation. |
 | `Ctrl-D` | Exit. |
-| `Esc` | Close modal or return focus to prompt. |
+| `Esc` | Close unpinned modal or return focus to prompt; pinned column modals stay open. |
 
 For every shortcut, display limit, startup state, and activity-card contract, see the [Mission Control technical reference](../features/mission-control-tui.md).

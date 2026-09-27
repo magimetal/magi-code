@@ -32,9 +32,9 @@ Edit global or project `settings.json`:
 
 `reduced_motion` disables animated running indicators and brief completion accents. `NO_COLOR` in the environment disables color regardless of a saved `false` value.
 
-## Choose initial panel visibility
+## Open activity views
 
-Set **Show panel on startup** under Appearance. This changes the next launch only. `Alt-A` always toggles the right panel during a run without changing the saved default.
+Header toggles open Activity Tree (`Alt-1`), Session Files (`Alt-2`), or Summary (`Alt-3`) over the right side. `Alt-A` pins them beside Transcript, narrowing it to make room. Open panels, their order, and pin behavior save globally and return on restart; without saved preferences they start closed and unpinned. Use the Hide controls or panel shortcuts to close them; `Esc` closes only unpinned panels. `Shift-Tab` switches Transcript/Changes.
 
 ## Show local images
 

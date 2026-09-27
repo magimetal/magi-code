@@ -122,7 +122,8 @@ fn immutable_modal_classifier_emits_close_without_mutating_state() {
 #[test]
 fn immutable_mouse_classifier_emits_click_without_mutating_state() {
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
-    let state = state_with_activity();
+    let mut state = state_with_activity();
+    state.focus_activity_tree();
     let activity_area = crate::tui::render::layout_for(area, &state)
         .pane_area(crate::tui::render::TuiPane::ActivityTree)
         .expect("activity pane");

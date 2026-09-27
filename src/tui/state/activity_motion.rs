@@ -110,7 +110,13 @@ impl MissionControlState {
     }
 
     fn summary_motion_running(&self) -> bool {
-        self.summary.running && !self.reduced_motion && self.top_modal().is_none()
+        self.summary.running
+            && !self.reduced_motion
+            && self.header_modal_visible()
+            && self
+                .modals
+                .header_modals
+                .contains(&super::ModalKind::Summary)
     }
 
     pub(crate) fn summary_spinner(&self) -> &'static str {
@@ -211,6 +217,8 @@ mod tests {
         let mut state = MissionControlState::default();
         let idle = state.summary_spinner();
         state.summary.running = true;
+        assert_eq!(state.activity_motion_timeout(now), None);
+        state.focus_summary();
         assert_eq!(
             state.activity_motion_timeout(now),
             Some(ACTIVITY_FRAME_INTERVAL)
@@ -219,6 +227,10 @@ mod tests {
         assert!(state.tick_activity_motion(now + ACTIVITY_FRAME_INTERVAL));
         assert_ne!(state.summary_spinner(), idle);
         assert!(!state.activity_motion_running());
+
+        state.focus_prompt();
+        assert!(state.activity_motion_timeout(now).is_some());
+        assert!(state.tick_activity_motion(now + ACTIVITY_FRAME_INTERVAL * 2));
 
         state.reduced_motion = true;
         assert_eq!(state.summary_spinner(), idle);
@@ -232,12 +244,15 @@ mod tests {
         state.summary.running = false;
         assert_eq!(state.summary_spinner(), idle);
         assert_eq!(state.activity_motion_timeout(now), None);
+        state.toggle_summary_modal();
         state.start_running_prompt("work".into());
         state.tick_activity_motion(now);
         assert!(state.tick_activity_motion(now + ACTIVITY_FRAME_INTERVAL));
         assert_eq!(state.summary_spinner(), idle);
         state.summary.running = true;
         state.clear_running_prompt();
+        assert_eq!(state.activity_motion_timeout(now), None);
+        state.focus_summary();
         assert!(state.activity_motion_timeout(now).is_some());
     }
 

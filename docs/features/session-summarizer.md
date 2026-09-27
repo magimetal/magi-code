@@ -4,17 +4,19 @@ Mission Control can turn recent session activity into short progress entries in 
 
 ## Start and stop
 
-- Open **Summary** in the right-side rail, or press `Alt-3`.
-- Click **Start** or **Stop**; `Enter` toggles it while the Summary pane is focused.
+- Click **[ ] Summary** in the header, or press `Alt-3`, to show the right-side Summary modal. Click the toggle again, press `Alt-3`, or click its Hide control to hide it. `Esc` also closes it when unpinned.
+- Click **Start** or **Stop** inside the modal; `Enter` toggles summary generation while the modal has keyboard focus.
 - Use `/summarize-start` or `/summarize-stop` from the prompt.
 
 The pane shows **Running** during a provider request, **Waiting** while enabled between requests, and **Stopped** when disabled. Stopping keeps existing entries. The enabled state and progress are saved per session and restored when you resume it. This Mission Control instance observes only the selected session.
 
+The header toggle controls visibility only. Hiding Summary does not stop generation or clear entries. By default it overlays the right side below the header without resizing the transcript or changing tabs. `Alt-A` pins all column modals beside Transcript instead. Pinned modals hide on Changes and return on Transcript. Prompt stays available in either mode.
+
 ## Session files and scrolling
 
-The Summary tab contains only the summary log and controls. **Session files** appears below the tree in the Activity tab. Its alphabetical folder tree keeps one entry per normalized path, accumulating `R` (read), `W` (written), and `E` (edited) labels. It works even when summarizing is stopped.
+The Summary modal contains only the summary log and controls. **Session Files** opens separately from the **Files** header toggle or `Alt-2`. Its alphabetical folder tree keeps one entry per normalized path, accumulating `R` (read), `W` (written), and `E` (edited) labels. It works even when summarizing is stopped.
 
-Selecting the Summary tab keeps focus on the prompt. `Tab` cycles Prompt, Transcript, and Summary; in Activity it cycles Prompt, Transcript, Activity Tree, and Session files. Click Summary or Session files to focus it directly. Arrow and Page Up/Down keys scroll the focused pane; the mouse wheel scrolls the pane under the pointer. Each keeps its own position. Plain `f` types into the prompt instead of switching panes.
+Arrow Up/Down and Page Up/Down scroll the focused modal; the mouse wheel scrolls the hovered pane. Letters, numbers, and `/` focus Prompt without closing modals; clicking Prompt also focuses it. `Tab` cycles Prompt and Transcript unless autocomplete accepts it; pinned modals join the cycle after Transcript in opening order. Rail clicks and `Shift-Tab` switch views, hiding pinned modals on Changes without closing them. Summary and Session Files retain separate scroll positions and can stay open together, sharing the right column with Activity Tree in opening order. `Esc` dismisses prompt autocomplete first, then closes the focused unpinned modal, or the last opened when no modal has focus. Pinned modals ignore `Esc`; use their Alt shortcut or close button instead. Hide shortcuts stay visible regardless of focus; other shortcut hints and focused border color follow keyboard focus.
 
 File activity comes from dedicated `read`, `write`, and `hash_edit` results, including live subagent tool details. Successful items in partial results are retained; moves and deletions count as edits. Bash commands and other tools are not tracked. Resume restores evidence available in the loaded session's recorded tool results; it does not scan child session files. Missing metadata and relative child paths from other working directories can make this view incomplete. This display adds no durable session fields and is not an audit log. It holds up to 4,096 paths and marks omissions; exceptionally long or deeply nested paths are also omitted.
 

@@ -23,7 +23,7 @@ fn render_transcript_shows_streaming_assistant_label_until_complete() {
 }
 
 #[test]
-fn render_places_activity_tree_above_detail_with_wider_transcript() {
+fn activity_tree_overlays_transcript_below_header() {
     let mut state = MissionControlState::default();
     state.apply_output_event(&OutputEvent::AssistantDelta {
         text: "hello".to_string(),
@@ -37,17 +37,14 @@ fn render_places_activity_tree_above_detail_with_wider_transcript() {
     });
 
     let area = Rect::new(0, 0, 100, 30);
+    let base = layout_for(area, &state);
+    state.focus_activity_tree();
     let layout = layout_for(area, &state);
     let activity_tree = layout.activity_tree.expect("activity tree");
-    let detail = layout.detail.expect("detail");
-    assert_eq!(
-        state.layout_mode,
-        crate::tui::state::TuiLayoutMode::TranscriptFocused
-    );
-    assert!(layout.transcript.width > activity_tree.width);
-    assert_eq!(activity_tree.width, detail.width);
-    assert_eq!(activity_tree.x, detail.x);
-    assert!(activity_tree.y < detail.y);
+    assert_eq!(layout.detail, None);
+    assert_eq!(layout.transcript, base.transcript);
+    assert_eq!(activity_tree.bottom(), layout.prompt.y);
+    assert_eq!(activity_tree.right(), layout.transcript.right());
 
     let backend = TestBackend::new(100, 30);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -55,12 +52,9 @@ fn render_places_activity_tree_above_detail_with_wider_transcript() {
     let buffer = terminal.backend().buffer();
 
     let transcript = find_text(buffer, "Session:").unwrap();
-    let tree = find_text(buffer, "Activity Tree").unwrap();
-    let detail = find_text(buffer, "Session files").unwrap();
-
-    assert!(tree.0 <= detail.0 + 1);
-    assert!(tree.1 < detail.1);
-    assert!(transcript.0 < tree.0);
+    let tree = find_text_in_area(buffer, activity_tree, "Activity Tree").unwrap();
+    assert!(transcript.1 < tree.1);
+    assert!(find_text_in_area(buffer, activity_tree, "bash echo").is_some());
 }
 
 #[test]
@@ -105,8 +99,20 @@ fn render_transcript_tails_single_long_wrapped_message() {
         .map(|cell| cell.symbol())
         .collect::<String>();
 
-    assert!(rendered.contains("TAIL"), "{rendered:?}");
-    assert!(rendered.contains("-WRAPPED"), "{rendered:?}");
+    let layout = layout_for(Rect::new(0, 0, 50, 12), &state);
+    let text = content_text_area_for_pane(TuiPane::Transcript, layout.transcript);
+    let content = Rect {
+        width: transcript_scroll_view_content_width(text),
+        ..text
+    };
+    let visible = rendered_text_in_area(terminal.backend().buffer(), content);
+    assert!(
+        visible
+            .split_whitespace()
+            .collect::<String>()
+            .contains("TAIL-WRAPPED"),
+        "{visible}"
+    );
     assert!(!rendered.contains("HEAD"));
 }
 
@@ -131,8 +137,18 @@ fn render_transcript_tails_word_wrapped_overflow() {
         .map(|cell| cell.symbol())
         .collect::<String>();
 
+    let layout = layout_for(Rect::new(0, 0, 33, 12), &state);
+    let text = content_text_area_for_pane(TuiPane::Transcript, layout.transcript);
+    let content = Rect {
+        width: transcript_scroll_view_content_width(text),
+        ..text
+    };
+    let visible = rendered_text_in_area(terminal.backend().buffer(), content);
     assert!(
-        rendered.contains("SE") && rendered.contains("NTINEL"),
+        visible
+            .split_whitespace()
+            .collect::<String>()
+            .contains("SENTINEL"),
         "{rendered}"
     );
 }
@@ -184,7 +200,6 @@ fn render_transcript_markdown_code_and_boundaries() {
     assert!(find_text(buffer, "User: ").is_some());
     assert!(find_text(buffer, "You").is_none());
     assert!(find_text(buffer, "Agent").is_some());
-    assert!(rendered.contains("bash echo ok"));
     assert!(rendered.contains("# Plan"));
     assert!(rendered.contains("• use "));
     assert!(rendered.contains("language: rust"));

@@ -8,6 +8,7 @@ use ratatui::layout::Rect;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ModalKeyViewports {
     pub(super) system_prompt: SystemPromptViewport,
+    pub(super) summary: Rect,
     pub(super) rewind_modal: SystemPromptViewport,
     pub(super) usage_modal: SystemPromptViewport,
     pub(super) connect_provider: Option<PickerViewport>,
@@ -36,8 +37,33 @@ pub(super) fn classify_modal_key(
     state: &MissionControlState,
     viewports: ModalKeyViewports,
 ) -> Option<super::InputCommand> {
+    if state.header_modal_visible() && state.modals.focused_header_modal.is_none() {
+        return None;
+    }
     match state.top_modal()? {
-        ModalKind::ActivityDetail => Some(super::InputCommand::None),
+        ModalKind::Summary | ModalKind::SessionFiles => Some(match (key.code, key.modifiers) {
+            (KeyCode::Enter, KeyModifiers::NONE)
+                if state.top_modal() == Some(ModalKind::Summary) =>
+            {
+                super::InputCommand::display(super::DisplayCommand::ToggleSummary)
+            }
+            (
+                KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown,
+                KeyModifiers::NONE,
+            ) => super::InputCommand::display(super::DisplayCommand::ScrollSummary {
+                files: state.top_modal() == Some(ModalKind::SessionFiles),
+                down: matches!(key.code, KeyCode::Down | KeyCode::PageDown),
+                rows: if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
+                    viewports.summary.height.max(1)
+                } else {
+                    1
+                },
+                width: viewports.summary.width,
+                height: viewports.summary.height,
+            }),
+            _ => super::InputCommand::None,
+        }),
+        ModalKind::ActivityTree | ModalKind::ActivityDetail => Some(super::InputCommand::None),
         ModalKind::Settings => Some(super::InputCommand::action(
             super::InputAction::SettingsEditorKey(key),
         )),

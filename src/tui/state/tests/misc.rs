@@ -583,7 +583,7 @@ fn prompt_insert_backspace_delete_at_cursor() {
 fn prompt_visual_rows_count_explicit_newlines_and_trailing_empty_row() {
     let state = MissionControlState {
         prompt_editor: PromptEditor::new("ab\ncd\n", 0),
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
+        focus_pane: crate::tui::state::TuiFocusPane::Transcript,
         ..Default::default()
     };
 

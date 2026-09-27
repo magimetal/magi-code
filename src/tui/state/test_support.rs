@@ -41,7 +41,7 @@ impl MissionControlState {
         self.selected = index;
         self.activity_follow_tail = false;
         self.set_scroll_offset(&self.scroll_views.activity_tree, index);
-        self.focus_activity_detail();
+        self.open_activity_detail();
         self.reset_detail();
         true
     }

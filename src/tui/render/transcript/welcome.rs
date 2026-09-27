@@ -18,11 +18,13 @@ const LOGO: [&str; 6] = [
 const LOGO_WIDTH: u16 = 75;
 const FULL_WELCOME_MIN_HEIGHT: u16 = 34;
 const SIDE_WELCOME: &str = "This session has no context from the main session. It keeps running in the background when closed. Use it for side tasks that don't need the main conversation.";
-const SHORTCUTS: [(&str, &str); 11] = [
-    ("[Alt-A]", "Show/hide right panel"),
-    ("[Tab/Shift-Tab]", "Next / previous pane"),
+const SHORTCUTS: [(&str, &str); 13] = [
+    ("[Tab]", "Next pane"),
     ("[Alt-P]", "Cycle primary agent"),
-    ("[Alt-1/2]", "Activity / Summary tab"),
+    ("[Shift-Tab]", "Transcript / Changes tab"),
+    ("[Alt-1]", "Show/hide Activity Tree"),
+    ("[Alt-2]", "Show/hide Session Files"),
+    ("[Alt-3]", "Show/hide Summary"),
     ("/skills", "Manage global / project skills"),
     ("/settings", "Edit settings / model availability"),
     ("/side", "Open side-chat agent"),
@@ -337,8 +339,8 @@ fn welcome_lines(
     }
     lines.push(Line::default());
     for (index, (key, description)) in SHORTCUTS.into_iter().enumerate() {
-        if index == 0 || index == 4 {
-            if index == 4 {
+        if index == 0 || key == "/skills" {
+            if key == "/skills" {
                 lines.push(Line::default());
             }
             let heading = if index == 0 {
@@ -906,7 +908,7 @@ mod tests {
         }
         let hotkeys = find_text(buffer, "Useful hotkeys").unwrap();
         let commands = find_text(buffer, "Useful Commands").unwrap();
-        let last_hotkey = find_text(buffer, "[Alt-1/2]").unwrap();
+        let last_hotkey = find_text(buffer, "[Alt-3]").unwrap();
         assert!(hotkeys.1 < last_hotkey.1);
         assert_eq!(commands.1, last_hotkey.1 + 2);
         for x in commands.0..commands.0 + 50 {

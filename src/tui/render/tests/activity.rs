@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn render_activity_tree_scrolls_to_selected_overflow_item() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     for index in 0..10 {
         state.apply_activity_event(ActivityEvent::Started {
             id: ActivityId::new(format!("a{index}")),
@@ -68,6 +69,7 @@ fn render_selected_activity_detail_when_activity_selected_after_scrolling() {
 #[test]
 fn render_activity_tree_includes_compact_metadata_without_raw_detail_noise() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let mut metadata = ActivityMetadata::new("bash cargo test");
     metadata.detail = Some("bash preview: final output only".to_string());
     metadata.fields = vec![
@@ -99,6 +101,7 @@ fn render_activity_tree_includes_compact_metadata_without_raw_detail_noise() {
 #[test]
 fn render_read_activity_tree_uses_canonical_per_target_line_summaries() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let call = crate::providers::ToolCall {
         id: "read-tree".to_string(),
         name: "read".to_string(),
@@ -162,6 +165,7 @@ fn render_read_activity_tree_uses_canonical_per_target_line_summaries() {
 #[test]
 fn render_read_activity_tree_does_not_parse_existing_filename_suffixes() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let call = crate::providers::ToolCall {
         id: "read-filename".to_string(),
         name: "read".to_string(),
@@ -209,6 +213,7 @@ fn render_read_activity_tree_does_not_parse_existing_filename_suffixes() {
 #[test]
 fn render_read_activity_tree_strips_signed_url_parts() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let signed_url = "HTTPS://user:password@example.com/docs?X-Amz-Signature=secret#fragment";
     let call = crate::providers::ToolCall {
         id: "read-signed".to_string(),
@@ -257,6 +262,7 @@ fn render_read_activity_tree_strips_signed_url_parts() {
 #[test]
 fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_widths() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let agent_id = ActivityId::new("agent-realistic-width");
     state.apply_activity_event(ActivityEvent::Started {
         id: agent_id.clone(),
@@ -322,7 +328,7 @@ fn render_activity_tree_combines_agent_preview_and_read_metadata_at_realistic_wi
         summary: Box::new(summary),
     });
 
-    for width in [80 + RIGHT_COLUMN_RAIL_WIDTH, 120 + RIGHT_COLUMN_RAIL_WIDTH] {
+    for width in [120 + RIGHT_COLUMN_RAIL_WIDTH, 180 + RIGHT_COLUMN_RAIL_WIDTH] {
         let backend = TestBackend::new(width, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -378,6 +384,7 @@ fn render_hash_edit_activity_tree_uses_operation_first_summary() {
         arguments: serde_json::json!({"input": input}),
     };
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let mut metadata = ActivityMetadata::new("hash_edit");
     metadata.fields = vec![("bytes".to_string(), "99".to_string())];
     state.apply_activity_event(ActivityEvent::Started {
@@ -392,7 +399,7 @@ fn render_hash_edit_activity_tree_uses_operation_first_summary() {
         label: "hash_edit".to_string(),
     });
 
-    let width = 200 + RIGHT_COLUMN_RAIL_WIDTH;
+    let width = 300 + RIGHT_COLUMN_RAIL_WIDTH;
     let render_tree = |state: &MissionControlState| {
         let backend = TestBackend::new(width, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -450,6 +457,7 @@ fn render_hash_edit_activity_tree_preserves_original_malformed_bytes_after_redac
     };
     let summary = crate::output::tool_display_summary(&call, &result);
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     state.apply_output_event(&OutputEvent::ToolStarted {
         call: Box::new(call.clone()),
         label: "hash_edit".to_string(),
@@ -477,6 +485,7 @@ fn render_hash_edit_activity_tree_preserves_original_malformed_bytes_after_redac
 #[test]
 fn render_subagent_activity_tree_includes_identity_metadata() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let mut metadata = ActivityMetadata::new("g1 • inspect UI");
     metadata.fields = vec![("identity".to_string(), "frontend-dev".to_string())];
     let id = ActivityId::new("subagents/g1");
@@ -492,11 +501,11 @@ fn render_subagent_activity_tree_includes_identity_metadata() {
         preview: "subagent task preview must stay off this row".to_string(),
     });
 
-    let backend = TestBackend::new(200, 20);
+    let backend = TestBackend::new(300, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
-    let layout = layout_for(Rect::new(0, 0, 200, 20), &state);
+    let layout = layout_for(Rect::new(0, 0, 300, 20), &state);
     let rendered = rendered_text_in_area(buffer, layout.activity_tree.expect("activity tree"));
 
     assert!(rendered.contains("g1 • inspect UI • identity: frontend-dev"));
@@ -509,6 +518,7 @@ fn render_subagent_activity_tree_includes_identity_metadata() {
 #[test]
 fn render_activity_tree_omits_nested_assistant_preview() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let parent_id = ActivityId::new("subagents/g1");
     state.apply_activity_event(ActivityEvent::Started {
         id: parent_id.clone(),
@@ -548,10 +558,8 @@ fn render_activity_tree_omits_nested_assistant_preview() {
 
 #[test]
 fn render_activity_tree_shows_mark_for_every_status() {
-    let mut state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::ActivityTree,
-        ..Default::default()
-    };
+    let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     for (label, status, kind) in [
         ("queued-tool", ActivityStatus::Queued, ActivityKind::Tool),
         (
@@ -601,6 +609,7 @@ fn render_activity_tree_shows_mark_for_every_status() {
 #[test]
 fn activity_tree_formats_single_and_grouped_reasoning_without_agent_duplication() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     state.apply_activity_event(ActivityEvent::Started {
         id: ActivityId::new("reasoning-one"),
         parent_id: None,
@@ -619,10 +628,10 @@ fn activity_tree_formats_single_and_grouped_reasoning_without_agent_duplication(
         ]),
     });
 
-    let backend = TestBackend::new(120, 20);
+    let backend = TestBackend::new(180, 20);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
-    let layout = layout_for(Rect::new(0, 0, 120, 20), &state);
+    let layout = layout_for(Rect::new(0, 0, 180, 20), &state);
     let rendered = rendered_text_in_area(
         terminal.backend().buffer(),
         layout.activity_tree.expect("activity tree"),
@@ -640,6 +649,7 @@ fn activity_tree_formats_single_and_grouped_reasoning_without_agent_duplication(
 #[test]
 fn render_activity_tree_shows_sanitized_assistant_preview_with_muted_style() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let id = ActivityId::new("assistant-preview");
     state.apply_activity_event(ActivityEvent::Started {
         id: id.clone(),
@@ -676,6 +686,7 @@ fn render_activity_tree_shows_sanitized_assistant_preview_with_muted_style() {
 #[test]
 fn render_activity_tree_bounds_preview_to_80_column_tree_width() {
     let mut state = MissionControlState::default();
+    state.focus_activity_tree();
     let id = ActivityId::new("assistant-width");
     state.apply_activity_event(ActivityEvent::Started {
         id: id.clone(),

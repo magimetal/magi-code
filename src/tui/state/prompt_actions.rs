@@ -255,9 +255,6 @@ impl MissionControlState {
         self.modals.session_picker = None;
         self.modals.subagent_viewer = None;
         self.modals.activity_detail = None;
-        if self.is_activity_detail_focused() {
-            self.focus_prompt();
-        }
         self.subagent_prompt_drafts.clear();
         self.subagent_controls = Default::default();
         self.subagent_control_namespace.clear();

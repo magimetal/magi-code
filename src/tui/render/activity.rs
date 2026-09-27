@@ -1,4 +1,6 @@
-use super::{bordered_block, pane_text_area, render_scrollbar_with_theme, themed_block_with_theme};
+#[cfg(test)]
+use super::themed_block_with_theme;
+use super::{bordered_block, pane_text_area, render_scrollbar_with_theme};
 use crate::tui::theme::MissionControlTheme;
 use crate::{
     output::{ActivityKind, ActivityStatus, redact_sensitive_text},
@@ -41,9 +43,15 @@ fn activity_tree_text_area(area: Rect) -> Rect {
 
 pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     let theme = state.theme;
-    let activity_focused = state.is_activity_tree_focused() && !state.session_files.focused;
+    let activity_focused = state.is_activity_tree_focused();
     let visible = state.cached_visible_nodes();
-    let block = themed_block_with_theme(theme, "Activity Tree", activity_focused);
+    let block = super::modals::header_modal_block(
+        state,
+        crate::tui::state::ModalKind::ActivityTree,
+        "Activity Tree",
+        "[Enter] detail · [←/→] collapse/expand",
+    );
+    frame.render_widget(ratatui::widgets::Clear, area);
     frame.render_widget(block, area);
     let text_area = activity_tree_text_area(area);
     let visible_rows = text_area.height;

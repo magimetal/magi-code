@@ -90,8 +90,10 @@ pub(super) fn merge_local_settings_values(
     validate_settings_schema_version(&local)?;
     let global_fast = value_at_path(&raw, &["agent", "fast"]).cloned();
     let global_appearance = value_at_path(&raw, &["interface", "appearance"]).cloned();
+    let global_panel_layout = value_at_path(&raw, &["interface", "tui", "panel_layout"]).cloned();
     remove_path(&mut local, &["agent", "fast"]);
     remove_path(&mut local, &["interface", "appearance"]);
+    remove_path(&mut local, &["interface", "tui", "panel_layout"]);
     remove_path(&mut local, &["capabilities", "mcp_approvals"]);
     deep_merge_json(&mut raw, &local);
     if let Some(global_fast) = global_fast {
@@ -103,6 +105,11 @@ pub(super) fn merge_local_settings_values(
         set_path(&mut raw, &["interface", "appearance"], global_appearance)?;
     } else {
         remove_path(&mut raw, &["interface", "appearance"]);
+    }
+    if let Some(layout) = global_panel_layout {
+        set_path(&mut raw, &["interface", "tui", "panel_layout"], layout)?;
+    } else {
+        remove_path(&mut raw, &["interface", "tui", "panel_layout"]);
     }
     Ok(raw)
 }

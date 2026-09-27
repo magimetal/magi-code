@@ -304,8 +304,8 @@ fn side_reopen_keeps_draft_history_and_session_while_primary_switches() {
     app.open_side(&mut ui);
     let modal = ui.conversation_modal.as_ref().unwrap();
     assert_eq!(modal.state.prompt_plain_text(), "unfinished side");
-    assert!(!modal.state.activity_column_visible());
-    assert!(ui.activity_column_visible());
+    assert!(modal.state.transcript_only_layout);
+    assert!(!ui.transcript_only_layout);
     assert_eq!(modal.state.transcript.len(), history_len);
     assert!(ui.transcript.is_empty());
     assert_eq!(
@@ -397,9 +397,11 @@ fn side_cancel_and_reset_never_cancel_primary_or_replace_a_live_worker() {
     });
     assert!(old_session.path().exists());
     let side_ui = &mut ui.conversation_modal.as_mut().unwrap().state;
-    side_ui.toggle_activity_column();
-    assert!(!side_ui.activity_column_visible());
-    assert!(ui.activity_column_visible());
+    side_ui.toggle_activity_tree_modal();
+    side_ui.toggle_session_files_modal();
+    side_ui.toggle_summary_modal();
+    assert!(side_ui.top_modal().is_none());
+    assert!(ui.top_modal().is_none());
     assert!(
         old_sender
             .try_send(TuiEvent::Error("late old event".into()))

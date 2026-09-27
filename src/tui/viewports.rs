@@ -103,12 +103,14 @@ pub(crate) fn key_viewports(
         transcript: transcript_viewport,
         activity_tree: activity_tree_viewport,
         detail: detail_viewport,
-        summary: (if state.session_files.focused {
-            layout.detail
-        } else {
-            layout.summary
-        })
-        .map(|area| render::summary_section_body(area, state.session_files.focused)),
+        summary: match state.top_modal() {
+            Some(state::ModalKind::SessionFiles) => layout
+                .detail
+                .map(|area| render::summary_section_body(area, true)),
+            _ => layout
+                .summary
+                .map(|area| render::summary_section_body(area, false)),
+        },
         system_prompt: system_prompt_viewport,
         rewind_modal: render::rewind_modal_text_area(terminal_area).map(|area| {
             input::SystemPromptViewport {
