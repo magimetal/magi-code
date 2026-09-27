@@ -38,12 +38,11 @@ Reads reject oversize or invalid UTF-8 without loading unbounded bodies. Profile
 
 Assistant templates are assembled before dynamic `AGENTS.md` content. Bundled defaults are `prompts/system.md`, `prompts/tools.md`, `prompts/skills.md`, and `prompts/subagents.md`. Override them at `~/.magi-code/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.
 
-Variables are exact and case-sensitive: use `{{has_ripgrep}}`, not `{{ has_ripgrep }}`. Unknown or malformed variables fail immediately with the fragment and offending token.
+Variables are exact and case-sensitive: use `{{operating_system}}`, not `{{ operating_system }}`. Unknown or malformed variables fail immediately with the fragment and offending token.
 
 | Variable | Valid fragments | Value |
 | --- | --- | --- |
-| `{{has_ripgrep}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | `ripgrep is available` or `ripgrep is not available`, from a bounded local `rg --version` check. |
-| `{{operating_system}}` | Same four fragments | `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>`. |
+| `{{operating_system}}` | `system.md`, `tools.md`, `skills.md`, `compact.md` | `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>`. |
 | `{{terminal_environment}}` | Same four fragments | Bounded summary of `TERM_PROGRAM`, `TERM`, and `COLORTERM`, or `terminal environment is unspecified`. |
 | `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `skills.md` | Enabled names as `- skill-name`, optionally followed by `: description` from trimmed non-empty frontmatter; `- none` if empty. |
 | `{{LIST_SUBAGENTS}}` | `subagents.md` only | Identity metadata, without profile prompt bodies. |

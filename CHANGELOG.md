@@ -18,6 +18,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Remove the `{{has_ripgrep}}` prompt template variable and its startup `rg --version` probe; custom prompt overrides using it now fail with an unsupported-variable error. Bundled prompts now push proactive `code_mode` use, autonomous continuation, and dedicated file tools over `bash`, and point to the 0.91.0 feature docs.
+
 - Remove the optional `jev` agent tool and its enable setting. Other Jev features remain available; existing `internal_tooling.jev.agent_tool` settings are ignored.
 - Consolidate tool availability under `/settings` → Tools: retire `/tools`, open the existing tool picker from Settings, include Code Mode and Magi Control, and keep tool-specific options in the same category.
 - Increase the Bash tool's default timeout from 30 to 600 seconds and its maximum from 300 to 600 seconds. Code Mode host-tool waits do not consume its JavaScript execution budget.
