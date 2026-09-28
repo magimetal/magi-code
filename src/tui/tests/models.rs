@@ -101,7 +101,7 @@ fn primary_agent_selection_persistence_writes_id_and_none() {
     reap_owned_worker(
         &mut app,
         &mut state,
-        MissionControlApp::reap_settings_persistence_worker,
+        MissionControlApp::poll_settings_until_idle,
     );
     assert_eq!(state.status, "primary agent selected: tars");
     assert_eq!(
@@ -115,7 +115,7 @@ fn primary_agent_selection_persistence_writes_id_and_none() {
     reap_owned_worker(
         &mut app,
         &mut state,
-        MissionControlApp::reap_settings_persistence_worker,
+        MissionControlApp::poll_settings_until_idle,
     );
     assert_eq!(state.status, "primary agent selection cleared");
     assert_eq!(
@@ -139,7 +139,7 @@ fn primary_agent_selection_persistence_reports_invalid_id_without_write() {
     reap_owned_worker(
         &mut app,
         &mut state,
-        MissionControlApp::reap_settings_persistence_worker,
+        MissionControlApp::poll_settings_until_idle,
     );
     assert!(
         state.status.contains("failed to save setting"),

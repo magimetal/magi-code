@@ -33,6 +33,14 @@ impl MissionControlApp {
         self.reap_auth_worker(ui);
         self.auth_worker.is_none()
     }
+
+    pub(in crate::tui) fn poll_settings_until_idle(
+        &mut self,
+        ui: &mut state::MissionControlState,
+    ) -> bool {
+        self.reap_settings_persistence_worker(ui);
+        !self.settings_persistence.is_pending()
+    }
 }
 
 pub(super) fn apply_prompt_key_burst_event(
