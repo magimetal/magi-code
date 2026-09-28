@@ -190,9 +190,12 @@ pub(super) fn project_code_mode_card(
             warnings.len() - 2
         ));
     }
-    let mut activity_rows = Vec::new();
-    if running {
-        for child in children.iter().rev().take(TOOL_PREVIEW_LINES).rev() {
+    let activity_rows = children
+        .iter()
+        .rev()
+        .take(TOOL_PREVIEW_LINES)
+        .rev()
+        .map(|child| {
             let name = child.transcript_tool_name.as_deref().unwrap_or("tool");
             // Generic cards preview raw results; keep those in activity details.
             let target = if ToolCapability::from_dispatch_name(name).is_some() {
@@ -201,15 +204,15 @@ pub(super) fn project_code_mode_card(
             } else {
                 String::new()
             };
-            activity_rows.push(TranscriptCardActivityRow {
+            TranscriptCardActivityRow {
                 label: format!("{}  {target}", compact_line(name))
                     .trim_end()
                     .to_string(),
                 status: transcript_status_from_activity(child.status),
                 activity_id: child.id.clone(),
-            });
-        }
-    }
+            }
+        })
+        .collect();
     if let Some(execution) = execution {
         let changed = count("changed_path_count", 0);
         let incomplete = execution["changed_paths_incomplete"].as_bool() == Some(true);
