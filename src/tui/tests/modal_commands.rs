@@ -127,6 +127,7 @@ fn submit_system_prompt_prepares_named_source_cards_without_provider_or_session_
         [
             "System instructions",
             "Tools",
+            "Code mode",
             "Subagents",
             "Skills",
             &format!("Instructions · {}", paths.user_agents.display()),

@@ -335,7 +335,7 @@
       "type": "object",
       "properties": {
         "compact_direct_tools": { "type": "boolean", "default": false },
-        "enabled": { "type": "boolean", "default": false },
+        "enabled": { "type": "boolean", "default": true },
         "limits": {
           "$ref": "#/$defs/CodeModeLimits",
           "default": {
@@ -1581,7 +1581,7 @@
           "$ref": "#/$defs/CodeModeToolSettings",
           "default": {
             "compact_direct_tools": false,
-            "enabled": false,
+            "enabled": true,
             "limits": {
               "max_inner_calls": 100,
               "max_inner_result_bytes": 1048576,

@@ -2493,7 +2493,7 @@ fn settings_save_does_not_wait_for_derived_settings_lock_and_rejects_overlap() {
 }
 
 #[test]
-fn settings_tool_availability_opens_nested_picker_and_enables_code_mode() {
+fn settings_tool_availability_opens_nested_picker_and_disables_code_mode() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(2);
     let mut app = test_app(&temp, sender);
@@ -2523,14 +2523,14 @@ fn settings_tool_availability_opens_nested_picker_and_enables_code_mode() {
     assert!(rows.iter().any(|row| row.name == "magi_control"));
     assert!(
         rows.iter()
-            .any(|row| row.name == "code_mode" && !row.enabled)
+            .any(|row| row.name == "code_mode" && row.enabled)
     );
 
-    app.set_tool_enabled("code_mode", true, &mut ui);
+    app.set_tool_enabled("code_mode", false, &mut ui);
     finish_settings_save(&mut app, &mut ui);
-    assert!(app.settings.tools.code_mode.enabled);
+    assert!(!app.settings.tools.code_mode.enabled);
     assert!(
-        crate::config::read_settings(&app.config.paths)
+        !crate::config::read_settings(&app.config.paths)
             .unwrap()
             .tools
             .code_mode
@@ -2543,7 +2543,7 @@ fn settings_tool_availability_opens_nested_picker_and_enables_code_mode() {
             .unwrap()
             .rows
             .iter()
-            .any(|row| { row.name == "code_mode" && row.enabled })
+            .any(|row| { row.name == "code_mode" && !row.enabled })
     );
     ui.close_tools_modal();
     assert_eq!(ui.top_modal(), Some(state::ModalKind::Settings));

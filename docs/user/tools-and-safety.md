@@ -28,7 +28,7 @@ Shell guardrails inspect commands and bound execution, but they are not an opera
 
 ## Batch tool calls with Code Mode
 
-Code Mode lets the agent run a short JavaScript script that calls existing tools in one batch, such as reading many files, filtering search results, or applying repeated edits. It is off by default. Enable it under `/settings` → Tools → Code Mode, save, and restart.
+Code Mode lets the agent run a short JavaScript script that calls existing tools in one batch, such as reading many files, filtering search results, or applying repeated edits. It is on by default. Disable it under `/settings` → Tools → Code Mode, save, and restart.
 
 Every inner call keeps normal approvals, hooks, cancellation, and session records. Nested calls appear in the Activity Tree. The transcript card shows intent, live progress, call counts, elapsed time, and changed files. Its model-response token count is an estimate, not billed usage.
 

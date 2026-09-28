@@ -115,7 +115,7 @@ pub struct CodeModeToolSettings {
 impl Default for CodeModeToolSettings {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             compact_direct_tools: false,
             nudges_enabled: true,
             limits: Default::default(),

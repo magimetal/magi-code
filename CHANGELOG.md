@@ -22,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Enable Code Mode by default (`capabilities.tools.code_mode.enabled: true`). `compact_direct_tools` stays off, so direct tools remain in the inventory. Settings that explicitly save `enabled: false` keep it off; disable it under `/settings` → Tools → Code Mode, then restart.
 - Match Code Mode cards to other dynamic cards: bordered `Intent:` text, a fixed-height nested-call feed, shared spinners and completion highlights, and consistent status colors. Show live call counts instead of redundant running/pending labels; preserve reduced-motion behavior, copying, and failure summaries.
 - Keep the Code Mode nested-call box visible after the script finishes. Rows keep their final statuses so completed batches show which calls ran.
 - Show the full compaction summary in the primary Mission Control transcript card instead of cutting it off at 32 lines or 4 KiB with `… [truncated]`. Summaries stay redacted and sanitized.

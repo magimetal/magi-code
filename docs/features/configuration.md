@@ -294,7 +294,7 @@ See [Instructions, prompts, skills, and primary agents](instructions-prompts-ski
 
 ### Code Mode
 
-`capabilities.tools.code_mode` controls opt-in JavaScript tool batches. Defaults: `enabled: false`, `compact_direct_tools: false`, `nudges_enabled: true`. Compact mode requires Code Mode enabled; hiding tools from direct inventory does not disable them internally. Resource budgets live under `limits` and require positive finite values. All fields support global/project settings and the Tools editor tab; restart to apply runtime changes. See [Code Mode](code-mode.md) for defaults, SDK methods, cancellation behavior, and partial-effect recovery.
+`capabilities.tools.code_mode` controls JavaScript tool batches. Defaults: `enabled: true`, `compact_direct_tools: false`, `nudges_enabled: true`. Compact mode requires Code Mode enabled; hiding tools from direct inventory does not disable them internally. Resource budgets live under `limits` and require positive finite values. All fields support global/project settings and the Tools editor tab; restart to apply runtime changes. See [Code Mode](code-mode.md) for defaults, SDK methods, cancellation behavior, and partial-effect recovery.
 
 ### File paths and shell commands
 

@@ -5,7 +5,7 @@ fn code_mode_settings_merge_edit_roundtrip_and_validate() {
     let temp = tempfile::tempdir().unwrap();
     let (paths, local) = paths_with_local_settings(&temp);
     let defaults = load_settings_editor(&paths, SettingsScope::Global).unwrap();
-    assert!(!defaults.tools.code_mode.enabled);
+    assert!(defaults.tools.code_mode.enabled);
     assert!(!defaults.tools.code_mode.compact_direct_tools);
     assert!(defaults.tools.code_mode.nudges_enabled);
     save_settings_editor(
