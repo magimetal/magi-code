@@ -195,7 +195,6 @@ mod tests {
             r#"
 import json, os, sys, time
 mode = {mode:?}
-seen = []
 
 def read_msg():
     header = b''
@@ -230,15 +229,17 @@ while True:
         if mode == 'inbound_request':
             send({{'jsonrpc':'2.0','id':'server-1','method':'workspace/configuration','params':{{'items':[{{}}]}}}})
             read_msg()
-        send({{'jsonrpc':'2.0','id':msg['id'],'result':{{'capabilities':{{'textDocumentSync':1,'referencesProvider':True}}}}}})
+        send({{'jsonrpc':'2.0','id':msg['id'],'result':{{'capabilities':{{'textDocumentSync':1}}}}}})
     elif method == 'initialized':
-        pass
+        if mode == 'closed_stdin':
+            os.close(sys.stdin.fileno())
+            send({{'jsonrpc':'2.0','method':'test/closedStdin'}})
+            time.sleep(30)
+            break
     elif method == 'textDocument/didOpen':
-        td = msg['params']['textDocument']; seen.append('open'); publish(td['uri'], td['version'])
+        td = msg['params']['textDocument']; publish(td['uri'], td['version'])
     elif method == 'textDocument/didChange':
-        td = msg['params']['textDocument']; seen.append('change'); publish(td['uri'], td['version'])
-        uri = msg['params']['textDocument']['uri']
-        send({{'jsonrpc':'2.0','id':msg['id'],'result':[{{'uri':uri,'range':{{'start':{{'line':2,'character':3}},'end':{{'line':2,'character':4}}}}}}]}})
+        td = msg['params']['textDocument']; publish(td['uri'], td['version'])
     elif method == 'shutdown':
         send({{'jsonrpc':'2.0','id':msg['id'],'result':None}})
     elif method == 'exit':
@@ -266,54 +267,77 @@ while True:
     }
 
     #[test]
-    fn client_initialize_initialized_sync_diagnostics_references_shutdown() {
+    fn client_initializes_syncs_fresh_diagnostics_and_shuts_down() {
         let temp = tempfile::TempDir::new().unwrap();
         let path = temp.path().join("lib.rs");
         fs::write(&path, "fn main() {}\n").unwrap();
         let mut client = start_client("normal", temp.path());
         let deadline = Instant::now() + Duration::from_secs(2);
 
-        let (version, started) = client
-            .sync_full_document(
-                &path,
-                "fn main() {}\n".to_string(),
-                deadline,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-        let diagnostics = client
-            .wait_for_fresh_diagnostics(
-                &path,
-                version,
-                started,
-                deadline,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-        assert_eq!(diagnostics[0].message, "fake diagnostic");
-
-        let (version, started) = client
-            .sync_full_document(
-                &path,
-                "fn main(){ let x = ; }\n".to_string(),
-                deadline,
-                &AgentCancellation::default(),
-            )
-            .unwrap();
-        assert_eq!(version, DocumentVersion(2));
-        assert!(
-            client
+        for (expected_version, text) in [
+            (1, "fn main() {}\n"),
+            (2, "fn main(){ let x = ; }\n"),
+            (3, "fn main(){ let x = 1; }\n"),
+        ] {
+            let (version, started) = client
+                .sync_full_document(
+                    &path,
+                    text.to_string(),
+                    deadline,
+                    &AgentCancellation::default(),
+                )
+                .unwrap();
+            assert_eq!(version, DocumentVersion(expected_version));
+            let diagnostics = client
                 .wait_for_fresh_diagnostics(
                     &path,
                     version,
                     started,
                     deadline,
-                    &AgentCancellation::default()
+                    &AgentCancellation::default(),
                 )
-                .is_some()
-        );
+                .unwrap();
+            assert_eq!(diagnostics[0].message, "fake diagnostic");
+        }
 
         client.shutdown();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sync_reports_closed_server_stdin_and_reaps_server() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("lib.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+        let mut client = start_client("closed_stdin", temp.path());
+        let ready_deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Some(notification) = client.transport.try_recv_notification() {
+                assert_eq!(notification.method, "test/closedStdin");
+                break;
+            }
+            assert!(
+                Instant::now() < ready_deadline,
+                "server did not close stdin"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let error = client
+            .sync_full_document(
+                &path,
+                "fn main() {}\n".to_string(),
+                Instant::now() + Duration::from_secs(2),
+                &AgentCancellation::default(),
+            )
+            .unwrap_err();
+
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
+        assert!(client.is_closed());
+        assert!(!client.transport.is_process_running());
     }
 
     #[test]
