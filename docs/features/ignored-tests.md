@@ -1,6 +1,6 @@
 # Ignored tests
 
-Ignored tests are manual release-mode diagnostics, live provider checks, a private-data profile, and a known failing regression. Normal CI does not run them. Keep the local diagnostics opt-in: their large fixtures and timing comparisons are unsuitable for routine correctness runs. Keep live/private checks behind explicit operator selection. Keep the cursor regression ignored until its failure is fixed, then move it into the normal suite.
+Ignored tests are release-mode diagnostics, live provider checks, a private-data profile, and a known failing regression. Normal pull-request CI does not run them. The separate [Ignored diagnostics workflow](../../.github/workflows/ignored-diagnostics.yml) runs local diagnostics weekly and on manual dispatch. Keep live/private checks behind explicit operator selection. Keep the cursor regression ignored until its failure is fixed, then move it into the normal suite.
 
 ## Run one test
 
@@ -16,7 +16,7 @@ List executable ignored tests without running them:
 cargo test --locked --lib -- --ignored --list
 ```
 
-The inventory below contains 41 tests: 35 local diagnostics, four live checks, one private profile, and one known failing regression. Each row is retained for the stated purpose; a passing measurement does not establish production coverage or physical-terminal performance. Several diagnostics also contain correctness assertions, so do not discard them merely because they are ignored.
+The inventory below contains 43 tests: 37 local diagnostics, four live checks, one private profile, and one known failing regression. Each row is retained for the stated purpose; a passing measurement does not establish production coverage or physical-terminal performance. Several diagnostics also contain correctness assertions, so do not discard them merely because they are ignored.
 
 ## Local diagnostic batch
 
@@ -30,9 +30,21 @@ PROFILE_TUI_RENDER_BACKEND=test cargo test --locked --release --lib -- \
   --skip render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing_visible
 ```
 
-This selects the 35 local diagnostics in this inventory. Recheck the list after adding ignored tests; name filters are not a security boundary. The command can take several minutes and uses temporary filesystem fixtures, repository reads and child processes. It does not run live-provider or private-session tests. Do not substitute `--include-ignored`.
+This selects the 37 local diagnostics in this inventory. Recheck the list after adding ignored tests; name filters are not a security boundary. The command can take several minutes and uses temporary filesystem fixtures, repository reads and child processes. It does not run live-provider or private-session tests. Do not substitute `--include-ignored`.
 
 For isolated CPU/RSS measurements use [CPU profiling](cpu-hotspot-profiling.md) or [memory profiling](memory-usage-profiling.md). Those scripts cover subsets, not all ignored tests. See also [repeated setup](repeated-setup-benchmarks.md) and [session replay reuse](session-replay-reuse.md). The render aggregate duplicates its individual scenarios intentionally for comparison; use `--exact` to avoid running both when measuring one.
+
+## Diagnostic CI
+
+The `Ignored diagnostics` workflow uses macOS, release mode, `TestBackend`, and one test thread. It runs each local diagnostic by exact name, verifying that name exists in the executable ignored-test list before execution. Update its explicit list when changing the local inventory. Live/private tests and the known cursor failure are excluded, not marked passed.
+
+Weekly and manual runs keep expensive workloads outside pull-request checks. Workflow logs retain measurements and assertion failures; existing assertions still fail the job, including the replay benchmark's 25% speedup requirement. No new latency threshold or cross-machine performance comparison is imposed. The workflow also runs the six offline PTY-observer/fixture checks; it does not run the full application PTY measurement. No provider credentials are supplied; this is not a network sandbox.
+
+Run manually from GitHub Actions or:
+
+```sh
+gh workflow run ignored-diagnostics.yml
+```
 
 ## Local diagnostics
 
@@ -67,11 +79,13 @@ For isolated CPU/RSS measurements use [CPU profiling](cpu-hotspot-profiling.md) 
 | `test_support::profile_harness::scroll::profile_scroll_transcript_selection` | Measure deep-history scrolling with active text selection. |
 | `test_support::repeated_setup_bench::profile_issue_379_repeated_setup_paths` | Compare startup, profile/config discovery, provider selection and request-schema reuse; provider stub never sends requests. |
 | `tools::fs_cache::tests::filesystem_cache_large_directory_measurement` | Measure cached listing of 10,000 temporary files. |
+| `tui::controller::app::tests::profile_typing_under_streaming_load` | Check draft edits reach rendered prompt while output remains queued; measure idle, streaming and 120-turn history cases. Scripts controller components, not complete event loop or physical display. |
 | `tui::controller::pacing::tests::scroll_coalescing_burst_measurement` | Measure bursts of 8, 128 and 1,023 wheel events; checks bounded coalescing and event accounting. |
 | `tui::render::activity::tests::optimization_harness_measures_large_activity_detail_render` | Render 5,000 output lines; checks retained body length. |
 | `tui::render::text_modal_viewport_tests::text_modal_large_document_workload` | Compare visible-only and full-document rendering at multiple scroll offsets. |
 | `tui::render::transcript::tests::transcript_test_backend_measurement` | Measure 100 warmed frames over a 500-entry transcript. |
 | `tui::transcript_cards::tests::cache::transcript_projection_and_thinking_measurement` | Measure cached frames, focus/width changes, selection and thinking deltas. |
+| `tui::transcript_cards::visual_lines::streaming_tests::profile_large_response_first_display_and_resize` | Measure fresh/cached/retained-width projection for large ASCII and Unicode responses; check visible body and text preservation after resizing. |
 | `tui::transcript_cards::visual_lines::streaming_tests::streaming_viewport_large_response_workload` | Compare visible-only projection, forced rebuild and full-format reference across small/large ASCII and Unicode responses. |
 
 ## Live provider checks
