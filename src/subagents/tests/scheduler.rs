@@ -570,52 +570,65 @@ fn stalled_child_scheduler_drains_worker_before_returning() {
 
 #[test]
 fn scheduler_cancellation_drain_retains_task_finished_before_deadline() {
-    let temp = tempfile::TempDir::new().unwrap();
-    let mut scheduler = SubagentScheduler::new(
-        vec![SubagentTask {
-            mode: Default::default(),
-            intent: "race completion with cancellation".into(),
-            agent: None,
-            identity: None,
-            context: None,
-            cwd: None,
-        }],
-        1,
-        config(Arc::new(CountingProvider::new("never")), temp.path()),
-        ActivityId::new("subagents"),
-    )
-    .unwrap();
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    let (release_tx, release_rx) = std::sync::mpsc::channel();
-    let (event_sent_tx, event_sent_rx) = std::sync::mpsc::channel();
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let worker = thread::spawn(move || {
-        send_terminal_worker_event(
-            &sender,
-            WorkerEvent::TaskFinished {
-                index: 0,
-                result: Box::new(completed_result("g1", Some(7))),
-            },
-        );
-        event_sent_tx.send(()).unwrap();
-        release_rx.recv().unwrap();
-        done_tx.send(()).unwrap();
-    });
-    event_sent_rx
-        .recv_timeout(Duration::from_millis(100))
-        .expect("TaskFinished must be queued before cancellation drain");
-    let mut workers = vec![worker];
-    let mut results = vec![None];
-    let warning = scheduler
-        .cancel_and_drain_workers(&mut workers, &receiver, &mut results)
-        .unwrap()
-        .expect("blocked worker cleanup warning");
-    assert!(warning.contains("cleanup incomplete"), "{warning}");
-    let result = results[0].as_ref().expect("completed result retained");
-    assert_eq!(result.status, SubagentStatus::Completed);
-    assert_eq!(result.total_tokens, Some(7));
-    release_tx.send(()).unwrap();
-    done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    for worker_finished in [false, true] {
+        let temp = tempfile::TempDir::new().unwrap();
+        let mut scheduler = SubagentScheduler::new(
+            vec![SubagentTask {
+                mode: Default::default(),
+                intent: "race completion with cancellation".into(),
+                agent: None,
+                identity: None,
+                context: None,
+                cwd: None,
+            }],
+            1,
+            config(Arc::new(CountingProvider::new("never")), temp.path()),
+            ActivityId::new("subagents"),
+        )
+        .unwrap();
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+        let (event_sent_tx, event_sent_rx) = std::sync::mpsc::sync_channel(1);
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel(1);
+        let worker = thread::spawn(move || {
+            send_terminal_worker_event(
+                &sender,
+                WorkerEvent::TaskFinished {
+                    index: 0,
+                    result: Box::new(completed_result("g1", Some(7))),
+                },
+            );
+            event_sent_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            done_tx.send(()).unwrap();
+        });
+        event_sent_rx
+            .recv_timeout(Duration::from_millis(100))
+            .expect("TaskFinished must be queued before cancellation drain");
+        let mut workers = if worker_finished {
+            release_tx.send(()).unwrap();
+            worker.join().unwrap();
+            // Joining every worker does not imply its queued result was applied.
+            Vec::new()
+        } else {
+            vec![worker]
+        };
+        let mut results = vec![None];
+        let warning = scheduler
+            .cancel_and_drain_workers(&mut workers, &receiver, &mut results)
+            .unwrap();
+        if worker_finished {
+            assert!(warning.is_none(), "{warning:?}");
+        } else {
+            let warning = warning.expect("blocked worker cleanup warning");
+            assert!(warning.contains("cleanup incomplete"), "{warning}");
+            release_tx.send(()).unwrap();
+        }
+        done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let result = results[0].as_ref().expect("completed result retained");
+        assert_eq!(result.status, SubagentStatus::Completed);
+        assert_eq!(result.total_tokens, Some(7));
+    }
 }
 
 #[test]
