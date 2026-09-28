@@ -55,7 +55,6 @@ struct ManagedServer {
     unexpected_failures: u8,
     disabled_for_session: bool,
     last_used: Instant,
-    notice_emitted: bool,
 }
 
 pub(crate) struct EditDiagnosticsRequest<'a> {
@@ -247,7 +246,6 @@ impl LspManager {
                         unexpected_failures: 0,
                         disabled_for_session: false,
                         last_used: Instant::now(),
-                        notice_emitted: false,
                     }))
                 })
                 .clone(),
@@ -267,7 +265,6 @@ impl LspManager {
         if server.client.is_none() {
             if server.unexpected_failures >= MAX_UNEXPECTED_FAILURES_PER_SESSION {
                 server.disabled_for_session = true;
-                server.notice_emitted = true;
                 anyhow::bail!("LSP server unexpected failure limit reached");
             }
             let timeout = deadline.saturating_duration_since(Instant::now());
@@ -288,7 +285,6 @@ impl LspManager {
                     server.unexpected_failures = server.unexpected_failures.saturating_add(1);
                     if server.unexpected_failures >= MAX_UNEXPECTED_FAILURES_PER_SESSION {
                         server.disabled_for_session = true;
-                        server.notice_emitted = true;
                     }
                     return Err(error);
                 }
@@ -307,7 +303,6 @@ impl LspManager {
         }
         if server.unexpected_failures >= MAX_UNEXPECTED_FAILURES_PER_SESSION {
             server.disabled_for_session = true;
-            server.notice_emitted = true;
         }
         client
     }
@@ -342,7 +337,7 @@ mod tests {
     fn fake_server_script(mode: &str) -> String {
         format!(
             r#"
-import json, sys, time
+import json, os, sys, time
 mode = {mode:?}
 root_uri = None
 
@@ -372,14 +367,10 @@ while True:
     if method == 'initialize':
         if mode == 'crash':
             sys.exit(7)
-        if mode == 'crash_after_initialize':
-            root_uri = msg.get('params', {{}}).get('rootUri')
-            send({{'jsonrpc':'2.0','id':msg['id'],'result':{{'capabilities':{{'textDocumentSync':1,'referencesProvider':True}}}}}})
-            continue
         root_uri = msg.get('params', {{}}).get('rootUri')
         if mode == 'stale_unversioned' and root_uri:
             send({{'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{{'uri':root_uri.rstrip('/') + '/lib.rs','diagnostics':[{{'range':{{'start':{{'line':0,'character':0}},'end':{{'line':0,'character':1}}}},'severity':1,'source':'fake','message':'old unversioned'}}]}}}})
-        send({{'jsonrpc':'2.0','id':msg['id'],'result':{{'capabilities':{{'textDocumentSync':1,'referencesProvider':True}}}}}})
+        send({{'jsonrpc':'2.0','id':msg['id'],'result':{{'capabilities':{{'textDocumentSync':1}}}}}})
     elif method == 'initialized':
         if mode == 'crash_after_initialize':
             sys.exit(8)
@@ -392,10 +383,11 @@ while True:
         td = msg['params'].get('textDocument', {{}})
         uri = td.get('uri')
         version = td.get('version')
+        if mode == 'closed_stdin_after_sync':
+            os.close(0)
         send({{'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{{'uri':uri,'version':version,'diagnostics':[{{'range':{{'start':{{'line':0,'character':0}},'end':{{'line':0,'character':1}}}},'severity':1,'source':'fake','message':'boom'}}]}}}})
-    elif method == 'textDocument/references':
-        uri = msg['params']['textDocument']['uri']
-        send({{'jsonrpc':'2.0','id':msg['id'],'result':[{{'uri':uri,'range':{{'start':{{'line':1,'character':0}},'end':{{'line':1,'character':1}}}}}}]}})
+        if mode == 'closed_stdin_after_sync':
+            time.sleep(30)
     elif method == 'shutdown':
         send({{'jsonrpc':'2.0','id':msg['id'],'result':None}})
     elif method == 'exit':
@@ -708,5 +700,36 @@ while True:
             server.unexpected_failures,
             MAX_UNEXPECTED_FAILURES_PER_SESSION
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closed_server_stdin_discards_client_and_bounds_restarts() {
+        let temp = tempfile::TempDir::new().unwrap();
+        let path = temp.path().join("lib.rs");
+        fs::write(&path, "fn main() {}\n").unwrap();
+        let manager = LspManager::new(
+            settings_with_fake("closed_stdin_after_sync"),
+            temp.path().to_path_buf(),
+        );
+        let sync = |edit| {
+            manager.sync_and_wait_diagnostics(
+                EditDiagnosticsRequest {
+                    path: &path,
+                    content: format!("fn main() {{ /* edit {edit} */ }}\n"),
+                },
+                Instant::now() + Duration::from_secs(2),
+                &AgentCancellation::default(),
+            )
+        };
+
+        for cycle in 0..3 {
+            // Diagnostics acknowledge stdin is closed while stdout stays open.
+            // The next edit must fail during sync, not during diagnostics wait.
+            assert!(sync(cycle * 2).unwrap().contains("boom"));
+            assert!(sync(cycle * 2 + 1).is_none());
+        }
+        // A new client would report diagnostics; the failure cap prevents it.
+        assert!(sync(6).is_none());
     }
 }
