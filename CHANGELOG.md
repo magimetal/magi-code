@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.95.0] - 2026-09-27
+
 ### Added
 
 - Add Claude subscription compaction controls under `/settings` → Agent settings: separate thresholds, a compaction reserve, and a toggle that requires another compaction provider when disabled. Claude subscription runs have no per-run compaction-count cap.
