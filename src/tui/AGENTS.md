@@ -12,7 +12,7 @@ Mission Control connects terminal input, worker events, and display projections.
 | Terminal restoration and graphics | `terminal.rs`, `terminal/` |
 | Loop, input capture, pacing, worker reconciliation | `controller/`, `worker.rs` |
 | Semantic input, display state, drawing | `input/`, `state/`, `render/` |
-| Session picker and hydration | `sessions/` |
+| Session picker, previews, prune command | `sessions/commands.rs`; recorded events → display state: `sessions/history.rs` |
 | Transcript storage, cards, selection projection | `transcript.rs`, `transcript_cards/`, `transcript_projection.rs` |
 | Diff page and refresh/save worker | `diff.rs`, `diff/render.rs`, `diff/worker.rs` |
 | Settings drafts and geometry | `settings_editor.rs`, `settings_editor/render.rs` |
@@ -42,3 +42,10 @@ Mission Control connects terminal input, worker events, and display projections.
 - Prompt history is local display data, never provider context. Filesystem work stays in startup/run workers; durable user-prompt and steering announcements record submissions, not automatic continuations. Child and side prompts remain excluded. Right Arrow accepts only a painted suggestion at draft end; token completion takes priority.
 - `perf.rs` measures scroll apply-to-successful-draw time, not input queue wait or physical display latency.
 - Terminal restoration must cover errors and panics. Use the owning module's existing tests and inherited verification commands.
+
+## Session picker and hydration
+
+- `sessions/commands.rs` may read session files and call owning session APIs; `sessions/history.rs` only hydrates display state and never writes session data. `execute_prune_sessions_command` stays independent of UI state.
+- Picker rows reverse manager ordering and filter to the resolved cwd scope. Preserve preview scan/event/message limits; missing files yield empty previews, failures compact error states, partial scans marked partial. Previews never replace active session state.
+- `preserve_critical_tui_events` retains at most one 1024-event snapshot, excluding previews; the controller drains it before live events and never requeues it.
+- Hydration preserves recorded timestamps and automatic-prompt provenance, groups reasoning, restores final assistant text without duplicating streamed chunks, and bounds subagent replay size/depth with sanitized, redacted text.

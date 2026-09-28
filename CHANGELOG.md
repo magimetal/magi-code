@@ -115,6 +115,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Move retired design RFCs from `docs/rfc/` to `docs/archive/rfc/`, rename `docs/documentation-audit.md` to `docs/documentation-guide.md`, and move the build-time dependency inventory to `docs/build-proc-macro-inventory.md`.
 - `AGENTS.md`: new modules use `foo.rs` + `foo/`, not `foo/mod.rs`; existing files migrate under #675.
 - Update the website for 0.91.0: add a Code Mode chapter above Activity Tree, rebuild the Mission Control hero around the current header, Transcript/Changes rail, and stacked or pinned panels, and add Jev Bash file tracking. Refresh user, feature, and README guidance for Code Mode, Bash tracking, `/settings` → Tools, and Claude compaction settings; regenerate the documentation site.
+- Regenerate the `AGENTS.md` hierarchy: fold the prompt, CLI, command, hook, LSP, output, rendering, shell, grep, and TUI session guides into their parent guides; add prompt ownership, CI semver checks, and site-doc generation to the root guide.
 
 ### Fixed
 

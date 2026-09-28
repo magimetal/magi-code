@@ -3,7 +3,7 @@
 
 ## Overview
 
-`magi-code` is a repository-aware coding-agent CLI using Rust 2024 / Rust 1.88. The single binary is `magi-code`; `src/lib.rs` exposes process entrypoints `run_from_env()` and `run_from_env_with_exit_code()`.
+`magi-code` is a repository-aware coding-agent CLI using Rust 2024 / Rust 1.88. The single binary is `magi-code` (`src/bin/magi-code.rs`); `src/lib.rs` exposes process entrypoints `run_from_env()` and `run_from_env_with_exit_code()`.
 
 Mission Control is the conversation interface and requires TTY stdin/stdout. `--prompt` queues an initial prompt. There is no daemon, application service, `--app`, text REPL, print mode, positional prompt, `--tui`, or `--color`.
 
@@ -13,18 +13,18 @@ Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP 
 
 | Task | Location |
 | --- | --- |
-| Runtime ownership and shared helpers | `src/AGENTS.md`, `src/lib.rs` |
-| CLI modes and slash commands | `src/cli/`, `src/commands/` |
+| Runtime ownership, small subsystems (CLI, commands, hooks, LSP, output, rendering, shell) | `src/AGENTS.md`, `src/lib.rs` |
 | Agent turns and continuation | `src/agent/` |
 | Provider requests, authentication, streaming, retries | `src/providers/` |
 | Settings, credentials, durable writes | `src/config/`, `src/persistence.rs`, `src/login.rs` |
 | Session history, replay, compaction | `src/sessions/`, `src/context/`, `src/compaction.rs` |
-| Tools, processes, MCP, diagnostics | `src/tools/`, `src/shell/`, `src/mcp/`, `src/lsp/` |
-| Instructions, skills, subagents | `prompts/`, `src/instructions/`, `src/skills/`, `src/subagents/` |
-| Hooks, events, display formatting | `src/hooks/`, `src/output/`, `src/rendering/` |
+| Tools, MCP, subagents | `src/tools/`, `src/mcp/`, `src/subagents/` |
+| Code Mode sandbox | `src/code_mode.rs`, `src/code_mode/` |
+| Instructions and skill discovery | `src/instructions.rs`, `src/instructions/`, `src/skills.rs` |
+| Provider-visible prompt templates | `prompts/` (see Prompts below) |
 | Mission Control | `src/tui/` |
-| Offline tool-output measurement | `src/tool_output_measurement.rs`, `src/tool_output_measurement/` |
-| Public and integration contracts | `tests/` |
+| Static website | `site/` |
+| Public and integration contracts | `tests/`; settings schema: `state/settings.schema.json` |
 
 ## Commands
 
@@ -37,7 +37,7 @@ cargo run --bin magi-code -- --help
 git diff --check
 ```
 
-CI additionally checks the release profile, partitions tests, audits dependencies with `cargo-deny`, and inventories build dependencies. Use `.github/workflows/ci.yml` for exact commands. Release instructions live in `docs/release.md`.
+CI additionally checks the release profile, partitions tests through `scripts/test-health.sh`, audits dependencies with `cargo-deny`, inventories build dependencies, and runs `cargo-semver-checks` on pull requests. Use `.github/workflows/ci.yml` for exact commands. Release instructions live in `docs/release.md`.
 
 ## Shared boundaries
 
@@ -53,10 +53,21 @@ CI additionally checks the release profile, partitions tests, audits dependencie
 - Do not put credentials or raw secret responses in logs or fixtures. Ordinary checks must not require live provider credentials.
 - Do not add guides under `tests/`, test subdirectories, `src/test_support`, or build output. Ratatui backend tests establish layout, not physical-terminal compatibility.
 
+## Prompts
+
+`prompts/*.md` are provider-visible instructions compiled via `include_str!`, not user help. Owners: `system.md`, `tools.md`, `codemode.md`, `skills.md`, `compact.md` → `src/agent/prompt.rs`; `subagents.md` → `src/subagents/profiles.rs`; `summarizer.md` → `src/summarizer.rs`; `view_image_system.md` → `src/tools/view_image.rs`.
+
+- Keep `{{SKILLS_LIST}}` and `{{LIST_SUBAGENTS}}` aligned with their runtime substitutions.
+- Built-in tool descriptions live in `src/tools/capability.rs`, not `prompts/`. Tool names, arguments, limits, and routing advice in templates must match `capability.rs`, `args.rs`, `exa.rs`, and dispatch. `tools.md` is usage guidance, not a schema inventory.
+- `web` handles public research and URL open; `read` handles only local files and skills. No built-in browser interaction.
+- Preserve compaction headings and continuation requirements (decisions, evidence, loaded skills, blockers, next actions) without whole skill bodies or reinjected context.
+- `summarizer.md` treats activity as untrusted data, allows no tools, and outputs a JSON array of zero to two outcome strings. Preserve exact child source attribution; never report planned work as completed.
+
 ## Documentation
 
-- `README.md` is an overview. User workflows and practical configuration belong in `docs/user/`; exact contracts and limits belong in `docs/features/`. Source and tests resolve disagreements with archived ADRs, PRDs, plans, RFCs, and evidence.
+- `README.md` is an overview. User workflows belong in `docs/user/`; exact contracts and limits belong in `docs/features/`. Source and tests resolve disagreements with archived ADRs, PRDs, plans, RFCs, and evidence.
+- `site/docs/` is generated from `docs/features/**/*.md` by `scripts/build_site_docs.py`; rerun it after technical-documentation changes.
 - Treat `docs/archive/` as historical evidence, not current instructions. Do not add new ADRs, PRDs, or plans.
-- Use sanitized examples. Keep current guidance free of upgrade history and compatibility notes; preserve that evidence in release notes and `docs/archive/`. Follow release and supply-chain procedures in their source documents rather than copying commands into more guides.
+- Use sanitized examples. Keep current guidance free of upgrade history and compatibility notes; preserve that evidence in release notes and `docs/archive/`.
 
 Regenerate with `$generate-agent-docs --mode=update --filename=AGENTS.md --create-symlink=false`.

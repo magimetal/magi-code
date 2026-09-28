@@ -10,7 +10,8 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 | Provider descriptions | `capability.rs` |
 | Routing and runtime state | `dispatch.rs`, `runtime.rs`, `../tools.rs` |
 | Path policy, writes, traversal | `fs.rs`, `workspace.rs`, `fs_cache.rs` |
-| Anchored editing and content search | `hash_edit/`, `grep/`; read their local guides |
+| Content search (`grep`) | `../tools/grep.rs` facade; `grep/engine.rs` traversal/ranking/pagination, `grep/matcher.rs` regex + literal fallback, `grep/reader.rs` bounded reads |
+| Anchored editing | `hash_edit/`; read its local guide |
 | AST search and outline | `ast_grep.rs`; `ast_grep/search.rs`, `ast_grep/outline.rs`, `ast_grep/embedded.rs` |
 | Process execution | `bash.rs`, `process.rs` |
 | Opt-in inferred shell file activity | `bash_file_tracking.rs`; display: `../tui/state/session_files.rs` |
@@ -37,3 +38,10 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 - `exa.rs` selects Codex search from dispatch provider/model context and calls `providers/openai/codex/web_search.rs` under `src/`; other search uses Exa with environment-only `EXA_API_KEY`.
 - Codex rejects domain/date filters, returns synthesis/citations without page-cache insertion, and never falls back to Exa on errors. Do not add MCP fallback.
 - Direct URL open uses protected `url_fetch.rs` transport without credentials. Cached open is bounded, runtime-local, shared by runtime clones, and never refetches on a miss.
+
+## Grep
+
+- Patterns use OR semantics. Preserve regex adjustment and literal-fallback counters; not every compile failure is fatal.
+- Ranked mode groups by file and caps primary matches per file; raw mode sorts path/line records and uses one extra primary match as pagination lookahead.
+- `limit`, `offset`, `next_offset`, and `has_more` count primary matching lines, not context rows. `scan_complete` can be true after lookahead while `matches_seen_exact` is false; neither claims the whole tree was searched when budgets capped the scan.
+- Keep per-file prefix truncation separate from invocation-wide byte exhaustion. Disappeared or unreadable files get a recoverable outcome, not an empty successful read. Preserve ignore/hidden/binary filtering, cancellation, and bounded context. Tool-level regressions: `tests/grep_search.rs`.
