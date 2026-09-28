@@ -270,7 +270,7 @@ fn set_mcp_server_enabled_persists_setting_without_reloading_runtime_manager() {
         reap_owned_worker(
             &mut app,
             &mut ui_state,
-            MissionControlApp::reap_settings_persistence_worker,
+            MissionControlApp::poll_settings_until_idle,
         );
 
         assert_eq!(
@@ -319,7 +319,7 @@ fn failed_mcp_server_enabled_save_rolls_back_optimistic_row() {
     reap_owned_worker(
         &mut app,
         &mut ui_state,
-        MissionControlApp::reap_settings_persistence_worker,
+        MissionControlApp::poll_settings_until_idle,
     );
 
     let modal = ui_state.modals.mcp_modal.as_ref().unwrap();

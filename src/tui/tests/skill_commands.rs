@@ -44,7 +44,7 @@ fn submit_skills_opens_modal_and_toggle_persists_for_fresh_load() {
     reap_owned_worker(
         &mut app,
         &mut ui_state,
-        MissionControlApp::reap_settings_persistence_worker,
+        MissionControlApp::poll_settings_until_idle,
     );
     assert!(!app.skills.skills.contains_key("review"));
     assert_eq!(
@@ -91,7 +91,7 @@ fn submit_subagents_opens_modal_and_toggle_is_session_scoped() {
     reap_owned_worker(
         &mut app,
         &mut ui_state,
-        MissionControlApp::reap_settings_persistence_worker,
+        MissionControlApp::poll_settings_until_idle,
     );
     assert!(
         app.disabled_subagent_profiles

@@ -799,21 +799,51 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn nonblocking_pipe_reader_stops_when_writer_remains_open() {
-        use std::os::unix::net::UnixStream;
+    fn run_bounded_child_process_warns_when_stderr_writer_remains_open() {
+        use std::{os::fd::OwnedFd, os::unix::process::CommandExt, process::Stdio};
 
-        let (reader, _writer) = UnixStream::pair().unwrap();
-        let truncated = Arc::new(AtomicBool::new(false));
-        let handle = spawn_bounded_pipe_reader(reader, 64, truncated);
-        let start = Instant::now();
+        for stderr in ["", "err"] {
+            let (reader, writer) = io::pipe().unwrap();
+            let mut child = Command::new("/bin/sh")
+                .args([
+                    "-c",
+                    "printf out; printf '%s' \"$1\" >&2",
+                    "fixture",
+                    stderr,
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::from(writer.try_clone().unwrap()))
+                .process_group(0)
+                .spawn()
+                .unwrap();
+            // Supply the read end of the child's actual stderr pipe. Retain an
+            // extra writer here instead of spawning an escaped descendant.
+            let reader: OwnedFd = reader.into();
+            child.stderr = Some(reader.into());
+            let start = Instant::now();
 
-        let result = recv_pipe_reader_with_timeout(handle);
+            let output = run_bounded_child_process(
+                child,
+                bounded_child_limits(Duration::from_secs(1)),
+                &AgentCancellation::default(),
+            )
+            .unwrap();
+            let elapsed = start.elapsed();
+            drop(writer);
 
-        assert_eq!(result.output, "");
-        assert!(!result.timed_out);
-        assert!(!result.join_timed_out);
-        assert!(result.stopped_before_eof);
-        assert!(start.elapsed() < Duration::from_secs(2));
+            assert_eq!(output.stdout, "out");
+            assert_eq!(output.stderr, stderr);
+            assert!(output.status.unwrap().success());
+            assert!(!output.timed_out);
+            assert!(!output.stdout_truncated);
+            assert!(!output.stderr_truncated);
+            assert_eq!(
+                output.cleanup_warning.as_deref(),
+                Some("stderr reader stopped before pipe EOF after cleanup")
+            );
+            assert!(elapsed < Duration::from_secs(2));
+        }
     }
 
     #[cfg(unix)]
