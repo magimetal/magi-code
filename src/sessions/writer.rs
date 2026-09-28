@@ -32,6 +32,15 @@ mod tests {
                 return;
             }
             assert!(lease.is_some());
+            if std::env::var(MODE).unwrap() == "remove-before-release" {
+                let lock = session.path().with_file_name(".writer-test.writer.lock");
+                // External cleanup can unlink a held writer lock. Releasing the
+                // session must not recreate it or warn about failed cleanup.
+                std::fs::remove_file(&lock).unwrap();
+                drop(lease);
+                assert!(!lock.exists());
+                return;
+            }
             // Leave the lock behind, like a killed TUI process.
             std::process::exit(0);
         }
@@ -43,16 +52,23 @@ mod tests {
         let owner = session.try_frontend_writer().unwrap().unwrap();
         let child = |mode: &str| {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "sessions::writer::tests::writer_conflict_and_dead_owner_recovery_cross_process", "--quiet"])
+                .args(["--exact", "sessions::writer::tests::writer_conflict_and_dead_owner_recovery_cross_process", "--quiet", "--nocapture"])
                 .env(ROOT, &root).env(MODE, mode).output().unwrap();
             assert!(
                 output.status.success(),
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
+            assert!(
+                output.stderr.is_empty(),
+                "{mode}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         };
         child("conflict");
         drop(owner);
+        child("remove-before-release");
+        assert!(session.try_frontend_writer().unwrap().is_some());
         child("abandon");
         assert!(session.try_frontend_writer().unwrap().is_some());
     }

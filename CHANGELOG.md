@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Exercise stopped stderr capture through a real child process with an extra pipe writer held open, preserving empty and partial output plus the cleanup warning. Replace the reader-only socket test without spawning escaped descendants (#671, coverage follow-up).
+- Wait for settings-worker exit in persistence tests before issuing another change. A redraw/result notification can arrive before the worker exits; treating it as idle intermittently blocked the next save and left tests waiting for a result that would never arrive (#671, validation follow-up).
+- Check session writer shutdown after external lock-file removal: no cleanup warning or recreated lock, and a fresh writer can enter. Extend the existing cross-process admission/recovery test without changing lock behavior (#671, coverage follow-up).
+
 ## [0.95.0] - 2026-09-27
 
 ### Added
