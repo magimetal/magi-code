@@ -109,6 +109,71 @@ Interpretation rules:
 4. If `stdout_bytes`, `write_ms`, or `flush_ms` rise in crossterm modes, terminal I/O may cap real-world FPS even when `TestBackend` is fast.
 5. Treat `TestBackend` results as process-side render ceiling only. Real-world ceiling depends on terminal emulator write/flush/paint behavior.
 
+## Typing while output is queued
+
+```sh
+cargo test --release --locked --lib profile_typing_under_streaming_load \
+  -- --ignored --nocapture --test-threads=1
+```
+
+This offline diagnostic uses existing controller drain, input-classification, input-reduction, and draw components with `TestBackend` at 120 × 36. It compares idle typing, a 1,024-event streaming queue, and the same queue with 120 prior synthetic turns. Each scenario excludes 10 warmup samples and emits 100 raw rows as `typing_under_load` JSON. Setup and assertions stay outside timing; assertions verify the edited draft appears in the drawn prompt while streaming output remains queued.
+
+Columns: `drain_ms`, `edit_to_draw_ms`, `drain_then_edit_to_draw_ms`, `events_drained`, `backlog_after_draw`. Edit timing starts immediately after the drain, before applying its scheduling state and classifying input. The draft resets between samples; the streaming response grows throughout the run. These are correlated component-workflow observations, not independent whole-session trials.
+
+The diagnostic scripts component order, not the complete event loop. It excludes input capture/queue wait, timer pacing, concurrent producer contention, terminal writes and physical display. No latency threshold gates ordinary tests. Repeat separate invocations when comparing changes; retain raw rows and machine/build context.
+
+Initial measurements and interpretation limits: [interaction baseline](../archive/interaction-baseline-2026-09-27.md).
+
+## Real application PTY workflows
+
+```sh
+cargo build --release --locked --bin magi-code
+python3 -m unittest discover -s scripts -p 'test_profile_interaction.py'
+python3 scripts/profile_interaction.py --cycles 60 --idle-seconds 10 \
+  --out-dir target/profiling/pty-interaction/new-run
+```
+
+`profile_interaction.py` launches a private snapshot of the actual CLI at 160 × 48 cells with disposable working directory, `HOME`, and `MC_HOME`. The report hashes the executed copy rather than a shared build path. An allowlisted environment and nonforwarding loopback proxy keep configured provider traffic local without supplying credentials. The scripted provider exercises text replies, shell-tool continuation, streaming and process-tree cancellation, and recovery prompts. This is not an OS network sandbox.
+
+Reports include draft-write-to-output timing, submission/request/output boundaries, cancellation feedback and observed cleanup, startup model-label observation, application RSS, idle CPU/output, and shutdown checks. Application CPU and RSS exclude the observer and tool children. Separate observer-thread CPU counters cover turns and idle windows; they are not disjoint wall-time stages. Plain content with delayed completion is separate from streaming content prefixed by `</think>`, matching the current Chat Completions reasoning parser.
+
+Limits: Unix PTYs and `ps`, verified on macOS only; no new dependencies. `--cycles` accepts 1-200 (default 20), `--idle-seconds` accepts 1-300 (default 10). A unique output directory is generated when omitted; explicitly named directories must not exist. Each cancellation wait and process fixture is bounded. Fixture cleanup never signals reported callback PIDs.
+
+Require command exit 0 and `valid: true` in `results.json`. Missing workflow evidence, unexpected process exit, fixture failures, surviving reported helpers, forced shutdown, or failed terminal restoration invalidate the run. Raw failure output is capped at 2 MiB. The fixed-grid ANSI observer waits for complete synchronized updates but approximates Unicode widths: these are reconstructed-output observations, not physical pixels or terminal-compatibility results. Small draft/cancellation sample counts and bounded turn loops do not establish tail latency or leak freedom.
+
+Optional diagnostics on macOS:
+
+```sh
+python3 scripts/profile_interaction.py --cycles 60 --idle-seconds 10 --diagnostics \
+  --out-dir target/profiling/pty-interaction/new-profiled
+```
+
+`--diagnostics` adds `application.sample.txt` (10 ms sampling interval, 120-second maximum), `observer.prof` (main Python thread only), and bounded raw/screen captures for both idle windows. Captures record truncation; native sample files can contain local paths. A failed or missing native sample invalidates the run. Sampling starts after initial startup and may cover only a prefix of long workloads. Profiles perturb timing: keep diagnostic runs separate from ordinary baselines, and do not sum nested cumulative profile times. Open the observer profile with `python3 -m pstats <run>/observer.prof`.
+
+Add `--reduced-motion` to disable animation in the disposable fixture only. Compare both orders when attributing output to animation; this does not change user settings or measure physical-terminal cost.
+
+For observer-side delay attribution, add `--trace-timing` to ordinary or diagnostic runs. It records monotonic select/read/processing timestamps, processing-thread CPU, byte counts, input-write completion and first literal marker bytes. Coverage includes initial scheduled cycles plus lifecycle turns, `/new`, compaction and session switching. Each trace ends when reconstructed output confirms its marker; pacing, idle, cancellation and resource counters stay outside. Differential ANSI output can split a marker with escapes, so absent literal bytes do not mean absent feedback. Select waits include scheduling; processing wall time can include descheduling or cursor-query writes. These traces alone cannot distinguish application waiting, kernel delivery and host contention.
+
+Trace storage is capped at 20,000 pump rows across the run; truncation or missing operation traces invalidate the run. Keep traced and untraced repetitions separate and compare both orders.
+
+On macOS, add `--stall-threshold-ms 250 --trace-timing` for concurrent application and observer native samples when a traced operation crosses the threshold. Accepted threshold: 25-5000 ms. A watchdog checks every 10 ms and starts at most four capture pairs per run, each requesting one second at 1 ms intervals. Both samplers start before either is awaited; samples and logs use `stall-N-{application,observer}` filenames. Reports retain operation, trigger, launch and reap timestamps, target PIDs, commands, exit codes and file sizes. Sampler failures invalidate the run; child waits share a 15-second deadline, followed by kill/reap cleanup. This mode cannot combine with continuous `--diagnostics` sampling.
+
+Native `sample` output is an aggregate, not timestamped stacks. Launch time precedes attachment/collection; sampling may begin after a short stall ends and extend into later work. The watchdog shares Python's process and can itself be delayed by scheduling or the interpreter lock. Captures pause no application thread intentionally, but attachment and sampling perturb timing. Keep low-threshold capture-validation runs separate from natural-stall evidence. A run without captures does not establish absence of stalls beyond traced operations or the four-pair limit.
+
+Optional paced session lifecycle/resource measurement on macOS:
+
+```sh
+python3 scripts/profile_interaction.py --cycles 20 --idle-seconds 10 \
+  --lifecycle-rounds 6 --lifecycle-pause 20 \
+  --out-dir target/profiling/pty-interaction/new-lifecycle
+```
+
+`--lifecycle-rounds` accepts 0-12 (default 0). After the ordinary workflows, it creates a second session and repeats 20 turns, `/compact`, a continuation prompt, session-picker switching, and another prompt. It verifies durable inputs/replies in the selected session, the compaction checkpoint, and summary use in subsequent requests. Summaries are synthetic: correctness checks do not assess semantic quality or archival recovery.
+
+`--lifecycle-pause` accepts 1-60 seconds (default 30) after each compaction and switch. Lifecycle mode also waits one second before provider submissions, outside latency timing; it does not test rapid resubmission. macOS `ps -M` and `lsof` provide thread and numeric file-descriptor counts at workflow boundaries and approximately every five seconds during these pauses. Each counter command has a five-second timeout. Counts are sequential, application-only samples and can miss brief resources; mapped-file and working-directory entries are not numeric descriptors. Active JSONL byte counts exclude archives. Synthetic session inspection is capped at 32 MiB per active file.
+
+Measured results and limitations: [PTY interaction baseline](../archive/pty-interaction-baseline-2026-09-27.md), [paired profiling and 200-turn follow-up](../archive/pty-profiling-followup-2026-09-27.md), [eight-minute session lifecycle runs](../archive/session-lifecycle-resources-2026-09-27.md), [first-display/resize, observer tracing and 19.5-minute investigation](../archive/performance-investigation-2026-09-27.md).
+
 ## Large-response and text-modal comparisons
 
 These ignored, credential-free workflows compare current render paths with local reference algorithms, not historical binaries or terminal-emulator paint:
@@ -119,6 +184,15 @@ cargo test --release --locked --lib text_modal_large_document_workload -- --igno
 ```
 
 Streaming uses independent states with identical synthetic events and alternates measurement order. It reports initial indexing separately, then medians across 30 appends. `rebuild` disables only completed-prefix reuse; `full_reference` materializes and measures every line. Text-modal results include `Terminal::draw` with `TestBackend`, across 21 top/middle/end draws.
+
+For repeated first-display and resize observations:
+
+```sh
+cargo test --release --locked --lib profile_large_response_first_display_and_resize \
+  -- --ignored --nocapture --test-threads=1
+```
+
+The diagnostic rotates three fixture types across ten fresh display states each. For every state it measures widths `80, 80, 120, 120, 40, 80` at 24 rows: first projection, cached projection, two newly encountered widths, and return to retained width. Ingestion, assertions and result cleanup are outside timing. It verifies visible content survives resize and returns unchanged at width 80. These are projection costs, not complete frame/input latency; no performance threshold gates tests. Repeat fresh process invocations and report their medians separately from single samples.
 
 Representative local results on macOS with Rust 1.98.1, release profile, September 2026:
 

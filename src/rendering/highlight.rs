@@ -554,25 +554,33 @@ mod tests {
 mod cancellation_tests {
     use super::*;
     use crate::cancellation::AgentCancellation;
-    use std::time::{Duration, Instant};
 
     #[test]
-    fn cancellation_during_source_projection_stops_before_deadline() {
+    fn cancellation_preserves_partial_source_projection() {
         prewarm();
         let (token, cancel) = AgentCancellation::default().child_token();
-        let source = "fn main() { let number = 123; }\n".repeat(100_000);
-        let worker = std::thread::spawn(move || {
-            highlight_source_with_budget(
-                &source,
-                Some("rs"),
-                &SourceHighlightBudget {
-                    deadline: Instant::now() + Duration::from_secs(30),
-                    cancellation: &token,
-                },
-            )
-        });
-        std::thread::sleep(Duration::from_millis(5));
+        let source = "fn main() { let number = 123; }\n".repeat(1_000);
+        let mut job = SourceHighlightJob::new(source, Some("rs"));
+        let budget = SourceHighlightBudget::new(&token);
+        job.advance(&budget, 1).unwrap();
+        assert!(job.pending());
+        let partial = job.display();
+        assert!(
+            partial[0]
+                .spans
+                .iter()
+                .any(|span| span.role == DisplayRole::Function)
+        );
+        assert!(
+            partial[1..]
+                .iter()
+                .flat_map(|line| &line.spans)
+                .all(|span| span.role == DisplayRole::FallbackCode)
+        );
+
         cancel.cancel();
-        assert!(worker.join().unwrap().is_err());
+        let error = job.advance(&budget, usize::MAX).unwrap_err();
+        assert!(crate::cancellation::is_run_canceled(&error));
+        assert_eq!(job.display(), partial);
     }
 }

@@ -1,6 +1,7 @@
 //! Plain streaming bodies keep sparse cursors, never a vector of formatted history.
 //! Revalidate the fully sanitized completed prefix before reusing any cursor.
 use super::*;
+use ratatui::buffer::CellWidth;
 
 pub(super) fn is_windowed(card: &TranscriptCard) -> bool {
     card.role == TranscriptCardRole::Assistant
@@ -221,16 +222,30 @@ impl StreamingBody {
         body
     }
 
-    // ASCII lines fit by construction. For everything else, measure the exact
-    // padded/styled line: Ratatui's CellWidth and whole-span padding widths can
-    // disagree with our per-grapheme wrapping (e.g. halfwidth sound marks and
-    // Arabic ligatures). No Unicode allowlist or formatted history is retained.
+    // ASCII lines fit by construction. Otherwise use Ratatui's cell widths on
+    // the exact padded spans. Positive-width graphemes whose total fits cannot
+    // wrap; zero-width or overflowing lines still use Ratatui's word wrapper.
     fn measured_line(&self, row: &PlainRow) -> Option<(TranscriptVisualLine, usize)> {
         if self.card.body[row.source.clone()].is_ascii() {
             return None;
         }
         let line = self.visual_line(row);
-        let rows = visual_line_rows(&line, self.width);
+        let fits = line
+            .line
+            .spans
+            .iter()
+            .flat_map(|span| span.content.graphemes(true))
+            .try_fold(0usize, |used, grapheme| {
+                let cells = usize::from(grapheme.cell_width());
+                let total = used + cells;
+                (cells > 0 && total <= usize::from(self.width.max(1))).then_some(total)
+            })
+            .is_some();
+        let rows = if fits {
+            1
+        } else {
+            visual_line_rows(&line, self.width)
+        };
         Some((line, rows))
     }
 
