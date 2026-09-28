@@ -12,6 +12,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Wait for settings-worker exit in persistence tests before issuing another change. A redraw/result notification can arrive before the worker exits; treating it as idle intermittently blocked the next save and left tests waiting for a result that would never arrive (#671, validation follow-up).
 - Check session writer shutdown after external lock-file removal: no cleanup warning or recreated lock, and a fresh writer can enter. Extend the existing cross-process admission/recovery test without changing lock behavior (#671, coverage follow-up).
 - Retain queued subagent completion and usage during cancellation whether its worker is still draining or already joined. Cover both schedules explicitly instead of relying on thread timing to exercise the final event drain (#671, coverage follow-up).
+- Exercise LSP manager recovery after a server closes stdin while keeping stdout open: reject stale diagnostics, restart on the next edit, and stop after three failures. Remove unused references replies and duplicate initialization from the manager's fake server (#671, coverage follow-up).
+- Remove the LSP manager's write-only `notice_emitted` field. Nothing read it or emitted a notice; failure counts, session disabling, cleanup and diagnostics remain unchanged (#671, dead-code audit).
 
 ## [0.95.0] - 2026-09-27
 
