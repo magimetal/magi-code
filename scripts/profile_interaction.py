@@ -179,6 +179,7 @@ class TerminalProcess:
         self.eof = False
         self.diagnostics_dir = None
         self.timing_trace = None
+        self.timing_traces = None
         self.timing_trace_rows = 0
         self.timing_trace_dropped = 0
         self.trace_marker = b""
@@ -192,6 +193,24 @@ class TerminalProcess:
             raise
         finally:
             os.close(slave)
+
+    def begin_timing_trace(self, operation, marker):
+        if self.timing_traces is None:
+            return
+        if self.timing_trace is not None:
+            raise RuntimeError("overlapping observer timing traces")
+        self.trace_marker = marker.encode()
+        self.trace_tail = b""
+        self.timing_trace = {"operation": operation, "id": marker,
+                             "started_at": time.monotonic(), "observer_cpu_start": time.thread_time(),
+                             "first_reply_bytes_at": None, "pumps": []}
+        self.timing_traces.append(self.timing_trace)
+
+    def end_timing_trace(self, observed):
+        if self.timing_trace is not None:
+            self.timing_trace.update(observed_at=observed,
+                observer_thread_cpu_ms=(time.thread_time() - self.timing_trace["observer_cpu_start"]) * 1000)
+            self.timing_trace = None
 
     def pump(self, seconds=0.01):
         if self.eof:
@@ -383,6 +402,14 @@ def validation_errors(report, cycles):
         errors.append(report["diagnostics_error"])
     if report.get("timing_trace_dropped", 0):
         errors.append("observer timing trace exceeded its row bound")
+    if report.get("stall_capture", {}).get("error"):
+        errors.append(report["stall_capture"]["error"])
+    if report.get("trace_timing"):
+        rounds = report.get("lifecycle_rounds", 0)
+        expected = cycles + (2 + 24 * rounds if rounds else 0)
+        traces = report.get("timing_traces", [])
+        if len(traces) != expected or any("observed_at" not in trace for trace in traces):
+            errors.append("observer timing traces did not cover every requested operation")
     if (len(report["cycles"]) != cycles or len(report["typing"]) != 10
             or len(report["cancellations"]) != 2 or "plain_buffering" not in report or "final_idle" not in report):
         errors.append("incomplete workflow measurements")
@@ -393,6 +420,12 @@ def run(args):
     diagnostics = getattr(args, "diagnostics", False)
     reduced_motion = getattr(args, "reduced_motion", False)
     trace_timing = getattr(args, "trace_timing", False)
+    stall_threshold_ms = getattr(args, "stall_threshold_ms", None)
+    if stall_threshold_ms is not None:
+        if sys.platform != "darwin" or not trace_timing or not 25 <= stall_threshold_ms <= 5000:
+            raise ValueError("--stall-threshold-ms requires macOS, --trace-timing and 25..5000 ms")
+        if diagnostics:
+            raise ValueError("use --stall-threshold-ms separately from continuous --diagnostics sampling")
     lifecycle_rounds = getattr(args, "lifecycle_rounds", 0)
     lifecycle_pause = getattr(args, "lifecycle_pause", 30)
     if lifecycle_rounds and sys.platform != "darwin":
@@ -419,10 +452,15 @@ def run(args):
         from fixtures.interaction_lifecycle import run_lifecycle
         lifecycle_script = helper.with_name("interaction_lifecycle.py")
         report["script_sha256"][lifecycle_script.name] = hashlib.sha256(lifecycle_script.read_bytes()).hexdigest()
+    if stall_threshold_ms is not None:
+        from fixtures.interaction_stalls import StallCapture
+        stall_script = helper.with_name("interaction_stalls.py")
+        report["script_sha256"][stall_script.name] = hashlib.sha256(stall_script.read_bytes()).hexdigest()
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=False)  # Never overwrite earlier evidence.
     profiler = cProfile.Profile() if diagnostics else None
     sampler = None
+    stall_capture = None
     with tempfile.TemporaryDirectory(prefix="magi-interaction-") as directory:
         root = Path(directory)
         with FixtureServer(helper, root / "stop-fixtures") as server:
@@ -447,6 +485,10 @@ def run(args):
                     raise RuntimeError("application did not enter alternate screen")
                 report["model_label_and_raw_mode_ms"] = (time.monotonic() - terminal.started) * 1000
                 terminal.settle(0.5)
+                terminal.timing_traces = report.get("timing_traces")
+                if stall_threshold_ms is not None:
+                    stall_capture = StallCapture(terminal, out, stall_threshold_ms)
+                    report["stall_capture"] = stall_capture.report
                 if diagnostics:
                     terminal.diagnostics_dir = out
                     sample_command = ["/usr/bin/sample", str(terminal.process.pid), "120", "10", "-mayDie",
@@ -466,18 +508,13 @@ def run(args):
                     report["typing"].append({"scenario": label, "input_to_output_ms": (finish - start) * 1000})
                     terminal.clear(marker)
 
-                def turn(mode, trace_cycle=None):
+                def turn(mode, trace_label=None):
                     if lifecycle_rounds:
                         terminal.settle(1)  # Paced soak, not rapid resubmission/readiness testing.
-                    if trace_cycle is not None:
-                        terminal.timing_trace = {"cycle": trace_cycle, "first_reply_bytes_at": None, "pumps": []}
-                        report["timing_traces"].append(terminal.timing_trace)
                     identifier = uuid.uuid4().hex[:16]
                     terminal.raw.clear()
-                    if terminal.timing_trace is not None:
-                        terminal.timing_trace["id"] = identifier
-                        terminal.trace_marker = f"REPLY_{identifier}".encode()
-                        terminal.trace_tail = b""
+                    if trace_label is not None:
+                        terminal.begin_timing_trace(trace_label, f"REPLY_{identifier}")
                     start = terminal.send(f"MEASURE {mode} {identifier}\r".encode())
                     terminal.wait(lambda: server.matching("request", identifier), "provider request")
                     request = server.matching("request", identifier)[0]
@@ -489,10 +526,10 @@ def run(args):
                 report["resources"].append({"phase": "before_turns", **report["idle"]["end"]})
                 for cycle in range(args.cycles):
                     observer_cpu_start = time.thread_time()
-                    identifier, start, request = turn("quick" if cycle % 5 == 4 else "text", cycle if trace_timing else None)
+                    identifier, start, request = turn("quick" if cycle % 5 == 4 else "text", f"cycle_{cycle}")
                     observed = terminal.marker(f"REPLY_{identifier}")
                     observer_cpu_ms = (time.thread_time() - observer_cpu_start) * 1000
-                    terminal.timing_trace = None  # Exclude settle, resource counters and later workflows.
+                    terminal.end_timing_trace(observed)  # Exclude settle and resource counters.
                     terminal.settle(0.15)
                     terminal.wait(lambda: bool(server.matching("response_finished", identifier)), "response completion")
                     delta = server.matching("first_delta", identifier)[0]
@@ -557,6 +594,8 @@ def run(args):
                 try:
                     if terminal:
                         terminal.timing_trace = None  # Cleanup must not extend a failed turn's trace.
+                        if stall_capture:
+                            report["stall_capture"] = stall_capture.close()
                         report["shutdown"] = terminal.close()
                 except Exception as error:
                     report["error"] = f"shutdown: {error}"
@@ -608,7 +647,8 @@ if __name__ == "__main__":
     parser.add_argument("--lifecycle-rounds", type=int, default=0, help="0..12 rounds of 20 turns, compaction, and switching between two sessions (macOS)")
     parser.add_argument("--lifecycle-pause", type=float, default=30, help="1..60 seconds idle after each compaction and switch")
     parser.add_argument("--diagnostics", action="store_true", help="macOS application sample, observer cProfile, and bounded idle captures; perturbs timing")
-    parser.add_argument("--trace-timing", action="store_true", help="bounded observer select/read/parse timeline for scheduled cycles; perturbs timing")
+    parser.add_argument("--trace-timing", action="store_true", help="bounded observer select/read/parse timeline for scheduled and lifecycle operations; perturbs timing")
+    parser.add_argument("--stall-threshold-ms", type=float, help="macOS: concurrently sample app and observer above 25..5000 ms; requires --trace-timing; at most four 1s captures")
     parser.add_argument("--reduced-motion", action="store_true", help="disable animation in disposable fixture settings only")
     parser.add_argument("--out-dir", default=f"target/profiling/pty-interaction/{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}")
     args = parser.parse_args()

@@ -225,10 +225,13 @@ fn streaming_viewport_exceptional_width_rows_match_full_formatter() {
         "لالالالا\nNEXT",
         "\u{301}\u{200b}\u{200d}\nNEXT",
         "界\u{200b} cafe\u{301} 👩\u{200d}💻\nNEXT",
+        "界 a\u{a0}b\u{2003}c   \nNEXT",
+        "界界界界\u{200b} \nNEXT",
+        "cafe\u{301} 👩\u{200d}💻 🇯🇵\nNEXT",
     ] {
         let mut state = MissionControlState::default();
         state.apply_output_event(&OutputEvent::AssistantDelta { text: input.into() });
-        for width in [8, 1, 2, 3, 4] {
+        for width in [8, 1, 2, 3, 4, 12, 80] {
             assert_windows(&state, width, true);
             assert_exceptional_row_windows_and_hits(&state, width);
         }

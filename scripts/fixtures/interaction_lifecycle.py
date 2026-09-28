@@ -63,8 +63,9 @@ def run_lifecycle(terminal, server, root, rounds, pause_seconds, turn, resources
             snapshot(phase)
 
     def verify_turn(mode, expected_session, summary_id=None, excluded_id=None):
-        identifier, start, request = turn(mode)
+        identifier, start, request = turn(mode, "lifecycle_turn")
         observed = terminal.marker(f"REPLY_{identifier}")
+        terminal.end_timing_trace(observed)
         terminal.settle(0.25)
         terminal.wait(lambda: bool(server.matching("response_finished", identifier)), "lifecycle response finished")
         if expected_session is None:
@@ -81,20 +82,26 @@ def run_lifecycle(terminal, server, root, rounds, pause_seconds, turn, resources
             raise RuntimeError("compaction summary absent from next provider request")
         if excluded_id and excluded_id in request["user_turn_ids"]:
             raise RuntimeError("pre-compaction user turn still present beyond summary boundary")
-        return {"id": identifier, "submit_to_output_ms": (observed - start) * 1000,
+        delta = server.matching("first_delta", identifier)[0]
+        return {"id": identifier, "submitted_at": start, "observed_at": observed,
+                "submit_to_output_ms": (observed - start) * 1000,
+                "submit_to_request_ms": (request["at"] - start) * 1000,
+                "provider_delta_to_output_ms": (observed - delta["at"]) * 1000,
                 "request_bytes": request["bytes"], "summary_ids": request["summary_ids"]}
 
-    def command(text):
+    def command(text, trace_label=None, marker=None):
         terminal.settle(1)
         terminal.send(text.encode())
         terminal.marker(text)
         terminal.send(b"\x1b")  # Dismiss slash autocomplete before Enter.
         terminal.settle(0.1)
+        if trace_label:
+            terminal.begin_timing_trace(trace_label, marker)
         return terminal.send(b"\r")
 
     snapshot("initial_session")
-    command("/new")
-    terminal.marker("new session:")
+    command("/new", "lifecycle_new", "new session:")
+    terminal.end_timing_trace(terminal.marker("new session:"))
     terminal.settle(0.25)
     result["new_session_turn"] = verify_turn("text", None)
     new_sessions = sorted(session_root.glob("*.jsonl"))
@@ -112,10 +119,13 @@ def run_lifecycle(terminal, server, root, rounds, pause_seconds, turn, resources
             row["turns"].append(verify_turn("quick" if n % 5 == 4 else "text", active))
         snapshot(f"round_{index}_before_compaction")
         compact_id = uuid.uuid4().hex[:16]
-        start = command(f"/compact MEASURE compact {compact_id}")
+        marker = f"compaction complete: session {active.stem}"
+        start = command(f"/compact MEASURE compact {compact_id}", "lifecycle_compaction", marker)
         terminal.wait(lambda: bool(server.matching("response_finished", compact_id)), "compaction provider response", 30)
-        terminal.marker(f"compaction complete: session {active.stem}")
-        row["compaction_ms"] = (time.monotonic() - start) * 1000
+        observed = terminal.marker(marker)
+        terminal.end_timing_trace(observed)
+        row.update(compaction_ms=(observed - start) * 1000,
+                   compaction_submitted_at=start, compaction_observed_at=observed)
         terminal.settle(0.25)
         if not any(e["event_type"] == "compaction" and f"COMPACTED_{compact_id}" in json.dumps(e["payload"])
                    for e in session_events(active)):
@@ -140,9 +150,12 @@ def run_lifecycle(terminal, server, root, rounds, pause_seconds, turn, resources
         if not target_selected():
             terminal.send(b"\x1b[B")
             terminal.wait(target_selected, "target session selected")
+        terminal.begin_timing_trace("lifecycle_switch", f"switched session: {short_id}")
         start = terminal.send(b"\r")
-        terminal.marker(f"switched session: {short_id}")
-        row["switch_ms"] = (time.monotonic() - start) * 1000
+        observed = terminal.marker(f"switched session: {short_id}")
+        terminal.end_timing_trace(observed)
+        row.update(switch_ms=(observed - start) * 1000,
+                   switch_submitted_at=start, switch_observed_at=observed)
         terminal.settle(0.25)
         active = target
         row["switched_to"] = active.stem

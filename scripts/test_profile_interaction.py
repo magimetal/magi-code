@@ -136,6 +136,13 @@ class InteractionChecks(unittest.TestCase):
         self.assertEqual(validation_errors(report, 1), [])
         report["timing_trace_dropped"] = 1
         self.assertIn("observer timing trace exceeded its row bound", validation_errors(report, 1))
+        report["timing_trace_dropped"] = 0
+        report["trace_timing"] = True
+        self.assertIn("observer timing traces did not cover every requested operation", validation_errors(report, 1))
+        report["timing_traces"] = [{"observed_at": 1}] * (1 + 2 + 24 * 6)
+        self.assertEqual(validation_errors(report, 1), [])
+        report["stall_capture"] = {"error": "sampler failed"}
+        self.assertIn("sampler failed", validation_errors(report, 1))
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS ps/lsof counters")
     def test_resource_counts_follow_live_thread_and_pipe_lifetimes(self):

@@ -6,7 +6,7 @@
 2. **Reply stalls remain unresolved:** a 19.5-minute lifecycle run reproduced clustered delays, including a 644 ms tool turn. Four additional 200-turn sessions did not reproduce that cluster or the original 1.86-second delay. New observer timelines narrow normal-run costs, not the cause of an unobserved stall.
 3. **Memory concern reduced, not closed:** 12 compactions and 12 switches completed over 19.5 minutes. RSS ended at 40.56 MiB; transient extra threads and descriptors returned to baseline. This is not multi-hour stability or allocation-ownership evidence.
 
-No production behavior changed during this investigation. Added bounded observer tracing, one ignored first-display/resize diagnostic, and documentation. Changes were uncommitted at measurement time; prior baseline delivery is `7a62c8c7`.
+No production behavior changed during the original investigation (sections 1-3). Its evidence and measurement changes were committed as `861a1906`, after baseline delivery `7a62c8c7`. Section 4 records the subsequent approved runtime optimization and lifecycle capture follow-up.
 
 ## Scope and identity
 
@@ -142,3 +142,78 @@ Counter collection took **9.28–113.62 ms**, outside operation timing; this run
 - A trace-edit indentation error was caught during source reread and repaired before validation or traced execution. Resource run had already imported the prior committed harness; its evidence is unaffected.
 
 **Next decision:** prioritize the reproducible Unicode first-layout cost for a narrowly scoped optimization, retaining exact row/copy correctness. Keep reply-stall attribution and allocation ownership open rather than applying speculative fixes. Reproduction commands and bounds live in [CPU profiling guide](../features/cpu-hotspot-profiling.md); broader open questions remain in [benchmarking map](../benchmarking-and-profiling-map.md).
+
+## 4. Approved optimization and concurrent capture follow-up
+
+### Exact row-fitting shortcut
+
+`StreamingBody::measured_line` now checks Ratatui `CellWidth` for every grapheme in the exact padded spans. If every width is positive and their total fits, the line occupies one row without allocating Ratatui's word-wrapper buffers. Zero-width or overflowing lines still use the existing wrapper. This does not substitute `UnicodeWidthStr` or guessed character ranges for terminal cell widths. Styled-line construction, sanitization, copy mapping, sparse checkpoints, completed-prefix equality and retained-width identities remain unchanged. No worker or additional cache introduced.
+
+The full-formatter workflow oracle still covers scrolling, every exceptional terminal subrow, copy hit positions, controls/redaction, streaming appends, resizing and finalization. Extended its fixtures with nonbreaking/em spaces, trailing zero-width content, combining accents, joined emoji and flags; widths now include 12 and 80 alongside narrow panes. All six correctness workflows passed.
+
+### Matched measurements
+
+Private release test binaries preserved before execution:
+
+- Baseline from `861a1906`: SHA-256 `3d38285f727f0f65308257bedf37946e1d57a13eaa007b667e85653f3c31f080`.
+- Candidate: SHA-256 `978030497cb3524091f56f4c14424fd1ae20937c6387923859b50fa659a25c28`.
+
+Three process pairs per diagnostic in baseline/candidate, candidate/baseline, baseline/candidate order: six resize processes and six separate append processes. Each resize process ran the same committed diagnostic with ten samples per fixture. No simultaneous benchmark, build or profiler. Same host/toolchain as above, not an isolated machine. Local raw logs, both private binaries, driver and summary: `target/profiling/cold-layout-optimization/`.
+
+Projection milliseconds below: median of 30 observations per fixture/phase; maxima retained, not confidence intervals. Widths share each sample's state; ingestion and assertions remain outside timing.
+
+| Fixture / first width | Baseline median | Candidate median | Baseline / candidate maximum |
+| --- | ---: | ---: | ---: |
+| Multiline Unicode / 80 | 30.787 | 21.409 | 52.049 / 24.014 |
+| Multiline Unicode / 120 | 36.293 | 24.255 | 64.483 / 27.936 |
+| Multiline Unicode / 40 | 21.391 | 16.500 | 42.934 / 19.273 |
+| Multiline ASCII / 80 | 5.489 | 5.416 | 9.666 / 6.243 |
+| Multiline ASCII / 120 | 4.995 | 4.925 | 11.568 / 5.541 |
+| Multiline ASCII / 40 | 5.348 | 5.028 | 9.386 / 6.399 |
+| Unbroken Unicode / 80 | 6.719 | 6.730 | 16.993 / 7.290 |
+| Unbroken Unicode / 120 | 6.121 | 6.098 | 20.851 / 6.560 |
+| Unbroken Unicode / 40 | 7.230 | 7.243 | 31.364 / 8.027 |
+
+Unicode cold medians improved 30.5%, 33.2% and 22.9% at widths 80, 120 and 40. Cached Unicode medians: 0.134 → 0.093 ms at 80, 0.160 → 0.108 ms at 120, and retained 80: 0.136 → 0.094 ms. Baseline cached-120 maximum was 0.819 ms; candidate 0.133 ms. All phases and outliers remain in the local summary. ASCII and unbroken paths were not optimized; small differences in their timings do not establish a benefit from this change.
+
+Ranges of three append-workload medians (30 appends per process): Unicode 1.001-1.146 → 0.791-0.837 ms; ASCII 0.716-0.807 → 0.610-0.637 ms; unbroken Unicode 6.714-7.105 → 6.654-7.032 ms. These include result destruction, unlike resize timings; do not pool them. The full-reference algorithm remains a local control, not a historical executable.
+
+Cold work still exceeds 16 ms. This reduces a demonstrated synchronous cost; it does not provide bounded-frame latency or explain the separate ASCII reply stalls. Background indexing remains deferred pending representative requirements and a separate ownership/cancellation design.
+
+### Lifecycle capture outcome
+
+Extended `--trace-timing` to lifecycle turns, `/new`, compaction and switching. Opt-in `--stall-threshold-ms` starts concurrent application/observer native samples, capped at four one-second pairs. Operation and launch timestamps, sampler results and failures remain in the report. Trace completeness is checked alongside the existing 20,000-row bound. Capture shares the observer process; scheduler/interpreter-lock delays and sampler attachment latency remain explicit limits.
+
+All three new application runs used private copies of the **unchanged** baseline CLI, SHA-256 `4e350ceaf42890dfd54f20bf51bea9b82d4162b5d56af86f45ea279174a95b7f`. They do not measure the Unicode runtime candidate. Executed sequentially after projection measurements, before full Rust validation; synthetic provider and disposable sessions only.
+
+First, a deliberately low 25 ms threshold validated capture and cleanup with five scheduled cycles and one lifecycle round. Four concurrent pairs produced eight nonempty native reports, all samplers exited 0. All 31 requested traces completed, 2,311 pump rows, none dropped; workflows and terminal restoration passed. **Not natural-stall evidence:** lifecycle tool turns reached 732.71 ms and compaction 631.16 ms in this instrumented probe. One observer sampler finished launching 4.77 ms after its triggering operation was already observed. Attachment/host variation cannot be separated from runtime latency by this probe.
+
+Then one control and one traced/capture run, each roughly five minutes overall: 20 initial cycles, six lifecycle rounds, five-second pauses, one-second submission pacing. Each lifecycle completed 120 scheduled turns plus 13 new-session/post-operation prompts, six compactions and six switches. Lifecycle-only duration: 259.24 / 257.68 seconds. Timings below exclude initial workflows and the 25 ms validation probe.
+
+| Lifecycle operation | Control median / max | Traced median / max |
+| --- | ---: | ---: |
+| Text, 96 scheduled turns | 40.69 / 79.99 ms | 40.54 / 49.52 ms |
+| Quick tool, 24 scheduled turns | 139.15 / 458.21 ms | 115.51 / 145.47 ms |
+| Compaction, six | 49.31 / 145.68 ms | 50.90 / 52.87 ms |
+| Switch, six | 4.81 / 8.60 ms | 5.74 / 6.72 ms |
+
+The control's 458.21 ms tool turn spent 115.35 ms before the first provider request and 8.41 ms after the final first-delta event; the intervening tool/continuation interval accounts for most remaining time. It had no simultaneous native capture. Only one run per condition and one order: lower traced timings are not evidence that instrumentation improves performance or a quantified overhead estimate.
+
+The traced run covered all **166 operations**, retaining **12,571 pump rows**, none dropped. Maximum select: 12.575 ms; read interval: 0.445 ms; post-read processing: 1.157 ms; parsing/cursor-response thread CPU: 0.555 ms. Literal markers absent for 33 traces, while reconstructed-output checks passed.
+
+Its 250 ms threshold triggered once, during initial cycle 4, not lifecycle: a 270.53 ms quick-tool turn. Trigger arrived at 258.39 ms; application and observer samplers finished launching at 263.88 and 267.16 ms. Only **6.66 / 3.38 ms remained** before reconstructed output. Both one-second reports succeeded, but actual stack collection can start later than launch. Application main-thread aggregate included 849/853 samples under channel selection; observer main-thread aggregate included 827/830 on one `select` branch. Those mostly waiting aggregates extend beyond the slow operation and cannot locate its cause. No lifecycle operation crossed the threshold in this traced run. The requested capture mechanism works; causal capture of the larger lifecycle stall remains **open**.
+
+Both six-round runs passed every workflow, exited 0, restored terminal modes and alternate screen, and left no reported helper survivors. Each retained 32 resource snapshots, all at 8 threads / 9 numeric descriptors. Control RSS: 39.48 → 40.63 MiB; traced: 39.67 → 40.61 MiB, both peaking at 40.63 MiB. This adds bounded stability evidence, not allocation ownership or leak freedom. Memory fixes remain deferred.
+
+### Execution record
+
+The first local aggregation missed one ASCII sample per process because the Rust test runner prefixed its first output line. Corrected the parser and asserted 30 observations for every phase; rebuilt the derived summary from unchanged raw logs without rerunning measurements. No runtime edits were reverted in this follow-up.
+
+Historical host evidence records 80 mutation calls and 145 shell calls before this continuation, including edits to source, scripts, evidence and documentation. Clean status at `861a1906` describes the delivered tree, not absence of earlier edits or side effects. No independently verified full restore or additional revert incident is established by that bounded record. Earlier failed launch and repaired tracing edit remain recorded above; recovered commands were not replayed.
+
+### Follow-up validation and delivery
+
+- Full `cargo test --locked --quiet`: 4,217 library tests and 10 integration tests passed; 43 ignored. The two relevant ignored projection diagnostics were executed separately above.
+- `cargo fmt --check`, all-target/all-feature Clippy with warnings denied, six Python interaction checks, CPU-wrapper self-test and `git diff --check` passed. Release baseline/candidate builds and targeted Unicode workflows passed before matched timing.
+- Reviewed every code change after execution, including sampler cleanup, trace bounds/completeness and exact-fit fallback. No new dependency, worker-based runtime renderer, memory fix, live-provider call or push. Investigation delivered as `861a1906`; the follow-up groups optimization, capture support and measured evidence in one delivery.
+- Local dashboard updated at `~/.html/magi-code-benchmarks-2026-09-27.html`, preserving earlier measurement stages separately. Managed headless browser verified 1440px desktop and 390px mobile layouts: no document overflow, duplicate IDs, remote assets or network resources. Added a mobile table-scroll hint after screenshot review. Screenshots: `~/.dev-browser/tmp/magi-code-optimization-{desktop,mobile}.png`.
