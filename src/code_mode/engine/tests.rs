@@ -158,6 +158,11 @@ fn sandbox_accounts_for_native_sdk_results_before_javascript_conversion() {
 fn sandbox_reports_bounded_redacted_script_errors_without_running_error_getters() {
     for (source, expected) in [
         ("const broken = ;", "unexpected token"),
+        ("const ok = 1;\nconst broken = ;", "(line 2, column"),
+        (
+            "const ok = 1;\nthrow new Error('late');",
+            "late (line 2, column",
+        ),
         (
             "throw new Error('missing expected file');",
             "missing expected file",

@@ -293,25 +293,58 @@ fn javascript_exception_message<'js>(
     memory: &Arc<MemoryBudget>,
 ) -> Option<String> {
     let exception = ctx.catch();
+    let location = exception
+        .is_error()
+        .then(|| user_script_error_location(own_property, &exception))
+        .flatten();
     let message = if exception.is_error() {
-        let descriptor: JsValue = own_property.call((exception, "message")).ok()?;
-        if !descriptor.is_object() {
-            return None;
-        }
-        // Accessor descriptors have no own `value`. A second descriptor lookup
-        // also avoids inherited getters on a script-modified Object.prototype.
-        let value: JsValue = own_property.call((descriptor, "value")).ok()?;
-        value
-            .as_object()?
-            .get::<_, rquickjs::String>("value")
-            .ok()?
+        own_data_property_string(own_property, &exception, "message")?
     } else {
         exception.into_string()?
     };
     let text = message.to_cstring().ok()?;
     let _redaction = memory.reserve(text.len().saturating_mul(4)).ok()?;
     let text = crate::output::redact_sensitive_text(checked_utf8(&text).ok()?);
-    Some(text.chars().take(2048).collect())
+    let text: String = text.chars().take(2048).collect();
+    Some(match location {
+        Some((line, column)) => format!("{text} (line {line}, column {column})"),
+        None => text,
+    })
+}
+
+fn own_data_property_string<'js>(
+    own_property: &Function<'js>,
+    object: &JsValue<'js>,
+    name: &str,
+) -> Option<rquickjs::String<'js>> {
+    let descriptor: JsValue = own_property.call((object.clone(), name)).ok()?;
+    if !descriptor.is_object() {
+        return None;
+    }
+    // Accessor descriptors have no own `value`. A second descriptor lookup
+    // also avoids inherited getters on a script-modified Object.prototype.
+    let value: JsValue = own_property.call((descriptor, "value")).ok()?;
+    value.as_object()?.get::<_, rquickjs::String>("value").ok()
+}
+
+/// Maps the first QuickJS `eval_script:LINE:COLUMN` stack frame to the user's
+/// source, whose first line follows the one-line strict-mode wrapper.
+fn user_script_error_location<'js>(
+    own_property: &Function<'js>,
+    exception: &JsValue<'js>,
+) -> Option<(usize, usize)> {
+    let stack = own_data_property_string(own_property, exception, "stack")?
+        .to_string()
+        .ok()?;
+    let (_, frame) = stack.split_once("eval_script:")?;
+    let mut parts = frame.splitn(3, ':');
+    let line: usize = parts.next()?.parse().ok()?;
+    let column: usize = parts
+        .next()?
+        .trim_end_matches(|character: char| !character.is_ascii_digit())
+        .parse()
+        .ok()?;
+    Some((line.checked_sub(1).filter(|line| *line > 0)?, column))
 }
 
 fn checked_utf8<'a>(text: &'a rquickjs::CString<'_>) -> anyhow::Result<&'a str> {
