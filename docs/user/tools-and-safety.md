@@ -14,7 +14,7 @@ Common capabilities include:
 - searching and opening public web pages
 - delegating independent work to subagents
 
-Use `/tools` to enable or disable tools for Global or Project scope. Successful changes apply to future actions in the current session.
+Use `/settings` → Tools to enable or disable tools for Global or Project scope (`Ctrl-G`). Successful saves apply to future actions in the current session; enabling Code Mode requires restart.
 
 ## Review shell activity
 
@@ -25,6 +25,20 @@ Shell commands appear in Mission Control with an explanation of why they are bei
 ```
 
 Shell guardrails inspect commands and bound execution, but they are not an operating-system sandbox. Magi-code runs with your account's filesystem and process permissions. Use a container or virtual machine for untrusted repositories.
+
+## Batch tool calls with Code Mode
+
+Code Mode lets the agent run a short JavaScript script that calls existing tools in one batch, such as reading many files, filtering search results, or applying repeated edits. It is off by default. Enable it under `/settings` → Tools → Code Mode, save, and restart.
+
+Every inner call keeps normal approvals, hooks, cancellation, and session records. Nested calls appear in the Activity Tree. The transcript card shows intent, live progress, call counts, elapsed time, and changed files. Its model-response token count is an estimate, not billed usage.
+
+Code Mode is not a transaction: completed edits and commands remain applied after a later failure or cancellation. See [Code Mode](../features/code-mode.md) for limits and recovery.
+
+## Track files touched by shell commands
+
+With Jev enabled, **Track Bash file activity** under `/settings` → Internal Tooling adds files that Bash commands likely read, wrote, or edited to Session Files. Restart after enabling. Simple literal reads are recognized locally; other commands are classified by Jev in bounded background work.
+
+These entries are inferences. They never count as confirmed edits and never allow `hash_edit` without a fresh read. See [Jev and internal tooling](../features/jev-and-internal-tooling.md).
 
 ## Control path access
 

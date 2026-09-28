@@ -99,6 +99,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Document Code Mode configuration, synchronous SDK, limits, partial-effect recovery, and batching guidance; regenerate the technical documentation site.
 - Move retired design RFCs from `docs/rfc/` to `docs/archive/rfc/`, rename `docs/documentation-audit.md` to `docs/documentation-guide.md`, and move the build-time dependency inventory to `docs/build-proc-macro-inventory.md`.
 - `AGENTS.md`: new modules use `foo.rs` + `foo/`, not `foo/mod.rs`; existing files migrate under #675.
+- Update the website for 0.91.0: add a Code Mode chapter above Activity Tree, rebuild the Mission Control hero around the current header, Transcript/Changes rail, and stacked or pinned panels, and add Jev Bash file tracking. Refresh user, feature, and README guidance for Code Mode, Bash tracking, `/settings` → Tools, and Claude compaction settings; regenerate the documentation site.
 
 ### Fixed
 

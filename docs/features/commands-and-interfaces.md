@@ -78,7 +78,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/settings` | Edit grouped Global/Project settings and apply saved changes to future actions. |
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
 | `/sessions` | Open the Mission Control session list and preview. |
-| `/skills`, `/tools`, `/subagents` | Enable/disable discovered items in Mission Control. |
+| `/skills`, `/subagents` | Enable/disable discovered items in Mission Control. Enable/disable tools in `/settings` → Tools. |
 | `/mcp` | Toggle configured MCP servers; changes apply on the next launch, not `/new`. |
 | `/system-prompt` | Inspect the computed system prompt as read-only source cards, each with its token estimate. |
 | `/theme` | Change appearance; see [Runtime theming](runtime-theming.md). |
@@ -118,7 +118,7 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 `/settings` opens six tabs (Context, Agent settings, Models, Tools, Internal Tooling, Other) with local drafts. `Tab` changes tabs, `Ctrl-G` switches Global/Project, and `Ctrl-S` saves after accepting any value edit with `Enter`. Successful saves reload settings for future actions. See [Edit settings](configuration.md#edit-settings-in-mission-control) for fields, keys, and discard behavior.
 
-`/skills`, `/tools`, and `/subagents` use keyboard-only checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope; `Esc` closes. Project disabled lists replace global lists, so an empty project list can re-enable globally disabled items.
+`/skills` and `/subagents` use keyboard-only checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope; `Esc` closes. Project disabled lists replace global lists, so an empty project list can re-enable globally disabled items. Tool availability lives in `/settings` → Tools.
 
 Model availability lives in `/settings` → Models. The scrollable list includes enabled and disabled catalog models, grouped by provider. Use Up/Down and Enter or click a row to toggle its draft checkbox; Enter or click on a provider header toggles its whole group. Left folds the selected row's provider group and selects its header; Right unfolds it. Clicking the `▸`/`▾` arrow on a header also folds or unfolds it. Headers show the group's model count. Fold state is display-only and is not saved. Above the list, **Refresh catalog** accepts a click or Enter when selected; it is unavailable while refreshing. Refresh keeps drafts intact. Ctrl-S stores canonical `provider/model` IDs in `providers.catalog.disabled` and updates `/model`. Disabling the active model does not switch it. CLI `--model` remains an explicit override.
 

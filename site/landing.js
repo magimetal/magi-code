@@ -40,7 +40,7 @@
   // Card titles follow src/tui/transcript_cards: "Agent …" while streaming, "Reasoning", "Tool • exit N".
   const DEMO_SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
   const DEMO_START_SECONDS = 12 * 3600 + 3 * 60 + 4;
-  // Files the session touches. Edits and writes feed the Diff tab (src/tui/diff/render.rs).
+  // Files the session touches. Edits and writes feed the Changes tab (src/tui/diff/render.rs).
   const DEMO_SOURCES = {
     "src/session.ts": [
       "import { readSession } from \"./store\";",
@@ -150,7 +150,7 @@
     activityEmpty.after(activityList);
     filesEmpty.after(filesTree);
 
-    // Diff view: Files · Original · Diff (old → new), shown in place of transcript and sidebar.
+    // Changes view: Files · Original · Diff (old → new), shown in place of Transcript.
     const tabGroup = screen.querySelector(".tui-tabs");
     const diffView = el("div", "tui-diff");
     const diffPane = (title) => {
@@ -166,20 +166,80 @@
     diffFiles.parentElement.append(el("span", "tui-diff-refresh", "[Refresh · F5]"));
     tabGroup.before(diffView);
 
-    // Activity and Diff become real buttons only when JS runs; Summary stays static.
+    // Static markup becomes real buttons only when JS runs.
+    const toButton = (node) => {
+      const button = el("button", node.className);
+      button.type = "button";
+      button.append(...node.childNodes);
+      for (const [key, value] of Object.entries(node.dataset)) button.dataset[key] = value;
+      node.replaceWith(button);
+      return button;
+    };
     const tabButtons = {};
     for (const tab of tabGroup.querySelectorAll("[data-tab]")) {
-      const button = el("button", tab.className);
-      button.type = "button";
-      button.append(...tab.childNodes);
-      tab.replaceWith(button);
-      tabButtons[tab.dataset.tab] = button;
-      button.addEventListener("click", () => showTab(tab.dataset.tab));
+      const button = toButton(tab);
+      tabButtons[button.dataset.tab] = button;
+      button.addEventListener("click", () => showTab(button.dataset.tab));
     }
-    const diffBadge = tabButtons.diff.querySelector(".tui-tab-badge");
-    let activeTab = "activity";
+    const diffBadge = tabButtons.changes.querySelector(".tui-tab-badge");
+    let activeTab = "transcript";
     let unseenChanges = false;
     let selectedPath = null;
+
+    // Header panels (src/tui/render/header.rs, modals.rs): toggles stack panels in opening order; Pin narrows Transcript.
+    const panelStack = screen.querySelector(".tui-panels");
+    const panels = Object.fromEntries([...panelStack.querySelectorAll("[data-panel]")].map((panel) => [panel.dataset.panel, panel]));
+    const toggles = Object.fromEntries([...screen.querySelectorAll(".tui-toggle")].map((toggle) => {
+      const button = toButton(toggle);
+      button.addEventListener("click", () => togglePanel(button.dataset.panel));
+      return [button.dataset.panel, button];
+    }));
+    const pinButton = toButton(screen.querySelector(".tui-pin"));
+    pinButton.addEventListener("click", togglePin);
+    for (const close of panelStack.querySelectorAll(".tui-panel-close")) {
+      const panelName = close.closest("[data-panel]").dataset.panel;
+      toButton(close).addEventListener("click", () => togglePanel(panelName));
+    }
+    let pinOpenedAll = false;
+
+    function openPanelNames() {
+      return [...panelStack.children].filter((panel) => !panel.hidden).map((panel) => panel.dataset.panel);
+    }
+
+    function togglePanel(name) {
+      const panel = panels[name];
+      if (panel.hidden) panelStack.append(panel);
+      panel.hidden = !panel.hidden;
+      if (!openPanelNames().length) { screen.classList.remove("is-pinned"); pinOpenedAll = false; }
+      renderPanels();
+    }
+
+    // Pinning with none open opens all three; unpinning closes panels that pin opened.
+    function togglePin() {
+      const pinned = !screen.classList.contains("is-pinned");
+      if (pinned && !openPanelNames().length) {
+        for (const panel of Object.values(panels)) { panel.hidden = false; panelStack.append(panel); }
+        pinOpenedAll = true;
+      } else if (!pinned) {
+        if (pinOpenedAll) for (const panel of Object.values(panels)) panel.hidden = true;
+        pinOpenedAll = false;
+      }
+      screen.classList.toggle("is-pinned", pinned);
+      renderPanels();
+    }
+
+    function renderPanels() {
+      for (const [name, button] of Object.entries(toggles)) {
+        const open = !panels[name].hidden;
+        button.textContent = `[${open ? "•" : " "}] ${button.dataset.label}`;
+        button.className = `tui-toggle ${open ? "tui-accent" : "tui-muted"}`;
+        button.setAttribute("aria-pressed", String(open));
+      }
+      const pinned = screen.classList.contains("is-pinned");
+      pinButton.className = `tui-pin ${pinned ? "tui-accent" : "tui-muted"}`;
+      pinButton.setAttribute("aria-pressed", String(pinned));
+    }
+    renderPanels();
 
     let onScreen = false;
     let resume = null;
@@ -285,21 +345,21 @@
 
     function showTab(name) {
       activeTab = name;
-      if (name === "diff") unseenChanges = false;
-      screen.classList.toggle("is-diff", name === "diff");
+      if (name === "changes") unseenChanges = false;
+      screen.classList.toggle("is-diff", name === "changes");
       renderTabs();
       renderDiff();
     }
 
-    // The ● badge marks unseen changes while another tab is active (src/tui/render/mod.rs).
+    // The ● marks unseen changes while Transcript is active (src/tui/render.rs).
     function renderTabs() {
       for (const [name, button] of Object.entries(tabButtons)) {
         button.classList.toggle("tui-tab-active", name === activeTab);
         button.setAttribute("aria-pressed", String(name === activeTab));
       }
-      diffBadge.hidden = !unseenChanges || activeTab === "diff";
-      tabButtons.diff.setAttribute("aria-label", diffBadge.hidden ? "Diff" : "Diff, changed");
-      tabGroup.setAttribute("aria-label", `Panel tabs, ${activeTab === "diff" ? "Diff" : "Activity"} selected`);
+      diffBadge.hidden = !unseenChanges || activeTab === "changes";
+      tabButtons.changes.setAttribute("aria-label", diffBadge.hidden ? "Changes" : "Changes, unseen changes");
+      tabGroup.setAttribute("aria-label", `View tabs, ${activeTab === "changes" ? "Changes" : "Transcript"} selected`);
     }
 
     // Whole-file rows, context included; removals precede additions (similar::iter_all_changes).
@@ -366,7 +426,7 @@
 
     function recordChange(path, change) {
       session.changes.set(path, change);
-      unseenChanges = activeTab !== "diff";
+      unseenChanges = activeTab !== "changes";
       renderTabs();
       renderDiff();
     }

@@ -56,10 +56,10 @@ magi-code keeps conversations, tool activity, and code changes together in one t
 ## Built for ongoing work
 
 - Resume saved conversations, compact long sessions, or rewind conversation history and captured file-tool changes.
-- Search and edit code with focused file, text, and AST-aware tools; run builds and checks through the shell.
+- Search and edit code with focused file, text, and AST-aware tools; run builds and checks through the shell; opt into [Code Mode](docs/features/code-mode.md) for JavaScript tool batches with the same approvals and records.
 - Connect MCP tools, optional language-server diagnostics, public web research, and image inspection.
 - Use Codex, Anthropic, or custom OpenAI-compatible providers, with separate model choices for primary agents and specialists.
-- Enable optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md) for skill suggestions, command and prose checks, prompt-injection protection, and completion verification.
+- Enable optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md) for skill suggestions, command and prose checks, prompt-injection protection, completion verification, and inferred Bash file tracking.
 
 ## Documentation
 

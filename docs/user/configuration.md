@@ -46,7 +46,7 @@ Never store API keys, OAuth tokens, bearer headers, or account IDs in settings. 
 
 - `/model` selects an enabled cached model.
 - `/skills` enables or disables discovered skills.
-- `/tools` enables or disables tools.
+- `/settings` → Tools enables or disables tools, including Code Mode and Magi Control.
 - `/subagents` enables or disables subagent profiles.
 - `/mcp` approves discovered MCP servers.
 - `/theme` previews and saves a theme.
