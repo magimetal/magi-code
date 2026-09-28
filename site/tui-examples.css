@@ -53,6 +53,13 @@
 .example-terminal .example-band-body { padding: 1.4em 2ch; color: var(--ex-tool); }
 .example-band-body .ex-removed, .example-band-body .ex-added { background: var(--ex-panel); }
 
+/* Code Mode and Bash cards: body indented, rounded boxes for intent and nested-call feed. */
+.example-code-mode { min-width: 50ch; }
+.example-terminal .example-box { padding: .35em 1ch; border: 1px solid var(--ex-border); border-radius: .5ch; background: var(--ex-bg); color: var(--ex-text); }
+.example-terminal .example-box + .example-box, .example-terminal .example-box-gap { margin-top: .7em; }
+.example-terminal .example-box-gap + .example-box { margin-top: .7em; }
+.example-terminal .ex-right { display: block; text-align: right; color: var(--ex-dim); }
+
 /* Plain Ratatui pane borders, titles in the border, one-cell insets. */
 .example-pane { position: relative; min-width: 0; border: 1px solid var(--ex-border); margin-top: .7em; padding: .7em 3ch .7em 1ch; background: var(--ex-bg); }
 .example-pane-title { position: absolute; top: -.7em; left: 1ch; padding-inline: 1ch; color: var(--ex-muted); background: var(--ex-bg); font-weight: 700; white-space: pre; }

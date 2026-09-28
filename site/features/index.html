@@ -73,7 +73,7 @@
       <section class="feature-guide container" id="mission-control" aria-labelledby="mission-control-title">
         <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">01 /</span> Terminal workspace</p><h2 id="mission-control-title">Mission Control</h2><p>Talk with the primary agent, inspect active work, and review changes without leaving your terminal.</p></div>
         <div class="feature-guide-body">
-          <div><h3>Use it</h3><p>Type a prompt and press <kbd>Enter</kbd>. Activity shows tool and subagent work, Summary shows optional progress notes, and Diff shows current worktree changes. Use <kbd>Alt-1</kbd>, <kbd>Alt-2</kbd>, and <kbd>Alt-3</kbd> to switch views.</p></div>
+          <div><h3>Use it</h3><p>Type a prompt and press <kbd>Enter</kbd>. <kbd>Shift-Tab</kbd> switches between Transcript and Changes. Header toggles <kbd>Alt-1</kbd>, <kbd>Alt-2</kbd>, and <kbd>Alt-3</kbd> open Activity Tree, Session Files, and Summary; <kbd>Alt-A</kbd> pins them beside Transcript.</p></div>
           <div><h3>Guide active work</h3><p>Submit another message while work runs to queue guidance. <kbd>Alt-C</kbd> recalls queued text or requests cancellation when the queue is empty. Cancellation occurs at safe boundaries.</p></div>
           <div><h3>Add context</h3><p>Type <code>@</code> to insert a repository path or <code>$</code> to select a skill. Prompt tags such as <code>#tree</code>, <code>#git-status</code>, and <code>#diff-changes</code> add common context.</p></div>
         </div>
@@ -108,8 +108,9 @@ magi-code --provider claude-subscription --model claude-opus-5-5</code></pre><p>
       <section class="feature-guide container" id="tools" aria-labelledby="tools-title">
         <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">03 /</span> Repository work</p><h2 id="tools-title">Tools and safety</h2><p>Agents can search code, read and edit files, run non-interactive commands, research public pages, inspect images, and delegate work.</p></div>
         <div class="feature-guide-body">
-          <div><h3>Control tools</h3><p>Use <code>/tools</code> to enable or disable tools at Global or Project scope. Path settings can permit or deny absolute paths for individual tools.</p></div>
+          <div><h3>Control tools</h3><p>Use <code>/settings</code> → Tools to enable or disable tools at Global or Project scope. Path settings can permit or deny absolute paths for individual tools.</p></div>
           <div><h3>Inspect activity</h3><p>Tool cards appear in the transcript. Activity Detail shows status, submitted parameters, and bounded captured output. Start a prompt with <code>!</code> to run a shell command directly.</p></div>
+          <div><h3>Batch with Code Mode</h3><p>Opt in under <code>/settings</code> → Tools → Code Mode, then restart. The agent can run short JavaScript batches of tool calls with the same approvals, hooks, and records. Completed actions stay applied after a later failure.</p></div>
           <div><h3>Set a safety boundary</h3><p>Shell guardrails are not an operating-system sandbox. Commands run with your account permissions. Use a container or virtual machine for repositories you do not trust.</p></div>
         </div>
         <div class="feature-playbook">
@@ -138,7 +139,7 @@ magi-code --provider claude-subscription --model claude-opus-5-5</code></pre><p>
       <section class="feature-guide container" id="review" aria-labelledby="review-title">
         <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">05 /</span> Inspect changes</p><h2 id="review-title">Review and history</h2><p>Read current worktree diffs, attach local comments to lines, and send unresolved feedback back to the agent.</p></div>
         <div class="feature-guide-body">
-          <div><h3>Review a diff</h3><p>Open Diff or press <kbd>Alt-3</kbd>. Choose a file, move through original and changed lines, then press <kbd>Enter</kbd> to add a comment. Press <kbd>F5</kbd> after files change.</p></div>
+          <div><h3>Review a diff</h3><p>Click Changes on the right rail or press <kbd>Shift-Tab</kbd> from Transcript. Choose a file, move through original and changed lines, then press <kbd>Enter</kbd> to add a comment. Press <kbd>F5</kbd> after files change.</p></div>
           <div><h3>Send feedback</h3><p>Saved comments remain local until your prompt includes <code>#diff-changes</code>. Only unresolved comments and their line context are added, not the complete diff.</p></div>
           <div><h3>Reuse prompts</h3><p>Mission Control suggests previous single-line prompts from the same repository. Press Right Arrow to accept. Launch with <code>MC_PROMPT_HISTORY=0</code> to disable suggestions.</p></div>
         </div>
@@ -192,7 +193,7 @@ Combine findings without editing files.</code></pre><p>Say to use subagent <code
             <div><h3>MCP</h3><p>Define stdio or Streamable HTTP servers in <code>.mcp.json</code>, approve them with <code>/mcp</code>, then restart. Definitions never approve themselves.</p></div>
             <div><h3>LSP</h3><p>Enable LSP diagnostics in settings to append fresh errors and warnings after edits to supported Rust, TypeScript, JavaScript, Python, or Go files.</p></div>
             <div><h3>Hooks</h3><p>Run trusted local scripts before or after tools and messages. Hooks use your local permissions and may receive sensitive tool data.</p></div>
-            <div><h3>Jev</h3><p>Set <code>TYPESAFE_API_KEY</code>, then enable Jev and selected checks under Internal Tooling. Enabled checks send bounded assessment state to TypeSafe.</p></div>
+            <div><h3>Jev</h3><p>Set <code>TYPESAFE_API_KEY</code>, then enable Jev and selected checks under Internal Tooling. Optional Bash file tracking adds inferred file activity to Session Files. Enabled checks send bounded assessment state to TypeSafe.</p></div>
           </div>
           <div class="feature-playbook">
             <div><h3>MCP setup</h3><pre tabindex="0"><code>{
@@ -218,7 +219,7 @@ Combine findings without editing files.</code></pre><p>Say to use subagent <code
         <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">09 /</span> Make it yours</p><h2 id="appearance-title">Appearance and terminal features</h2><p>Choose a theme, reduce motion, set panel defaults, and preview local images in supported terminals.</p></div>
         <div class="feature-guide-body">
           <div><h3>Themes</h3><p>Run <code>/theme</code> to preview and save a theme, or launch with <code>--theme</code> for a temporary choice. Custom themes live under <code>$MC_HOME/themes/</code>.</p></div>
-          <div><h3>Motion and layout</h3><p>Set <code>interface.appearance.reduced_motion</code> in Global or Project settings. Set Show panel on startup for future launches; <kbd>Alt-A</kbd> toggles it during a run.</p></div>
+          <div><h3>Motion and layout</h3><p>Set <code>interface.appearance.reduced_motion</code> in Global or Project settings. Open panels, their order, and pin state save automatically and return on restart.</p></div>
           <div><h3>Local images</h3><p>Kitty and Ghostty can show local image previews in the transcript without calling a provider. Agent image inspection is separate and uses the configured vision model.</p></div>
         </div>
         <div class="feature-playbook">

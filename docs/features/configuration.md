@@ -118,7 +118,7 @@ Project settings:
 
 The result uses `openai-codex/repo-model`, keeps global Fast and Bash absolute paths enabled, disables shell expansion, and clears the disabled-subagent list for this cwd.
 
-Startup does not create project settings. In Mission Control, `/skills`, `/tools`, and `/subagents` use `Tab` to select Global or Project scope; `/settings` uses `Ctrl-G`. The first saved project change creates the project file. Most other settings and CLI writes remain global. Invalid project JSON stops startup and reports the local file path.
+Startup does not create project settings. In Mission Control, `/skills` and `/subagents` use `Tab` to select Global or Project scope; `/settings` (including tool availability under Tools) uses `Ctrl-G`. The first saved project change creates the project file. Most other settings and CLI writes remain global. Invalid project JSON stops startup and reports the local file path.
 
 ## Model and provider options
 
