@@ -748,27 +748,6 @@ impl SubagentScheduler {
     ) -> anyhow::Result<SubagentsOutput> {
         self.output_after_cancellation(results, cleanup_warning)
     }
-
-    #[cfg(test)]
-    pub(super) fn apply_worker_failure_for_test(&mut self, error: String) -> (String, Vec<bool>) {
-        let mut results = vec![None; self.states.len()];
-        let mut remaining = self.states.len();
-        let error = self
-            .apply_worker_event(
-                WorkerEvent::WorkerFailed(error),
-                &mut results,
-                &mut remaining,
-            )
-            .unwrap_err()
-            .to_string();
-        self.cancel_unfinished_tasks();
-        let cancellations = self
-            .states
-            .iter()
-            .map(|state| state.prepared.cancellation.is_canceled())
-            .collect();
-        (error, cancellations)
-    }
 }
 
 fn start_task_activity(
