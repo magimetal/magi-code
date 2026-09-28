@@ -1,0 +1,78 @@
+name: Ignored diagnostics
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  local-diagnostics:
+    name: Local release diagnostics
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      PROFILE_TUI_RENDER_BACKEND: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.88.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Check PTY observer and fixtures
+        run: python3 -m unittest discover -s scripts -p 'test_profile_interaction.py'
+      - name: Run documented local diagnostics
+        shell: bash
+        env:
+          MC_HOME: ${{ runner.temp }}/magi-diagnostic-home
+        run: |
+          set -euo pipefail
+          cargo test --locked --release --lib -- --ignored --list > "$RUNNER_TEMP/ignored-tests.txt"
+          # Exact selection excludes live/private tests and the known cursor failure.
+          # Keep this list aligned with docs/features/ignored-tests.md.
+          while IFS= read -r test_name; do
+            grep -Fqx "$test_name: test" "$RUNNER_TEMP/ignored-tests.txt"
+            cargo test --locked --release --lib "$test_name" -- --exact --ignored --nocapture --test-threads=1
+          done <<'TESTS'
+          context::tests::cache::optimization_harness_measures_large_replay_and_cache_material
+          context::tests::replay_cache::replay_snapshot_benchmark_growing_sessions
+          providers::openai::tests::optimization_harness_measures_large_chat_body_construction
+          rendering::highlight::tests::profile_source_highlighting
+          sessions::write::tests::session_snapshot_size_measurement
+          test_support::profile_harness::content_search_benchmark_compares_ffgrep_native_and_candidate_engine
+          test_support::profile_harness::find_benchmark_measures_cold_warm_filtered_and_baseline
+          test_support::profile_harness::mixed::profile_mixed_massive_activity_render
+          test_support::profile_harness::profile_cpu_discover_skills
+          test_support::profile_harness::profile_cpu_rendering_heavy_transcript
+          test_support::profile_harness::profile_cpu_sse_parser
+          test_support::profile_harness::profile_cpu_startup_discovery
+          test_support::profile_harness::profile_cpu_tool_timeout_cleanup
+          test_support::profile_harness::profile_cpu_tui_streaming_simulation
+          test_support::profile_harness::profile_tui_render_pipeline
+          test_support::profile_harness::profile_tui_render_pipeline_heavy_transcript
+          test_support::profile_harness::profile_tui_render_pipeline_idle
+          test_support::profile_harness::profile_tui_render_pipeline_modal
+          test_support::profile_harness::profile_tui_render_pipeline_resize
+          test_support::profile_harness::profile_tui_render_pipeline_scroll
+          test_support::profile_harness::profile_tui_render_pipeline_streaming
+          test_support::profile_harness::scroll::profile_scroll_popup_idle
+          test_support::profile_harness::scroll::profile_scroll_popup_selected_streaming
+          test_support::profile_harness::scroll::profile_scroll_popup_unrelated_streaming
+          test_support::profile_harness::scroll::profile_scroll_transcript_deep_history
+          test_support::profile_harness::scroll::profile_scroll_transcript_long_reply
+          test_support::profile_harness::scroll::profile_scroll_transcript_selection
+          test_support::repeated_setup_bench::profile_issue_379_repeated_setup_paths
+          tools::fs_cache::tests::filesystem_cache_large_directory_measurement
+          tui::controller::app::tests::profile_typing_under_streaming_load
+          tui::controller::pacing::tests::scroll_coalescing_burst_measurement
+          tui::render::activity::tests::optimization_harness_measures_large_activity_detail_render
+          tui::render::text_modal_viewport_tests::text_modal_large_document_workload
+          tui::render::transcript::tests::transcript_test_backend_measurement
+          tui::transcript_cards::tests::cache::transcript_projection_and_thinking_measurement
+          tui::transcript_cards::visual_lines::streaming_tests::profile_large_response_first_display_and_resize
+          tui::transcript_cards::visual_lines::streaming_tests::streaming_viewport_large_response_workload
+          TESTS
