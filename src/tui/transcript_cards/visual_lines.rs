@@ -1488,7 +1488,7 @@ fn append_card_body_lines(
             );
         }
     }
-    if card.role == TranscriptCardRole::CodeMode && card.status == TranscriptCardStatus::Running {
+    if card.role == TranscriptCardRole::CodeMode {
         append_activity_feed_lines(lines, card, width, body_style, theme);
     }
     for child in &card.children {
