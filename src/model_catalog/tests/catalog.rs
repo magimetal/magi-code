@@ -1,5 +1,5 @@
 use super::super::{
-    CachePreference, MAX_CUSTOM_PROVIDER_CATALOG_WORKERS, McPaths, ModelsDevLookup,
+    CachePreference, MAX_CUSTOM_PROVIDER_CATALOG_WORKERS, McPaths, SharedModelsDevLookup,
     load_aggregated_catalog, load_aggregated_catalog_with_models_dev,
 };
 use super::{
@@ -41,14 +41,11 @@ fn explicit_catalog_refresh_fetches_configured_provider_with_absent_empty_or_fre
             )
             .unwrap();
         }
-        let mut models_dev = ModelsDevLookup {
-            attempted: true,
-            value: Some(serde_json::json!({})),
-        };
+        let models_dev = SharedModelsDevLookup::from_result_for_test(Ok(serde_json::json!({})));
         let catalog = load_aggregated_catalog_with_models_dev(
             &paths,
             CachePreference::RefreshAllowStale,
-            &mut models_dev,
+            models_dev,
         );
         server.join().unwrap();
         let models: Vec<_> = catalog
@@ -145,18 +142,15 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
         },
     )
     .unwrap();
-    let mut models_dev = ModelsDevLookup {
-        attempted: true,
-        value: Some(serde_json::json!({
-            "provider-a-meta": {"models": {"shared-model": {"description": "provider a metadata", "limit": {"context": 111_u64}}}},
-            "provider-b-meta": {"models": {"shared-model": {"description": "provider b metadata", "limit": {"context": 222_u64}}}}
-        })),
-    };
+    let models_dev = SharedModelsDevLookup::from_result_for_test(Ok(serde_json::json!({
+        "provider-a-meta": {"models": {"shared-model": {"description": "provider a metadata", "limit": {"context": 111_u64}}}},
+        "provider-b-meta": {"models": {"shared-model": {"description": "provider b metadata", "limit": {"context": 222_u64}}}}
+    })));
 
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
         CachePreference::RefreshAllowStale,
-        &mut models_dev,
+        models_dev,
     );
     provider_a_handle.join().unwrap();
     provider_b_handle.join().unwrap();
@@ -197,8 +191,8 @@ fn aggregated_catalog_reuses_seeded_models_dev_lookup_across_custom_providers() 
 fn aggregated_catalog_loads_custom_providers_in_parallel() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
-    let (provider_a_seen_tx, provider_a_seen_rx) = std::sync::mpsc::channel();
-    let (provider_b_seen_tx, provider_b_seen_rx) = std::sync::mpsc::channel();
+    let (provider_a_seen_tx, provider_a_seen_rx) = std::sync::mpsc::sync_channel(1);
+    let (provider_b_seen_tx, provider_b_seen_rx) = std::sync::mpsc::sync_channel(1);
     let (provider_a_url, provider_a_handle) = spawn_delayed_model_catalog_server(
         Some("parallel-a"),
         200,
@@ -250,15 +244,12 @@ fn aggregated_catalog_loads_custom_providers_in_parallel() {
         },
     )
     .unwrap();
-    let mut models_dev = ModelsDevLookup {
-        attempted: true,
-        value: Some(serde_json::json!({})),
-    };
+    let models_dev = SharedModelsDevLookup::from_result_for_test(Ok(serde_json::json!({})));
 
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
         CachePreference::RefreshAllowStale,
-        &mut models_dev,
+        models_dev,
     );
     provider_a_handle.join().unwrap();
     provider_b_handle.join().unwrap();
@@ -314,15 +305,12 @@ fn aggregated_catalog_bounds_custom_provider_worker_concurrency() {
         },
     )
     .unwrap();
-    let mut models_dev = ModelsDevLookup {
-        attempted: true,
-        value: Some(serde_json::json!({})),
-    };
+    let models_dev = SharedModelsDevLookup::from_result_for_test(Ok(serde_json::json!({})));
 
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
         CachePreference::RefreshAllowStale,
-        &mut models_dev,
+        models_dev,
     );
     for handle in handles {
         handle.join().unwrap();
@@ -394,15 +382,12 @@ fn aggregated_catalog_preserves_order_with_mixed_custom_success_and_failure() {
         },
     )
     .unwrap();
-    let mut models_dev = ModelsDevLookup {
-        attempted: true,
-        value: Some(serde_json::json!({})),
-    };
+    let models_dev = SharedModelsDevLookup::from_result_for_test(Ok(serde_json::json!({})));
 
     let catalog = load_aggregated_catalog_with_models_dev(
         &paths,
         CachePreference::RefreshAllowStale,
-        &mut models_dev,
+        models_dev,
     );
     provider_a_handle.join().unwrap();
     provider_b_handle.join().unwrap();

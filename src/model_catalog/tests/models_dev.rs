@@ -1,5 +1,5 @@
 use super::super::models_dev::{
-    MODELS_DEV_BODY_MAX_BYTES, ModelsDevFetchError, ModelsDevLookup, SharedModelsDevLookup,
+    MODELS_DEV_BODY_MAX_BYTES, ModelsDevFetchError, SharedModelsDevLookup,
     claude_subscription_candidates, enrich_custom_provider_catalog_with_models_dev_value,
     enrich_with_models_dev_namespace, explicit_reasoning_efforts,
     fetch_models_dev_catalog_with_timeouts, models_dev_source, supports_reasoning,
@@ -36,10 +36,8 @@ fn subscription_refresh_falls_back_only_when_cli_ready_and_cache_only_never_prob
     let provider = providers::CLAUDE_SUBSCRIPTION_PROVIDER;
     let entry = ModelCatalogEntry::new(provider, "claude-opus-5-5");
     write_catalog_cache(&paths, provider, std::slice::from_ref(&entry)).unwrap();
-    let unavailable = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
-        attempted: true,
-        value: None,
-    });
+    let unavailable =
+        SharedModelsDevLookup::from_result_for_test(Err(ModelsDevFetchError::Transport));
     let cached =
         load_claude_subscription_catalog(&paths, CachePreference::CacheOnly, &unavailable, || {
             panic!("CLI probe in cache-only mode")
@@ -64,12 +62,9 @@ fn subscription_refresh_falls_back_only_when_cli_ready_and_cache_only_never_prob
     .unwrap();
     assert_eq!(stale.entries, vec![entry]);
     assert!(matches!(stale.source, CatalogSource::StaleCache { .. }));
-    let valid = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
-        attempted: true,
-        value: Some(
-            serde_json::json!({"anthropic":{"models":{"claude-sonnet-4-6":{"limit":{"context":200000}}}}}),
-        ),
-    });
+    let valid = SharedModelsDevLookup::from_result_for_test(Ok(
+        serde_json::json!({"anthropic":{"models":{"claude-sonnet-4-6":{"limit":{"context":200000}}}}}),
+    ));
     let live = load_claude_subscription_catalog(
         &paths,
         CachePreference::RefreshAllowStale,
@@ -88,10 +83,7 @@ fn subscription_refresh_falls_back_only_when_cli_ready_and_cache_only_never_prob
 
 #[test]
 fn seeded_models_dev_failure_is_returned_without_refetching() {
-    let lookup = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
-        attempted: true,
-        value: None,
-    });
+    let lookup = SharedModelsDevLookup::from_result_for_test(Err(ModelsDevFetchError::Transport));
 
     assert_eq!(lookup.get(), Err(ModelsDevFetchError::Transport));
     assert_eq!(lookup.get(), Err(ModelsDevFetchError::Transport));
@@ -640,10 +632,7 @@ fn custom_provider_catalog_includes_extra_models_and_dedupes_live_models() {
         extra_models: vec!["glm-5.2".to_string(), "glm-5.1".to_string()],
         request_headers: Default::default(),
     };
-    let models_dev = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
-        attempted: true,
-        value: Some(serde_json::json!({})),
-    });
+    let models_dev = SharedModelsDevLookup::from_result_for_test(Ok(serde_json::json!({})));
 
     let result = load_custom_provider_catalog_with_models_dev(
         &paths,
@@ -732,10 +721,9 @@ fn models_dev_refresh_clears_removed_reasoning_capability() {
 
 #[test]
 fn models_dev_source_reports_partial_match_diagnostics() {
-    let lookup = SharedModelsDevLookup::from_seeded(&ModelsDevLookup {
-        attempted: true,
-        value: Some(serde_json::json!({"openai": {"models": {"gpt-test": {}}}})),
-    });
+    let lookup = SharedModelsDevLookup::from_result_for_test(Ok(
+        serde_json::json!({"openai": {"models": {"gpt-test": {}}}}),
+    ));
     let source = models_dev_source(
         &[
             ModelCatalogEntry::new("local-ai", "gpt-test"),

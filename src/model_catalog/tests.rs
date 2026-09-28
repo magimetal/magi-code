@@ -9,7 +9,10 @@ pub(super) fn spawn_delayed_model_catalog_server(
     model: Option<&str>,
     status: u16,
     delay: std::time::Duration,
-    rendezvous: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+    rendezvous: Option<(
+        std::sync::mpsc::SyncSender<()>,
+        std::sync::mpsc::Receiver<()>,
+    )>,
 ) -> (String, std::thread::JoinHandle<()>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();

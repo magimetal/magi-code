@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod test_support;
+
 use super::types::{CatalogSource, ModelCatalogEntry};
 use crate::{
     config::CustomProviderConfig, http_body::read_bounded_response_text, thinking::ThinkingLevel,
@@ -10,26 +13,11 @@ pub(super) const MODELS_DEV_BODY_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MODEL_CATALOG_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Default)]
-pub(super) struct ModelsDevLookup {
-    pub(super) attempted: bool,
-    pub(super) value: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Default)]
 pub(super) struct SharedModelsDevLookup {
     value: OnceLock<Result<serde_json::Value, ModelsDevFetchError>>,
 }
 
 impl SharedModelsDevLookup {
-    pub(super) fn from_seeded(lookup: &ModelsDevLookup) -> Self {
-        let shared = Self::default();
-        if lookup.attempted {
-            let result = lookup.value.clone().ok_or(ModelsDevFetchError::Transport);
-            let _ = shared.value.set(result);
-        }
-        shared
-    }
-
     pub(super) fn get(&self) -> Result<&serde_json::Value, ModelsDevFetchError> {
         self.value
             .get_or_init(fetch_models_dev_catalog)

@@ -19,7 +19,7 @@ use cache::{
     read_custom_provider_catalog_cache, write_custom_provider_catalog_cache,
 };
 use models_dev::{
-    ModelsDevLookup, SharedModelsDevLookup, claude_subscription_candidates,
+    SharedModelsDevLookup, claude_subscription_candidates,
     effective_custom_provider_models_dev_namespace, enrich_custom_provider_catalog,
     enrich_custom_provider_catalog_with_models_dev_value, enrich_with_models_dev,
     enrich_with_models_dev_namespace, merge_custom_provider_extra_models, models_dev_source,
@@ -67,14 +67,13 @@ pub fn load_aggregated_catalog(
     paths: &McPaths,
     preference: CachePreference,
 ) -> AggregatedCatalogForUi {
-    let mut models_dev = ModelsDevLookup::default();
-    load_aggregated_catalog_with_models_dev(paths, preference, &mut models_dev)
+    load_aggregated_catalog_with_models_dev(paths, preference, SharedModelsDevLookup::default())
 }
 
 fn load_aggregated_catalog_with_models_dev(
     paths: &McPaths,
     preference: CachePreference,
-    models_dev: &mut ModelsDevLookup,
+    models_dev: SharedModelsDevLookup,
 ) -> AggregatedCatalogForUi {
     let mut entries = Vec::new();
     let mut notices = Vec::new();
@@ -117,7 +116,7 @@ fn load_aggregated_catalog_with_models_dev(
     .flatten();
     let anthropic_state =
         AuthState::for_provider(providers::ANTHROPIC_PROVIDER, anthropic_credential.as_ref());
-    let shared_models_dev = Arc::new(SharedModelsDevLookup::from_seeded(models_dev));
+    let shared_models_dev = Arc::new(models_dev);
     let mut custom_jobs = Vec::new();
     for (provider, custom) in settings.custom_providers {
         if let Err(error) = crate::config::normalize_custom_provider_base_url(&custom.base_url) {
