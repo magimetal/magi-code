@@ -16,7 +16,7 @@ Use for deterministic/mechanical work: repeated/batched calls; repository/file t
 
 Synchronous SDK: tools.list(), tools.search(query), tools.describe(name), tools.call(name, args). Calls return {success, content} or {success:false, error}.
 
-Write a JavaScript function body and use return for results; console is unavailable. The code argument is JSON-decoded before JavaScript parses it: JSON \n becomes a source newline, while JSON \\n becomes a JavaScript \n escape. Literal newlines are invalid inside single- or double-quoted JavaScript strings. Use template literals for multiline text and String.raw when embedded scripts need literal backslashes. Example JavaScript (before JSON encoding):
+Write a JavaScript function body and use return for results; console is unavailable. The code argument is JSON-decoded before JavaScript parses it: JSON \n becomes a source newline, while JSON \\n becomes a JavaScript \n escape. Literal newlines are invalid inside single- or double-quoted JavaScript strings. Use template literals for multiline text and String.raw when embedded scripts need literal backslashes. A backtick or ${ inside any template literal, including String.raw, ends the literal or starts interpolation; escape them as \` and \${, or write embedded scripts containing them to a file first. Example JavaScript (before JSON encoding):
 return tools.call('bash', {command: String.raw`python3 - <<'PY'
 print('hello\nworld')
 PY`, intent: 'Print two lines', timeout: 30});

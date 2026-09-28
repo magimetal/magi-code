@@ -131,6 +131,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Stop session event creation from stalling on a slow or hung `git`: the worktree scope cache no longer holds its lock while running `git`, and a panic while holding it no longer makes later events panic.
 - Hook payload cleanup no longer panics on a poisoned lock, which could abort the process during unwinding.
 - Fix flaky `session_switch_result_applies_snapshot_and_preserves_critical_events` test: it now joins its real provider worker before cleanup instead of relying on the 50ms test-build cleanup grace period, which a loaded parallel run could exceed (#668).
+- Code Mode script errors now report the line and column in the submitted code, for example `unexpected token in expression: ';' (line 2, column 14)`. For syntax errors, the column is where QuickJS says the broken expression starts. The `code_mode` tool description now warns that a backtick or `${` inside any template literal, including `String.raw`, ends the literal or starts interpolation, and says how to escape them.
 
 ### Changed
 
