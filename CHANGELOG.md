@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Report Codex client version `0.159.0` (was `0.156.0`) for the `openai-codex` model catalog and request headers, so the catalog now includes `gpt-6.1-sol`. The cached catalog refreshes automatically on next launch.
+
 ## [0.95.1] - 2026-09-28
 
 ### Fixed

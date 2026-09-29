@@ -1826,7 +1826,7 @@ mod tests {
         assert_eq!(request.headers["authorization"], "Bearer codex-access");
         assert_eq!(request.headers["chatgpt-account-id"], "acct_123");
         assert_eq!(request.headers["originator"], "codex_cli_rs");
-        assert_eq!(request.headers["user-agent"], "codex_cli_rs/0.156.0");
+        assert_eq!(request.headers["user-agent"], "codex_cli_rs/0.159.0");
         assert_eq!(request.headers["openai-beta"], "responses=experimental");
         assert_eq!(request.headers["accept"], "text/event-stream");
         assert_eq!(request.headers["content-type"], "application/json");

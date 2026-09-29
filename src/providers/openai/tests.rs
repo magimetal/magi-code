@@ -166,7 +166,7 @@ fn custom_request_headers_resolve_stable_conversation_ids_for_inference_only() {
 
 #[test]
 fn codex_headers_use_codex_cli_rs_user_agent() {
-    let expected = "codex_cli_rs/0.156.0";
+    let expected = "codex_cli_rs/0.159.0";
 
     assert_eq!(codex_sse_headers("token", "acct")["user-agent"], expected);
     assert_eq!(
@@ -188,7 +188,7 @@ fn codex_catalog_request_uses_compatible_client_version() {
 
     assert_eq!(
         request.url,
-        "https://chatgpt.com/backend-api/codex/models?client_version=0.156.0"
+        "https://chatgpt.com/backend-api/codex/models?client_version=0.159.0"
     );
 }
 

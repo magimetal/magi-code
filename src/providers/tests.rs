@@ -1064,7 +1064,7 @@ fn codex_compatible_request_construction_targets_chatgpt_backend() {
     assert_eq!(http.headers["authorization"], format!("Bearer {token}"));
     assert_eq!(http.headers["chatgpt-account-id"], "acct_123");
     assert_eq!(http.headers["originator"], "codex_cli_rs");
-    assert_eq!(http.headers["user-agent"], "codex_cli_rs/0.156.0");
+    assert_eq!(http.headers["user-agent"], "codex_cli_rs/0.159.0");
     assert_eq!(http.headers["openai-beta"], "responses=experimental");
     assert_eq!(http.body["model"], "codex-test");
     assert_eq!(http.body["store"], false);
@@ -1118,7 +1118,7 @@ fn codex_model_catalog_request_uses_chatgpt_models_endpoint_and_oauth_headers() 
     assert_eq!(http.headers["authorization"], format!("Bearer {token}"));
     assert_eq!(http.headers["chatgpt-account-id"], "acct_123");
     assert_eq!(http.headers["originator"], "codex_cli_rs");
-    assert_eq!(http.headers["user-agent"], "codex_cli_rs/0.156.0");
+    assert_eq!(http.headers["user-agent"], "codex_cli_rs/0.159.0");
     assert_eq!(http.headers["accept"], "application/json");
     assert_eq!(http.body.as_ref(), &Value::Null);
 }
