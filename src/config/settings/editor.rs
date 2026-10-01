@@ -53,6 +53,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "capabilities.tools.code_mode.enabled",
     "capabilities.tools.code_mode.compact_direct_tools",
     "capabilities.tools.code_mode.nudges_enabled",
+    "capabilities.tools.code_mode.disabled",
     "capabilities.tools.code_mode.limits.max_source_bytes",
     "capabilities.tools.code_mode.limits.max_inner_calls",
     "capabilities.tools.code_mode.limits.max_runtime_ms",
@@ -145,11 +146,53 @@ pub(crate) fn save_settings_editor(
         validate_editor_settings(&settings)?;
         return Ok(settings);
     }
-    let mut saved = None;
-    update_settings_json(paths, scope, |raw| {
+    update_editor_settings(paths, scope, |raw| {
         for (path, value) in changes {
             set_path(raw, &path.split('.').collect::<Vec<_>>(), value.clone())?;
         }
+        Ok(())
+    })
+}
+
+pub(crate) fn set_code_mode_tool_enabled(
+    paths: &McPaths,
+    scope: SettingsScope,
+    name: &str,
+    enabled: bool,
+) -> anyhow::Result<Settings> {
+    let canonical = crate::tools::ToolRuntime::canonical_disabled_key(name)?;
+    update_editor_settings(paths, scope, |raw| {
+        let effective = match scope {
+            SettingsScope::Global => raw.clone(),
+            SettingsScope::Project => merge_local_settings_values(
+                read_settings_json_or_empty(&paths.settings_file)?,
+                raw.clone(),
+            )?,
+        };
+        let mut disabled = parse_editor_settings(effective)?.tools.code_mode.disabled;
+        disabled.retain(|entry| {
+            crate::tools::ToolRuntime::canonical_disabled_key(entry)
+                .is_ok_and(|entry| entry != canonical)
+        });
+        if !enabled {
+            disabled.push(canonical);
+        }
+        set_path(
+            raw,
+            &["capabilities", "tools", "code_mode", "disabled"],
+            serde_json::json!(disabled),
+        )
+    })
+}
+
+fn update_editor_settings(
+    paths: &McPaths,
+    scope: SettingsScope,
+    mutate: impl FnOnce(&mut Value) -> anyhow::Result<()>,
+) -> anyhow::Result<Settings> {
+    let mut saved = None;
+    update_settings_json(paths, scope, |raw| {
+        mutate(raw)?;
         // A project layer may be partial (for example inheriting an image provider).
         // Global values must also be valid without project overrides hiding bad input.
         if scope == SettingsScope::Global {

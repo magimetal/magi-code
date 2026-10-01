@@ -655,6 +655,7 @@ pub(crate) struct ToolsModalState {
     pub(crate) selected: usize,
     pub(crate) settings_scope: SettingsScope,
     pub(crate) scope_label: String,
+    pub(crate) code_mode_tools: bool,
 }
 
 impl ToolsModalState {
@@ -1426,6 +1427,7 @@ impl MissionControlState {
             selected: 0,
             settings_scope: scope,
             scope_label: label,
+            code_mode_tools: false,
         };
         m.clamp();
         self.modals.tools_modal = Some(m);

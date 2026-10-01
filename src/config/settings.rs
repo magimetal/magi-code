@@ -39,7 +39,7 @@ pub use core::{
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
 #[cfg(test)]
 pub(crate) use editor::EDITABLE_SETTINGS_PATHS;
-pub(crate) use editor::{load_settings_editor, save_settings_editor};
+pub(crate) use editor::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
 #[cfg(test)]
 pub(crate) use providers::{
     DEFAULT_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS,

@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add **Manage Code Mode tools** under `/settings` → Tools → Code Mode, with independent global/project exclusions at `capabilities.tools.code_mode.disabled`. Project lists can override global exclusions with `[]`; changes require restart.
+
+### Changed
+
+- Separate direct-tool and Code Mode permissions, so tools disabled for direct calls can remain available inside batches. Preserve inspection and profile restrictions, MCP approvals, and saved delegation limits on both surfaces. Include subagent profile instructions when subagents are available through either surface.
+
 ## [0.95.2] - 2026-09-29
 
 ### Changed
