@@ -331,7 +331,7 @@ impl SettingsDocument {
             .as_object()
             .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
         let interface = group_object(root, "interface", "interface")?;
-        let appearance = parse_group(interface, "appearance")?;
+        let appearance = parse_group(interface, "interface.appearance")?;
         Ok(Self {
             settings,
             appearance,
@@ -556,7 +556,10 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
         mcp_approvals: capabilities.mcp_approvals,
         lsp: capabilities.lsp,
         integrations: automation.integrations,
-        tui: parse_group(group_object(root, "interface", "interface")?, "tui")?,
+        tui: parse_group(
+            group_object(root, "interface", "interface")?,
+            "interface.tui",
+        )?,
         provider_stream: providers.streaming,
         selected_primary_agent: agent.primary_agent,
         jev: internal_tooling.jev,
@@ -582,15 +585,24 @@ fn empty_object() -> &'static Map<String, Value> {
     EMPTY.get_or_init(Map::new)
 }
 
-fn parse_group<T>(parent: &Map<String, Value>, key: &str) -> anyhow::Result<T>
+/// `path` is the dotted settings location; its last segment is the key inside `parent`.
+fn parse_group<T>(parent: &Map<String, Value>, path: &str) -> anyhow::Result<T>
 where
     T: DeserializeOwned + Default,
 {
-    parent
-        .get(key)
-        .map(|value| serde_json::from_value(value.clone()))
-        .transpose()?
-        .map_or_else(|| Ok(T::default()), Ok)
+    let key = path.rsplit('.').next().unwrap_or(path);
+    let Some(value) = parent.get(key) else {
+        return Ok(T::default());
+    };
+    serde_path_to_error::deserialize(value.clone()).map_err(|error| {
+        let inner_path = error.path().to_string();
+        let location = if inner_path == "." {
+            path.to_string()
+        } else {
+            format!("{path}.{inner_path}")
+        };
+        anyhow::anyhow!("settings {location}: {}", error.into_inner())
+    })
 }
 
 fn value_is_empty_object(value: &Value) -> bool {
