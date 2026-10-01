@@ -25,6 +25,13 @@ pub(crate) fn code_mode_available(runtime: &ToolRuntime) -> bool {
 }
 
 pub(crate) fn effective_catalog(runtime: &ToolRuntime, surface: ToolCatalogSurface) -> Vec<Value> {
+    let internal_runtime;
+    let runtime = if matches!(surface, ToolCatalogSurface::CodeModeInternal) {
+        internal_runtime = runtime.for_code_mode();
+        &internal_runtime
+    } else {
+        runtime
+    };
     let mut definitions: Vec<_> = MVP_TOOL_CAPABILITIES
         .iter()
         .copied()

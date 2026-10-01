@@ -2550,6 +2550,93 @@ fn settings_tool_availability_opens_nested_picker_and_disables_code_mode() {
 }
 
 #[test]
+fn settings_code_mode_tool_picker_saves_independent_scoped_permissions() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, receiver) = bounded::<TuiEvent>(2);
+    let mut app = test_app(&temp, sender);
+    std::fs::create_dir_all(temp.path().join("project")).unwrap();
+    drop(receiver);
+    crate::config::set_tool_disabled(
+        &app.config.paths,
+        crate::config::SettingsScope::Global,
+        "read",
+        true,
+    )
+    .unwrap();
+    let mut editor =
+        crate::tui::settings_editor::SettingsEditor::loading(crate::config::SettingsScope::Global);
+    editor.loaded(
+        &crate::config::load_settings_editor(
+            &app.config.paths,
+            crate::config::SettingsScope::Global,
+        )
+        .unwrap(),
+    );
+    editor.tab = 3;
+    editor.selected = editor
+        .visible_fields()
+        .iter()
+        .position(|field| field.path == "capabilities.tools.code_mode.manage")
+        .unwrap();
+    let mut ui = state::MissionControlState::default();
+    ui.modals.settings_editor = Some(editor);
+    app.handle_settings_editor_key(
+        crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Enter,
+            crossterm::event::KeyModifiers::NONE,
+        ),
+        &mut ui,
+    );
+    let modal = ui.modals.tools_modal.as_ref().unwrap();
+    assert!(modal.code_mode_tools);
+    assert!(
+        modal
+            .rows
+            .iter()
+            .any(|row| row.name == "read" && row.enabled)
+    );
+    assert!(
+        !modal
+            .rows
+            .iter()
+            .any(|row| matches!(row.name.as_str(), "code_mode" | "magi_control"))
+    );
+    app.set_tool_enabled("write", false, &mut ui);
+    finish_settings_save(&mut app, &mut ui);
+    let saved = crate::config::load_settings_editor(
+        &app.config.paths,
+        crate::config::SettingsScope::Global,
+    )
+    .unwrap();
+    assert_eq!(saved.tools.disabled, vec!["read"]);
+    assert_eq!(saved.tools.code_mode.disabled, vec!["write"]);
+    app.toggle_tools_settings_scope(&mut ui, ratatui::layout::Rect::default());
+    assert!(ui.modals.tools_modal.as_ref().unwrap().code_mode_tools);
+    app.set_tool_enabled("write", true, &mut ui);
+    finish_settings_save(&mut app, &mut ui);
+    assert!(!ui.status.contains("failed"), "{}", ui.status);
+    let project = crate::config::load_settings_editor(
+        &app.config.paths,
+        crate::config::SettingsScope::Project,
+    )
+    .unwrap();
+    assert!(project.tools.code_mode.disabled.is_empty());
+    assert_eq!(
+        crate::config::load_settings_editor(
+            &app.config.paths,
+            crate::config::SettingsScope::Global
+        )
+        .unwrap()
+        .tools
+        .code_mode
+        .disabled,
+        vec!["write"]
+    );
+    ui.close_tools_modal();
+    assert_eq!(ui.top_modal(), Some(state::ModalKind::Settings));
+}
+
+#[test]
 fn settings_failure_rolls_back_rows_and_is_reported_at_cleanup() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(1);

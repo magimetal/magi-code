@@ -19,6 +19,11 @@ pub(super) enum SettingsChange {
         scope: SettingsScope,
         enabled: bool,
     },
+    ToggleCodeModeTool {
+        scope: SettingsScope,
+        name: String,
+        enabled: bool,
+    },
     Mcp {
         name: String,
         enabled: bool,
@@ -55,6 +60,13 @@ impl SettingsChange {
                         crate::config::set_model_disabled_for_scope(paths, *scope, name, !enabled)?
                     }
                 };
+            }
+            Self::ToggleCodeModeTool {
+                scope,
+                name,
+                enabled,
+            } => {
+                return crate::config::set_code_mode_tool_enabled(paths, *scope, name, *enabled);
             }
             Self::ToggleCodeMode { scope, enabled } => {
                 let mut changes = vec![(
@@ -96,7 +108,14 @@ impl SettingsChange {
                     SettingsListKind::Skills if ui.skills_modal_scope() == Some(*scope) => {
                         ui.set_skill_row_enabled(name, value)
                     }
-                    SettingsListKind::Tools if ui.tools_modal_scope() == Some(*scope) => {
+                    SettingsListKind::Tools
+                        if ui.tools_modal_scope() == Some(*scope)
+                            && ui
+                                .modals
+                                .tools_modal
+                                .as_ref()
+                                .is_some_and(|modal| !modal.code_mode_tools) =>
+                    {
                         ui.set_tool_row_enabled(name, value)
                     }
                     SettingsListKind::Subagents if ui.subagents_modal_scope() == Some(*scope) => {
@@ -104,6 +123,19 @@ impl SettingsChange {
                     }
                     _ => {}
                 }
+            }
+            Self::ToggleCodeModeTool {
+                scope,
+                name,
+                enabled,
+            } if ui.tools_modal_scope() == Some(*scope)
+                && ui
+                    .modals
+                    .tools_modal
+                    .as_ref()
+                    .is_some_and(|modal| modal.code_mode_tools) =>
+            {
+                ui.set_tool_row_enabled(name, if saved { *enabled } else { !enabled });
             }
             Self::ToggleCodeMode { scope, enabled } if ui.tools_modal_scope() == Some(*scope) => ui
                 .set_tool_row_enabled(
@@ -240,6 +272,9 @@ impl MissionControlApp {
             }
             EditorRequest::OpenTools => {
                 self.open_tools_modal(ui, ratatui::layout::Rect::default());
+            }
+            EditorRequest::OpenCodeModeTools => {
+                self.open_code_mode_tools_modal(ui, ratatui::layout::Rect::default());
             }
             EditorRequest::Save => {
                 let change = SettingsChange::EditorSave {
@@ -544,7 +579,8 @@ impl MissionControlApp {
                             )
                         }
                     },
-                    SettingsChange::ToggleCodeMode { .. } => {
+                    SettingsChange::ToggleCodeMode { .. }
+                    | SettingsChange::ToggleCodeModeTool { .. } => {
                         if let Some(editor) = &mut ui.modals.settings_editor {
                             editor.sync_code_mode_settings(&settings.tools.code_mode);
                         }
@@ -587,6 +623,15 @@ impl MissionControlApp {
                         if enabled { "enabled" } else { "disabled" },
                         scope.label().to_ascii_lowercase(),
                         crate::code_mode::TOOL_NAME,
+                    ),
+                    SettingsChange::ToggleCodeModeTool {
+                        scope,
+                        name,
+                        enabled,
+                    } => format!(
+                        "Code Mode tool {} in {} settings: {name}",
+                        if enabled { "enabled" } else { "disabled" },
+                        scope.label().to_ascii_lowercase()
                     ),
                     SettingsChange::Toggle {
                         kind,

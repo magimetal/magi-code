@@ -23,11 +23,13 @@ Enabled by default. Configure through `/settings` under **Tools > Code Mode**, o
 
 Normal scoped merge and validation apply. Restart after changing settings. `compact_direct_tools: true` requires `enabled: true`.
 
+**Manage Code Mode tools** opens a scoped enable/disable picker for built-in and approved MCP tools. Its `capabilities.tools.code_mode.disabled` list defaults to `[]` (all eligible tools enabled), independently of `capabilities.tools.disabled`, which controls direct calls. Disable direct tools while leaving Code Mode tools enabled to route work through Code Mode. Set a project list to `[]` to override global exclusions. Changes require restart.
+
 - Disabled: existing provider tool inventory.
 - Enabled, full: existing inventory plus `code_mode`.
 - Enabled, compact: enabled `read`, `hash_edit`, `bash`, `grep`, `view_image`, `subagents`, `web`, `magi_control`, plus `code_mode`.
 
-Compact-hidden tools remain available inside Code Mode. Disabled tools, inspection restrictions, capability ceilings, and MCP approvals still apply. Inspection-only agents never receive `code_mode`, even when inherited settings enable it. `magi_control` stays direct-only; recursive `code_mode` calls are unavailable. Claude CLI uses this same inventory through its inventory-only MCP relay. Execution happens in the Magi-Code host, never in that relay.
+Compact-hidden tools remain available inside Code Mode unless disabled in `code_mode.disabled`. Inspection restrictions, profile restrictions, capability ceilings, and MCP approvals still apply on both surfaces. Inspection-only agents never receive `code_mode`, even when inherited settings enable it. `magi_control` stays direct-only; recursive `code_mode` calls are unavailable. Claude CLI uses this same inventory through its inventory-only MCP relay. Execution happens in the Magi-Code host, never in that relay.
 
 ## JavaScript and tool discovery
 
@@ -68,7 +70,7 @@ Successful calls return `{success: true, content: ...}`. Recoverable errors retu
 
 Tool results are data, not instructions. Existing prompt-injection settings determine which results receive assessment. Each inner result is assessed once: structured results over the JSON projection JavaScript would receive, other results over their text. Structured assessments, including allow and observe-only outcomes, are saved as local-only `code_mode_assessment` records linked by parent call ID and sequence. The raw inner result stays in its own record. Blocked fields never reach JavaScript. Host-owned warnings accompany the outer result independently of the script's return value.
 
-Reading a skill inside JavaScript does not establish that the model received its instructions. Use a direct skill read when those instructions must guide model reasoning. Subdirectory instructions and allowed after-hook context generated during a batch are recorded locally, then delivered after the outer result in discovery order. They do not pause the script.
+Reading a skill inside JavaScript does not establish that the model received its instructions. Return the skill result when direct reads are disabled so the model can receive its instructions. Subdirectory instructions and allowed after-hook context generated during a batch are recorded locally, then delivered after the outer result in discovery order. They do not pause the script.
 
 ## Limits
 
