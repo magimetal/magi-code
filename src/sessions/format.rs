@@ -209,12 +209,96 @@ mod tests {
             .is_err()
         );
 
+        assert!(legacy.prepare_compaction_snapshot().is_err());
+        let export_path = temp.path().join("legacy.zip");
+        assert!(crate::sessions::export_session(&manager, &legacy, &export_path).is_err());
+        assert!(!export_path.exists());
+        assert!(crate::sessions::latest_session_title(&legacy).is_err());
+        manager.prune_sessions(1, None).unwrap();
         manager.run_auto_prune_for_test(1);
 
         assert_eq!(std::fs::read(&legacy_path).unwrap(), legacy_bytes);
         assert_eq!(std::fs::read(&future_path).unwrap(), future_bytes);
         assert_eq!(std::fs::read(&child_path).unwrap(), legacy_bytes);
         assert!(!root.join("legacy.metadata.json").exists());
+    }
+
+    #[test]
+    fn incompatible_orphan_archives_keep_sidecars_and_checkpoint_ledgers() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("sessions");
+        crate::sessions::prepare_session_root(&root).unwrap();
+        let manager = SessionManager::new(root.clone());
+        let mut artifacts = Vec::new();
+        for (id, bytes) in [
+            ("legacy", LEGACY_LINE.as_bytes()),
+            (
+                "future",
+                br#"{"format_version":8,"event_type":"x"}"#.as_slice(),
+            ),
+        ] {
+            let archive_dir = root.join(".history").join(id);
+            std::fs::create_dir_all(&archive_dir).unwrap();
+            let archive = archive_dir.join("1.jsonl");
+            let sidecar = root.join(format!("{id}.metadata.json"));
+            let ledger = temp
+                .path()
+                .join("checkpoints/ledgers")
+                .join(format!("{id}.jsonl"));
+            std::fs::create_dir_all(ledger.parent().unwrap()).unwrap();
+            for (path, contents) in [
+                (&archive, bytes),
+                (&sidecar, b"{\"schema_version\":999}".as_slice()),
+                (&ledger, b"checkpoint".as_slice()),
+            ] {
+                std::fs::write(path, contents).unwrap();
+                std::fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(filetime_days_ago(400))
+                    .unwrap();
+                artifacts.push((path.clone(), contents.to_vec()));
+            }
+            std::fs::File::open(&archive_dir)
+                .unwrap()
+                .set_modified(filetime_days_ago(400))
+                .unwrap();
+        }
+        crate::sessions::secure_test_session_root(&root);
+        manager.prune_sessions(1, None).unwrap();
+        manager.run_auto_prune_for_test(1);
+        for (path, bytes) in artifacts {
+            assert_eq!(std::fs::read(path).unwrap(), bytes);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permission_repair_refuses_incompatible_history_without_changing_any_object() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let temp = TempDir::new().unwrap();
+        for bytes in [
+            LEGACY_LINE.as_bytes(),
+            br#"{"format_version":8,"event_type":"x"}"#.as_slice(),
+        ] {
+            let root = temp.path().join(uuid::Uuid::new_v4().to_string());
+            std::fs::create_dir(&root).unwrap();
+            let primary = root.join("incompatible.jsonl");
+            let sidecar = root.join("incompatible.metadata.json");
+            std::fs::write(&primary, bytes).unwrap();
+            std::fs::write(&sidecar, b"sidecar").unwrap();
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+            for path in [&primary, &sidecar] {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            assert!(crate::sessions::discover_repair_plan(&root).is_err());
+            assert_eq!(std::fs::read(&primary).unwrap(), bytes);
+            assert_eq!(std::fs::read(&sidecar).unwrap(), b"sidecar");
+            for (path, mode) in [(&root, 0o755), (&primary, 0o644), (&sidecar, 0o644)] {
+                assert_eq!(std::fs::metadata(path).unwrap().mode() & 0o777, mode);
+            }
+        }
     }
 
     fn filetime_days_ago(days: u64) -> std::time::SystemTime {

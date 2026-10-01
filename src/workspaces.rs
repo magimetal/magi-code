@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! workspaces/
-//!   .registry.lock                      creation/recovery lock
+//!   ..registry.lock                     creation/recovery lock
 //!   <workspace_id>/workspace.json       WorkspaceManifest (current root revision, settings)
 //!   <workspace_id>/instances/<id>.json  ActiveInstanceManifest (immutable root snapshot)
 //! ```
@@ -31,13 +31,12 @@ use crate::persistence::{
 };
 
 pub(crate) const WORKSPACE_FORMAT_VERSION: u32 = 1;
-const WORKSPACE_DIR_MODE: u32 = 0o700;
 const WORKSPACE_FILE_MODE: u32 = 0o600;
 const MANIFEST_MAX_BYTES: u64 = 1024 * 1024;
 const WORKSPACE_MANIFEST_FILE: &str = "workspace.json";
 const INSTANCES_DIR: &str = "instances";
 const REGISTRY_LOCK_TARGET: &str = ".registry";
-const STAGING_PREFIX: &str = ".staging-";
+const STAGING_PREFIX: &str = ".staging-v1-";
 
 macro_rules! uuid_id {
     ($name:ident, $label:literal) => {
@@ -121,7 +120,7 @@ pub(crate) enum WorkspaceRootStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WorkspaceRoot {
     pub(crate) alias: String,
-    /// Canonical source path, also the identity for source-path approvals.
+    /// Canonical original root, used to map copied MCP files back to approval sources.
     pub(crate) source_path: PathBuf,
     pub(crate) kind: WorkspaceRootKind,
 }
@@ -260,18 +259,33 @@ impl WorkspaceStore {
             unknown_fields: Map::new(),
         };
         create_private_dir(&self.root)?;
+        if let Some(parent) = self.root.parent() {
+            sync_parent_dir(parent)?;
+        }
         let _registry = CrossProcessFileLock::acquire(&self.root.join(REGISTRY_LOCK_TARGET))?;
         let staging = self.root.join(format!("{STAGING_PREFIX}{}", manifest.id));
         create_private_dir(&staging.join(INSTANCES_DIR))?;
+        sync_parent_dir(&staging.join(INSTANCES_DIR))?;
         write_record(&staging.join(WORKSPACE_MANIFEST_FILE), &manifest)?;
         // Publication point: the workspace becomes visible only once fully written.
         fs::rename(&staging, self.workspace_dir(&manifest.id))?;
-        sync_parent_dir(&self.root)?;
+        sync_parent_dir(&self.root).map_err(|error| anyhow::anyhow!(
+            "workspace {} published but directory sync failed; durability is uncertain: {error}",
+            manifest.id
+        ))?;
         Ok(manifest)
     }
 
     pub(crate) fn read_workspace(&self, id: &WorkspaceId) -> anyhow::Result<WorkspaceManifest> {
-        read_record(&self.workspace_manifest_path(id))
+        crate::sessions::validate_session_root(&self.root)?;
+        crate::sessions::validate_session_root(&self.workspace_dir(id))?;
+        let manifest: WorkspaceManifest = read_record(&self.workspace_manifest_path(id))?;
+        anyhow::ensure!(
+            &manifest.id == id,
+            "workspace manifest identity does not match its path"
+        );
+        validate_root_snapshot(&manifest.roots)?;
+        Ok(manifest)
     }
 
     pub(crate) fn list_workspaces(&self) -> anyhow::Result<WorkspaceListReport> {
@@ -281,6 +295,7 @@ impl WorkspaceStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(report),
             Err(error) => return Err(error.into()),
         };
+        crate::sessions::validate_session_root(&self.root)?;
         for entry in entries {
             let name = entry?.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
@@ -317,7 +332,11 @@ impl WorkspaceStore {
     ) -> anyhow::Result<WorkspaceManifest> {
         self.update_workspace(id, |manifest| {
             push_root(&mut manifest.roots.roots, path)?;
-            manifest.roots.revision += 1;
+            manifest.roots.revision = manifest
+                .roots
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("workspace root revision exhausted"))?;
             Ok(())
         })
     }
@@ -333,7 +352,11 @@ impl WorkspaceStore {
             if manifest.roots.roots.len() == before {
                 anyhow::bail!("workspace has no root with alias {alias}");
             }
-            manifest.roots.revision += 1;
+            manifest.roots.revision = manifest
+                .roots
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("workspace root revision exhausted"))?;
             Ok(())
         })
     }
@@ -356,7 +379,11 @@ impl WorkspaceStore {
         name: &str,
     ) -> anyhow::Result<ActiveInstanceManifest> {
         let name = required_name(name, "instance")?;
+        self.read_workspace(workspace_id)?;
         let _lock = CrossProcessFileLock::acquire(&self.workspace_manifest_path(workspace_id))?;
+        crate::sessions::validate_session_root(
+            &self.workspace_dir(workspace_id).join(INSTANCES_DIR),
+        )?;
         let workspace = self.read_workspace(workspace_id)?;
         let now = Utc::now();
         let instance = ActiveInstanceManifest {
@@ -380,13 +407,27 @@ impl WorkspaceStore {
         workspace_id: &WorkspaceId,
         id: &ActiveInstanceId,
     ) -> anyhow::Result<ActiveInstanceManifest> {
-        read_record(&self.instance_path(workspace_id, id))
+        self.read_workspace(workspace_id)?;
+        crate::sessions::validate_session_root(
+            &self.workspace_dir(workspace_id).join(INSTANCES_DIR),
+        )?;
+        let instance: ActiveInstanceManifest = read_record(&self.instance_path(workspace_id, id))?;
+        anyhow::ensure!(
+            &instance.id == id && &instance.workspace_id == workspace_id,
+            "instance manifest identity does not match its path"
+        );
+        validate_root_snapshot(&instance.roots)?;
+        Ok(instance)
     }
 
     pub(crate) fn list_instances(
         &self,
         workspace_id: &WorkspaceId,
     ) -> anyhow::Result<(Vec<ActiveInstanceManifest>, Vec<String>)> {
+        self.read_workspace(workspace_id)?;
+        crate::sessions::validate_session_root(
+            &self.workspace_dir(workspace_id).join(INSTANCES_DIR),
+        )?;
         let mut instances = Vec::new();
         let mut incompatible = Vec::new();
         let dir = self.workspace_dir(workspace_id).join(INSTANCES_DIR);
@@ -453,12 +494,24 @@ impl WorkspaceStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(report),
             Err(error) => return Err(error.into()),
         };
+        crate::sessions::validate_session_root(&self.root)?;
         let _registry = CrossProcessFileLock::acquire(&self.root.join(REGISTRY_LOCK_TARGET))?;
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let file_type = entry.file_type()?;
-            if name.starts_with(STAGING_PREFIX) && file_type.is_dir() {
+            if name
+                .strip_prefix(STAGING_PREFIX)
+                .is_some_and(|suffix| WorkspaceId::try_from(suffix.to_string()).is_ok())
+                && file_type.is_dir()
+            {
+                // Versioned staging namespace belongs to this format only.
+                if let Err(error) =
+                    read_record::<WorkspaceManifest>(&entry.path().join(WORKSPACE_MANIFEST_FILE))
+                    && is_incompatible_workspace_record_error(&error)
+                {
+                    continue;
+                }
                 fs::remove_dir_all(entry.path())?;
                 report.removed_staging_dirs += 1;
                 continue;
@@ -469,10 +522,27 @@ impl WorkspaceStore {
             if !file_type.is_dir() {
                 continue;
             }
+            if self.read_workspace(&id).is_err() {
+                continue;
+            }
             let _lock = CrossProcessFileLock::acquire(&self.workspace_manifest_path(&id))?;
+            if self.read_workspace(&id).is_err() {
+                continue;
+            }
             let dir = self.workspace_dir(&id);
-            report.removed_temp_files += remove_temp_files(&dir)?;
-            report.removed_temp_files += remove_temp_files(&dir.join(INSTANCES_DIR))?;
+            report.removed_temp_files +=
+                remove_temp_files(&dir, |name| name == WORKSPACE_MANIFEST_FILE)?;
+            let instances_dir = dir.join(INSTANCES_DIR);
+            crate::sessions::validate_session_root(&instances_dir)?;
+            report.removed_temp_files += remove_temp_files(&instances_dir, |name| {
+                name.strip_suffix(".json")
+                    .and_then(|stem| ActiveInstanceId::try_from(stem.to_string()).ok())
+                    .is_some_and(|instance_id| {
+                        self.read_instance(&id, &instance_id).is_ok()
+                            || fs::symlink_metadata(self.instance_path(&id, &instance_id))
+                                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+                    })
+            })?;
         }
         sync_parent_dir(&self.root)?;
         Ok(report)
@@ -484,8 +554,9 @@ impl WorkspaceStore {
         edit: impl FnOnce(&mut WorkspaceManifest) -> anyhow::Result<()>,
     ) -> anyhow::Result<WorkspaceManifest> {
         let path = self.workspace_manifest_path(id);
+        self.read_workspace(id)?;
         let _lock = CrossProcessFileLock::acquire(&path)?;
-        let mut manifest: WorkspaceManifest = read_record(&path)?;
+        let mut manifest = self.read_workspace(id)?;
         edit(&mut manifest)?;
         manifest.updated_at = Utc::now();
         write_record(&path, &manifest)?;
@@ -500,8 +571,9 @@ impl WorkspaceStore {
     ) -> anyhow::Result<ActiveInstanceManifest> {
         let path = self.instance_path(workspace_id, id);
         // Workspace lock serializes instance edits with creation and temp-file recovery.
+        self.read_instance(workspace_id, id)?;
         let _lock = CrossProcessFileLock::acquire(&self.workspace_manifest_path(workspace_id))?;
-        let mut instance: ActiveInstanceManifest = read_record(&path)?;
+        let mut instance = self.read_instance(workspace_id, id)?;
         edit(&mut instance)?;
         instance.updated_at = Utc::now();
         write_record(&path, &instance)?;
@@ -554,8 +626,16 @@ fn push_root(roots: &mut Vec<WorkspaceRoot>, path: &Path) -> anyhow::Result<()> 
         anyhow::bail!("workspace root must be an absolute path");
     }
     // Missing directories are allowed; they keep their normalized path and report Missing.
-    let source_path =
-        fs::canonicalize(path).unwrap_or_else(|_| crate::path_utils::lexical_normalize(path));
+    let source_path = match fs::canonicalize(path) {
+        Ok(path) => {
+            anyhow::ensure!(path.is_dir(), "workspace root must be a directory");
+            path
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            crate::path_utils::lexical_normalize(path)
+        }
+        Err(error) => return Err(error.into()),
+    };
     if roots.iter().any(|root| root.source_path == source_path) {
         anyhow::bail!("workspace already contains root {}", source_path.display());
     }
@@ -581,25 +661,17 @@ fn required_name(value: &str, label: &str) -> anyhow::Result<String> {
     Ok(trimmed.to_string())
 }
 
-fn create_private_dir(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(WORKSPACE_DIR_MODE)
-            .create(path)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = WORKSPACE_DIR_MODE;
-        fs::create_dir_all(path)
-    }
+fn create_private_dir(path: &Path) -> anyhow::Result<()> {
+    crate::sessions::prepare_session_root(path)
 }
 
 fn write_record(path: &Path, record: &impl Serialize) -> anyhow::Result<()> {
     let mut bytes = serde_json::to_vec_pretty(record)?;
     bytes.push(b'\n');
+    anyhow::ensure!(
+        bytes.len() as u64 <= MANIFEST_MAX_BYTES,
+        "workspace record exceeds size limit"
+    );
     atomic_write_with_permissions(path, &bytes, Some(WORKSPACE_FILE_MODE))
 }
 
@@ -623,7 +695,7 @@ fn read_record<T: serde::de::DeserializeOwned>(path: &Path) -> anyhow::Result<T>
     Ok(serde_json::from_value(value)?)
 }
 
-fn remove_temp_files(dir: &Path) -> anyhow::Result<usize> {
+fn remove_temp_files(dir: &Path, owns_target: impl Fn(&str) -> bool) -> anyhow::Result<usize> {
     let mut removed = 0;
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -633,7 +705,25 @@ fn remove_temp_files(dir: &Path) -> anyhow::Result<usize> {
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') && name.ends_with(".tmp") && entry.file_type()?.is_file() {
+        let Some(stem) = name
+            .strip_prefix('.')
+            .and_then(|name| name.strip_suffix(".tmp"))
+        else {
+            continue;
+        };
+        let mut parts = stem.rsplitn(3, '.');
+        let valid_suffix = parts
+            .next()
+            .is_some_and(|stamp| stamp.parse::<u128>().is_ok())
+            && parts.next().is_some_and(|pid| pid.parse::<u32>().is_ok());
+        let Some(target) = parts.next() else { continue };
+        if valid_suffix && owns_target(target) && entry.file_type()?.is_file() {
+            // A complete future-format temporary record also belongs to a future build.
+            if let Err(error) = read_record::<Value>(&entry.path())
+                && is_incompatible_workspace_record_error(&error)
+            {
+                continue;
+            }
             fs::remove_file(entry.path())?;
             removed += 1;
         }
@@ -642,6 +732,31 @@ fn remove_temp_files(dir: &Path) -> anyhow::Result<usize> {
         sync_parent_dir(dir)?;
     }
     Ok(removed)
+}
+
+fn validate_root_snapshot(snapshot: &RootSnapshot) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        snapshot.revision > 0,
+        "workspace root revision must be positive"
+    );
+    let mut aliases = std::collections::HashSet::new();
+    let mut paths = std::collections::HashSet::new();
+    for root in &snapshot.roots {
+        anyhow::ensure!(
+            !root.alias.is_empty()
+                && root.alias.bytes().all(|byte| byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit()
+                    || byte == b'_'
+                    || byte == b'-')
+                && aliases.insert(&root.alias),
+            "workspace root aliases must be unique lowercase names"
+        );
+        anyhow::ensure!(
+            root.source_path.is_absolute() && paths.insert(&root.source_path),
+            "workspace source paths must be absolute and unique"
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -819,6 +934,55 @@ mod tests {
     }
 
     #[test]
+    fn recovery_preserves_incompatible_manifests_and_their_temporary_files() {
+        let temp = TempDir::new().unwrap();
+        let store = store(&temp);
+        let workspace = store.create_workspace("Current", &[]).unwrap();
+        let instance = store.create_instance(&workspace.id, "main").unwrap();
+        let future_workspace = store.create_workspace("Future", &[]).unwrap();
+        let future_bytes = br#"{"format_version":8}"#;
+        let future_manifest = store.workspace_manifest_path(&future_workspace.id);
+        fs::write(&future_manifest, future_bytes).unwrap();
+        let future_temp = store
+            .workspace_dir(&future_workspace.id)
+            .join(".workspace.json.1.2.tmp");
+        fs::write(&future_temp, b"partial").unwrap();
+        let instance_path = store.instance_path(&workspace.id, &instance.id);
+        fs::write(&instance_path, future_bytes).unwrap();
+        let instance_temp = instance_path.with_file_name(format!(".{}.json.1.2.tmp", instance.id));
+        fs::write(&instance_temp, b"partial").unwrap();
+        let future_staging = store
+            .root
+            .join(format!(".staging-v8-{}", WorkspaceId::generate()));
+        create_private_dir(&future_staging).unwrap();
+        let staging_manifest = future_staging.join(WORKSPACE_MANIFEST_FILE);
+        fs::write(&staging_manifest, future_bytes).unwrap();
+        let current_temp = store
+            .workspace_dir(&workspace.id)
+            .join(".workspace.json.1.3.tmp");
+        fs::write(&current_temp, future_bytes).unwrap();
+
+        assert_eq!(store.recover().unwrap(), WorkspaceRecoveryReport::default());
+        for path in [
+            future_manifest,
+            instance_path,
+            staging_manifest,
+            current_temp,
+        ] {
+            assert_eq!(fs::read(path).unwrap(), future_bytes);
+        }
+        for path in [future_temp, instance_temp] {
+            assert_eq!(fs::read(path).unwrap(), b"partial");
+        }
+        assert!(store.list_instances(&future_workspace.id).is_err());
+        assert!(
+            store
+                .set_instance_title(&future_workspace.id, &instance.id, "title")
+                .is_err()
+        );
+    }
+
+    #[test]
     fn interrupted_publication_is_invisible_and_recoverable() {
         let temp = TempDir::new().unwrap();
         let store = store(&temp);
@@ -835,8 +999,7 @@ mod tests {
         .unwrap();
         let temp_record = store
             .workspace_dir(&workspace.id)
-            .join(INSTANCES_DIR)
-            .join(".x.json.1.2.tmp");
+            .join(".workspace.json.1.2.tmp");
         fs::write(&temp_record, b"partial").unwrap();
 
         let report = store.list_workspaces().unwrap();
@@ -854,5 +1017,117 @@ mod tests {
         assert!(!staging.exists() && !temp_record.exists());
         assert_eq!(store.read_workspace(&workspace.id).unwrap(), workspace);
         assert_eq!(store.recover().unwrap(), WorkspaceRecoveryReport::default());
+    }
+    #[test]
+    fn empty_history_association_survives_source_removal_and_first_append() {
+        let temp = TempDir::new().unwrap();
+        let source = source_dir(&temp, "source", false);
+        let sentinel = source.join("source.txt");
+        fs::write(&sentinel, b"original bytes").unwrap();
+        let store = store(&temp);
+        let workspace = store
+            .create_workspace("Work", std::slice::from_ref(&source))
+            .unwrap();
+        let instance = store
+            .create_instance(&workspace.id, "feature/work")
+            .unwrap();
+        let manager = crate::sessions::SessionManager::new(temp.path().join("config/sessions"));
+        let session = manager.create().unwrap();
+        let history_id = HistoryId::try_from(session.id().to_string()).unwrap();
+        let attached = store
+            .attach_history(&workspace.id, &instance.id, history_id.clone())
+            .unwrap();
+        assert!(!session.path().exists());
+        assert_eq!(fs::read(&sentinel).unwrap(), b"original bytes");
+
+        // Logical identity and history do not depend on the checkout or launch directory.
+        fs::remove_dir_all(&source).unwrap();
+        let restarted = WorkspaceStore::for_config_root(&temp.path().join("config"));
+        assert_eq!(
+            restarted
+                .read_instance(&workspace.id, &instance.id)
+                .unwrap(),
+            attached
+        );
+        let reloaded = restarted.read_workspace(&workspace.id).unwrap();
+        assert_eq!(reloaded.roots, workspace.roots);
+        assert_eq!(
+            reloaded.roots.roots[0].status(),
+            WorkspaceRootStatus::Missing
+        );
+        crate::sessions::record_session_event(
+            Some(&session),
+            temp.path(),
+            "user_input",
+            serde_json::json!({"text":"first"}),
+        )
+        .unwrap();
+        assert_eq!(
+            manager
+                .open_existing(history_id.as_str())
+                .unwrap()
+                .read_events()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(!source.exists());
+    }
+
+    #[test]
+    fn restart_recovers_each_unpublished_workspace_boundary() {
+        for boundary in 0..4 {
+            let temp = TempDir::new().unwrap();
+            let store = store(&temp);
+            let kept = store.create_workspace("Kept", &[]).unwrap();
+            let id = WorkspaceId::generate();
+            let staging = store.root.join(format!("{STAGING_PREFIX}{id}"));
+            create_private_dir(&staging).unwrap();
+            if boundary >= 1 {
+                create_private_dir(&staging.join(INSTANCES_DIR)).unwrap();
+            }
+            if boundary == 2 {
+                fs::write(
+                    staging.join(WORKSPACE_MANIFEST_FILE),
+                    b"{\"format_version\":1",
+                )
+                .unwrap();
+            }
+            if boundary == 3 {
+                write_record(
+                    &staging.join(WORKSPACE_MANIFEST_FILE),
+                    &WorkspaceManifest { id, ..kept.clone() },
+                )
+                .unwrap();
+            }
+            let restarted = WorkspaceStore::for_config_root(&temp.path().join("config"));
+            assert_eq!(
+                restarted.list_workspaces().unwrap().workspaces,
+                vec![kept.clone()]
+            );
+            assert_eq!(restarted.recover().unwrap().removed_staging_dirs, 1);
+            assert!(!staging.exists());
+            assert_eq!(restarted.read_workspace(&kept.id).unwrap(), kept);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canonical_root_aliases_reject_duplicate_sources_and_non_directories() {
+        let temp = TempDir::new().unwrap();
+        let source = source_dir(&temp, "My Source", false);
+        let link = temp.path().join("alternate-name");
+        std::os::unix::fs::symlink(&source, &link).unwrap();
+        let store = store(&temp);
+        let workspace = store
+            .create_workspace("Work", std::slice::from_ref(&link))
+            .unwrap();
+        assert_eq!(workspace.roots.roots[0].source_path, source);
+        assert_eq!(workspace.roots.roots[0].alias, "my-source");
+        assert!(store.add_root(&workspace.id, &source).is_err());
+        let file = temp.path().join("file");
+        fs::write(&file, b"not a directory").unwrap();
+        assert!(store.add_root(&workspace.id, &file).is_err());
+        assert_eq!(store.read_workspace(&workspace.id).unwrap(), workspace);
     }
 }

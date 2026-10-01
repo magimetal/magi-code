@@ -667,6 +667,7 @@ fn collect_child(
         let Some(child) = open_existing_named(child_root, &format!("{child_id}.jsonl"))? else {
             return Ok(None);
         };
+        super::format::ensure_supported_session_format(&child, child_id)?;
         let child_length = checked_source_length(child.metadata()?.len())?;
         let child_children = discover_children(
             &child,
@@ -806,6 +807,15 @@ fn collect_history(
                 continue;
             }
         };
+        if let Err(error) = super::format::ensure_supported_session_format(&file, session_id) {
+            if fatal {
+                return Err(error);
+            }
+            manifest.warnings.push(format!(
+                "skipped incompatible session {session_id} history generation {generation}"
+            ));
+            continue;
+        }
         let length = checked_source_length(file.metadata()?.len())?;
         cancellation.check()?;
         let children = discover_children(
@@ -1368,7 +1378,7 @@ mod tests {
             &root.join(format!("{}.metadata.json", session.id())),
             b"metadata with exact spacing\n",
         );
-        write_private(&child_path, b"child\x00raw\n");
+        write_private(&child_path, b"{\"format_version\":1,child\x00raw\n");
         write_private(
             &root.join("subagents/child.metadata.json"),
             b"child metadata\n",
@@ -1390,9 +1400,18 @@ mod tests {
             .unwrap();
             fs::set_permissions(&child_history, fs::Permissions::from_mode(0o700)).unwrap();
         }
-        write_private(&history.join("2.jsonl"), b"primary history 2\n");
-        write_private(&history.join("1.jsonl"), b"primary history 1\n");
-        write_private(&child_history.join("1.jsonl"), b"child history\n");
+        write_private(
+            &history.join("2.jsonl"),
+            b"{\"format_version\":1,primary history 2\n",
+        );
+        write_private(
+            &history.join("1.jsonl"),
+            b"{\"format_version\":1,primary history 1\n",
+        );
+        write_private(
+            &child_history.join("1.jsonl"),
+            b"{\"format_version\":1,child history\n",
+        );
         secure_test_session_root(&root);
 
         let destination = temp.path().join("export.zip");
@@ -1450,11 +1469,11 @@ mod tests {
             vec![
                 (
                     format!(".history/{}/1.jsonl", session.id()),
-                    b"primary history 1\n".to_vec(),
+                    b"{\"format_version\":1,primary history 1\n".to_vec(),
                 ),
                 (
                     format!(".history/{}/2.jsonl", session.id()),
-                    b"primary history 2\n".to_vec(),
+                    b"{\"format_version\":1,primary history 2\n".to_vec(),
                 ),
                 (format!("{}.jsonl", session.id()), primary),
                 (
@@ -1463,11 +1482,11 @@ mod tests {
                 ),
                 (
                     "subagents/.history/child/1.jsonl".to_string(),
-                    b"child history\n".to_vec(),
+                    b"{\"format_version\":1,child history\n".to_vec(),
                 ),
                 (
                     "subagents/child.jsonl".to_string(),
-                    b"child\0raw\n".to_vec()
+                    b"{\"format_version\":1,child\0raw\n".to_vec()
                 ),
                 (
                     "subagents/child.metadata.json".to_string(),

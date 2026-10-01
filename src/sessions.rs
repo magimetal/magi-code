@@ -52,7 +52,7 @@ pub(crate) use scope::resolve_session_scope_path;
 pub(crate) use store::SESSION_ROOT_MODE;
 #[cfg(test)]
 pub(crate) use store::secure_test_session_root;
-pub(crate) use store::{SESSION_FILE_MODE, prepare_session_root};
+pub(crate) use store::{SESSION_FILE_MODE, prepare_session_root, validate_session_root};
 #[cfg(unix)]
 pub(crate) use store::{apply_repair_plan, discover_repair_plan};
 #[cfg(test)]

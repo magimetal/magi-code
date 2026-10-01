@@ -12,7 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
-- Session history events now start with `"format_version":1`. Legacy or unsupported histories are left byte-for-byte unchanged and are excluded from listing, preview, metadata, export, child recovery, append, compaction and pruning (#774).
+- Session history events now start with `"format_version":1`. Legacy or unsupported histories are left byte-for-byte unchanged and are excluded from listing, preview, metadata, export, child recovery, append, compaction, permission repair and pruning. Orphan archive admission preserves associated metadata and checkpoint ledgers; workspace recovery preserves incompatible manifests and temporary artifacts (#774).
 
 ### Fixed
 

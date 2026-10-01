@@ -131,7 +131,7 @@ On Unix, session roots must be non-symlink, owner-private directories (`0700` or
 
 ### History format and workspace records
 
-Every session event starts with `"format_version":1`. Session files are checked from their first bytes before listing, preview, metadata, export, child recovery, append, compaction, or pruning. Files without that prefix (legacy) or with another version are left byte-for-byte unchanged: they are not listed, opened, appended, repaired, pruned, or migrated. Opening one reports that its history is kept unchanged but cannot be used by this version. Empty or missing primaries still count as new sessions.
+Every session event starts with `"format_version":1`. Session files are checked from their first bytes before listing, preview, metadata, export, child recovery, append, compaction, permission repair, or pruning. Files without that prefix or with another version are left byte-for-byte unchanged: they are not listed, opened, appended, repaired, pruned, or migrated. Opening one reports that its history is kept unchanged but cannot be used by this version. Empty or missing primaries still count as new sessions. Archive generations require their own admission; incompatible orphan archives keep their metadata and checkpoint ledgers. Permission repair refuses the entire plan before changing any permissions when an incompatible history is present.
 
 Logical workspaces live under `~/.magi-code/workspaces/<workspace_id>/` (directories `0700`, files `0600`):
 
@@ -140,7 +140,21 @@ Logical workspaces live under `~/.magi-code/workspaces/<workspace_id>/` (directo
 
 Workspace and instance IDs are UUIDs; history IDs follow session-ID rules. Each root records its canonical source path, kind (`git` when the root contains `.git`, otherwise `directory`), and a unique alias made from the lowercase directory name, with numeric suffixes on collision (`app`, `app-2`). Aliases never contain `/`, so names qualified by alias stay unambiguous. Missing directories are allowed and report as missing. Adding or removing a root bumps the revision and affects only instances created afterward.
 
-A new workspace becomes visible only when its fully written staging directory is renamed into place. Record edits replace files atomically. Recovery removes abandoned staging directories and temporary files. Records with no `format_version` or another version are reported as incompatible and never rewritten. Histories and related artifacts stay under `~/.magi-code`, never inside source roots.
+These are storage APIs, not a workspace-selection command. A new workspace becomes visible only when its fully written `.staging-v1-<workspace_id>` directory is renamed into place. Record edits replace files atomically. Recovery removes only recognized current-format staging directories and temporary files; incompatible records and their temporary artifacts stay untouched. Manifest IDs must match their storage paths. Histories and related artifacts stay under `~/.magi-code`, never inside source roots or disposable working copies.
+
+History artifact inventory (relative to `MC_HOME`):
+
+| Artifact | Location |
+| --- | --- |
+| Primary history and metadata | `sessions/<history_id>.jsonl`, `sessions/<history_id>.metadata.json` |
+| Child history and metadata | `sessions/subagents/<history_id>.jsonl`, corresponding `.metadata.json` |
+| Immutable compaction generations | `sessions/.history/<history_id>/<generation>.jsonl`; child generations under `sessions/subagents/.history/` |
+| Observer summaries and lease | `sessions/summaries/<history_id>.jsonl`, corresponding observer lock |
+| Hook payload references | `sessions/hook-payloads/<history_id>/`; child references under `sessions/subagents/hook-payloads/` |
+| Checkpoint ledgers and shared content blobs | `checkpoints/ledgers/<history_id>.jsonl`, `checkpoints/blobs/<sha256>` |
+| Session export archives | `exports/` by default, or an explicitly selected destination |
+
+Context/cache decisions and replay checkpoints live in JSONL; in-memory replay caches are disposable. Workspace settings are stored in `workspace.json`; applying them, selecting workspaces in the UI, and creating isolated copies belong to the runtime integration. Its MCP contract remains file-based: discover each copied root's `.mcp.json`, retain the canonical original definition-path/name approval identity, qualify duplicate server names by root alias, and give global servers an explicit distinct source identity. Neither copied files nor matching names grant approval.
 
 ### File checkpoints
 
