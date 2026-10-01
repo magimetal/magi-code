@@ -1,6 +1,6 @@
 mod streaming;
 #[cfg(test)]
-mod streaming_tests;
+mod tests;
 pub(crate) use streaming::StreamingBody;
 mod tables;
 

@@ -17,7 +17,6 @@ use ratatui::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-#[path = "prompt_footer.rs"]
 mod footer;
 use footer::draw_prompt_footer;
 

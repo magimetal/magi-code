@@ -82,11 +82,11 @@ gh workflow run ignored-diagnostics.yml
 | `tui::controller::app::tests::profile_typing_under_streaming_load` | Check draft edits reach rendered prompt while output remains queued; measure idle, streaming and 120-turn history cases. Scripts controller components, not complete event loop or physical display. |
 | `tui::controller::pacing::tests::scroll_coalescing_burst_measurement` | Measure bursts of 8, 128 and 1,023 wheel events; checks bounded coalescing and event accounting. |
 | `tui::render::activity::tests::optimization_harness_measures_large_activity_detail_render` | Render 5,000 output lines; checks retained body length. |
-| `tui::render::text_modal_viewport_tests::text_modal_large_document_workload` | Compare visible-only and full-document rendering at multiple scroll offsets. |
+| `tui::render::tests::text_modal_viewport::text_modal_large_document_workload` | Compare visible-only and full-document rendering at multiple scroll offsets. |
 | `tui::render::transcript::tests::transcript_test_backend_measurement` | Measure 100 warmed frames over a 500-entry transcript. |
 | `tui::transcript_cards::tests::cache::transcript_projection_and_thinking_measurement` | Measure cached frames, focus/width changes, selection and thinking deltas. |
-| `tui::transcript_cards::visual_lines::streaming_tests::profile_large_response_first_display_and_resize` | Measure fresh/cached/retained-width projection for large ASCII and Unicode responses; check visible body and text preservation after resizing. |
-| `tui::transcript_cards::visual_lines::streaming_tests::streaming_viewport_large_response_workload` | Compare visible-only projection, forced rebuild and full-format reference across small/large ASCII and Unicode responses. |
+| `tui::transcript_cards::visual_lines::tests::profile_large_response_first_display_and_resize` | Measure fresh/cached/retained-width projection for large ASCII and Unicode responses; check visible body and text preservation after resizing. |
+| `tui::transcript_cards::visual_lines::tests::streaming_viewport_large_response_workload` | Compare visible-only projection, forced rebuild and full-format reference across small/large ASCII and Unicode responses. |
 
 ## Live provider checks
 

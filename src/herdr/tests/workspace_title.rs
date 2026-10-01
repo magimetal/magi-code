@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 
 #[test]
 fn workspace_labels_keep_meaningful_words_and_boundaries() {
