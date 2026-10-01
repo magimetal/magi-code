@@ -70,9 +70,9 @@ jobs:
           tui::controller::app::tests::profile_typing_under_streaming_load
           tui::controller::pacing::tests::scroll_coalescing_burst_measurement
           tui::render::activity::tests::optimization_harness_measures_large_activity_detail_render
-          tui::render::text_modal_viewport_tests::text_modal_large_document_workload
+          tui::render::tests::text_modal_viewport::text_modal_large_document_workload
           tui::render::transcript::tests::transcript_test_backend_measurement
           tui::transcript_cards::tests::cache::transcript_projection_and_thinking_measurement
-          tui::transcript_cards::visual_lines::streaming_tests::profile_large_response_first_display_and_resize
-          tui::transcript_cards::visual_lines::streaming_tests::streaming_viewport_large_response_workload
+          tui::transcript_cards::visual_lines::tests::profile_large_response_first_display_and_resize
+          tui::transcript_cards::visual_lines::tests::streaming_viewport_large_response_workload
           TESTS

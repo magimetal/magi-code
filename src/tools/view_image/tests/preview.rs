@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 
 fn save_png(path: &Path, width: u32, height: u32) {
     image::RgbaImage::from_pixel(width, height, image::Rgba([12, 34, 56, 255]))

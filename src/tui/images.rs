@@ -317,6 +317,7 @@ impl Drop for ImageWorker {
 
 #[cfg(test)]
 mod tests {
+    mod transcript;
     use super::*;
     #[test]
     fn wide_preview_reserves_one_column_on_both_sides() {
@@ -533,6 +534,3 @@ mod tests {
         assert_ne!(generation, images.generation);
     }
 }
-
-#[cfg(test)]
-mod transcript_tests;

@@ -50,7 +50,9 @@ mod help;
 mod layout;
 mod misc;
 mod modals;
+mod primary_agent;
 mod prompt;
+mod text_modal_viewport;
 mod transcript;
 
 #[test]

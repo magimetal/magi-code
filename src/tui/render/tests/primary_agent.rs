@@ -1,11 +1,11 @@
-use super::*;
+use super::super::*;
 use crate::tui::{
     state::{MissionControlState, PrimaryAgentEntry},
     theme::MissionControlTheme,
 };
 use ratatui::{backend::TestBackend, layout::Rect, style::Modifier};
 
-use super::test_support::find_text;
+use super::super::test_support::find_text;
 
 fn rendered(state: &MissionControlState) -> String {
     let backend = TestBackend::new(100, 20);

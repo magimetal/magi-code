@@ -907,5 +907,4 @@ fn transcript_text_cell(
 }
 
 #[cfg(test)]
-#[path = "mouse_tests.rs"]
 mod tests;

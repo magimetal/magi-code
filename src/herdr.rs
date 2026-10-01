@@ -98,8 +98,6 @@ trait HerdrClock: Send + Sync {
 }
 
 mod transport;
-#[cfg(test)]
-mod workspace_title_tests;
 use transport::UnixSocketTransport;
 
 #[derive(Debug, Clone, Copy)]
