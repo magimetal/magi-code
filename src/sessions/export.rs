@@ -76,8 +76,7 @@ impl ExportManifest {
         self.graph_nodes = self.graph_nodes.saturating_add(1);
         if self.graph_nodes > SESSION_EXPORT_MAX_MEMBERS {
             anyhow::bail!(
-                "session export graph limit exceeded: maximum {} nodes",
-                SESSION_EXPORT_MAX_MEMBERS
+                "session export graph limit exceeded: maximum {SESSION_EXPORT_MAX_MEMBERS} nodes"
             )
         }
         Ok(())
@@ -496,8 +495,7 @@ fn validate_export_directory(path: &Path) -> anyhow::Result<()> {
 fn checked_source_length(length: u64) -> anyhow::Result<u64> {
     if length > SESSION_EXPORT_MAX_SOURCE_BYTES {
         anyhow::bail!(
-            "session export source-byte limit exceeded: {length} bytes (maximum {})",
-            SESSION_EXPORT_MAX_SOURCE_BYTES
+            "session export source-byte limit exceeded: {length} bytes (maximum {SESSION_EXPORT_MAX_SOURCE_BYTES})"
         )
     }
     Ok(length)
@@ -538,8 +536,7 @@ fn add_member(
 ) -> anyhow::Result<()> {
     if manifest.members.len() >= SESSION_EXPORT_MAX_MEMBERS {
         anyhow::bail!(
-            "session export member limit exceeded: maximum {} members",
-            SESSION_EXPORT_MAX_MEMBERS
+            "session export member limit exceeded: maximum {SESSION_EXPORT_MAX_MEMBERS} members"
         )
     }
     if manifest
@@ -557,8 +554,7 @@ fn add_member(
         .ok_or_else(|| anyhow::anyhow!("session export source-byte count overflowed"))?;
     if source_bytes > SESSION_EXPORT_MAX_SOURCE_BYTES {
         anyhow::bail!(
-            "session export source-byte limit exceeded: maximum {} bytes",
-            SESSION_EXPORT_MAX_SOURCE_BYTES
+            "session export source-byte limit exceeded: maximum {SESSION_EXPORT_MAX_SOURCE_BYTES} bytes"
         )
     }
     manifest.source_bytes = source_bytes;
@@ -774,8 +770,7 @@ fn collect_history(
     for entry in read_dir {
         if entries.len() >= SESSION_EXPORT_MAX_MEMBERS {
             anyhow::bail!(
-                "session export member limit exceeded: maximum {} members",
-                SESSION_EXPORT_MAX_MEMBERS
+                "session export member limit exceeded: maximum {SESSION_EXPORT_MAX_MEMBERS} members"
             );
         }
         entries.push(entry?);
@@ -1482,7 +1477,7 @@ mod tests {
                 }
             }
         });
-        write_private(session.path(), format!("{}\n", primary).as_bytes());
+        write_private(session.path(), format!("{primary}\n").as_bytes());
         secure_test_session_root(&root);
         let destination = root.parent().unwrap().join("missing-child.zip");
         let report = export_session(&manager, &session, &destination).unwrap();
@@ -1505,7 +1500,7 @@ mod tests {
             "results": [{"id":"task-1","status":"completed","intent":"x","agent":null,"identity":null,"cwd":root,"session_id":"unsafe","session_path":child_path,"changed_files":[],"output":"","output_truncated":false,"error":null}]
         });
         let primary = json!({"event_type":"tool_result","payload":{"result":{"tool_name":"subagents","content":serde_json::to_string(&child_output).unwrap()}}});
-        write_private(session.path(), format!("{}\n", primary).as_bytes());
+        write_private(session.path(), format!("{primary}\n").as_bytes());
         secure_test_session_root(&root);
         let destination = root.parent().unwrap().join("unsafe-child.zip");
         let report = export_session(&manager, &session, &destination).unwrap();
@@ -1602,7 +1597,7 @@ mod tests {
                 "results": [{"id":"task-1","status":"completed","intent":"x","agent":null,"identity":null,"cwd":".","session_id":"child","changed_files":[],"output":"","output_truncated":false,"error":null}]
             })).unwrap()}}
         });
-        write_private(session.path(), format!("{}\n", primary).as_bytes());
+        write_private(session.path(), format!("{primary}\n").as_bytes());
         secure_test_session_root(&manager.root);
         let destination = manager.root.parent().unwrap().join("malformed.zip");
         let report = export_session(&manager, &session, &destination).unwrap();

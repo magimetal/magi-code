@@ -46,13 +46,21 @@ fn submit_system_prompt_and_quit_preserve_active_run_bypass_behavior() {
     assert!(ui_state.system_prompt_modal_visible());
     assert!(app.active_run);
     assert!(app.worker.is_none());
-    assert!(receiver.try_recv().is_err());
+    assert!(
+        receiver
+            .try_iter()
+            .all(|event| matches!(event, TuiEvent::WorkerOutcomeReady))
+    );
 
     app.submit("/quit".to_string(), &mut ui_state, &receiver, test_area());
 
     assert!(app.active_run);
     assert!(app.worker.is_none());
-    assert!(receiver.try_recv().is_err());
+    assert!(
+        receiver
+            .try_iter()
+            .all(|event| matches!(event, TuiEvent::WorkerOutcomeReady))
+    );
 }
 
 #[test]

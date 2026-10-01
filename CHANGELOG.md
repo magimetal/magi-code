@@ -13,6 +13,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Separate direct-tool and Code Mode permissions, so tools disabled for direct calls can remain available inside batches. Preserve inspection and profile restrictions, MCP approvals, and saved delegation limits on both surfaces. Include subagent profile instructions when subagents are available through either surface.
+## [0.95.3] - 2026-10-01
+
 ### Changed
 
 - Rename 23 `*_tests.rs` files to the `foo/tests.rs` or `foo/tests/<name>.rs` layout, move `prompt_footer.rs` to `prompt/footer.rs` and `hooks/tests.rs` to `hooks/runtime/tests.rs`, and remove the last 4 `#[path]` attributes. Ignored diagnostic test paths change (for example `tui::render::text_modal_viewport_tests::…` → `tui::render::tests::text_modal_viewport::…`); `ignored-diagnostics.yml` and `docs/features/ignored-tests.md` are updated (#675, part 4).
@@ -21,6 +23,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Fix dropped release-notes scroll movement during mouse-wheel bursts. Scrolling can reach the end without marking skipped notes as read.
 - Keep Codex usage visible in the prompt border when a subscription has no preferred quota window. Fall back to an available window and show its actual duration or label.
+- Include the full settings path in parsing errors to identify invalid nested values.
+- Restore Rust 1.88 compilation of the skills picker and accept Windows CRLF checkouts when bundling release notes.
 
 ## [0.95.2] - 2026-09-29
 
