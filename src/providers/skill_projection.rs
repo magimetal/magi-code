@@ -121,9 +121,9 @@ pub(super) fn project<'a>(
         };
         if evidence.calls != 1
             || evidence.results != 1
-            || !evidence
+            || evidence
                 .read_call_index
-                .is_some_and(|call_index| call_index < index)
+                .is_none_or(|call_index| call_index >= index)
         {
             continue;
         }

@@ -131,7 +131,7 @@ impl DiffWorker {
             // A hidden or superseded refresh is not a failed current request.
             // Reopening must start fresh without displaying its cancellation.
             self.next_refresh =
-                (!refresh_invalidated && !(active && self.notification_only)).then(|| {
+                (!(refresh_invalidated || active && self.notification_only)).then(|| {
                     Instant::now()
                         + if active
                             && page

@@ -509,7 +509,7 @@ fn saved_diff_comments_match_live_transcript_provider_and_session() {
         .current_dir(&root)
         .output()
         .unwrap();
-    assert!(result.status.success(), "{:?}", result);
+    assert!(result.status.success(), "{result:?}");
     std::fs::write(root.join("guard.rs"), "guard();\n").unwrap();
     let snapshot = crate::diff_review::load_snapshot(
         &root,
