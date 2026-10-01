@@ -1,6 +1,3 @@
-#[cfg(test)]
-mod preview_tests;
-
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{VIEW_IMAGE_RESPONSE_MAX_BYTES, ViewImageArgs},
@@ -1081,6 +1078,7 @@ fn truncate_utf8_response(text: &str) -> (String, bool) {
 
 #[cfg(test)]
 mod tests {
+    mod preview;
     use super::*;
     use crate::{
         cancellation::{AgentCancellation, AgentCancellationHandle},

@@ -1,3 +1,5 @@
+mod workspace_title;
+
 #[cfg(unix)]
 use super::transport::{
     ConnectDisposition, classify_connect_result, poll_timeout_ms, write_line_to_socket,
