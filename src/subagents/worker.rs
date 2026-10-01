@@ -445,7 +445,7 @@ impl ChildRunSetup<'_> {
         )?;
         let tools = tools.with_task_scope(scope)?;
         let child_agent = run.agent.clone();
-        let request_agent = if tools.subagents_schema_enabled()
+        let request_agent = if tools.subagents_available_on_any_surface()
             && let Some(subagent_profiles_prompt) = &config.subagent_profiles_prompt
         {
             child_agent.with_appended_system_prompt(subagent_profiles_prompt)
@@ -461,7 +461,7 @@ impl ChildRunSetup<'_> {
             cancellation: self.cancellation.clone(),
             subagent_controls: config.subagent_controls.clone(),
             profiles: config.profiles.clone(),
-            subagent_profiles_prompt: if tools.subagents_schema_enabled() {
+            subagent_profiles_prompt: if tools.subagents_available_on_any_surface() {
                 config.subagent_profiles_prompt.clone()
             } else {
                 None

@@ -109,6 +109,8 @@ pub struct CodeModeToolSettings {
     pub enabled: bool,
     pub compact_direct_tools: bool,
     pub nudges_enabled: bool,
+    /// Tools unavailable inside Code Mode, independent of direct-tool availability.
+    pub disabled: Vec<String>,
     pub limits: crate::code_mode::limits::CodeModeLimits,
 }
 
@@ -118,6 +120,7 @@ impl Default for CodeModeToolSettings {
             enabled: true,
             compact_direct_tools: false,
             nudges_enabled: true,
+            disabled: Vec::new(),
             limits: Default::default(),
         }
     }
@@ -133,6 +136,13 @@ impl CodeModeToolSettings {
             self.enabled || !self.compact_direct_tools,
             "capabilities.tools.code_mode.compact_direct_tools requires code_mode.enabled"
         );
+        for name in &self.disabled {
+            let canonical = crate::tools::ToolRuntime::canonical_disabled_key(name)?;
+            anyhow::ensure!(
+                !matches!(canonical.as_str(), "code_mode" | "magi_control"),
+                "{canonical} is never available inside Code Mode"
+            );
+        }
         self.limits.validate()
     }
 }

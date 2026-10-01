@@ -102,7 +102,7 @@ pub(crate) use settings::{
     disabled_skill_names, set_skill_disabled, update_settings_preserving_unknown_top_level_fields,
     write_settings,
 };
-pub(crate) use settings::{load_settings_editor, save_settings_editor};
+pub(crate) use settings::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum ColorChoice {

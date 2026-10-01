@@ -41,6 +41,14 @@ impl MissionControlApp {
         run_config.model = Some(self.state.model.clone());
         let disabled_tools = self.disabled_tools.clone();
         let code_mode_setting_enabled = self.settings.tools.code_mode.enabled;
+        let code_mode_subagents_enabled = code_mode_setting_enabled
+            && !self
+                .settings
+                .tools
+                .code_mode
+                .disabled
+                .iter()
+                .any(|name| name == "subagents");
         let disabled_profiles = self.disabled_subagent_profiles.clone();
         let discovery = self.subagent_profile_discovery.clone();
         let instructions = self.instructions.clone();
@@ -68,16 +76,18 @@ impl MissionControlApp {
                     &discovery,
                     &disabled_profiles,
                 );
-                let section =
-                    if disabled_tools.contains(crate::tools::contract::tool_name::SUBAGENTS) {
-                        None
-                    } else {
-                        crate::subagents::profiles::render_subagent_profiles_prompt(
-                            Some(&run_config.paths.prompts),
-                            &discovery,
-                        )
-                        .map_err(|error| error.to_string())?
-                    };
+                let section = if disabled_tools
+                    .contains(crate::tools::contract::tool_name::SUBAGENTS)
+                    && !code_mode_subagents_enabled
+                {
+                    None
+                } else {
+                    crate::subagents::profiles::render_subagent_profiles_prompt(
+                        Some(&run_config.paths.prompts),
+                        &discovery,
+                    )
+                    .map_err(|error| error.to_string())?
+                };
                 let mut sections =
                     crate::agent::build_system_prompt_sections_with_prompt_dir_and_subagents(
                         Some(&run_config.paths.prompts),

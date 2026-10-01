@@ -194,15 +194,14 @@ fn prepare_with_codex_auth<'config>(
         &subagent_profile_discovery,
         &disabled_subagent_profiles,
     );
-    let subagent_profiles_prompt =
-        if disabled_tool_names.contains(crate::tools::contract::tool_name::SUBAGENTS) {
-            None
-        } else {
-            crate::subagents::profiles::render_subagent_profiles_prompt(
-                Some(&config.paths.prompts),
-                &enabled_subagent_profile_discovery,
-            )?
-        };
+    let subagent_profiles_prompt = if !base_tools.subagents_available_on_any_surface() {
+        None
+    } else {
+        crate::subagents::profiles::render_subagent_profiles_prompt(
+            Some(&config.paths.prompts),
+            &enabled_subagent_profile_discovery,
+        )?
+    };
     let code_mode_enabled = settings.tools.code_mode.enabled
         && !disabled_tool_names.contains(crate::code_mode::TOOL_NAME);
     let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
