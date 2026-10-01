@@ -91,12 +91,12 @@ fn code_mode_settings_merge_edit_roundtrip_and_validate() {
 #[test]
 fn unknown_code_mode_field_error_names_full_settings_path() {
     let error = parse_validated_settings(
-        r#"{"capabilities":{"tools":{"code_mode":{"disabled":["subagents"]}}}}"#,
+        r#"{"capabilities":{"tools":{"code_mode":{"unknown_field":["subagents"]}}}}"#,
     )
     .unwrap_err()
     .to_string();
     assert!(
-        error.contains("capabilities.tools.code_mode.disabled"),
+        error.contains("capabilities.tools.code_mode.unknown_field"),
         "{error}"
     );
 }
