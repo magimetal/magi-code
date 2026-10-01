@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Rename 23 `*_tests.rs` files to the `foo/tests.rs` or `foo/tests/<name>.rs` layout, move `prompt_footer.rs` to `prompt/footer.rs` and `hooks/tests.rs` to `hooks/runtime/tests.rs`, and remove the last 4 `#[path]` attributes. Ignored diagnostic test paths change (for example `tui::render::text_modal_viewport_tests::…` → `tui::render::tests::text_modal_viewport::…`); `ignored-diagnostics.yml` and `docs/features/ignored-tests.md` are updated (#675, part 4).
 
+### Fixed
+
+- Fix dropped release-notes scroll movement during mouse-wheel bursts. Scrolling can reach the end without marking skipped notes as read.
+
 ## [0.95.2] - 2026-09-29
 
 ### Changed

@@ -195,12 +195,14 @@ impl WelcomeReleaseNotes {
 }
 
 pub(super) fn confirm_draw(state: &MissionControlState) {
-    if state.release_notes_drawn.get() {
+    if state.release_notes_drawn.get()
+        && state.release_notes_offset.get() <= state.release_notes_viewed.get()
+    {
         let end = state.release_notes_page_end.get();
         state
             .release_notes_viewed
             .set(state.release_notes_viewed.get().max(end));
-        if end == state.release_notes_total.get() {
+        if state.release_notes_viewed.get() == state.release_notes_total.get() {
             state.release_notes_displayed.set(true);
         }
     }
@@ -259,10 +261,7 @@ pub(super) fn scroll_rows(state: &MissionControlState, down: bool, rows: u16) ->
     let height = usize::from(state.release_notes_viewport.get().1);
     let maximum = state.release_notes_total.get().saturating_sub(height);
     let next = if down {
-        // Only successful draws confirm rows. Batched input must not jump over unseen rows.
-        offset
-            .saturating_add(usize::from(rows))
-            .min(state.release_notes_viewed.get())
+        offset.saturating_add(usize::from(rows))
     } else {
         offset.saturating_sub(usize::from(rows))
     }
@@ -289,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn release_notes_scroll_keys_move_one_row_without_skipping_unconfirmed_rows() {
+    fn release_notes_scroll_keys_move_one_row_and_clamp_at_end() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let state = MissionControlState {
             release_notes: Some("notes"),
@@ -299,15 +298,11 @@ mod tests {
         state.release_notes_total.set(10);
         let down = KeyEvent::new(KeyCode::Down, KeyModifiers::ALT);
         assert!(scroll_key(down, &state));
-        assert_eq!(state.release_notes_offset.get(), 0);
-        state.release_notes_viewed.set(3);
-        assert!(scroll_key(down, &state));
         assert_eq!(state.release_notes_offset.get(), 1);
         for _ in 0..20 {
             scroll_key(down, &state);
         }
-        assert_eq!(state.release_notes_offset.get(), 3);
-        state.release_notes_viewed.set(10);
+        assert_eq!(state.release_notes_offset.get(), 7);
         scroll_rows(&state, true, u16::MAX);
         assert_eq!(state.release_notes_offset.get(), 7);
         assert!(scroll_key(
