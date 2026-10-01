@@ -25,17 +25,12 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
 };
-#[cfg(test)]
-use std::cell::Cell;
 use std::{cell::Ref, ops::Range, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(test)]
-thread_local! {
-    static VISUAL_BLOCK_REBUILDS: Cell<usize> = const { Cell::new(0) };
-    static VISUAL_ROW_MEASUREMENTS: Cell<usize> = const { Cell::new(0) };
-}
+use test_support::{VISUAL_BLOCK_REBUILDS, VISUAL_ROW_MEASUREMENTS};
 
 #[cfg(test)]
 pub(super) mod test_support;

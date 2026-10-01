@@ -1,3 +1,5 @@
+use super::{MissionControlTheme, bordered_block, padded_title_text};
+use ratatui::widgets::Block;
 use ratatui::{buffer::Buffer, layout::Rect};
 
 pub(super) fn find_text(buffer: &Buffer, needle: &str) -> Option<(u16, u16)> {
@@ -20,4 +22,15 @@ pub(super) fn find_text_in_area(buffer: &Buffer, area: Rect, needle: &str) -> Op
         }
     }
     None
+}
+
+pub(in crate::tui) fn themed_block_with_theme(
+    theme: MissionControlTheme,
+    title: impl Into<String>,
+    active: bool,
+) -> Block<'static> {
+    bordered_block()
+        .border_style(theme.border(active))
+        .title(padded_title_text(title, theme.title(active)))
+        .style(theme.app())
 }

@@ -1,5 +1,7 @@
 mod code_mode;
+use super::util::AssistantOnlySink;
 use super::*;
+use crate::context::{build_conversation_replay, conversation_cache_material};
 use crate::{
     context::project_provider_request_input_tokens,
     output::{ActivityKind, ActivityStatus},
