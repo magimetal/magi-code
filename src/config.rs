@@ -6,6 +6,8 @@ mod paths;
 pub(crate) mod release_notes;
 mod settings;
 mod settings_storage;
+#[cfg(test)]
+mod test_helpers;
 
 use crate::thinking::ThinkingLevel;
 pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
@@ -149,11 +151,6 @@ impl fmt::Debug for EffectiveConfig {
 }
 
 impl EffectiveConfig {
-    #[cfg(test)]
-    pub(crate) fn load(paths: McPaths, cli: CliConfigOverrides) -> anyhow::Result<Self> {
-        let (config, _, _, _) = load_config_with_settings(paths, cli)?;
-        Ok(config)
-    }
     pub(crate) fn selected_provider_model(settings: &Settings) -> (Option<String>, Option<String>) {
         (
             env::var("MC_PROVIDER")
@@ -197,22 +194,6 @@ impl EffectiveConfig {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn validate_provider_ready(&self) -> Result<(), ConfigError> {
-        if self.provider.as_deref().unwrap_or_default().is_empty() {
-            return Err(ConfigError::MissingProvider {
-                settings_path: self.paths.settings_file.clone(),
-            });
-        }
-        if self.model.as_deref().unwrap_or_default().is_empty() {
-            return Err(ConfigError::MissingModel {
-                settings_path: self.paths.settings_file.clone(),
-            });
-        }
-        self.require_auth()?;
-        Ok(())
-    }
-
     pub(crate) fn auth_state(&self) -> AuthState {
         AuthState::for_provider_with_custom(
             self.provider_id(),
@@ -230,16 +211,6 @@ impl EffectiveConfig {
 
     pub(crate) fn resolve_provider_auth_for_runtime(&self) -> anyhow::Result<ProviderCredential> {
         self.resolve_provider_auth_for_runtime_with(codex_credential_from_store)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn resolve_provider_auth_for_runtime_with_exchange(
-        &self,
-        exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
-    ) -> anyhow::Result<ProviderCredential> {
-        self.resolve_provider_auth_for_runtime_with(|paths| {
-            codex_credential_from_store_with_exchange(paths, exchange)
-        })
     }
 
     fn resolve_provider_auth_for_runtime_with(
@@ -327,11 +298,6 @@ pub(crate) fn load_effective_provider_selection(
 }
 
 impl ConfigError {
-    #[cfg(test)]
-    pub(crate) fn missing_auth(provider: &str) -> Self {
-        missing_auth_error(provider, None, &PathBuf::from("~/.magi-code/auth.json"))
-    }
-
     pub(crate) fn missing_auth_for_custom_providers(
         provider: &str,
         custom_providers: &BTreeMap<String, CustomProviderConfig>,
@@ -436,3 +402,23 @@ pub(crate) fn load_context_budget(
 
 #[cfg(test)]
 mod tests;
+
+// Test adapters need access to private runtime state and constructors.
+#[cfg(test)]
+impl EffectiveConfig {
+    pub(crate) fn resolve_provider_auth_for_runtime_with_exchange(
+        &self,
+        exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
+    ) -> anyhow::Result<ProviderCredential> {
+        self.resolve_provider_auth_for_runtime_with(|paths| {
+            codex_credential_from_store_with_exchange(paths, exchange)
+        })
+    }
+}
+
+#[cfg(test)]
+impl ConfigError {
+    pub(crate) fn missing_auth(provider: &str) -> Self {
+        missing_auth_error(provider, None, &PathBuf::from("~/.magi-code/auth.json"))
+    }
+}

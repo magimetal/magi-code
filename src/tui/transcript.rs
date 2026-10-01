@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod test_helpers;
 use crate::{
     output::redact_sensitive_text,
     tui::{PADDED_INLINE_SEPARATOR, split_once_inline_separator},
@@ -713,17 +715,6 @@ impl TranscriptEntries {
             .retain(|id, _| (start..end).contains(&id.0));
     }
 
-    #[cfg(test)]
-    pub(crate) fn timestamps(&self) -> &HashMap<TranscriptRowId, chrono::DateTime<chrono::Local>> {
-        &self.timestamps
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_index_base_for_test(&mut self, base: usize) {
-        self.index_base = TranscriptRowId(base);
-        self.retain_metadata();
-    }
-
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -776,16 +767,6 @@ impl TranscriptEntries {
         self.entries.back()
     }
 
-    #[cfg(test)]
-    pub(crate) fn contains(&self, rendered: &str) -> bool {
-        self.iter().any(|entry| entry == rendered)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn front(&self) -> Option<&String> {
-        self.entries.front().map(TranscriptEntry::rendered_string)
-    }
-
     pub(crate) fn back(&self) -> Option<&String> {
         self.entries.back().map(TranscriptEntry::rendered_string)
     }
@@ -804,14 +785,6 @@ impl TranscriptEntries {
 
     pub(crate) fn iter(&self) -> impl DoubleEndedIterator<Item = &String> + ExactSizeIterator + '_ {
         self.entries.iter().map(TranscriptEntry::rendered_string)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn join(&self, separator: &str) -> String {
-        self.iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(separator)
     }
 
     pub(crate) fn replace<T>(&mut self, index: usize, entry: T) -> Option<TranscriptEntry>
@@ -1608,6 +1581,23 @@ fn byte_index_for_row_column(text: &str, row: VisualRow, column: usize) -> usize
 
 pub(crate) fn usize_to_u16_saturating(value: usize) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
+}
+
+// Test adapters need access to private runtime state and constructors.
+#[cfg(test)]
+impl TranscriptEntries {
+    pub(crate) fn timestamps(&self) -> &HashMap<TranscriptRowId, chrono::DateTime<chrono::Local>> {
+        &self.timestamps
+    }
+
+    pub(crate) fn set_index_base_for_test(&mut self, base: usize) {
+        self.index_base = TranscriptRowId(base);
+        self.retain_metadata();
+    }
+
+    pub(crate) fn front(&self) -> Option<&String> {
+        self.entries.front().map(TranscriptEntry::rendered_string)
+    }
 }
 
 #[cfg(test)]
