@@ -6,6 +6,7 @@ pub(crate) mod active_time;
 pub(crate) mod effects;
 mod event;
 mod export;
+mod format;
 mod manager;
 mod metadata;
 mod prune;
@@ -19,6 +20,7 @@ mod write;
 mod writer;
 
 pub(crate) use event::SessionEvent;
+pub(crate) use format::ensure_supported_session_format;
 pub use manager::{Session, SessionManager};
 pub use metadata::latest_session_title;
 pub(crate) use metadata::session_user_input_count;

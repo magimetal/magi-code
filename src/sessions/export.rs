@@ -324,6 +324,7 @@ pub(crate) fn export_session_with_cancellation(
         manifest.lock_jsonl(&expected_primary, cancellation)?;
         let primary = open_existing_primary(root, &session.id)?
             .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))?;
+        super::format::ensure_supported_session_format(&primary, &session.id)?;
         let primary_length = checked_source_length(primary.metadata()?.len())?;
         let primary_children = discover_children(
             &primary,
@@ -1301,6 +1302,18 @@ mod tests {
         (temp, manager, session, Vec::new())
     }
 
+    const VERSIONED_RAW_PRIMARY: &[u8] = b"{\"format_version\":1,raw primary\n";
+
+    /// Prefixes a raw fixture record with the current history format version.
+    fn versioned_line(record: &serde_json::Value) -> String {
+        let compact = record.to_string();
+        format!(
+            "{{\"format_version\":{},{}\n",
+            crate::sessions::format::SESSION_FORMAT_VERSION,
+            &compact[1..]
+        )
+    }
+
     fn write_private(path: &Path, bytes: &[u8]) {
         fs::write(path, bytes).unwrap();
         #[cfg(unix)]
@@ -1338,7 +1351,7 @@ mod tests {
             }]
         });
         let primary = format!(
-            "not-json-but-raw\n{}\n",
+            "{{\"format_version\":1,not-json-but-raw\n{}\n",
             json!({
                 "event_type": "tool_result",
                 "payload": {
@@ -1482,7 +1495,7 @@ mod tests {
                 }
             }
         });
-        write_private(session.path(), format!("{}\n", primary).as_bytes());
+        write_private(session.path(), versioned_line(&primary).as_bytes());
         secure_test_session_root(&root);
         let destination = root.parent().unwrap().join("missing-child.zip");
         let report = export_session(&manager, &session, &destination).unwrap();
@@ -1505,7 +1518,7 @@ mod tests {
             "results": [{"id":"task-1","status":"completed","intent":"x","agent":null,"identity":null,"cwd":root,"session_id":"unsafe","session_path":child_path,"changed_files":[],"output":"","output_truncated":false,"error":null}]
         });
         let primary = json!({"event_type":"tool_result","payload":{"result":{"tool_name":"subagents","content":serde_json::to_string(&child_output).unwrap()}}});
-        write_private(session.path(), format!("{}\n", primary).as_bytes());
+        write_private(session.path(), versioned_line(&primary).as_bytes());
         secure_test_session_root(&root);
         let destination = root.parent().unwrap().join("unsafe-child.zip");
         let report = export_session(&manager, &session, &destination).unwrap();
@@ -1537,7 +1550,7 @@ mod tests {
     #[test]
     fn destination_is_not_overwritten() {
         let (temp, manager, session, _) = session_fixture();
-        write_private(session.path(), b"primary\n");
+        write_private(session.path(), VERSIONED_RAW_PRIMARY);
         secure_test_session_root(&manager.root);
         let destination = temp.path().join("existing.zip");
         write_private(&destination, b"keep me");
@@ -1551,7 +1564,7 @@ mod tests {
     fn published_archive_is_owner_private() {
         use std::os::unix::fs::PermissionsExt;
         let (temp, manager, session, _) = session_fixture();
-        write_private(session.path(), b"primary\n");
+        write_private(session.path(), VERSIONED_RAW_PRIMARY);
         secure_test_session_root(&manager.root);
         let destination = temp.path().join("private.zip");
         export_session(&manager, &session, &destination).unwrap();
@@ -1564,14 +1577,13 @@ mod tests {
     #[test]
     fn source_limit_is_checked_before_archive_creation() {
         let (temp, manager, session, _) = session_fixture();
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .write(true)
+            .create(true)
+            .truncate(true)
             .open(session.path())
-            .unwrap_or_else(|_| {
-                let mut options = OpenOptions::new();
-                options.write(true).create(true);
-                options.open(session.path()).unwrap()
-            });
+            .unwrap();
+        std::io::Write::write_all(&mut file, VERSIONED_RAW_PRIMARY).unwrap();
         file.set_len(SESSION_EXPORT_MAX_SOURCE_BYTES + 1).unwrap();
         secure_test_session_root(&manager.root);
         let destination = temp.path().join("too-large.zip");
@@ -1583,7 +1595,7 @@ mod tests {
     #[test]
     fn export_zip_is_deterministic_for_unchanged_sources() {
         let (temp, manager, session, _) = session_fixture();
-        write_private(session.path(), b"primary\n");
+        write_private(session.path(), VERSIONED_RAW_PRIMARY);
         secure_test_session_root(&manager.root);
         let first = temp.path().join("first.zip");
         let second = temp.path().join("second.zip");
@@ -1602,7 +1614,7 @@ mod tests {
                 "results": [{"id":"task-1","status":"completed","intent":"x","agent":null,"identity":null,"cwd":".","session_id":"child","changed_files":[],"output":"","output_truncated":false,"error":null}]
             })).unwrap()}}
         });
-        write_private(session.path(), format!("{}\n", primary).as_bytes());
+        write_private(session.path(), versioned_line(&primary).as_bytes());
         secure_test_session_root(&manager.root);
         let destination = manager.root.parent().unwrap().join("malformed.zip");
         let report = export_session(&manager, &session, &destination).unwrap();

@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add persistent logical workspaces under `~/.magi-code/workspaces`. They have versioned workspace and active-instance manifests, separate workspace, instance and history IDs, Git and non-Git roots with collision-free aliases, root revisions, and root snapshots that stay fixed per instance. Empty instances are saved before the first message, and interrupted publication can be recovered. Runtime selection, settings and MCP wiring follow in #775/#776 (#774).
+
+### Changed
+
+- Session history events now start with `"format_version":1`. Legacy or unsupported histories are left byte-for-byte unchanged and are excluded from listing, preview, metadata, export, child recovery, append, compaction and pruning (#774).
+
 ### Fixed
 
 - Fix dropped release-notes scroll movement during mouse-wheel bursts. Scrolling can reach the end without marking skipped notes as read.

@@ -129,6 +129,19 @@ The command resolves `MC_HOME` first. Default mode prompts on a TTY; `--yes` app
 
 On Unix, session roots must be non-symlink, owner-private directories (`0700` or stricter). Primary JSONL and metadata must be owner-private regular files (`0600` or stricter) named from validated IDs. Opens use no-follow protection and bind objects to expected paths; unsafe owners, permissions, links, directories, or replacements are rejected rather than followed.
 
+### History format and workspace records
+
+Every session event starts with `"format_version":1`. Session files are checked from their first bytes before listing, preview, metadata, export, child recovery, append, compaction, or pruning. Files without that prefix (legacy) or with another version are left byte-for-byte unchanged: they are not listed, opened, appended, repaired, pruned, or migrated. Opening one reports that its history is kept unchanged but cannot be used by this version. Empty or missing primaries still count as new sessions.
+
+Logical workspaces live under `~/.magi-code/workspaces/<workspace_id>/` (directories `0700`, files `0600`):
+
+- `workspace.json`: name, current root revision, and workspace settings. Settings belong to the logical workspace, not to a project directory.
+- `instances/<active_instance_id>.json`: one active instance, saved before its first message. Holds a branch-linked name separate from the generated conversation title, an immutable copy of the root set at creation, and an optional `history_id` that names a session in the session store.
+
+Workspace and instance IDs are UUIDs; history IDs follow session-ID rules. Each root records its canonical source path, kind (`git` when the root contains `.git`, otherwise `directory`), and a unique alias made from the lowercase directory name, with numeric suffixes on collision (`app`, `app-2`). Aliases never contain `/`, so names qualified by alias stay unambiguous. Missing directories are allowed and report as missing. Adding or removing a root bumps the revision and affects only instances created afterward.
+
+A new workspace becomes visible only when its fully written staging directory is renamed into place. Record edits replace files atomically. Recovery removes abandoned staging directories and temporary files. Records with no `format_version` or another version are reported as incompatible and never rewritten. Histories and related artifacts stay under `~/.magi-code`, never inside source roots.
+
 ### File checkpoints
 
 `/changes` reads per-session ledgers under `~/.magi-code/checkpoints`. File rewind records sanitized target turns, relative paths, statuses, and counts, without file bytes, diffs, blob hashes, secret-looking paths, or denied paths. See [restore controls and limits](commands-and-interfaces.md#maintain-sessions-and-restore-files).

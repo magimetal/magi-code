@@ -154,6 +154,7 @@ struct PreviewScanResult {
 
 fn scan_first_preview_message(session: &Session) -> anyhow::Result<PreviewScanResult> {
     let file = fs::File::open(session.path())?;
+    crate::sessions::ensure_supported_session_format(&file, session.id())?;
     let mut bytes_read = 0u64;
     let mut events_read = 0usize;
     for (index, line) in BufReader::new(file).lines().enumerate() {
@@ -194,6 +195,7 @@ fn scan_first_preview_message(session: &Session) -> anyhow::Result<PreviewScanRe
 
 fn scan_recent_preview_message(session: &Session) -> anyhow::Result<PreviewScanResult> {
     let mut file = fs::File::open(session.path())?;
+    crate::sessions::ensure_supported_session_format(&file, session.id())?;
     let len = file.metadata()?.len();
     let start = len.saturating_sub(SESSION_PREVIEW_MAX_SCAN_BYTES);
     file.seek(SeekFrom::Start(start))?;
@@ -1075,7 +1077,7 @@ mod tests {
         fs::create_dir_all(session.path().parent().unwrap()).unwrap();
         fs::write(
             session.path(),
-            "not json with /tmp/private/path and sk-1234567890abcdef\n",
+            "{\"format_version\":1,not json with /tmp/private/path and sk-1234567890abcdef\n",
         )
         .unwrap();
 
@@ -1214,7 +1216,7 @@ mod tests {
         fs::create_dir_all(target.path().parent().unwrap()).unwrap();
         fs::write(
             target.path(),
-            format!("not json\n{}\n", serde_json::to_string(&prompt).unwrap()),
+            format!("{}\nnot json\n", serde_json::to_string(&prompt).unwrap()),
         )
         .unwrap();
         crate::sessions::secure_test_session_root(target.path().parent().unwrap());
@@ -1274,7 +1276,7 @@ mod tests {
         let mut lines = (0..100)
             .map(|index| format!("not json {index}"))
             .collect::<Vec<_>>();
-        lines.push(serde_json::to_string(&prompt).unwrap());
+        lines.insert(0, serde_json::to_string(&prompt).unwrap());
         fs::write(target.path(), format!("{}\n", lines.join("\n"))).unwrap();
         crate::sessions::secure_test_session_root(target.path().parent().unwrap());
         let (_sender, receiver) = bounded::<TuiEvent>(4);
@@ -1328,7 +1330,14 @@ mod tests {
                 serde_json::json!({}),
             ))
             .unwrap();
-        fs::write(target.path(), "x".repeat(SESSION_SWITCH_MAX_BYTES + 1)).unwrap();
+        fs::write(
+            target.path(),
+            format!(
+                "{{\"format_version\":1,{}",
+                "x".repeat(SESSION_SWITCH_MAX_BYTES)
+            ),
+        )
+        .unwrap();
         crate::sessions::secure_test_session_root(target.path().parent().unwrap());
         let (_sender, receiver) = bounded::<TuiEvent>(4);
         let mut shell_state = ShellState::new(

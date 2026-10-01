@@ -292,6 +292,10 @@ impl SessionManager {
             if validate_session_id(id.clone()).is_err() || active_session_id == Some(id.as_str()) {
                 continue;
             }
+            // Incompatible histories are preserved byte-for-byte; never prune them.
+            if super::format::ensure_primary_session_format(&root, &id).is_err() {
+                continue;
+            }
             let Ok(metadata) = fs::symlink_metadata(&path) else {
                 continue;
             };
@@ -547,6 +551,11 @@ impl SessionManager {
         self.run_auto_prune(now, retention_days, active_session_id);
     }
 
+    #[cfg(test)]
+    pub(crate) fn run_auto_prune_for_test(&self, retention_days: u64) {
+        self.run_auto_prune(SystemTime::now(), retention_days, None);
+    }
+
     fn prune_sessions_with(
         &self,
         now: SystemTime,
@@ -736,6 +745,24 @@ impl SessionManager {
                     "ignored session file with unexpected path".to_string(),
                 );
                 continue;
+            }
+            // Incompatible-format histories are preserved untouched and never pruned.
+            match super::format::ensure_primary_session_format(&self.root, &id) {
+                Ok(()) => {}
+                Err(error) if super::format::is_incompatible_session_format_error(&error) => {
+                    continue;
+                }
+                Err(_) => {
+                    failed_ids.push(id.clone());
+                    if failures.len() < MAX_PRUNE_FAILURES {
+                        failures.push(PruneDeletionFailure {
+                            session_id: id,
+                            category: "format",
+                            detail: "session format could not be inspected",
+                        });
+                    }
+                    continue;
+                }
             }
             let session = Session::new(id, path);
             let metadata = match session_metadata_for_listing(&session) {
