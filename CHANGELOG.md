@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Fix dropped release-notes scroll movement during mouse-wheel bursts. Scrolling can reach the end without marking skipped notes as read.
+- Keep Codex usage visible in the prompt border when a subscription has no preferred quota window. Fall back to an available window and show its actual duration or label.
 
 ## [0.95.2] - 2026-09-29
 
