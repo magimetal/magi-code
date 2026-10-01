@@ -89,11 +89,12 @@ pub(in crate::tui::render) fn draw_skills_modal(
     if content_width == 0 {
         return;
     }
-    let groups = modal
-        .rows
-        .chunk_by(|left, right| left.source == right.source);
-    let content_height = groups
-        .clone()
+    let groups = || {
+        modal
+            .rows
+            .chunk_by(|left, right| left.source == right.source)
+    };
+    let content_height = groups()
         .map(|rows| rows.len().saturating_add(3))
         .sum::<usize>()
         .saturating_sub(1)
@@ -104,7 +105,7 @@ pub(in crate::tui::render) fn draw_skills_modal(
     ));
     let mut y = 0_u16;
     let mut row_index = 0_usize;
-    for rows in groups {
+    for rows in groups() {
         let card_height = u16::try_from(rows.len().saturating_add(2)).unwrap_or(u16::MAX);
         let card_area = Rect::new(0, y, content_width, card_height);
         view.render_widget(

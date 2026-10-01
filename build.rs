@@ -20,7 +20,9 @@ fn main() {
         if version > current {
             continue;
         }
-        let notes = fs::read_to_string(&path).expect("read approved release notes");
+        let notes = fs::read_to_string(&path)
+            .expect("read approved release notes")
+            .replace("\r\n", "\n");
         assert!(notes.len() <= 16 * 1024, "release notes exceed 16 KiB");
         assert!(
             !notes.chars().any(|c| c.is_control() && c != '\n'),
