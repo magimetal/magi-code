@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Fix dropped release-notes scroll movement during mouse-wheel bursts. Scrolling can reach the end without marking skipped notes as read.
+
 ## [0.95.2] - 2026-09-29
 
 ### Changed

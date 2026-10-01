@@ -662,7 +662,7 @@ fn restart_welcome_blocks_hidden_transcript_mouse_input_but_preserves_prompt() {
 }
 
 #[test]
-fn release_notes_mouse_scroll_is_scoped_and_clamped_to_confirmed_rows() {
+fn release_notes_mouse_scroll_is_scoped_and_clamped_to_content() {
     use crossterm::event::MouseEventKind;
     let area = ratatui::layout::Rect::new(0, 0, 100, 30);
     let mut state = state::MissionControlState {
@@ -681,9 +681,9 @@ fn release_notes_mouse_scroll_is_scoped_and_clamped_to_confirmed_rows() {
         MouseScrollTarget::ReleaseNotes
     );
     assert!(handle_mouse_event_with_scroll_rows(wheel, area, &mut state, 100).changed);
-    assert_eq!(state.release_notes_offset.get(), 3);
+    assert_eq!(state.release_notes_offset.get(), 17);
     assert!(!handle_mouse_event_with_scroll_rows(wheel, area, &mut state, 100).changed);
-    assert_eq!(state.release_notes_offset.get(), 3);
+    assert_eq!(state.release_notes_offset.get(), 17);
     assert!(!crate::tui::release_notes::mouse_scroll_hit(
         mouse(MouseEventKind::ScrollDown, 4, 9),
         &state

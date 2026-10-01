@@ -469,6 +469,43 @@ mod tests {
     }
 
     #[test]
+    fn release_notes_wheel_burst_reaches_tail_without_acknowledging_skipped_notes() {
+        use crate::tui::release_notes::{confirm_draw, scroll_rows};
+
+        let state = MissionControlState {
+            release_notes: Some(
+                "First note\nSecond note\nThird note\nFourth note\nFifth note\nSixth note\nLast note",
+            ),
+            ..Default::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(30, 11)).unwrap();
+        terminal
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        confirm_draw(&state);
+        assert!(scroll_rows(&state, true, 100));
+        terminal
+            .draw(|frame| draw_welcome(frame, frame.area(), &state))
+            .unwrap();
+        confirm_draw(&state);
+        assert!(find_text(terminal.backend().buffer(), "Last note").is_some());
+        assert!(!state.release_notes_displayed.get());
+
+        assert!(scroll_rows(&state, false, 100));
+        while !state.release_notes_displayed.get() {
+            terminal
+                .draw(|frame| draw_welcome(frame, frame.area(), &state))
+                .unwrap();
+            confirm_draw(&state);
+            if !state.release_notes_displayed.get() {
+                assert!(scroll_rows(&state, true, 1));
+            }
+        }
+        assert!(find_text(terminal.backend().buffer(), "Last note").is_some());
+        assert_eq!(state.prompt_editor.text(), "");
+    }
+
+    #[test]
     fn release_notes_scroll_to_end_and_resize_restarts_unseen_progress() {
         use crate::tui::release_notes::{confirm_draw, scroll_key};
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -487,12 +524,6 @@ mod tests {
         let (_, rabbit_y) = find_text(buffer, r"(\_/)").unwrap();
         let (_, notes_y) = find_text(buffer, "What's new").unwrap();
         assert!(rabbit_y < notes_y);
-        scroll_key(next, &state);
-        assert_eq!(
-            state.release_notes_offset.get(),
-            0,
-            "cannot skip an unconfirmed page"
-        );
         confirm_draw(&state);
         assert!(!state.release_notes_displayed.get());
         scroll_key(next, &state);
