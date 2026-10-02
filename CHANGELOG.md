@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add isolated multi-root instance copies with independent Git objects, session-name branches, separate staged and unstaged state, source-consistency checks, alias routing, atomic publication, and interrupted-copy recovery. Ordinary folders retain their contents; unsupported layouts fail before instance publication. UI/settings/MCP integration remains separate (#775).
 - Add persistent logical workspaces under `~/.magi-code/workspaces`. They have versioned workspace and active-instance manifests, separate workspace, instance and history IDs, Git and non-Git roots with collision-free aliases, root revisions, and root snapshots that stay fixed per instance. Empty instances are saved before the first message, and interrupted publication can be recovered. Runtime selection, settings and MCP wiring follow in #775/#776 (#774).
 - Add **Manage Code Mode tools** under `/settings` → Tools → Code Mode, with independent global/project exclusions at `capabilities.tools.code_mode.disabled`. Project lists can override global exclusions with `[]`; changes require restart.
 

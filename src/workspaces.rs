@@ -1,12 +1,13 @@
 //! Persistent logical workspaces stored under `CONFIG_DIR/workspaces`.
 //!
-//! Layout (dirs `0700`, files `0600`):
+//! Layout (managed dirs `0700`, manifests `0600`; copy contents retain source modes):
 //!
 //! ```text
 //! workspaces/
 //!   ..registry.lock                     creation/recovery lock
 //!   <workspace_id>/workspace.json       WorkspaceManifest (current root revision, settings)
 //!   <workspace_id>/instances/<id>.json  ActiveInstanceManifest (immutable root snapshot)
+//!   <workspace_id>/copies/<id>/<alias>/ Independent Git/folder working copies
 //! ```
 //!
 //! Records carry `format_version`; records without it or with another version are reported
@@ -15,6 +16,8 @@
 //! interruption leaves either the previous or the next record. `recover` removes abandoned
 //! staging directories and temporary files. Workspace selection takes IDs, never the process
 //! cwd; histories stay in the session store and are referenced by `HistoryId`.
+
+mod copies;
 
 use std::{
     fs, io,
@@ -157,6 +160,12 @@ pub(crate) struct WorkspaceManifest {
     unknown_fields: Map<String, Value>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CopiedRoot {
+    pub(crate) alias: String,
+    pub(crate) source_head: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ActiveInstanceManifest {
     pub(crate) format_version: u32,
@@ -169,6 +178,9 @@ pub(crate) struct ActiveInstanceManifest {
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) updated_at: DateTime<Utc>,
     pub(crate) roots: RootSnapshot,
+    /// Present only after every independent working copy has been published.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) copied_roots: Option<Vec<CopiedRoot>>,
     #[serde(default)]
     pub(crate) history_id: Option<HistoryId>,
     #[serde(flatten)]
@@ -395,6 +407,7 @@ impl WorkspaceStore {
             created_at: now,
             updated_at: now,
             roots: workspace.roots,
+            copied_roots: None,
             history_id: None,
             unknown_fields: Map::new(),
         };
@@ -417,6 +430,28 @@ impl WorkspaceStore {
             "instance manifest identity does not match its path"
         );
         validate_root_snapshot(&instance.roots)?;
+        if let Some(copies) = &instance.copied_roots {
+            anyhow::ensure!(
+                copies.len() == instance.roots.roots.len(),
+                "incomplete copied root manifest"
+            );
+            for (copy, root) in copies.iter().zip(&instance.roots.roots) {
+                anyhow::ensure!(
+                    copy.alias == root.alias,
+                    "copied root alias does not match source snapshot"
+                );
+                anyhow::ensure!(
+                    match (root.kind, &copy.source_head) {
+                        (WorkspaceRootKind::Directory, None) => true,
+                        (WorkspaceRootKind::Git, Some(head)) =>
+                            matches!(head.len(), 40 | 64)
+                                && head.bytes().all(|byte| byte.is_ascii_hexdigit()),
+                        _ => false,
+                    },
+                    "invalid captured Git HEAD"
+                );
+            }
+        }
         Ok(instance)
     }
 
@@ -530,6 +565,7 @@ impl WorkspaceStore {
                 continue;
             }
             let dir = self.workspace_dir(&id);
+            report.removed_staging_dirs += self.recover_copies(&id)?;
             report.removed_temp_files +=
                 remove_temp_files(&dir, |name| name == WORKSPACE_MANIFEST_FILE)?;
             let instances_dir = dir.join(INSTANCES_DIR);
