@@ -22,13 +22,10 @@ pub(super) fn finish_title_generation_for_mode(
                 let _ = title_handle.take();
             }
         }
-        InvocationMode::Side => {
+        InvocationMode::Side | InvocationMode::MissionControl | InvocationMode::Subagent => {
             if let Some(handle) = title_handle.take() {
                 let _ = handle.join();
             }
-        }
-        InvocationMode::MissionControl | InvocationMode::Subagent => {
-            join_title_if_finished(title_handle);
         }
     }
 }
@@ -59,7 +56,7 @@ impl TitleGenerationGuard {
 
 impl Drop for TitleGenerationGuard {
     fn drop(&mut self) {
-        if !self.cancellation.is_canceled() {
+        if self.invocation_mode != InvocationMode::Print || !self.cancellation.is_canceled() {
             self.finish();
         }
     }

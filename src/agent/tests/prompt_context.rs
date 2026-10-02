@@ -460,6 +460,140 @@ fn top_level_prompt_context_injections_reach_provider_and_session() {
 }
 
 #[test]
+fn workspace_git_status_reaches_provider_from_all_copies_without_ancestor_fallback() {
+    let temp = tempfile::tempdir().unwrap();
+    let sources = ["alpha", "beta", "plain"].map(|name| temp.path().join(name));
+    for source in &sources {
+        std::fs::create_dir(source).unwrap();
+    }
+    for source in &sources[..2] {
+        assert!(
+            std::process::Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(source)
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::write(source.join("tracked.txt"), "base").unwrap();
+        for args in [
+            vec!["add", "tracked.txt"],
+            vec![
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "--quiet",
+                "-m",
+                "base",
+            ],
+        ] {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(source)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+    }
+    let paths = crate::config::McPaths::from_root_and_project_dir(
+        temp.path().join("config"),
+        temp.path().to_owned(),
+    );
+    let store = crate::workspaces::WorkspaceStore::for_config_root(&paths.root);
+    let workspace = store.create_workspace("multi", &sources).unwrap();
+    let instance = store
+        .create_isolated_instance(&workspace.id, "status", &AgentCancellation::default())
+        .unwrap();
+    let context = store.instance_context(&instance).unwrap();
+    for root in &context.roots {
+        std::fs::write(
+            root.copy.join(format!("{}-copy.txt", root.alias)),
+            "changed",
+        )
+        .unwrap();
+    }
+    // Plain copied root must not report this enclosing repository.
+    assert!(
+        std::process::Command::new("git")
+            .args(["init", "--quiet"])
+            .current_dir(temp.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(temp.path().join("ancestor-only.txt"), "outside").unwrap();
+    let mut settings = crate::config::Settings::default();
+    settings.jev.enabled = false;
+    settings.tools.bash.absolute_paths = false;
+    let disabled_tools =
+        std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new()));
+    let tools = ToolRuntime::new_with_full_settings_and_mcp_with_disabled_tools(
+        context.cwd.clone(),
+        paths.with_instance(context.clone()),
+        settings,
+        None,
+        disabled_tools.clone(),
+    )
+    .unwrap();
+    let provider = ScriptedProvider::new(vec![vec![done()]]);
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let agent =
+        AgentSession::from_system_prompt(String::new(), AgentSessionConfig::for_model("model"));
+    agent
+        .run_print_with_tools_streaming_output_cancellable(
+            &provider,
+            AgentRunRequest {
+                tools: Some(&tools),
+                session: Some(&session),
+                ..run_request("inspect #git-status", &context.cwd)
+            },
+        )
+        .unwrap();
+    let requests = provider.requests();
+    let messages = requests[0].messages();
+    let prompt = &messages.last().unwrap().content;
+    for root in &context.roots {
+        assert!(
+            prompt.contains(&format!("Root: {}", root.alias)),
+            "{prompt}"
+        );
+        if root.source != sources[2].canonicalize().unwrap() {
+            assert!(prompt.contains(&format!("{}-copy.txt", root.alias)));
+        }
+    }
+    assert!(prompt.contains("not a git repository"));
+    assert!(!prompt.contains("ancestor-only.txt"));
+    assert_eq!(session.read_events().unwrap()[0].payload["text"], *prompt);
+    let cancellation = AgentCancellation::new(std::sync::Arc::new(
+        std::sync::atomic::AtomicBool::new(true),
+    ));
+    let canceled = AgentSession::expand_effective_prompt(
+        "#git-status",
+        Some(&tools),
+        InvocationMode::MissionControl,
+        &context.cwd,
+        &cancellation,
+    )
+    .unwrap();
+    assert!(!canceled.contains("Root: "));
+    assert!(canceled.contains("success=\"false\""));
+    disabled_tools.lock().unwrap().insert("bash".into());
+    let disabled = AgentSession::effective_prompt_for_projection(
+        "#git-status",
+        Some(&tools),
+        InvocationMode::MissionControl,
+    );
+    assert!(disabled.contains("tool disabled for this session: bash"));
+    assert!(!disabled.contains("Root: "));
+}
+
+#[test]
 fn diff_tag_without_tools_reaches_provider_and_persistence_with_explicit_error() {
     let temp = tempfile::TempDir::new().unwrap();
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))

@@ -491,6 +491,7 @@ pub(crate) struct ToolDispatchContext {
 }
 
 impl ToolDispatchContext {
+    #[cfg(test)]
     pub(crate) fn new(
         parent_activity_id: Option<ActivityId>,
         activity_sender: Option<ActivitySender>,
@@ -502,6 +503,7 @@ impl ToolDispatchContext {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn new_with_hook_context(
         parent_activity_id: Option<ActivityId>,
         activity_sender: Option<ActivitySender>,

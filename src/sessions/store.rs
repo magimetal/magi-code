@@ -129,6 +129,20 @@ pub(crate) fn discover_repair_plan(root: &Path) -> Result<RepairPlan, ()> {
     let mut targets = Vec::new();
     add_repair_target(PathBuf::new(), &metadata, true, &mut targets)?;
     collect_repair_entries(root, Path::new(""), &mut targets, true)?;
+    // Permission repair must not mutate legacy or future histories, including archives.
+    for target in &targets {
+        if !target.is_dir
+            && target
+                .relative
+                .extension()
+                .is_some_and(|ext| ext == "jsonl")
+        {
+            let file = crate::persistence::open_regular_file(&root.join(&target.relative), false)
+                .map_err(|_| ())?;
+            super::format::ensure_supported_session_format(&file, "permission-repair")
+                .map_err(|_| ())?;
+        }
+    }
     targets.sort_by(|a, b| a.relative.cmp(&b.relative));
     Ok(RepairPlan {
         root: root.to_path_buf(),
@@ -251,6 +265,14 @@ pub(crate) fn apply_repair_plan(plan: &RepairPlan) -> anyhow::Result<usize> {
         }
         // SAFETY: fd is a unique, successfully opened descriptor transferred to File.
         let file = unsafe { fs::File::from_raw_fd(fd) };
+        if !target.is_dir
+            && target
+                .relative
+                .extension()
+                .is_some_and(|ext| ext == "jsonl")
+        {
+            super::format::ensure_supported_session_format(&file, "permission-repair")?;
+        }
         files.push((file, target_mode(target.is_dir), target.relative.clone()));
     }
     let mut changed = 0;
@@ -450,7 +472,7 @@ fn open_relative(root: &Path, name: &str, write: bool, create: bool) -> anyhow::
         use std::os::fd::{AsRawFd, FromRawFd};
         let root_file = open_root(root)?;
         let mut flags = if write {
-            libc::O_WRONLY | libc::O_APPEND
+            libc::O_RDWR | libc::O_APPEND
         } else {
             libc::O_RDONLY
         };
@@ -483,11 +505,7 @@ fn open_relative(root: &Path, name: &str, write: bool, create: bool) -> anyhow::
         validate_session_root(root)?;
         let path = root.join(name);
         let mut options = fs::OpenOptions::new();
-        options
-            .read(!write)
-            .write(write)
-            .create(create)
-            .append(write);
+        options.read(true).write(write).create(create).append(write);
         let file = options.open(path)?;
         validate_file_metadata(&file.metadata()?)?;
         Ok(file)
@@ -501,7 +519,7 @@ fn open_relative_new_or_existing(root: &Path, name: &str) -> anyhow::Result<(fs:
         let root_file = open_root(root)?;
         let name = std::ffi::CString::new(name)
             .map_err(|_| anyhow::anyhow!("invalid session filename"))?;
-        let flags = libc::O_WRONLY
+        let flags = libc::O_RDWR
             | libc::O_APPEND
             | libc::O_CREAT
             | libc::O_EXCL
@@ -527,7 +545,7 @@ fn open_relative_new_or_existing(root: &Path, name: &str) -> anyhow::Result<(fs:
         if error.kind() != io::ErrorKind::AlreadyExists {
             return Err(error.into());
         }
-        let flags = libc::O_WRONLY | libc::O_APPEND | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+        let flags = libc::O_RDWR | libc::O_APPEND | libc::O_CLOEXEC | libc::O_NOFOLLOW;
         // SAFETY: root_file is an open directory, name is a live CString, and the returned
         // descriptor remains locally owned until it is transferred to File.
         let fd = unsafe { libc::openat(root_file.as_raw_fd(), name.as_ptr(), flags) };
@@ -994,7 +1012,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let root = temp.path().join("sessions");
         fs::create_dir(&root).unwrap();
-        fs::write(root.join("session.jsonl"), b"session").unwrap();
+        fs::write(root.join("session.jsonl"), b"{\"format_version\":1,session").unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(
             root.join("session.jsonl"),
@@ -1095,7 +1113,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let session = root.join("session.jsonl");
         let metadata = root.join("session.metadata.json");
-        fs::write(&session, b"session").unwrap();
+        fs::write(&session, b"{\"format_version\":1,session").unwrap();
         fs::write(&metadata, b"metadata").unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(&session, fs::Permissions::from_mode(0o644)).unwrap();
@@ -1123,7 +1141,7 @@ mod tests {
         let root = temp.path().join("sessions");
         fs::create_dir(&root).unwrap();
         let path = root.join("session.jsonl");
-        fs::write(&path, b"session").unwrap();
+        fs::write(&path, b"{\"format_version\":1,session").unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o044)).unwrap();
         assert!(discover_repair_plan(&root).is_err());
@@ -1144,10 +1162,18 @@ mod tests {
         let child_history = root.join("subagents").join(".history").join("child");
         fs::create_dir_all(&history).unwrap();
         fs::create_dir_all(&child_history).unwrap();
-        fs::write(root.join("parent.jsonl"), b"parent").unwrap();
-        fs::write(history.join("1.jsonl"), b"archive").unwrap();
-        fs::write(root.join("subagents/child.jsonl"), b"child").unwrap();
-        fs::write(child_history.join("2.jsonl"), b"archive").unwrap();
+        fs::write(root.join("parent.jsonl"), b"{\"format_version\":1,parent").unwrap();
+        fs::write(history.join("1.jsonl"), b"{\"format_version\":1,archive").unwrap();
+        fs::write(
+            root.join("subagents/child.jsonl"),
+            b"{\"format_version\":1,child",
+        )
+        .unwrap();
+        fs::write(
+            child_history.join("2.jsonl"),
+            b"{\"format_version\":1,archive",
+        )
+        .unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         let plan = discover_repair_plan(&root).unwrap();
         assert_eq!(plan.target_count(), 10);
@@ -1191,12 +1217,12 @@ mod tests {
         let root = temp.path().join("sessions");
         fs::create_dir(&root).unwrap();
         let path = root.join("id.jsonl");
-        fs::write(&path, b"original").unwrap();
+        fs::write(&path, b"{\"format_version\":1,original").unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         let plan = discover_repair_plan(&root).unwrap();
         fs::rename(&path, root.join("saved")).unwrap();
-        fs::write(&path, b"replacement").unwrap();
+        fs::write(&path, b"{\"format_version\":1,replacement").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         assert!(apply_repair_plan(&plan).is_err());
         assert_eq!(fs::symlink_metadata(&root).unwrap().mode() & 0o777, 0o755);

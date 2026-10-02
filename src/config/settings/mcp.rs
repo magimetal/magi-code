@@ -16,7 +16,12 @@ use crate::config::{
     settings_storage::{read_settings_json_or_empty, update_settings_json},
 };
 
-type ServerSources = BTreeMap<String, (String, McpServerConfig)>;
+struct ServerSource {
+    source: String,
+    approval_name: String,
+    config: McpServerConfig,
+}
+type ServerSources = BTreeMap<String, ServerSource>;
 
 #[derive(Default, Deserialize)]
 struct McpDocument {
@@ -35,6 +40,64 @@ fn source_paths(paths: &McPaths) -> anyhow::Result<[PathBuf; 2]> {
 
 fn read_server_sources(paths: &McPaths) -> anyhow::Result<ServerSources> {
     let mut servers = BTreeMap::new();
+    if let Some(instance) = &paths.instance {
+        let mut sources = vec![("global".to_string(), paths.root.join(".mcp.json"), None)];
+        for root in &instance.roots {
+            let alias = root.alias.replace('-', "-h").replace('_', "-u");
+            sources.push((
+                format!("r{}-{}", alias.len(), alias),
+                root.copy.join(".mcp.json"),
+                Some(root),
+            ));
+        }
+        for (prefix, path, root) in sources {
+            let Some((canonical, raw)) = read_mcp_document(&path)? else {
+                continue;
+            };
+            let document: McpDocument = serde_json::from_value(raw)?;
+            for (name, value) in document.servers {
+                super::validation::validate_mcp_server_name(&name)?;
+                let route = format!("{prefix}-{name}");
+                super::validation::validate_mcp_server_name(&route)?;
+                // Even a one-byte tool must fit before any server can be enabled.
+                crate::mcp::QualifiedMcpToolName::new(&route, "x")?;
+                let mut config = parse_server(value)?;
+                let (source, approval_name) = if let Some(root) = root {
+                    if let McpServerConfig::Stdio(config) = &mut config {
+                        config.cwd = Some(root.copy.clone());
+                    }
+                    let source = root.source.join(".mcp.json");
+                    let source = source.canonicalize().unwrap_or(source);
+                    (
+                        source
+                            .to_str()
+                            .context("MCP source path must be UTF-8")?
+                            .to_owned(),
+                        format!("instance:{}/{name}", instance.instance_id),
+                    )
+                } else {
+                    if let McpServerConfig::Stdio(config) = &mut config {
+                        config.cwd = Some(paths.root.clone());
+                    }
+                    (canonical.clone(), name)
+                };
+                anyhow::ensure!(
+                    servers
+                        .insert(
+                            route,
+                            ServerSource {
+                                source,
+                                approval_name,
+                                config
+                            }
+                        )
+                        .is_none(),
+                    "duplicate MCP route"
+                );
+            }
+        }
+        return Ok(servers);
+    }
     for path in source_paths(paths)? {
         let Some((source, raw)) = read_mcp_document(&path)? else {
             continue;
@@ -49,7 +112,14 @@ fn read_server_sources(paths: &McPaths) -> anyhow::Result<ServerSources> {
             let config = parse_server(value)
                 .with_context(|| format!("invalid MCP server {name} in {}", path.display()))?;
             // Project entries replace whole servers, never individual global fields.
-            servers.insert(name, (source.clone(), config));
+            servers.insert(
+                name.clone(),
+                ServerSource {
+                    source: source.clone(),
+                    approval_name: name,
+                    config,
+                },
+            );
         }
     }
     Ok(servers)
@@ -181,11 +251,19 @@ pub(super) fn load_mcp_servers(paths: &McPaths, settings: &mut Settings) -> anyh
         serde_json::from_value(read_settings_json_or_empty(&paths.settings_file)?)?;
     settings.mcp_approvals = global.mcp_approvals;
     let mut servers = McpServersSettings::new();
-    for (name, (source, mut config)) in read_server_sources(paths)? {
+    for (
+        name,
+        ServerSource {
+            source,
+            approval_name,
+            mut config,
+        },
+    ) in read_server_sources(paths)?
+    {
         let approved = settings
             .mcp_approvals
             .get(&source)
-            .and_then(|names| names.get(&name))
+            .and_then(|names| names.get(&approval_name))
             .copied()
             .unwrap_or(false);
         config.set_enabled(approved);
@@ -206,7 +284,11 @@ pub(super) fn set_server_approval(
     enabled: bool,
 ) -> anyhow::Result<()> {
     let mut servers = read_server_sources(paths)?;
-    let (source, config) = servers
+    let ServerSource {
+        source,
+        approval_name,
+        config,
+    } = servers
         .get_mut(name)
         .with_context(|| format!("mcp server not found: {name}"))?;
     if enabled {
@@ -216,7 +298,7 @@ pub(super) fn set_server_approval(
     update_settings_json(paths, SettingsScope::Global, |raw| {
         super::json::set_path(
             raw,
-            &["capabilities", "mcp_approvals", source, name],
+            &["capabilities", "mcp_approvals", source, approval_name],
             Value::Bool(enabled),
         )?;
         Ok(())

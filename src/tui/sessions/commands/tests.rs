@@ -414,7 +414,7 @@ fn session_preview_malformed_payload_is_sanitized() {
     fs::create_dir_all(session.path().parent().unwrap()).unwrap();
     fs::write(
         session.path(),
-        "not json with /tmp/private/path and sk-1234567890abcdef\n",
+        "{\"format_version\":1,not json with /tmp/private/path and sk-1234567890abcdef\n",
     )
     .unwrap();
 
@@ -553,7 +553,7 @@ fn selecting_session_tolerates_malformed_jsonl_lines() {
     fs::create_dir_all(target.path().parent().unwrap()).unwrap();
     fs::write(
         target.path(),
-        format!("not json\n{}\n", serde_json::to_string(&prompt).unwrap()),
+        format!("{}\nnot json\n", serde_json::to_string(&prompt).unwrap()),
     )
     .unwrap();
     crate::sessions::secure_test_session_root(target.path().parent().unwrap());
@@ -613,7 +613,7 @@ fn selecting_session_caps_malformed_jsonl_warnings() {
     let mut lines = (0..100)
         .map(|index| format!("not json {index}"))
         .collect::<Vec<_>>();
-    lines.push(serde_json::to_string(&prompt).unwrap());
+    lines.insert(0, serde_json::to_string(&prompt).unwrap());
     fs::write(target.path(), format!("{}\n", lines.join("\n"))).unwrap();
     crate::sessions::secure_test_session_root(target.path().parent().unwrap());
     let (_sender, receiver) = bounded::<TuiEvent>(4);
@@ -667,7 +667,14 @@ fn selecting_oversized_session_fails_before_hydration() {
             serde_json::json!({}),
         ))
         .unwrap();
-    fs::write(target.path(), "x".repeat(SESSION_SWITCH_MAX_BYTES + 1)).unwrap();
+    fs::write(
+        target.path(),
+        format!(
+            "{{\"format_version\":1,{}",
+            "x".repeat(SESSION_SWITCH_MAX_BYTES)
+        ),
+    )
+    .unwrap();
     crate::sessions::secure_test_session_root(target.path().parent().unwrap());
     let (_sender, receiver) = bounded::<TuiEvent>(4);
     let mut shell_state = ShellState::new(

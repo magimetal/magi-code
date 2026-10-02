@@ -151,7 +151,9 @@ pub(super) fn run(
         {
             return Ok(combined);
         }
-        if signals.persistence_degraded || signals.auto_compaction_blocked_by_recovery {
+        if signals.persistence_degraded
+            || (!manual_compaction_requested && signals.auto_compaction_blocked_by_recovery)
+        {
             if let Some(overflow) = continuation_overflow {
                 return Err(anyhow::anyhow!(overflow.message));
             }

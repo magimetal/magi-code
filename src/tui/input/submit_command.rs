@@ -55,11 +55,9 @@ impl TuiSubmitCommand<'_> {
                 | Self::Mcp(_)
                 | Self::Subagents(_)
                 | Self::Skills
-                | Self::Sessions(_)
                 | Self::Theme(_)
                 | Self::Settings
                 | Self::PruneSessions(_)
-                | Self::New
                 | Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off)
         )
     }

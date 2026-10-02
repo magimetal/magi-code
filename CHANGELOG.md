@@ -6,15 +6,17 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
-### Fixed
-
-- Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
 ### Added
 
+- Keep concurrent conversations alive across `/new` and `/sessions`, with persisted workspace/instance/history routing, generation-checked events and exact approval replies. Every copied root has independent tools, Git review, instructions, skills, LSP and checkpoints; logical-workspace settings and instance-specific MCP approvals stay under `CONFIG_DIR`. Shutdown cancels and joins managed agents (#776).
+- Add isolated multi-root instance copies with independent Git objects, session-name branches, separate staged and unstaged state, source-consistency checks, alias routing, atomic publication, and interrupted-copy recovery. Ordinary folders retain their contents; unsupported layouts fail before instance publication. UI/settings/MCP integration remains separate (#775).
+- Add persistent logical workspaces under `~/.magi-code/workspaces`. They have versioned workspace and active-instance manifests, separate workspace, instance and history IDs, Git and non-Git roots with collision-free aliases, root revisions, and root snapshots that stay fixed per instance. Empty instances are saved before the first message, and interrupted publication can be recovered. Runtime selection, settings and MCP wiring follow in #775/#776 (#774).
 - Add **Manage Code Mode tools** under `/settings` → Tools → Code Mode, with independent global/project exclusions at `capabilities.tools.code_mode.disabled`. Project lists can override global exclusions with `[]`; changes require restart.
 
 ### Changed
 
+- Save explicit model and requested thinking choices in session history instead of changing global defaults. Resume validates cached availability, preserves saved choices on fallback, and retains preferences through compaction (#776).
+- Session history events now start with `"format_version":1`. Legacy or unsupported histories are left byte-for-byte unchanged and are excluded from listing, preview, metadata, export, child recovery, append, compaction, permission repair and pruning. Orphan archive admission preserves associated metadata and checkpoint ledgers; workspace recovery preserves incompatible manifests and temporary artifacts (#774).
 - Split each transcript tool card builder and its helpers into per-tool modules, retaining shared bounded previews, error formatting and protection metadata (#672).
 
 - Split modal picker helpers, provider connection/redaction, login/logout, approvals, theme/session/model/capability pickers, usage, system prompt, rewind and field editing into focused modules without changing modal behavior (#672).
@@ -23,6 +25,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Split transcript visual-line production code into focused types, scrollback, card/body rendering, copy-range, user-prompt, subagent, assistant, and display-width modules without changing rendering behavior (#672).
 - Separate direct-tool and Code Mode permissions, so tools disabled for direct calls can remain available inside batches. Preserve inspection and profile restrictions, MCP approvals, and saved delegation limits on both surfaces. Include subagent profile instructions when subagents are available through either surface.
 - Move inline tests from all 16 priority modules into sibling `tests.rs` files. Relocate shared test helpers and group private-state test adapters behind bottom-of-file `#[cfg(test)] impl` blocks, preserving test names and behavior (#673).
+
+### Fixed
+
+- Resume automatically after agent-requested `magi_control` compaction even when the turn previously recovered from an incomplete or reasoning-only response. Persistence and cancellation checks remain enforced.
+- Queue concurrent bash approvals without replacing pending requests; replies target exact request IDs and cancellation denies queued approvals (#776).
+- Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
 
 ## [0.95.3] - 2026-10-01
 
