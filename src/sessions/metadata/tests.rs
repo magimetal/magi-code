@@ -253,14 +253,14 @@ fn title_and_listing_metadata_reject_oversized_jsonl() {
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.open("oversized-metadata").unwrap();
         fs::create_dir_all(session.path().parent().unwrap()).unwrap();
-        fs::OpenOptions::new()
+        let mut file = fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
             .open(session.path())
-            .unwrap()
-            .set_len((MAX_METADATA_VISIT_BYTES as u64) + 1)
             .unwrap();
+        file.write_all(b"{\"format_version\":1,").unwrap();
+        file.set_len((MAX_METADATA_VISIT_BYTES as u64) + 1).unwrap();
         crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
         let error = read_metadata_error(&session);
@@ -376,7 +376,7 @@ fn session_list_activity_streams_latest_valid_timestamp_without_event_vec() {
     fs::write(
         newer.path(),
         format!(
-            "not json\n{}\n",
+            "{}\nnot json\n",
             serde_json::to_string(&newer_event).unwrap()
         ),
     )
@@ -642,7 +642,7 @@ fn most_recent_uses_valid_sidecar_without_parsing_jsonl() {
     let mut record = rebuild_session_metadata_from_jsonl(&session).unwrap();
     fs::write(
         session.path(),
-        "not valid jsonl but marker matches sidecar\n",
+        "{\"format_version\":1,not valid jsonl but marker matches sidecar\n",
     )
     .unwrap();
     let marker = jsonl_marker(&session).unwrap();

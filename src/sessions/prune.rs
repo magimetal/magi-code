@@ -163,6 +163,36 @@ fn validated_history_path(root: &Path, id: &str) -> Option<PathBuf> {
     Some(history)
 }
 
+// A primary may be absent after interrupted cleanup. Admit every archive before deleting
+// either it or its remaining sidecars/checkpoints; cache schema versions are not admission.
+fn history_archives_are_supported(root: &Path, id: &str) -> bool {
+    let path = root.join(".history").join(id);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return true,
+        Err(_) => return false,
+        Ok(_) => {}
+    }
+    let Some(path) = validated_history_path(root, id) else {
+        return false;
+    };
+    let Ok(mut entries) = fs::read_dir(path) else {
+        return false;
+    };
+    entries.all(|entry| {
+        let Ok(entry) = entry else { return false };
+        let path = entry.path();
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .and_then(|stem| stem.parse::<u64>().ok())
+            .is_some()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")
+            && crate::persistence::open_regular_file(&path, false)
+                .is_ok_and(|file| super::format::ensure_supported_session_format(&file, id).is_ok())
+    })
+}
+
 fn remove_session_sidecar(root: &Path, id: &str, extension: &str) -> io::Result<()> {
     validate_session_id(id.to_string())
         .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
@@ -292,6 +322,12 @@ impl SessionManager {
             if validate_session_id(id.clone()).is_err() || active_session_id == Some(id.as_str()) {
                 continue;
             }
+            // Incompatible histories are preserved byte-for-byte; never prune them.
+            if super::format::ensure_primary_session_format(&root, &id).is_err()
+                || !history_archives_are_supported(&root, &id)
+            {
+                continue;
+            }
             let Ok(metadata) = fs::symlink_metadata(&path) else {
                 continue;
             };
@@ -331,6 +367,11 @@ impl SessionManager {
                     .modified()
                     .ok()
                     .is_none_or(|modified| modified >= cutoff)
+            {
+                continue;
+            }
+            if super::format::ensure_primary_session_format(&root, &id).is_err()
+                || !history_archives_are_supported(&root, &id)
             {
                 continue;
             }
@@ -384,6 +425,9 @@ impl SessionManager {
             }
             let primary = root.join(format!("{id}.jsonl"));
             if fs::symlink_metadata(primary).is_ok() {
+                continue;
+            }
+            if !history_archives_are_supported(root, &id) {
                 continue;
             }
             let Ok(metadata) = fs::symlink_metadata(&path) else {
@@ -443,6 +487,9 @@ impl SessionManager {
             {
                 continue;
             }
+            if !history_archives_are_supported(root, &id) {
+                continue;
+            }
             let path = entry.path();
             let Ok(metadata) = fs::symlink_metadata(&path) else {
                 continue;
@@ -499,6 +546,8 @@ impl SessionManager {
                     if validate_session_id(id.clone()).is_err()
                         || fs::symlink_metadata(self.root.join(format!("{id}.jsonl"))).is_ok()
                         || fs::symlink_metadata(subagent_root.join(format!("{id}.jsonl"))).is_ok()
+                        || fs::symlink_metadata(self.root.join(".history").join(&id)).is_ok()
+                        || fs::symlink_metadata(subagent_root.join(".history").join(&id)).is_ok()
                     {
                         continue;
                     }
@@ -545,6 +594,11 @@ impl SessionManager {
         active_session_id: Option<&str>,
     ) {
         self.run_auto_prune(now, retention_days, active_session_id);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_auto_prune_for_test(&self, retention_days: u64) {
+        self.run_auto_prune(SystemTime::now(), retention_days, None);
     }
 
     fn prune_sessions_with(
@@ -638,6 +692,9 @@ impl SessionManager {
                 }
             };
             if current_metadata.activity_time(&candidate.session) >= cutoff {
+                continue;
+            }
+            if !history_archives_are_supported(&self.root, &id) {
                 continue;
             }
             match remove_file(candidate.session.path()) {
@@ -735,6 +792,27 @@ impl SessionManager {
                     Some(id),
                     "ignored session file with unexpected path".to_string(),
                 );
+                continue;
+            }
+            // Incompatible-format histories are preserved untouched and never pruned.
+            match super::format::ensure_primary_session_format(&self.root, &id) {
+                Ok(()) => {}
+                Err(error) if super::format::is_incompatible_session_format_error(&error) => {
+                    continue;
+                }
+                Err(_) => {
+                    failed_ids.push(id.clone());
+                    if failures.len() < MAX_PRUNE_FAILURES {
+                        failures.push(PruneDeletionFailure {
+                            session_id: id,
+                            category: "format",
+                            detail: "session format could not be inspected",
+                        });
+                    }
+                    continue;
+                }
+            }
+            if !history_archives_are_supported(&self.root, &id) {
                 continue;
             }
             let session = Session::new(id, path);
@@ -1068,7 +1146,7 @@ mod tests {
         }
         let history = root.join("subagents/.history").join(old.id());
         fs::create_dir_all(&history).unwrap();
-        fs::write(history.join("1.jsonl"), "archived").unwrap();
+        fs::write(history.join("1.jsonl"), "{\"format_version\":1,archived").unwrap();
         let _lock_guard = CrossProcessFileLock::acquire(locked.path()).unwrap();
 
         manager.auto_prune_sessions_for_test(now, 1, None);
@@ -1123,8 +1201,12 @@ mod tests {
         let subagent_history = root.join("subagents/.history/orphaned-child");
         fs::create_dir_all(&history).unwrap();
         fs::create_dir_all(&subagent_history).unwrap();
-        fs::write(history.join("1.jsonl"), "archived").unwrap();
-        fs::write(subagent_history.join("1.jsonl"), "archived").unwrap();
+        fs::write(history.join("1.jsonl"), "{\"format_version\":1,archived").unwrap();
+        fs::write(
+            subagent_history.join("1.jsonl"),
+            "{\"format_version\":1,archived",
+        )
+        .unwrap();
         let ledger = temp.path().join("checkpoints/ledgers/orphaned.jsonl");
         fs::create_dir_all(ledger.parent().unwrap()).unwrap();
         fs::write(&ledger, "{}").unwrap();

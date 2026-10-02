@@ -20,6 +20,8 @@ pub(crate) struct SessionInternalDiagnostic {
 pub(crate) struct SessionListReport {
     pub(crate) summaries: Vec<SessionMetadataSummary>,
     pub(crate) diagnostics: Vec<SessionInternalDiagnostic>,
+    /// Histories kept untouched because their format predates or postdates this build.
+    pub(crate) incompatible_session_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,8 +50,9 @@ impl SessionManager {
 
     pub(crate) fn open_existing(&self, id: impl Into<String>) -> anyhow::Result<Session> {
         let session = self.open(id)?;
-        super::store::open_existing_primary(&self.root, &session.id)?
+        let file = super::store::open_existing_primary(&self.root, &session.id)?
             .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))?;
+        super::format::ensure_supported_session_format(&file, &session.id)?;
         Ok(session)
     }
 

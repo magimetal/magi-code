@@ -520,7 +520,17 @@ mod tests {
         let manager = SessionManager::new(temp.path().join("sessions"));
         let session = manager.create().unwrap();
         let writer = session.try_frontend_writer().unwrap().unwrap();
-        std::fs::write(session.path(), "not-json\n").unwrap();
+        let valid = crate::sessions::SessionEvent::new(
+            "user_input",
+            session.id().to_string(),
+            temp.path().to_path_buf(),
+            serde_json::json!({}),
+        );
+        std::fs::write(
+            session.path(),
+            format!("{}\nnot-json\n", serde_json::to_string(&valid).unwrap()),
+        )
+        .unwrap();
         crate::sessions::secure_test_session_root(session.path().parent().unwrap());
         let original = std::fs::read(session.path()).unwrap();
         let error =

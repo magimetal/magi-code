@@ -1318,6 +1318,8 @@ fn child_session_tail_lines(
         return Some(Vec::new());
     }
     let mut file = fs::File::open(path).ok()?;
+    // Incompatible child histories stay untouched and contribute no recovery lines.
+    crate::sessions::ensure_supported_session_format(&file, "child").ok()?;
     let file_len = file.metadata().ok()?.len();
     let max_bytes_u64 = u64::try_from(max_bytes).ok()?;
     let start = file_len.saturating_sub(max_bytes_u64);

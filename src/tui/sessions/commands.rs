@@ -154,6 +154,7 @@ struct PreviewScanResult {
 
 fn scan_first_preview_message(session: &Session) -> anyhow::Result<PreviewScanResult> {
     let file = fs::File::open(session.path())?;
+    crate::sessions::ensure_supported_session_format(&file, session.id())?;
     let mut bytes_read = 0u64;
     let mut events_read = 0usize;
     for (index, line) in BufReader::new(file).lines().enumerate() {
@@ -194,6 +195,7 @@ fn scan_first_preview_message(session: &Session) -> anyhow::Result<PreviewScanRe
 
 fn scan_recent_preview_message(session: &Session) -> anyhow::Result<PreviewScanResult> {
     let mut file = fs::File::open(session.path())?;
+    crate::sessions::ensure_supported_session_format(&file, session.id())?;
     let len = file.metadata()?.len();
     let start = len.saturating_sub(SESSION_PREVIEW_MAX_SCAN_BYTES);
     file.seek(SeekFrom::Start(start))?;

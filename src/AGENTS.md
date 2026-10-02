@@ -19,6 +19,7 @@
 | Display events and redaction versus semantic line projection | `output/` versus `rendering/`, `tui/` |
 | Shared active state and platform-shell spawning | `shell.rs`, `shell/runtime.rs`, `shell/child_pipe_writer.rs` |
 | Shared protected file access | `persistence.rs` |
+| Logical workspace IDs, root snapshots, instance/history associations | `workspaces.rs`; runtime and copied-root integration remain separate |
 | Shared Jev requests, cache, and bounded evidence | `typesafe.rs`, `typesafe/evidence.rs`; feature policy stays in each protection/verifier module |
 | Neutral cancellation and lexical-path helpers | `cancellation.rs`, `path_utils.rs` |
 
