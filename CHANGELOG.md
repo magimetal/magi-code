@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split each transcript tool card builder and its helpers into per-tool modules, retaining shared bounded previews, error formatting and protection metadata (#672).
+
 - Split modal picker helpers, provider connection/redaction, login/logout, approvals, theme/session/model/capability pickers, usage, system prompt, rewind and field editing into focused modules without changing modal behavior (#672).
 
 - Split agent session configuration, output, preflight requests, cache keys, titles, tool advertising, execution, preparation, continuation, completion, and context-budget errors into focused production modules; preserve persistence and cancellation ordering (#672).
