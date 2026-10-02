@@ -441,6 +441,7 @@ impl ToolRuntime {
             path,
             ExistingPathPolicy::hash_edit(self.hashline_absolute_paths),
         )?;
+        self.ensure_instance_data_path(&path, true)?;
         let metadata = fs::metadata(&path)?;
         if metadata.is_dir() {
             anyhow::bail!(
@@ -475,14 +476,9 @@ impl ToolRuntime {
             anyhow::bail!("MV destination '{}' already exists", candidate.display());
         }
         let normalized = lexical_normalize(&candidate);
-        if (!is_absolute || !self.hashline_absolute_paths)
-            && !normalized.starts_with(&self.cwd_canonical)
-        {
-            anyhow::bail!(
-                "path '{}' escapes cwd '{}' (tools.hash_edit.absolute_paths is false)",
-                normalized.display(),
-                self.cwd_canonical.display()
-            );
+        self.ensure_instance_data_path(&normalized, true)?;
+        if !is_absolute || !self.hashline_absolute_paths {
+            self.ensure_inside_with_setting(&normalized, "tools.hash_edit.absolute_paths")?;
         }
         let parent = normalized
             .parent()
@@ -494,6 +490,7 @@ impl ToolRuntime {
             );
         }
         let parent_canonical = parent.canonicalize()?;
+        self.ensure_instance_data_path(&parent_canonical, true)?;
         if !is_absolute || !self.hashline_absolute_paths {
             self.ensure_inside_with_setting(&parent_canonical, "tools.hash_edit.absolute_paths")?;
         }

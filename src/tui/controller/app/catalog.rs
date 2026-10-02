@@ -331,12 +331,32 @@ impl MissionControlApp {
         errors
     }
 
+    pub(super) fn reap_model_catalog_worker(&mut self) {
+        if self
+            .model_catalog_worker
+            .as_ref()
+            .is_some_and(|worker| worker.is_finished())
+        {
+            self.join_model_catalog_worker();
+        }
+    }
+
+    pub(super) fn join_model_catalog_worker(&mut self) {
+        if let Some(worker) = self.model_catalog_worker.take() {
+            let _ = worker.join();
+        }
+    }
+
     pub(crate) fn open_model_picker(
         &mut self,
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        if self.settings_persistence.catalog_pending() || self.model_catalog_loading {
+        self.reap_model_catalog_worker();
+        if self.settings_persistence.catalog_pending()
+            || self.model_catalog_loading
+            || self.model_catalog_worker.is_some()
+        {
             ui_state.status = "model catalog refresh already in progress".into();
             return;
         }
@@ -364,8 +384,7 @@ impl MissionControlApp {
         ui_state.pending_model_catalog_request_id = Some(request_id);
         let paths = self.config.paths.clone();
         let sender = self.session_events.clone();
-        // fire-and-forget: model catalog load is short-lived; completion returns through TUI channel with request id.
-        thread::spawn(move || {
+        self.model_catalog_worker = Some(thread::spawn(move || {
             let agg = crate::model_catalog::load_aggregated_catalog(
                 &paths,
                 crate::model_catalog::CachePreference::CacheOnly,
@@ -391,7 +410,7 @@ impl MissionControlApp {
                     visible_rows,
                 },
             );
-        });
+        }));
     }
 }
 

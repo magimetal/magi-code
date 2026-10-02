@@ -71,6 +71,7 @@ impl MissionControlApp {
         let (initial_prompt, initial_prompt_cursor) =
             initial_prompt_text_and_cursor(self.pending_initial_prompt.as_deref());
         let mut state = state::MissionControlState {
+            runtime_event_identity: Some(self.runtime_event_identity()),
             provider,
             model,
             provider_ready: self.state.auth_state.is_ready(),
@@ -370,6 +371,7 @@ impl MissionControlApp {
         run_loop: &mut RunLoopState,
         skip_loop: bool,
     ) -> TimerTick {
+        self.diff_worker.bind_paths(&self.config.paths);
         if self.diff_worker.poll(
             &mut state.diff,
             &self.state.cwd,

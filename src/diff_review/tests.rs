@@ -1020,3 +1020,77 @@ fn batched_originals_keep_unusual_paths_and_file_notices() {
     }
     assert_eq!(snapshot.files.len(), 5);
 }
+
+#[test]
+fn mapped_git_changes_and_comments_remain_root_and_instance_qualified() {
+    let first = Repository::new();
+    let second = Repository::new();
+    for repo in [&first, &second] {
+        repo.put("shared.txt", "before\n");
+        repo.commit();
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let store = crate::workspaces::WorkspaceStore::for_config_root(temp.path());
+    let workspace = store
+        .create_workspace("multi", &[first.root.clone(), second.root.clone()])
+        .unwrap();
+    let cancel = AgentCancellation::default();
+    let instance = store
+        .create_isolated_instance(&workspace.id, "first", &cancel)
+        .unwrap();
+    let context = store.instance_context(&instance).unwrap();
+    for root in &context.roots {
+        fs::write(
+            root.copy.join("shared.txt"),
+            format!("{} changed\n", root.alias),
+        )
+        .unwrap();
+    }
+    let state = temp.path().canonicalize().unwrap().join("review");
+    let (snapshot, fingerprint) =
+        instance::load_instance_snapshot(&context, &state, &cancel).unwrap();
+    assert_eq!(snapshot.files.len(), 2);
+    assert_eq!(
+        fingerprint,
+        instance::instance_fingerprint(&context, &cancel).unwrap()
+    );
+    for file in &snapshot.files {
+        instance::save_instance_comment(
+            &context,
+            &state,
+            CommentChange::Save {
+                id: None,
+                path: file.path.clone(),
+                side: ReviewSide::Changed,
+                line: 1,
+                text: format!("Review {}", file.path),
+                anchor: ReviewAnchor::capture(file, ReviewSide::Changed, 1),
+            },
+            &cancel,
+        )
+        .unwrap();
+    }
+    let (snapshot, _) = instance::load_instance_snapshot(&context, &state, &cancel).unwrap();
+    assert_eq!(snapshot.comments.len(), 2);
+    for (root, comment) in context.roots.iter().zip(&snapshot.comments) {
+        assert!(comment.path.starts_with(&format!("{}/", root.alias)));
+        assert!(comment.id.starts_with(&format!("{}/", root.alias)));
+    }
+    let other = store
+        .create_isolated_instance(&workspace.id, "second", &cancel)
+        .unwrap();
+    let other = store.instance_context(&other).unwrap();
+    let (clean, _) = instance::load_instance_snapshot(&other, &state, &cancel).unwrap();
+    assert!(clean.files.is_empty());
+    assert!(clean.comments.is_empty());
+    let id = snapshot.comments[0].id.clone();
+    instance::save_instance_comment(&context, &state, CommentChange::Delete(id), &cancel).unwrap();
+    assert_eq!(
+        instance::load_instance_snapshot(&context, &state, &cancel)
+            .unwrap()
+            .0
+            .comments
+            .len(),
+        1
+    );
+}

@@ -99,6 +99,31 @@ pub fn discover_agents_with_additional_markdown(
     Ok(files)
 }
 
+pub(crate) fn discover_for_runtime(
+    paths: &crate::config::McPaths,
+    cwd: &Path,
+    additional: &[PathBuf],
+) -> anyhow::Result<Vec<InstructionFile>> {
+    let Some(instance) = &paths.instance else {
+        return discover_agents_with_additional_markdown(&paths.user_agents, cwd, additional);
+    };
+    let mut files = Vec::new();
+    load_optional(&paths.user_agents, InstructionSourceKind::User, &mut files)?;
+    for root in &instance.roots {
+        load_optional(
+            &root.copy.join("AGENTS.md"),
+            InstructionSourceKind::Repository,
+            &mut files,
+        )?;
+    }
+    for (index, path) in additional.iter().enumerate() {
+        let file = load_configured_markdown(index, &instance.map_source_path(path))?;
+        let bytes = file.content.len();
+        append_with_budget(&mut files, file.kind, file.path, file.content, bytes)?;
+    }
+    Ok(files)
+}
+
 fn load_configured_markdown(index: usize, path: &Path) -> anyhow::Result<InstructionFile> {
     let key = format!("instructions.additional_markdown_paths[{index}]");
     if !path.is_absolute() {

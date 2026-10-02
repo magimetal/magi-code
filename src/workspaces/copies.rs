@@ -45,6 +45,31 @@ impl WorkspaceStore {
         workspace_id: &WorkspaceId,
         name: &str,
         cancellation: &AgentCancellation,
+        root_copied: impl FnMut(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<ActiveInstanceManifest> {
+        self.copy_instance_roots(workspace_id, name, cancellation, None, root_copied)
+    }
+
+    pub(crate) fn fork_isolated_instance(
+        &self,
+        context: &runtime::InstanceContext,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<ActiveInstanceManifest> {
+        self.copy_instance_roots(
+            &context.workspace_id,
+            "rewind",
+            cancellation,
+            Some(context),
+            |_| Ok(()),
+        )
+    }
+
+    fn copy_instance_roots(
+        &self,
+        workspace_id: &WorkspaceId,
+        name: &str,
+        cancellation: &AgentCancellation,
+        fork: Option<&runtime::InstanceContext>,
         mut root_copied: impl FnMut(&str) -> anyhow::Result<()>,
     ) -> anyhow::Result<ActiveInstanceManifest> {
         let name = required_name(name, "instance")?;
@@ -70,13 +95,28 @@ impl WorkspaceStore {
         );
         operation.check()?;
         let _lock = lock?;
-        let workspace = self.read_workspace(workspace_id)?;
+        let mut workspace = self.read_workspace(workspace_id)?;
+        let mut copy_roots = workspace.roots.roots.clone();
+        if let Some(context) = fork {
+            let parent = self.read_instance(workspace_id, &context.instance_id)?;
+            anyhow::ensure!(
+                self.instance_context(&parent)? == *context,
+                "fork instance changed"
+            );
+            workspace.roots = parent.roots;
+            copy_roots = workspace.roots.roots.clone();
+            for root in &mut copy_roots {
+                root.source_path = self
+                    .instance_root_path(workspace_id, &context.instance_id, &root.alias)?
+                    .canonicalize()?;
+            }
+        }
         crate::sessions::validate_session_root(
             &self.workspace_dir(workspace_id).join(INSTANCES_DIR),
         )?;
         let config_root =
             fs::canonicalize(self.root.parent().context("missing configuration root")?)?;
-        for (index, root) in workspace.roots.roots.iter().enumerate() {
+        for (index, root) in copy_roots.iter().enumerate() {
             let source = fs::canonicalize(&root.source_path)?;
             anyhow::ensure!(
                 source == root.source_path && source.is_dir(),
@@ -84,11 +124,12 @@ impl WorkspaceStore {
                 root.source_path.display()
             );
             anyhow::ensure!(
-                !source.starts_with(&config_root) && !config_root.starts_with(&source),
+                fork.is_some()
+                    || (!source.starts_with(&config_root) && !config_root.starts_with(&source)),
                 "source root overlaps CONFIG_DIR: {}",
                 source.display()
             );
-            for other in &workspace.roots.roots[..index] {
+            for other in &copy_roots[..index] {
                 anyhow::ensure!(
                     !source.starts_with(&other.source_path)
                         && !other.source_path.starts_with(&source),
@@ -117,7 +158,7 @@ impl WorkspaceStore {
         create_private_dir(&staging)?;
         let result = (|| {
             let mut snapshots = Vec::new();
-            for root in &instance.roots.roots {
+            for root in &copy_roots {
                 operation.check()?;
                 let target = staging.join(&root.alias);
                 let snapshot = files::Snapshot::capture(root, &operation)
@@ -142,7 +183,7 @@ impl WorkspaceStore {
             }
             files::sync_tree(&staging, &operation)?;
             // Recheck every source, including earlier roots changed while later ones copied.
-            for (root, before) in instance.roots.roots.iter().zip(snapshots) {
+            for (root, before) in copy_roots.iter().zip(snapshots) {
                 let after = files::Snapshot::capture(root, &operation)?;
                 anyhow::ensure!(
                     before == after,

@@ -402,6 +402,7 @@ impl MissionControlApp {
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
         redraw_requested |= self.reap_session_maintenance(ui_state);
+        redraw_requested |= self.reap_session_loading(&mut drain_outcome.result, ui_state);
         redraw_requested |= self.reap_auth_worker(ui_state);
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
         redraw_requested |= self.reap_panel_layout_persistence(ui_state);
@@ -707,6 +708,7 @@ pub(crate) struct MissionControlApp {
     pub(crate) worker_start_gate: Option<Arc<std::sync::Barrier>>,
     startup_critical_event_sent: Arc<AtomicBool>,
     pub(crate) model_catalog_loading: bool,
+    model_catalog_worker: Option<JoinHandle<()>>,
     pub(crate) next_model_catalog_request_id: u64,
     pub(crate) next_usage_request_id: u64,
     codex_quota: codex_quota::CodexQuotaRefresh,
@@ -744,6 +746,7 @@ pub(crate) struct MissionControlApp {
     next_session_switch_request_id: u64,
     queued_session_preview: Option<String>,
     pending_session_switch: Option<PendingSessionSwitch>,
+    session_load: session_loading::SessionLoading,
     fast_mode_persistence: fast_mode_persistence::FastModePersistenceRuntime,
     settings_persistence: settings_persistence::SettingsPersistenceRuntime,
     panel_layout_persistence: panel_layout_persistence::PanelLayoutPersistenceRuntime,
@@ -782,6 +785,7 @@ mod compaction;
 mod completion_worker;
 mod fast_mode_persistence;
 mod panel_layout_persistence;
+mod session_loading;
 mod session_maintenance;
 mod settings_persistence;
 mod system_prompt;
@@ -838,6 +842,13 @@ impl MissionControlApp {
         )
         .with_config(config.config.clone())
         .with_herdr_reporter(herdr_reporter);
+        let instance_id = config
+            .config
+            .paths
+            .instance
+            .as_ref()
+            .map(|instance| instance.instance_id.clone())
+            .unwrap_or_else(crate::workspaces::ActiveInstanceId::generate);
         Self {
             release_notes: Default::default(),
             release_notes_eligible: crate::tui::release_notes::eligible_for_launch(
@@ -867,7 +878,7 @@ impl MissionControlApp {
             events,
             side,
             parked_sessions: Default::default(),
-            instance_id: crate::workspaces::ActiveInstanceId::generate(),
+            instance_id,
             last_polled_session: None,
             image_cell_pixels: None,
             session_events,
@@ -887,6 +898,7 @@ impl MissionControlApp {
             next_model_selection_request_id: 0,
             pending_model_selection: None,
             model_selection_workers: Vec::new(),
+            model_catalog_worker: None,
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),
@@ -922,6 +934,7 @@ impl MissionControlApp {
             rewind_workers: Vec::new(),
             next_session_switch_request_id: 0,
             pending_session_switch: None,
+            session_load: session_loading::SessionLoading::default(),
             fast_mode_persistence: FastModePersistenceRuntime::new(),
             settings_persistence: settings_persistence::SettingsPersistenceRuntime::default(),
             panel_layout_persistence:
@@ -959,13 +972,14 @@ impl MissionControlApp {
         let request_id = self.next_footer_git_branch_request_id;
         self.pending_footer_git_branch_request_id = Some(request_id);
         let cwd = self.state.cwd.clone();
+        let paths = self.config.paths.clone();
         match completion_worker::CompletionWorker::spawn(
             "magi-footer-branch",
             self.session_events.clone(),
             move || {
                 Ok(TuiEvent::FooterGitBranchLoaded {
                     request_id,
-                    branch: crate::tui::sessions::commands::current_git_branch(&cwd),
+                    branch: crate::tui::sessions::commands::runtime_git_branches(&paths, &cwd),
                 })
             },
         ) {
@@ -1070,7 +1084,11 @@ impl MissionControlApp {
                     )
                     .with_config(self.default_config.clone())
                     .with_herdr_reporter(self.state.herdr_reporter.clone());
-                    let runtime = session_runtime::SessionRuntime::new(self, shell, None);
+                    let runtime = if let Some(loaded) = loaded.runtime.clone() {
+                        session_runtime::SessionRuntime::from_loaded(self, shell, loaded)
+                    } else {
+                        session_runtime::SessionRuntime::new(self, shell, None)
+                    };
                     let mut destination_ui = self.initial_ui_state(self.image_cell_pixels);
                     destination_ui.clear_prompt_input();
                     self.activate_session_runtime(runtime, destination_ui, ui_state);

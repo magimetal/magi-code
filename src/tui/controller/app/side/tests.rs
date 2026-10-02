@@ -628,6 +628,7 @@ fn side_mcp_cancel_and_reset_leave_primary_connection_usable() {
     app.settings.mcp_servers.insert(
         "mock".into(),
         crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
+            cwd: None,
             command: "sh".into(),
             args: vec![format!(
                 "{}/tests/fixtures/mcp/mock_stdio_server.sh",
@@ -732,6 +733,7 @@ fn side_shutdown_cancels_pending_mcp_initialization() {
     app.settings.mcp_servers.insert(
         "mock".into(),
         crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
+            cwd: None,
             command: "sh".into(),
             args: vec![format!(
                 "{}/tests/fixtures/mcp/mock_stdio_server.sh",

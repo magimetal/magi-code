@@ -34,6 +34,7 @@ pub(super) struct SessionRuntime {
     session_title: Option<String>,
     preference_save_worker: Option<super::completion_worker::CompletionWorker<()>>,
     model_catalog_loading: bool,
+    model_catalog_worker: Option<JoinHandle<()>>,
     next_model_catalog_request_id: u64,
     model_catalog_cache: Option<crate::model_catalog::CatalogForUi>,
     pending_model_catalog_consumer: Option<PendingModelCatalogConsumer>,
@@ -58,7 +59,15 @@ impl SessionRuntime {
         let config = state.config.clone().unwrap_or_else(|| app.config.clone());
         let settings = app.settings.clone();
         Self {
-            instance_id: crate::workspaces::ActiveInstanceId::generate(),
+            instance_id: config
+                .paths
+                .instance
+                .as_ref()
+                .filter(|instance| {
+                    instance.history_id.as_ref().map(|id| id.as_str()) == state.active_session_id()
+                })
+                .map(|instance| instance.instance_id.clone())
+                .unwrap_or_else(crate::workspaces::ActiveInstanceId::generate),
             summarizer: crate::summarizer::SummarizerRuntime::new(config.clone(), settings.clone()),
             default_config: config.clone(),
             config,
@@ -91,6 +100,7 @@ impl SessionRuntime {
             session_title: None,
             preference_save_worker: None,
             model_catalog_loading: false,
+            model_catalog_worker: None,
             next_model_catalog_request_id: 0,
             model_catalog_cache: app.model_catalog_cache.clone(),
             pending_model_catalog_consumer: None,
@@ -153,6 +163,7 @@ impl SessionRuntime {
             session_preferences,
             session_title,
             model_catalog_loading,
+            model_catalog_worker,
             next_model_catalog_request_id,
             model_catalog_cache,
             pending_model_catalog_consumer,
@@ -197,6 +208,42 @@ impl Drop for SessionRuntime {
     }
 }
 
+impl SessionRuntime {
+    pub(super) fn from_loaded(
+        app: &MissionControlApp,
+        mut state: ShellState,
+        loaded: crate::tui::sessions::runtime::LoadedRuntime,
+    ) -> Self {
+        state.cwd = loaded.cwd;
+        state.model = loaded.config.model.clone().unwrap_or_else(|| {
+            crate::providers::default_model_for_provider(loaded.config.provider_id()).to_owned()
+        });
+        state.auth_state = loaded.config.auth_state();
+        state.config = Some(loaded.config.clone());
+        let mut runtime = Self::new(app, state, loaded.mcp);
+        runtime.config = loaded.config.clone();
+        runtime.default_config = loaded.config;
+        runtime.disabled_tools = Arc::new(std::sync::Mutex::new(
+            crate::config::disabled_tool_names_from_settings(&loaded.settings)
+                .into_iter()
+                .collect(),
+        ));
+        runtime.disabled_subagent_profiles = Arc::new(std::sync::Mutex::new(
+            crate::config::disabled_subagent_profile_names_from_settings(&loaded.settings)
+                .into_iter()
+                .collect(),
+        ));
+        runtime
+            .summarizer
+            .refresh_config(&runtime.config, &loaded.settings);
+        runtime.settings = loaded.settings;
+        runtime.instructions = loaded.instructions;
+        runtime.discovered_skills = loaded.discovered_skills;
+        runtime.skills = loaded.skills;
+        runtime
+    }
+}
+
 impl MissionControlApp {
     pub(super) fn activate_parked_session(
         &mut self,
@@ -236,6 +283,11 @@ impl MissionControlApp {
         ui: &mut state::MissionControlState,
     ) {
         destination_ui.theme = ui.theme;
+        destination_ui.runtime_event_identity =
+            Some(crate::tui::runtime_events::RuntimeEventIdentity {
+                instance_id: destination.instance_id.clone(),
+                generation: destination.session_generation,
+            });
         destination_ui.color_enabled = ui.color_enabled;
         destination_ui.reduced_motion = ui.reduced_motion;
         destination_ui.modals.header_modals = ui.modals.header_modals.clone();
@@ -262,6 +314,8 @@ impl MissionControlApp {
         ui: &mut state::MissionControlState,
         report_title: bool,
     ) -> bool {
+        ui.runtime_event_identity = Some(self.runtime_event_identity());
+        self.reap_model_catalog_worker();
         let mut outcome = drain_tui_events_budgeted_from(
             &self.session_receiver,
             ui,
@@ -330,6 +384,7 @@ impl MissionControlApp {
                 parked.runtime.with_app(self, |app| {
                     app.poll_session_events(&mut parked.ui, false);
                     if app.diff_worker.is_pending() || parked.ui.diff.saving {
+                        app.diff_worker.bind_paths(&app.config.paths);
                         app.diff_worker
                             .poll(&mut parked.ui.diff, &app.state.cwd, false);
                     }
@@ -342,6 +397,7 @@ impl MissionControlApp {
 
     pub(super) fn sessions_pending(&self) -> bool {
         self.worker.is_some()
+            || self.session_load.is_pending()
             || !self.session_receiver.is_empty()
             || !self.model_selection_workers.is_empty()
             || !self.rewind_workers.is_empty()
@@ -381,6 +437,7 @@ impl MissionControlApp {
                 errors.extend(app.join_model_selection_workers_for_cleanup());
                 errors.extend(app.join_rewind_workers_for_cleanup());
                 errors.extend(app.join_export_workers_for_cleanup());
+                app.join_model_catalog_worker();
                 if let Some(worker) = app.footer_git_branch_worker.take() {
                     errors.extend(worker.join().err());
                 }
@@ -400,3 +457,28 @@ impl MissionControlApp {
 
 #[cfg(test)]
 mod tests;
+
+impl MissionControlApp {
+    pub(super) fn runtime_event_identity(
+        &self,
+    ) -> crate::tui::runtime_events::RuntimeEventIdentity {
+        crate::tui::runtime_events::RuntimeEventIdentity {
+            instance_id: self.instance_id.clone(),
+            generation: self.session_generation,
+        }
+    }
+
+    pub(super) fn runtime_event_sender(
+        &self,
+        worker_id: Option<u64>,
+    ) -> crate::tui::runtime_events::RuntimeEventSender {
+        crate::tui::runtime_events::RuntimeEventSender::new(
+            self.session_events.clone(),
+            self.runtime_event_identity(),
+            worker_id,
+        )
+    }
+}
+
+#[cfg(test)]
+mod workspace_tests;

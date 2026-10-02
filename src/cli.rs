@@ -2,9 +2,8 @@ use crate::{
     commands::CommandRegistry,
     config::{CliConfigOverrides, McPaths},
     herdr::{HerdrOwner, HerdrSessionStartSource},
-    instructions::discover_agents_with_additional_markdown,
     sessions::SessionManager,
-    skills::{SkillRoots, discover_skills, filter_enabled_skills},
+    skills::filter_enabled_skills,
     tui::TuiSessionConfig,
 };
 
@@ -13,6 +12,7 @@ use clap::{Parser, Subcommand};
 use std::{env, io, io::IsTerminal};
 
 mod mcp;
+mod runtime_context;
 mod sessions;
 mod validation;
 
@@ -200,6 +200,17 @@ pub struct CliArgs {
     #[arg(long, value_name = "SESSION_ID", help = "Resume a specific session")]
     pub resume: Option<String>,
 
+    #[arg(long, value_name = "WORKSPACE_ID", conflicts_with_all = ["no_session", "resume", "continue_session"], help = "Create an isolated session in a logical workspace")]
+    pub workspace: Option<String>,
+
+    #[arg(
+        long,
+        value_name = "INSTANCE_ID",
+        requires = "workspace",
+        help = "Attach an existing workspace instance"
+    )]
+    pub instance: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<CliCommand>,
 }
@@ -268,7 +279,7 @@ pub enum McpCommand {
     Logout { server: String },
 }
 
-pub fn run(args: CliArgs) -> AppResult<()> {
+pub fn run(mut args: CliArgs) -> AppResult<()> {
     if args.update {
         validation::validate_update_launch(&args)?;
         return runtime(crate::updates::run_update().map(|_| ()));
@@ -289,6 +300,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     }
     let paths = runtime(McPaths::resolve())?;
     runtime(paths.ensure_runtime_dirs())?;
+    let (paths, cwd) = runtime_context::bind(&mut args, paths, cwd)?;
     let (config, settings, appearance_settings, session_settings) =
         runtime(crate::config::load_startup_config_with_settings(
             paths.clone(),
@@ -321,14 +333,13 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         eprintln!("warning: {diagnostic}");
     }
     let appearance = appearance_resolution.appearance;
-    let instructions = runtime(discover_agents_with_additional_markdown(
-        &paths.user_agents,
+    let instructions = runtime(crate::instructions::discover_for_runtime(
+        &paths,
         &cwd,
         &settings.instructions.additional_markdown_paths,
     ))?;
-    let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
-    skill_roots.additional_paths = settings.skills.additional_paths.clone();
-    let discovered_skills = discover_skills(&skill_roots);
+    let discovered_skills =
+        crate::skills::discover_for_runtime(&paths, &cwd, &settings.skills.additional_paths);
     let disabled_skills = crate::config::disabled_skill_names_from_settings(&settings);
     let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);
     let commands = CommandRegistry::mvp();

@@ -165,6 +165,28 @@ fn approval_arriving_after_switch_stays_with_parked_conversation() {
     app.activate_parked_session(&first_id, &mut ui);
     assert_eq!(app.session_title.as_deref(), Some("Parked title"));
     let request_id = ui.modals.bash_approval.as_ref().unwrap().request_id;
+    for (key, command) in [('s', "/sessions"), ('n', "/new")] {
+        let action = crate::tui::input::test_support::handle_key(
+            crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(key),
+                crossterm::event::KeyModifiers::CONTROL,
+            ),
+            &mut ui,
+        );
+        assert_eq!(
+            action,
+            crate::tui::input::InputAction::Submit(command.into())
+        );
+        assert_eq!(
+            ui.modals.bash_approval.as_ref().unwrap().request_id,
+            request_id
+        );
+        assert!(reply.is_empty());
+    }
+    app.submit("/sessions".into(), &mut ui, &receiver, test_area());
+    assert!(ui.session_picker_visible());
+    assert!(reply.is_empty());
+    ui.close_session_picker();
     app.activate_parked_session(&second_id, &mut ui);
     assert!(!ui.resolve_bash_approval_request(request_id, true));
     assert!(reply.is_empty());

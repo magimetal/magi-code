@@ -308,9 +308,15 @@ impl MissionControlApp {
                     || self.auth_worker.is_some()
                     || self.system_prompt.is_pending()
                     || self.pending_rewind.is_some()
+                    || self.pending_session_switch.is_some()
+                    || self.session_load.is_pending()
                 {
                     ui_state.status =
                         "wait for settings, authentication, or rewind work before switching sessions".into();
+                    return false;
+                }
+                if self.config.paths.instance.is_some() {
+                    self.start_new_instance(ui_state);
                     return false;
                 }
                 let mut shell = self.state.clone();
@@ -452,9 +458,11 @@ impl MissionControlApp {
             return false;
         }
         ui_state.session_usage.fold_completed_run();
-        let sender = self.session_events.clone();
         let activity_namespace = next_activity_namespace();
         let outcome = Arc::new(WorkerOutcomeState::default());
+        let sender = self.runtime_event_sender(Some(outcome.worker_id()));
+        ui_state.runtime_event_identity = Some(self.runtime_event_identity());
+        ui_state.runtime_event_worker_id = Some(outcome.worker_id());
         let usage_recorder = Arc::new(crate::tui::session_usage::SessionUsageRecorder::new(
             self.state.current_session.clone(),
             self.state.cwd.clone(),
@@ -493,8 +501,7 @@ impl MissionControlApp {
         let auth_snapshot = self.state.auth_state.clone();
         let mut settings = self.settings.clone();
         if invocation_mode == crate::output::InvocationMode::Side {
-            // Side reset must retire every writer with its run. Automatic
-            // title jobs are detached; side sessions therefore keep UUID titles.
+            // Side histories use UUID titles; reset still joins all managed writers.
             settings.session_titles.enabled = false;
         }
         let session = self.state.current_session.clone();

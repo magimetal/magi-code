@@ -128,6 +128,12 @@ pub(super) fn classify_modal_key(
             viewports.connect_provider_oauth_fallback_visible,
         )),
         ModalKind::BashApproval => Some(match (key.code, key.modifiers) {
+            (KeyCode::Char('s'), KeyModifiers::CONTROL) => {
+                super::InputCommand::action(super::InputAction::Submit("/sessions".into()))
+            }
+            (KeyCode::Char('n'), KeyModifiers::CONTROL) => {
+                super::InputCommand::action(super::InputAction::Submit("/new".into()))
+            }
             (KeyCode::Enter | KeyCode::Char('a'), KeyModifiers::NONE) => state
                 .modals
                 .bash_approval

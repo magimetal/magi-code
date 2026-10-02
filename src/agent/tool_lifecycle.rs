@@ -655,14 +655,8 @@ fn maybe_append_lsp_diagnostics(
     if tool_name != tool_name::WRITE && tool_name != tool_name::HASH_EDIT {
         return;
     }
-    let Some(manager) = tools.and_then(ToolRuntime::lsp_manager) else {
-        return;
-    };
-    if !manager.is_enabled() || !manager.inject_diagnostics_on_edit() {
-        return;
-    }
-
-    let deadline = Instant::now() + manager.edit_budget();
+    let Some(tools) = tools else { return };
+    let started = Instant::now();
     for touched in touched_paths.iter().filter(|path| {
         matches!(
             path.kind,
@@ -672,6 +666,13 @@ fn maybe_append_lsp_diagnostics(
             && !path.is_dir
     }) {
         let path = &touched.canonical;
+        let Some(manager) = tools.lsp_manager_for_path(path) else {
+            continue;
+        };
+        if !manager.is_enabled() || !manager.inject_diagnostics_on_edit() {
+            continue;
+        }
+        let deadline = started + manager.edit_budget();
         let Ok(content) = std::fs::read_to_string(path) else {
             continue;
         };
@@ -1021,13 +1022,15 @@ fn discover_and_record_subdir_context_items(
         return Ok(Vec::new());
     };
 
-    let root = tools.cwd_canonical();
     let claimed = state.claimed_mut();
     let mut subdir_context_items = Vec::new();
     for touched in touched_paths {
         if !touched.inside_root || touched.self_authored_agents_md {
             continue;
         }
+        let Some(root) = tools.root_for_path(&touched.canonical) else {
+            continue;
+        };
         let (discovered, diagnostics) =
             discover_subdir_instructions(&touched.canonical, root, claimed);
         for message in &diagnostics {

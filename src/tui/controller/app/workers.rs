@@ -69,6 +69,7 @@ impl MissionControlApp {
         ui_state.clear_running_prompt();
         if ui_state.active_worker_id == Some(worker.outcome.worker_id()) {
             ui_state.active_worker_id = None;
+            ui_state.runtime_event_worker_id = None;
         }
     }
 

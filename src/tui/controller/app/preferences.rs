@@ -67,7 +67,9 @@ impl MissionControlApp {
             None => (self.default_config.clone(), None, None),
         };
         self.session_preferences = saved;
-        self.state.model = config.model.clone().unwrap_or_default();
+        self.state.model = config.model.clone().unwrap_or_else(|| {
+            crate::providers::default_model_for_provider(config.provider_id()).to_owned()
+        });
         self.state.auth_state = config.auth_state();
         self.state.config = Some(config.clone());
         self.config = config;

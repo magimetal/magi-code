@@ -117,6 +117,14 @@ fn resume_rejects_disabled_or_unready_selection_without_overwriting_preferences(
         let temp = tempfile::tempdir().unwrap();
         let (sender, _) = bounded(16);
         let mut app = test_app(&temp, sender);
+        // Resume the same explicit project, including its process-local default selection.
+        let paths = crate::config::McPaths::from_root_and_project_dir(
+            app.config.paths.root.clone(),
+            temp.path().to_path_buf(),
+        );
+        app.config.paths = paths.clone();
+        app.default_config.paths = paths.clone();
+        app.state.config = Some(app.config.clone());
         let paths = app.config.paths.clone();
         let settings = serde_json::from_value(serde_json::json!({
             "providers": {"custom": {"local": {

@@ -28,7 +28,7 @@ impl MissionControlApp {
             ui_state.status = "session export is in progress; please wait".to_string();
             return;
         }
-        if self.pending_session_switch.is_some() {
+        if self.pending_session_switch.is_some() || self.session_load.is_pending() {
             ui_state.status = "session switch already loading".to_string();
             return;
         }
@@ -61,26 +61,28 @@ impl MissionControlApp {
         ui_state.status = "loading session…".to_string();
         let manager = self.state.session_manager.clone();
         let config = Some(self.default_config.clone());
-        let sender = self.events.clone();
-        thread::spawn(move || {
-            let result = match admitted_session {
-                Some(session) => crate::tui::sessions::commands::load_admitted_session_switch(
-                    session,
+        self.spawn_session_loading(
+            request_id,
+            session_id.clone(),
+            ui_state,
+            move |cancellation| match admitted_session {
+                Some(session) => {
+                    crate::tui::sessions::commands::load_admitted_session_switch_cancellable(
+                        session,
+                        config.as_ref(),
+                        None,
+                        cancellation,
+                    )
+                    .map_err(|error| error.to_string())
+                }
+                None => crate::tui::sessions::commands::start_session_switch_load_cancellable(
+                    &manager,
                     config.as_ref(),
-                    None,
-                )
-                .map_err(|error| error.to_string()),
-                None => start_session_switch_load(&manager, config.as_ref(), &session_id),
-            };
-            let _ = send_tui_event(
-                &sender,
-                TuiEvent::SessionSwitchLoaded {
-                    request_id,
-                    session_id,
-                    result: Box::new(result),
-                },
-            );
-        });
+                    &session_id,
+                    cancellation,
+                ),
+            },
+        );
     }
 
     pub(super) fn apply_copy_request<C: input::clipboard::ClipboardWriter + ?Sized>(
