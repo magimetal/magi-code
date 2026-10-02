@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
+
 ## [0.95.3] - 2026-10-01
 
 ### Changed

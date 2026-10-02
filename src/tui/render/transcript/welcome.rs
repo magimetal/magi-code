@@ -645,6 +645,18 @@ mod tests {
             .unwrap();
         assert!(!state.release_notes_drawn.get());
         state.toast = None;
+        state
+            .modals
+            .header_modals
+            .push(crate::tui::state::ModalKind::ActivityTree);
+        terminal
+            .draw(|frame| crate::tui::render::draw(frame, &state))
+            .unwrap();
+        crate::tui::release_notes::confirm_draw(&state);
+        assert!(!state.release_notes_drawn.get());
+        assert!(!state.release_notes_displayed.get());
+        assert!(!crate::tui::release_notes::scroll_rows(&state, true, 1));
+        state.toggle_header_modals_pinned();
         state.conversation_modal = Some(Box::new(
             crate::tui::render::transcript_modal::TranscriptModal::new(
                 MissionControlState::default(),

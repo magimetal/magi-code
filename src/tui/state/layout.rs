@@ -60,6 +60,11 @@ impl MissionControlState {
         )
     }
 
+    pub(crate) fn modal_covers_transcript(&self) -> bool {
+        self.top_modal().is_some()
+            && !(self.modals.header_modals_pinned && self.header_modal_visible())
+    }
+
     pub(crate) fn prompt_accepts_input(&self) -> bool {
         self.is_prompt_focused()
             && self.diff.dialog.is_none()

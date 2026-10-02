@@ -388,7 +388,7 @@ pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     draw_toast(frame, area, state);
     // Native graphics sit above text. Hide them while any overlay is open,
     // rather than allowing an image to cover an interactive control.
-    if state.top_modal().is_some() || state.autocomplete.is_some() || state.toast.is_some() {
+    if state.modal_covers_transcript() || state.autocomplete.is_some() || state.toast.is_some() {
         state.images.borrow_mut().clear_frame();
         state.release_notes_drawn.set(false);
     }
