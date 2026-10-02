@@ -143,7 +143,7 @@ impl WelcomeReleaseNotes {
             || !shows_restart_welcome(state)
             || state.right_column_tab == super::state::RightColumnTab::Diff
             || state.conversation_modal.is_some()
-            || state.top_modal().is_some()
+            || state.modal_covers_transcript()
             || state.autocomplete.is_some()
             || state.toast.is_some()
         {
@@ -214,7 +214,7 @@ fn accepts_scroll(state: &MissionControlState) -> bool {
         && !state.transcript_only_layout
         && state.right_column_tab != super::state::RightColumnTab::Diff
         && state.conversation_modal.is_none()
-        && state.top_modal().is_none()
+        && !state.modal_covers_transcript()
         && state.autocomplete.is_none()
         && state.toast.is_none()
         && state.release_notes_viewport.get().1 > 0
@@ -511,7 +511,9 @@ mod tests {
     }
 
     #[test]
-    fn release_notes_cumulative_range_survives_partial_dismissal_and_acknowledges_all() {
+    fn release_notes_pinned_panel_wheel_reading_persists_only_after_complete_display() {
+        use crate::tui::{controller, input, render, state::ModalKind};
+        use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
         const NOTES: &str = "Version 1.2.9\nNine\nVersion 1.2.10\nTen\n";
         let index = vec![("1.2.9", 0, 19), ("1.2.10", 19, NOTES.len())];
         let temp = tempfile::tempdir().unwrap();
@@ -530,6 +532,7 @@ mod tests {
                 update_restart_welcome: true,
                 ..Default::default()
             };
+            state.toggle_header_modals_pinned();
             wait_until(|| runtime.poll(&mut state));
             assert_eq!(state.release_notes, Some(NOTES));
             let mut terminal =
@@ -539,12 +542,45 @@ mod tests {
                 .unwrap();
             confirm_draw(&state);
             assert!(!state.release_notes_displayed.get());
+            assert!(state.release_notes_viewed.get() > 0);
             if acknowledge {
-                for _ in 0..20 {
-                    scroll_rows(&state, true, 1);
-                    terminal
-                        .draw(|frame| crate::tui::render::draw(frame, &state))
-                        .unwrap();
+                for focused in [
+                    None,
+                    Some(ModalKind::ActivityTree),
+                    Some(ModalKind::SessionFiles),
+                    Some(ModalKind::Summary),
+                ]
+                .into_iter()
+                .cycle()
+                .take(20)
+                {
+                    state.modals.focused_header_modal = focused;
+                    let area = state.release_notes_area.get();
+                    let wheel = MouseEvent {
+                        kind: MouseEventKind::ScrollDown,
+                        column: area.x + 1,
+                        row: area.y + 1,
+                        modifiers: KeyModifiers::NONE,
+                    };
+                    let terminal_area = terminal.size().unwrap().into();
+                    assert_eq!(
+                        input::mouse::mouse_scroll_batch(wheel, terminal_area, &state)
+                            .unwrap()
+                            .target,
+                        input::mouse::MouseScrollTarget::ReleaseNotes,
+                    );
+                    let command =
+                        input::mouse::classify_mouse_event(wheel, terminal_area, &state, 1)
+                            .unwrap();
+                    assert!(matches!(
+                        command,
+                        input::DisplayCommand::Scroll(input::ScrollCommand {
+                            target: input::ScrollTarget::ReleaseNotes,
+                            ..
+                        })
+                    ));
+                    controller::apply_display_command_for_test(command, &mut state, &[]);
+                    terminal.draw(|frame| render::draw(frame, &state)).unwrap();
                     confirm_draw(&state);
                     if state.release_notes_displayed.get() {
                         break;

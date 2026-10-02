@@ -6,6 +6,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
 ### Added
 
 - Add **Manage Code Mode tools** under `/settings` → Tools → Code Mode, with independent global/project exclusions at `capabilities.tools.code_mode.disabled`. Project lists can override global exclusions with `[]`; changes require restart.
