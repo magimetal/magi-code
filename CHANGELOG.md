@@ -8,6 +8,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add Workspaces header pane (Alt-1), shifting Activities/Files/Summary to Alt-2/3/4. Restore workspace sessions independently of launch cwd, preserve empty and damaged records, and expose creation, root editing, rename, confirmed deletion and retained history loading. Work requires a workspace session; restart restores sessions without resuming runs (#778).
+
 - Add local-only multi-root session branch rename with recovery journals, stopped-session copy removal that retains histories and compaction archives, and confirmed workspace/history deletion. `/sessions --load <history_id>` keeps destination copies and instance identity, restores model preferences with fallback notices, and blocks detach until writer/tool/title work retires. Restart restores matching workspace setup without running interrupted prompts (#777).
 - Keep concurrent conversations alive across `/new` and `/sessions`, with persisted workspace/instance/history routing, generation-checked events and exact approval replies. Every copied root has independent tools, Git review, instructions, skills, LSP and checkpoints; logical-workspace settings and instance-specific MCP approvals stay under `CONFIG_DIR`. Shutdown cancels and joins managed agents (#776).
 - Add isolated multi-root instance copies with independent Git objects, session-name branches, separate staged and unstaged state, source-consistency checks, alias routing, atomic publication, and interrupted-copy recovery. Ordinary folders retain their contents; unsupported layouts fail before instance publication. UI/settings/MCP integration remains separate (#775).

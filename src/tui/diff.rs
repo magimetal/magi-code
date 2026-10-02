@@ -512,7 +512,7 @@ pub(crate) fn owns_key(state: &MissionControlState, key: KeyEvent) -> bool {
             || (state.right_column_tab == RightColumnTab::Diff
                 && !(super::input::is_main_tab_cycle_key(key)
                     || (key.modifiers == KeyModifiers::ALT
-                        && matches!(key.code, KeyCode::Char('1' | '2' | '3')))
+                        && matches!(key.code, KeyCode::Char('1' | '2' | '3' | '4')))
                     || (key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('t')))
                 && (matches!(key.code, KeyCode::Tab | KeyCode::F(5))
                     || !state.is_prompt_focused())))

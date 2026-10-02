@@ -15,9 +15,8 @@
 <p>Use Mission Control for terminal conversations. The only shipped binary is <code>magi-code</code>; define <code>alias mc=&#x27;magi-code&#x27;</code> if you prefer a shorter command.</p>
 <h2 id="launch-options"><a href="#launch-options" aria-label="Link to this section">Launch options</a></h2>
 <pre tabindex="0"><code class="language-sh">magi-code                         # open Mission Control
-magi-code --no-session            # Mission Control without session persistence
-magi-code --continue              # continue the most recent session, or create one if none exists
-magi-code --resume &lt;SESSION_ID&gt;   # resume a specific session
+magi-code --continue              # restore saved workspace selection
+magi-code --resume &lt;SESSION_ID&gt;   # resume an active workspace history
 magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
 magi-code --version               # print the installed magi-code version and exit
@@ -25,7 +24,7 @@ magi-code --update                # update this Cargo installation without start
 magi-code --theme &lt;THEME&gt;         # appearance theme for this run
 magi-code --prompt &quot;Prompt&quot;       # Mission Control with an initial prompt</code></pre>
 <p>Mission Control requires TTY stdin/stdout. <code>--prompt</code> supplies an initial prompt and rejects whitespace-only text. magi-code has no non-interactive conversation mode or positional prompt.</p>
-<p>Invalid <code>--resume</code> IDs are usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1) without exposing paths or saved content. <code>--continue</code> resumes the latest eligible session or creates one. Neither attachment flag works with <code>--no-session</code>.</p>
+<p>Startup uses the workspace registry, never launch cwd. Empty registries open creation; unavailable sessions remain recovery rows. <code>--resume</code> requires an active workspace history; malformed IDs and unregistered histories are usage errors (exit 2). <code>--continue</code> restores saved selection without creating a replacement. <code>--no-session</code> is rejected. <code>--prompt</code> requires an available workspace session. See <a href="/docs/workspace-sessions/">workspace sessions</a>.</p>
 <h3 id="mission-control-startup-queue"><a href="#mission-control-startup-queue" aria-label="Link to this section">Mission Control startup queue</a></h3>
 <p>During startup, you can edit immediately and queue one prompt. The editor clears for a separate draft; a second submission is rejected. <code>Alt-C</code> cancels the queue but preserves the draft. <code>/help</code> and <code>/quit</code> work immediately; other slash commands wait for readiness. An untouched <code>--prompt</code> follows the same queue and runs once after readiness and the input fence.</p>
 <p>Execution waits for settings/policy, selected primary agent, enabled subagent profiles, and all enabled MCP servers. Display metadata does not block it. Critical startup failure restores the terminal, exits nonzero, and does not run the queue. See <a href="/docs/mission-control-tui/#startup-and-readiness">startup and readiness</a> and <a href="/docs/mission-control-tui/#exit-and-cleanup-limits">cleanup limits</a> for timing, strict MCP startup, and worker bounds.</p>

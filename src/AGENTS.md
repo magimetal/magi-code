@@ -27,7 +27,7 @@
 - Reuse `persistence::open_regular_file` and `read_regular_file_bounded`: handle checks reject final symlinks and Unix FIFOs, but callers still own parent-path containment and byte limits. Lock renewal verifies ownership and updates time through the same handle.
 - Shared cancellation/path helpers must not depend back on individual subsystems. CLI routing must not become a second provider, auth, tool, or session policy engine.
 - `create_instance` persists metadata only; `create_isolated_instance` verifies and publishes independent roots. Route by `instance_root_path` and alias, never source paths. Source snapshots remain immutable. Copy recovery shares the workspace lock; preserve copies whenever their manifest exists, including incompatible manifests.
-- Lifecycle operations require both detached instance admission and retired clone-shared history writers. Local branch rename journals preflight all roots and retain failed rollback evidence. Copy removal retains manifests/history; explicit workspace deletion requires removed copies and validates histories before touching artifacts. Selected setup restores only for an unambiguous matching cwd, never interrupted execution.
+- Lifecycle operations require both detached instance admission and retired clone-shared history writers. Local branch rename journals preflight all roots and retain failed rollback evidence. Copy removal retains manifests/history; explicit workspace deletion requires removed copies and validates histories before touching artifacts. Startup uses the global registry selection, never launch cwd or interrupted execution.
 
 ## CLI and slash commands
 

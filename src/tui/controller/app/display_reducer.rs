@@ -72,6 +72,10 @@ pub(super) fn apply_display_command(
             ui_state.modals.activity_detail = None;
             DisplayApplyResult::changed(true)
         }
+        input::DisplayCommand::ToggleWorkspacesModal => {
+            ui_state.toggle_header_modal(state::ModalKind::Workspaces);
+            DisplayApplyResult::changed(true)
+        }
         input::DisplayCommand::ToggleSummaryModal => {
             ui_state.toggle_summary_modal();
             DisplayApplyResult::changed(true)

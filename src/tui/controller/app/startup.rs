@@ -349,6 +349,7 @@ impl MissionControlApp {
         errors.extend(preference_save_errors);
         self.join_model_catalog_worker();
         errors.extend(self.session_load.cleanup());
+        errors.extend(self.workspaces.cleanup());
         errors.extend(parked_session_errors);
         errors.extend(self.release_notes.cleanup());
         errors.extend(self.join_auth_worker_for_cleanup());

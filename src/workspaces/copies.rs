@@ -118,7 +118,12 @@ impl WorkspaceStore {
         let config_root =
             fs::canonicalize(self.root.parent().context("missing configuration root")?)?;
         for (index, root) in copy_roots.iter().enumerate() {
-            let source = fs::canonicalize(&root.source_path)?;
+            let source = fs::canonicalize(&root.source_path).with_context(|| {
+                format!(
+                    "source root {} unavailable; repair root or edit workspace roots",
+                    root.source_path.display()
+                )
+            })?;
             anyhow::ensure!(
                 source == root.source_path && source.is_dir(),
                 "source root changed: {}",

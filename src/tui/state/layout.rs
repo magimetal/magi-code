@@ -38,6 +38,7 @@ impl MissionControlState {
         if self.modals.header_modals_pinned && self.modals.header_modals.is_empty() {
             self.modals.header_modals_opened_by_pin = true;
             self.modals.header_modals.extend([
+                ModalKind::Workspaces,
                 ModalKind::ActivityTree,
                 ModalKind::SessionFiles,
                 ModalKind::Summary,
@@ -56,7 +57,12 @@ impl MissionControlState {
     pub(crate) fn header_modal_visible(&self) -> bool {
         matches!(
             self.top_modal(),
-            Some(ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles)
+            Some(
+                ModalKind::Workspaces
+                    | ModalKind::Summary
+                    | ModalKind::ActivityTree
+                    | ModalKind::SessionFiles
+            )
         )
     }
 
@@ -122,7 +128,10 @@ impl MissionControlState {
         if self.transcript_only_layout
             || !matches!(
                 modal,
-                ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles
+                ModalKind::Workspaces
+                    | ModalKind::Summary
+                    | ModalKind::ActivityTree
+                    | ModalKind::SessionFiles
             )
         {
             return;
@@ -135,7 +144,7 @@ impl MissionControlState {
         }
     }
 
-    fn toggle_header_modal(&mut self, modal: ModalKind) {
+    pub(crate) fn toggle_header_modal(&mut self, modal: ModalKind) {
         if let Some(index) = self
             .modals
             .header_modals

@@ -29,6 +29,7 @@ pub(crate) mod usage;
 mod usage_format;
 mod viewports;
 mod worker;
+mod workspaces;
 
 #[cfg(test)]
 use self::sessions::commands::start_session_switch_load;

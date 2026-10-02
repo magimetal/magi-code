@@ -142,7 +142,9 @@ fn help_text_is_generated_from_keymap_and_mentions_auth_commands() {
     assert!(help.contains("mouse wheel over Transcript also scrolls transcript"));
     assert!(!help.contains("with Transcript focused"));
     assert!(!help.contains("[Ctrl-Shift-Right]"));
-    assert!(help.contains("[Alt-1] Activities, [Alt-2] Files, [Alt-3] Summary"));
+    assert!(
+        help.contains("[Alt-1] Workspaces, [Alt-2] Activities, [Alt-3] Files, [Alt-4] Summary")
+    );
     assert!(help.contains(
         "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel."
     ));

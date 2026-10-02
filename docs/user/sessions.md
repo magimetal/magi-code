@@ -4,19 +4,18 @@ Sessions preserve conversations so you can leave, resume, branch, export, and ma
 
 ## Start or resume work
 
-Running `magi-code` creates a saved session by default.
+Running `magi-code` restores workspace sessions independently of launch directory. With no workspace, creation opens first: enter a name and absolute root paths to create one first session.
 
 ```sh
 magi-code --continue
 magi-code --resume <SESSION_ID>
-magi-code --no-session
 ```
 
-- `--continue` opens the most recent session.
-- `--resume` opens a specific session.
-- `--no-session` keeps no resumable conversation history.
+- `--continue` opens the saved workspace selection.
+- `--resume` opens an active workspace history.
+- `--no-session` is unavailable; work requires a workspace session.
 
-Inside Mission Control, `/sessions` lists saved sessions and `/new` starts another one.
+Inside Mission Control, `Alt-1` opens Workspaces; `Ctrl-W` creates a workspace, `Ctrl-N` creates a session, and `/new` opens the session-name form. `Ctrl-H` shows retained histories.
 
 Switching with `/sessions` or starting `/new` leaves running conversations active. Return to a session to see its output or answer its pending approval. Exiting cancels and waits for provider workers; an in-flight request may finish before shutdown returns.
 
@@ -31,7 +30,7 @@ magi-code --workspace <WORKSPACE_ID>
 magi-code --workspace <WORKSPACE_ID> --instance <INSTANCE_ID>
 ```
 
-The first command copies every workspace root into a new instance. The second attaches its saved copies and history. `--resume` and `--continue` also restore registered workspace context. Workspace records currently come from storage APIs; there is no workspace-creation command.
+The first command copies every workspace root into a new instance. The second attaches its saved copies and history. Create workspaces through Workspaces (`Alt-1`, then `Ctrl-W`).
 
 Within a workspace, `/new` creates fresh copies without stopping another session. `/sessions` includes published empty instances. Tools use `<root_alias>/...` paths; Changes combines Git roots with alias-prefixed filenames. Project settings belong to the logical workspace record, not one copied root. Existing runtimes retain their settings snapshots; restart to apply edits consistently.
 
@@ -70,7 +69,7 @@ The default removes sessions older than 30 days. Supplying a number changes the 
 
 ## Progress summaries
 
-Open **Summary** or press `Alt-3`, then choose **Start**. The session summarizer turns recent activity into short progress entries.
+Open **Summary** or press `Alt-4`, then choose **Start**. The session summarizer turns recent activity into short progress entries.
 
 Summarizing makes additional provider calls and sends recent session activity after redaction. It is a progress view, not a complete audit and not a replacement for compaction.
 

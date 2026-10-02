@@ -163,8 +163,8 @@ fn activity_and_files_header_clicks_preserve_summary_and_block_underlying_panes(
             let original = render::layout_for(area, &state);
             let toggles = render::header_toggle_areas(original.header, &state);
             for (index, modal) in [
-                (0, state::ModalKind::ActivityTree),
-                (1, state::ModalKind::SessionFiles),
+                (1, state::ModalKind::ActivityTree),
+                (2, state::ModalKind::SessionFiles),
             ] {
                 let toggle = toggles[index].unwrap();
                 let click = mouse(MouseEventKind::Down(MouseButton::Left), toggle.x, toggle.y);
@@ -288,6 +288,7 @@ fn pinned_hide_controls_close_focused_and_unfocused_panels() {
         ));
         assert!(state.modals.header_modals_pinned);
         let modals = [
+            ModalKind::Workspaces,
             ModalKind::ActivityTree,
             ModalKind::SessionFiles,
             ModalKind::Summary,
@@ -2939,4 +2940,43 @@ fn summary_files_mouse_scroll_targets_hovered_section() {
             .header_modals
             .contains(&state::ModalKind::SessionFiles)
     );
+}
+
+#[test]
+fn four_header_shortcuts_and_clicks_select_same_panels() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEventKind};
+    let modals = [
+        state::ModalKind::Workspaces,
+        state::ModalKind::ActivityTree,
+        state::ModalKind::SessionFiles,
+        state::ModalKind::Summary,
+    ];
+    for width in [30, 60, 80, 160] {
+        let area = ratatui::layout::Rect::new(0, 0, width, 30);
+        let base = state::MissionControlState::default();
+        let header = render::layout_for(area, &base).header;
+        for (index, toggle) in render::header_toggle_areas(header, &base)
+            .into_iter()
+            .enumerate()
+        {
+            let mut keyboard = state::MissionControlState::default();
+            super::super::test_support::handle_key(
+                KeyEvent::new(
+                    KeyCode::Char(char::from(b'1' + index as u8)),
+                    KeyModifiers::ALT,
+                ),
+                &mut keyboard,
+            );
+            assert_eq!(keyboard.modals.header_modals, [modals[index]]);
+            if let Some(toggle) = toggle {
+                let mut clicked = state::MissionControlState::default();
+                handle_mouse_event(
+                    mouse(MouseEventKind::Down(MouseButton::Left), toggle.x, toggle.y),
+                    area,
+                    &mut clicked,
+                );
+                assert_eq!(clicked.modals.header_modals, keyboard.modals.header_modals);
+            }
+        }
+    }
 }

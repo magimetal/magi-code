@@ -100,6 +100,7 @@ pub const MAX_TUI_SUBAGENT_CARD_ROWS: usize = 50;
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum HeaderPanel {
+    Workspaces,
     Summary,
     ActivityTree,
     SessionFiles,

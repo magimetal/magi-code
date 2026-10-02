@@ -41,6 +41,9 @@ pub(super) fn classify_modal_key(
         return None;
     }
     match state.top_modal()? {
+        ModalKind::Workspaces | ModalKind::WorkspaceEditor => Some(super::InputCommand::action(
+            super::InputAction::WorkspaceKey(key, 10),
+        )),
         ModalKind::Summary | ModalKind::SessionFiles => Some(match (key.code, key.modifiers) {
             (KeyCode::Enter, KeyModifiers::NONE)
                 if state.top_modal() == Some(ModalKind::Summary) =>

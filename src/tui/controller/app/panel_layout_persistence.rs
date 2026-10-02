@@ -10,6 +10,7 @@ pub(super) fn panel_layout(ui: &state::MissionControlState) -> PanelLayoutSettin
             .header_modals
             .iter()
             .filter_map(|modal| match modal {
+                ModalKind::Workspaces => Some(HeaderPanel::Workspaces),
                 ModalKind::Summary => Some(HeaderPanel::Summary),
                 ModalKind::ActivityTree => Some(HeaderPanel::ActivityTree),
                 ModalKind::SessionFiles => Some(HeaderPanel::SessionFiles),
@@ -32,6 +33,7 @@ pub(super) fn restore_panel_layout(
     ui.modals.header_modals.clear();
     for panel in &layout.open {
         let modal = match panel {
+            HeaderPanel::Workspaces => ModalKind::Workspaces,
             HeaderPanel::Summary => ModalKind::Summary,
             HeaderPanel::ActivityTree => ModalKind::ActivityTree,
             HeaderPanel::SessionFiles => ModalKind::SessionFiles,

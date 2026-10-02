@@ -50,9 +50,10 @@ fn panel_hotkeys_survive_restart_without_restoring_focus() {
     // Fill the wake queue; completion remains recoverable without that wake.
     app.events.send(TuiEvent::WorkerOutcomeReady).unwrap();
     for (code, modifiers) in [
-        (KeyCode::Char('2'), KeyModifiers::ALT),
-        (KeyCode::Char('t'), KeyModifiers::CONTROL),
         (KeyCode::Char('3'), KeyModifiers::ALT),
+        (KeyCode::Char('t'), KeyModifiers::CONTROL),
+        (KeyCode::Char('4'), KeyModifiers::ALT),
+        (KeyCode::Char('1'), KeyModifiers::ALT),
         (KeyCode::Char('a'), KeyModifiers::ALT),
     ] {
         key(&mut app, &mut ui, &receiver, code, modifiers);
@@ -64,7 +65,8 @@ fn panel_hotkeys_survive_restart_without_restoring_focus() {
         vec![
             HeaderPanel::SessionFiles,
             HeaderPanel::ActivityTree,
-            HeaderPanel::Summary
+            HeaderPanel::Summary,
+            HeaderPanel::Workspaces,
         ]
     );
     assert!(expected.pinned);
@@ -85,8 +87,8 @@ fn panel_hotkeys_survive_restart_without_restoring_focus() {
         KeyCode::Char('a'),
         KeyModifiers::ALT,
     );
-    assert_eq!(restored.modals.header_modals.len(), 3);
-    for number in ['3', '2', '1'] {
+    assert_eq!(restored.modals.header_modals.len(), 4);
+    for number in ['4', '3', '2', '1'] {
         key(
             &mut restarted,
             &mut restored,
@@ -169,7 +171,7 @@ fn panel_save_failure_keeps_ui_usable_and_reports_at_shutdown() {
         &mut app,
         &mut ui,
         &receiver,
-        KeyCode::Char('3'),
+        KeyCode::Char('4'),
         KeyModifiers::ALT,
     );
     settle(&mut app, &mut ui);

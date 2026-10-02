@@ -263,7 +263,12 @@ fn workspace_new_switches_copies_without_canceling_run_and_rejects_retired_event
     assert!(!app.session_load.is_pending());
     assert!(!app.session_setup.is_pending());
     drop(app);
-    let restored = store.setup_for_cwd(&source).unwrap().unwrap();
+    let inventory = store.inventory().unwrap();
+    let restored = inventory
+        .instances
+        .iter()
+        .find(|instance| Some(&instance.id) == inventory.selected.as_ref())
+        .unwrap();
     assert_eq!(restored.id, first.id);
-    assert_eq!(store.instance_context(&restored).unwrap().cwd, context.cwd);
+    assert_eq!(store.instance_context(restored).unwrap().cwd, context.cwd);
 }

@@ -30,6 +30,7 @@ pub struct McPaths {
     pub local_settings_file: Option<PathBuf>,
     pub auth_file: PathBuf,
     pub(crate) instance: Option<std::sync::Arc<crate::workspaces::runtime::InstanceContext>>,
+    pub(crate) workspace_required: bool,
 }
 
 impl McPaths {
@@ -87,6 +88,7 @@ impl McPaths {
             auth_file: root.join("auth.json"),
             root,
             instance: None,
+            workspace_required: false,
         }
     }
 
