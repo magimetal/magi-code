@@ -1547,7 +1547,7 @@ fn pending_session_switch_blocks_submit_new_prune_and_second_switch() {
         &mut ui_state,
         &mut context,
     );
-    assert_eq!(ui_state.status, "session switch already loading");
+    assert_eq!(ui_state.status, "session history is loading; please wait");
 }
 
 #[test]

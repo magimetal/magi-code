@@ -75,10 +75,11 @@ pub(crate) fn workspace_session_picker_rows(
     let store = crate::workspaces::WorkspaceStore::for_config_root(&paths.root);
     let summaries = manager.list_metadata_summaries()?;
     let (mut instances, _) = store.list_instances(&context.workspace_id)?;
+    instances.sort_by_key(|instance| (instance.history_loaded_at, instance.created_at));
     instances.reverse();
-    instances
+    let mut rows = instances
         .into_iter()
-        .filter(|instance| instance.copied_roots.is_some())
+        .filter(|instance| instance.copied_roots.is_some() && instance.removed_at.is_none())
         .map(|instance| {
             let instance = store.ensure_instance_history(&instance, manager)?;
             let id = instance
@@ -101,7 +102,10 @@ pub(crate) fn workspace_session_picker_rows(
                 preview: None,
             })
         })
-        .collect::<anyhow::Result<Vec<_>>>()
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let mut seen = std::collections::HashSet::new();
+    rows.retain(|row| seen.insert(row.id.clone()));
+    Ok(rows)
 }
 
 pub(crate) const SESSION_PREVIEW_MESSAGE_MAX_CHARS: usize = 2_000;
@@ -399,6 +403,15 @@ pub(crate) struct SessionHydrationSnapshot {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) enum HistoryReload {
+    Prepared,
+    Committed {
+        attachment: std::sync::Arc<crate::sessions::RuntimeAttachment>,
+        context: std::sync::Arc<crate::workspaces::runtime::InstanceContext>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct SessionSwitchLoad {
     pub(crate) session: Session,
     pub(crate) latest_title: Option<String>,
@@ -407,6 +420,7 @@ pub(crate) struct SessionSwitchLoad {
     pub(crate) status: String,
     pub(crate) preferences: Option<crate::sessions::preferences::RestoredSessionPreferences>,
     pub(crate) runtime: Option<super::runtime::LoadedRuntime>,
+    pub(crate) reload: Option<HistoryReload>,
 }
 
 pub(crate) fn hydrate_session_history_snapshot(
@@ -543,7 +557,30 @@ fn load_session_history(
     load_runtime: bool,
 ) -> anyhow::Result<SessionSwitchLoad> {
     cancellation.check()?;
-    let session = session.admit_standalone_writer()?;
+    let mut session = session.admit_standalone_writer()?;
+    if let Some(config) = config {
+        let store = crate::workspaces::WorkspaceStore::for_config_root(&config.paths.root);
+        let context = if load_runtime {
+            store.context_for_history(session.id())?
+        } else {
+            config
+                .paths
+                .instance
+                .as_ref()
+                .filter(|context| {
+                    context
+                        .history_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_str() == session.id())
+                })
+                .map(|context| context.as_ref().clone())
+        };
+        if let Some(context) = context {
+            session = session.admit_instance_writer(
+                &store.instance_writer_target(&context.workspace_id, &context.instance_id),
+            )?;
+        }
+    }
     let status = format!("switched session: {}", short_session_id(session.id()));
     let tolerant = session
         .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
@@ -592,7 +629,16 @@ fn load_session_history(
         .and_then(|config| crate::config::read_settings(&config.paths).ok())
         .map(|settings| settings.hooks.injected_content)
         .unwrap_or_default();
-    let snapshot = hydrate_session_history_snapshot(&tolerant.events, &injected_content_settings);
+    let mut snapshot =
+        hydrate_session_history_snapshot(&tolerant.events, &injected_content_settings);
+    if let Some(config) = config
+        && let Some(context) = &config.paths.instance
+    {
+        let store = crate::workspaces::WorkspaceStore::for_config_root(&config.paths.root);
+        snapshot
+            .session_files
+            .relocate_workspace_paths(&context.cwd, &store.history_root_mappings(context)?);
+    }
     let mut preferences = None;
     for event in &tolerant.events {
         if event.session_id == session.id() {
@@ -608,6 +654,7 @@ fn load_session_history(
         snapshot,
         preferences,
         runtime,
+        reload: None,
         diagnostics: tolerant
             .diagnostics
             .into_iter()
@@ -615,6 +662,22 @@ fn load_session_history(
             .collect(),
         status,
     })
+}
+
+pub(crate) fn load_history_into_destination(
+    manager: &SessionManager,
+    config: &crate::config::EffectiveConfig,
+    history: &str,
+    cancellation: &crate::cancellation::AgentCancellation,
+) -> anyhow::Result<SessionSwitchLoad> {
+    let session = manager.open_existing(history)?.admit_standalone_writer()?;
+    let mut loaded = load_session_history(session, Some(config), None, cancellation, false)?;
+    anyhow::ensure!(
+        loaded.diagnostics.is_empty(),
+        "history is unreadable; old attachment retained"
+    );
+    loaded.reload = Some(HistoryReload::Prepared);
+    Ok(loaded)
 }
 
 #[cfg(test)]
@@ -712,6 +775,7 @@ pub(crate) fn apply_footer_context(
         .map(|session| session_title_label(session.id(), latest_title))
         .unwrap_or_else(|| "<disabled>".to_string());
     ui_state.footer_cwd = cwd.display().to_string();
+    ui_state.session_files.cwd = cwd.to_path_buf();
 }
 
 #[cfg(test)]

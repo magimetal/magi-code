@@ -129,6 +129,7 @@ impl MissionControlApp {
         let cwd = self.state.cwd.clone();
         let mcp_settings = self.settings.mcp_servers.clone();
         let mc_home = self.config.paths.root.clone();
+        let destination_session = self.state.current_session.clone();
         let (cancellation, cancel) =
             crate::cancellation::AgentCancellation::default().child_token();
         let task = move || -> Result<CreatedSide, String> {
@@ -157,10 +158,13 @@ impl MissionControlApp {
                 .map_err(|error| error.to_string())?;
             cancellation.check().map_err(|error| error.to_string())?;
             let manager = crate::sessions::SessionManager::new(config.paths.sessions.join("side"));
-            let session = manager
+            let mut session = manager
                 .create()
                 .and_then(|session| session.admit_standalone_writer())
                 .map_err(|error| error.to_string())?;
+            if let Some(destination) = &destination_session {
+                session.inherit_instance_writer(destination);
+            }
             let model = config.model.clone().unwrap_or_default();
             Ok(CreatedSide {
                 state: ShellState::new(manager, Some(session), cwd, model, config.auth_state())
@@ -210,7 +214,14 @@ impl MissionControlApp {
                         modal.state.focus_prompt();
                         modal.active = false;
                     }
-                    self.side.conversation = Some(SessionRuntime::new(self, shell, mcp));
+                    match SessionRuntime::new(self, shell, mcp) {
+                        Ok(runtime) => self.side.conversation = Some(runtime),
+                        Err(error) => {
+                            if let Some(modal) = &mut ui.conversation_modal {
+                                modal.state.status = error.to_string();
+                            }
+                        }
+                    }
                 }
                 Err(error) => {
                     if let Some(modal) = &mut ui.conversation_modal {

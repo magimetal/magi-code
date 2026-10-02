@@ -60,7 +60,7 @@ fn sessions_command_rejects_arguments_without_provider_submission() {
         &receiver,
         test_area(),
     );
-    assert_eq!(ui_state.status, "usage: /sessions");
+    assert_eq!(ui_state.status, "usage: /sessions [--load <history_id>]");
     assert!(!ui_state.session_picker_visible());
     assert!(app.worker.is_none());
     assert!(!app.active_run);

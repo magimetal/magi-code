@@ -235,8 +235,12 @@ impl MissionControlApp {
         let critical_event_sent = Arc::clone(&self.startup_critical_event_sent);
         let restart_session = self.state.current_session.clone();
         let restart_config = self.config.clone();
+        let admission_error = self.startup_failure.clone();
         self.startup_critical_worker = Some(thread::spawn(move || {
             let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+                if let Some(error) = admission_error {
+                    anyhow::bail!(error);
+                }
                 let cancellation = crate::cancellation::AgentCancellation::new(critical_cancel);
                 let mut loaded = load_startup_critical_data(
                     critical_settings,
@@ -354,6 +358,7 @@ impl MissionControlApp {
         errors.extend(self.fast_mode_persistence.cleanup());
         errors.extend(self.settings_persistence.cleanup());
         errors.extend(self.panel_layout_persistence.cleanup(&self.config.paths));
+        errors.extend(self.session_setup.cleanup());
         errors.extend(self.session_maintenance.cleanup());
         errors.extend(self.system_prompt.cleanup());
         errors.extend(self.side.cleanup());

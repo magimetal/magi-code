@@ -105,3 +105,43 @@ fn concurrent_empty_instance_attachment_admits_one_history() {
         1
     );
 }
+
+#[test]
+fn startup_restores_idle_setup_and_recovers_locked_history_without_running_work() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let paths = McPaths::from_root_and_project_dir(temp.path().join("config"), source.clone());
+    let store = WorkspaceStore::for_config_root(&paths.root);
+    let workspace = store
+        .create_workspace("workspace", std::slice::from_ref(&source))
+        .unwrap();
+    let mut args = CliArgs::parse_from(["magi-code", "--workspace", &workspace.id.to_string()]);
+    let (bound, cwd) = bind(&mut args, paths.clone(), source.clone()).unwrap();
+    let original = bound.instance.unwrap();
+    let mut restart = CliArgs::parse_from(["magi-code"]);
+    let (restored, restored_cwd) = bind(&mut restart, paths.clone(), source.clone()).unwrap();
+    assert_eq!(
+        restored.instance.as_ref().unwrap().instance_id,
+        original.instance_id
+    );
+    assert_eq!(restored_cwd, cwd);
+    assert!(restart.initial_prompt.is_none());
+    let retained_worker = restart.startup_session.take().unwrap();
+    let mut contender = CliArgs::parse_from(["magi-code"]);
+    let (fallback, _) = bind(&mut contender, paths.clone(), source).unwrap();
+    assert_ne!(
+        fallback.instance.as_ref().unwrap().instance_id,
+        original.instance_id
+    );
+    assert!(contender.initial_prompt.is_none());
+    assert!(cwd.exists());
+    assert!(retained_worker.path().exists());
+    assert!(
+        SessionManager::new(paths.sessions)
+            .open(retained_worker.id().to_owned())
+            .unwrap()
+            .admit_standalone_writer()
+            .is_err()
+    );
+}

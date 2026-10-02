@@ -62,10 +62,11 @@ impl MissionControlApp {
         ui: &mut state::MissionControlState,
         restored: Option<RestoredSessionPreferences>,
     ) {
-        let (config, saved, notice) = match restored {
+        let (mut config, saved, notice) = match restored {
             Some(restored) => (restored.config, Some(restored.saved), restored.notice),
             None => (self.default_config.clone(), None, None),
         };
+        config.paths = self.config.paths.clone();
         self.session_preferences = saved;
         self.state.model = config.model.clone().unwrap_or_else(|| {
             crate::providers::default_model_for_provider(config.provider_id()).to_owned()

@@ -28,6 +28,7 @@ Owns JSONL events, reads, metadata, retention, scope, and export.
 - Metadata markers include session id, schema, file length and modification time. Rebuild stale sidecars from JSONL.
 - Read limits count original line bytes. Tolerant diagnostics report line numbers and safe errors, never malformed line contents. Unknown event kinds stay readable; provider replay selection belongs to `../context/replay.rs`.
 - Writer leases are separate from retention protection. Admission retains them in `Session` clones through worker cleanup. Lock order is writer, activation, append; nested work reuses admission. Pruning removes metadata sidecars only after successful session deletion.
+- Instance leases accompany admitted history clones. Runtime claims remain consumed until admission and all worker clones are dropped; reacquire through an independent open, never reuse a retired clone as a new runtime. `prune.rs` validates primary/archive formats before explicit workspace history deletion.
 - Keep linked-worktree normalization in `scope.rs` and deletion in `prune.rs`.
 - Title recording belongs here, provider/background work in `../session_titles.rs`. Best-effort title/cache failures cannot replace required append outcomes.
 - Export owns cancellation and destination checks; do not bypass them with direct archive writes.

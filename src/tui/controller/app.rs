@@ -1,5 +1,6 @@
 mod subagent_prompt;
 use super::*;
+use crate::tui::sessions::commands::HistoryReload;
 
 #[derive(Debug)]
 struct PendingThemeSave {
@@ -642,6 +643,9 @@ enum PendingModelCatalogConsumer {
 
 impl MissionControlApp {
     fn poll_summarizer(&mut self, ui_state: &mut state::MissionControlState) -> bool {
+        if self.pending_session_switch.is_some() {
+            return false;
+        }
         self.summarizer.refresh_config(&self.config, &self.settings);
         self.summarizer
             .set_session(self.state.current_session.clone());
@@ -699,6 +703,8 @@ pub(crate) struct MissionControlApp {
     pub(crate) skills: SkillDiscovery,
     pub(crate) commands: CommandRegistry,
     pub(crate) state: ShellState,
+    runtime_attachment: Option<Arc<crate::sessions::RuntimeAttachment>>,
+    session_setup: session_setup::SessionSetupPersistence,
     pub(crate) events: Sender<TuiEvent>,
     pub(crate) active_run: bool,
     pub(crate) last_steering_pending_count: usize,
@@ -784,9 +790,11 @@ mod codex_quota;
 mod compaction;
 mod completion_worker;
 mod fast_mode_persistence;
+mod history_reload;
 mod panel_layout_persistence;
 mod session_loading;
 mod session_maintenance;
+mod session_setup;
 mod settings_persistence;
 mod system_prompt;
 use fast_mode_persistence::FastModePersistenceRuntime;
@@ -833,7 +841,7 @@ impl MissionControlApp {
             .model
             .clone()
             .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string());
-        let state = ShellState::new(
+        let mut state = ShellState::new(
             config.manager,
             config.active_session,
             config.cwd,
@@ -849,6 +857,11 @@ impl MissionControlApp {
             .as_ref()
             .map(|instance| instance.instance_id.clone())
             .unwrap_or_else(crate::workspaces::ActiveInstanceId::generate);
+        let (runtime_attachment, attachment_error) =
+            match session_runtime::admit_runtime(&mut state) {
+                Ok(attachment) => (attachment, None),
+                Err(error) => (None, Some(error.to_string())),
+            };
         Self {
             release_notes: Default::default(),
             release_notes_eligible: crate::tui::release_notes::eligible_for_launch(
@@ -875,6 +888,8 @@ impl MissionControlApp {
             skills: config.skills,
             commands: config.commands,
             state,
+            runtime_attachment,
+            session_setup: Default::default(),
             events,
             side,
             parked_sessions: Default::default(),
@@ -907,8 +922,12 @@ impl MissionControlApp {
                 std::collections::HashSet::new(),
             )),
             mcp: None,
-            startup_readiness: StartupReadiness::Loading,
-            startup_failure: None,
+            startup_readiness: if attachment_error.is_some() {
+                StartupReadiness::Failed
+            } else {
+                StartupReadiness::Loading
+            },
+            startup_failure: attachment_error,
             startup_warning: None,
             startup_cancel: Arc::new(AtomicBool::new(false)),
             startup_critical_event_sent: Arc::new(AtomicBool::new(false)),
@@ -1058,7 +1077,8 @@ impl MissionControlApp {
                 continue;
             }
             self.pending_session_switch = None;
-            if self.pending_export.is_some() {
+            let committed_reload = matches!(result, Ok(loaded) if matches!(loaded.reload, Some(HistoryReload::Committed { .. })));
+            if !committed_reload && self.pending_export.is_some() {
                 ui_state.status =
                     "session export is in progress; session switch canceled".to_string();
                 changed = true;
@@ -1066,34 +1086,71 @@ impl MissionControlApp {
             }
             match result {
                 Ok(loaded) => {
-                    if self.session_generation != pending.generation
-                        || self.state.active_session_id() == Some(session_id.as_str())
+                    if !committed_reload
+                        && (self.session_generation != pending.generation
+                            || self.state.active_session_id() == Some(session_id.as_str()))
                     {
                         ui_state.status =
                             "session switch result ignored; state changed".to_string();
                         changed = true;
                         continue;
                     }
-                    preserve_critical_tui_events(receiver, &mut self.pending_critical_events);
-                    let shell = ShellState::new(
-                        self.state.session_manager.clone(),
-                        Some(loaded.session.clone()),
-                        self.state.cwd.clone(),
-                        self.default_config.model.clone().unwrap_or_default(),
-                        self.default_config.auth_state(),
-                    )
-                    .with_config(self.default_config.clone())
-                    .with_herdr_reporter(self.state.herdr_reporter.clone());
-                    let runtime = if let Some(loaded) = loaded.runtime.clone() {
-                        session_runtime::SessionRuntime::from_loaded(self, shell, loaded)
+                    if let Some(reload) = &loaded.reload {
+                        match reload {
+                            HistoryReload::Prepared => {
+                                if let Err(error) =
+                                    self.commit_history_reload(loaded.clone(), pending, ui_state)
+                                {
+                                    Self::apply_ui_error(ui_state, error);
+                                }
+                                changed = true;
+                                continue;
+                            }
+                            HistoryReload::Committed {
+                                attachment,
+                                context,
+                            } => {
+                                self.apply_history_reload(
+                                    loaded,
+                                    attachment.clone(),
+                                    context.clone(),
+                                );
+                            }
+                        }
+                        ui_state.reset_for_new_session();
+                        ui_state.runtime_event_identity = Some(self.runtime_event_identity());
                     } else {
-                        session_runtime::SessionRuntime::new(self, shell, None)
-                    };
-                    let mut destination_ui = self.initial_ui_state(self.image_cell_pixels);
-                    destination_ui.clear_prompt_input();
-                    self.activate_session_runtime(runtime, destination_ui, ui_state);
+                        preserve_critical_tui_events(receiver, &mut self.pending_critical_events);
+                        let shell = ShellState::new(
+                            self.state.session_manager.clone(),
+                            Some(loaded.session.clone()),
+                            self.state.cwd.clone(),
+                            self.default_config.model.clone().unwrap_or_default(),
+                            self.default_config.auth_state(),
+                        )
+                        .with_config(self.default_config.clone())
+                        .with_herdr_reporter(self.state.herdr_reporter.clone());
+                        let runtime = if let Some(loaded) = loaded.runtime.clone() {
+                            session_runtime::SessionRuntime::from_loaded(self, shell, loaded)
+                        } else {
+                            session_runtime::SessionRuntime::new(self, shell, None)
+                        };
+                        let runtime = match runtime {
+                            Ok(runtime) => runtime,
+                            Err(error) => {
+                                Self::apply_ui_error(ui_state, error);
+                                changed = true;
+                                continue;
+                            }
+                        };
+                        let mut destination_ui = self.initial_ui_state(self.image_cell_pixels);
+                        destination_ui.clear_prompt_input();
+                        self.activate_session_runtime(runtime, destination_ui, ui_state);
+                    }
                     apply_session_hydration_snapshot(ui_state, loaded.snapshot.clone());
-                    self.restore_session_preferences(ui_state, loaded.preferences.clone());
+                    if loaded.reload.is_none() || loaded.preferences.is_some() {
+                        self.restore_session_preferences(ui_state, loaded.preferences.clone());
+                    }
                     for diagnostic in &loaded.diagnostics {
                         ui_state.apply_output_event(&OutputEvent::Diagnostic {
                             level: "warning".to_string(),

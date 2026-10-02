@@ -61,6 +61,9 @@ impl MissionControlApp {
         let Some(worker) = &mut self.session_load.worker else {
             return false;
         };
+        if !worker.is_finished() {
+            return false;
+        }
         let outcome = worker.take_result();
         let ready = worker.ready_to_reap();
         let changed = outcome.is_some();

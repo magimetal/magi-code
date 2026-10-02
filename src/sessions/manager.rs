@@ -89,7 +89,19 @@ pub struct Session {
     replay_state: Arc<SessionReplayState>,
     active_lease: Arc<Mutex<Option<Arc<ActiveLeaseSlot>>>>,
     // Shared only by clones of this admitted standalone owner, never by independent opens.
-    standalone_writer: Option<Arc<CrossProcessFileLock>>,
+    standalone_writer: Option<Arc<HistoryWriter>>,
+    instance_writer: Option<Arc<InstanceWriter>>,
+}
+
+struct HistoryWriter {
+    _lease: CrossProcessFileLock,
+    // One runtime per admission, even after its owner drops while clones retire.
+    runtime_claimed: std::sync::atomic::AtomicBool,
+}
+
+struct InstanceWriter {
+    target: PathBuf,
+    _lease: CrossProcessFileLock,
 }
 
 struct SessionReplayState {
@@ -102,6 +114,11 @@ static ACTIVE_SESSION_LEASES: OnceLock<Mutex<HashMap<PathBuf, Weak<ActiveLeaseSl
     OnceLock::new();
 static SESSION_REPLAY_GENERATIONS: OnceLock<Mutex<HashMap<PathBuf, Weak<SessionReplayState>>>> =
     OnceLock::new();
+
+#[derive(Debug)]
+pub(crate) struct RuntimeAttachment {
+    pub(crate) path: PathBuf,
+}
 
 impl fmt::Debug for Session {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -122,6 +139,7 @@ impl Clone for Session {
             replay_state: Arc::clone(&self.replay_state),
             active_lease: Arc::clone(&self.active_lease),
             standalone_writer: self.standalone_writer.clone(),
+            instance_writer: self.instance_writer.clone(),
         }
     }
 }
@@ -144,6 +162,7 @@ impl Session {
             replay_state,
             active_lease: Arc::new(Mutex::new(None)),
             standalone_writer: None,
+            instance_writer: None,
         }
     }
 
@@ -152,9 +171,54 @@ impl Session {
             let writer = self.try_frontend_writer()?.ok_or_else(|| {
                 anyhow::anyhow!("session is busy: another process owns the writer")
             })?;
-            self.standalone_writer = Some(Arc::new(writer));
+            self.standalone_writer = Some(Arc::new(HistoryWriter {
+                _lease: writer,
+                runtime_claimed: std::sync::atomic::AtomicBool::new(false),
+            }));
         }
         self.activate()
+    }
+
+    pub(crate) fn admit_instance_writer(mut self, target: &Path) -> anyhow::Result<Self> {
+        if let Some(existing) = &self.instance_writer {
+            anyhow::ensure!(existing.target == target, "instance writer target changed");
+        } else {
+            self.instance_writer = Some(Arc::new(InstanceWriter {
+                target: target.to_path_buf(),
+                _lease: CrossProcessFileLock::try_acquire(target)?.ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "instance is busy: attached elsewhere or workers have not retired"
+                    )
+                })?,
+            }));
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn inherit_instance_writer(&mut self, destination: &Self) {
+        self.instance_writer = destination.instance_writer.clone();
+    }
+
+    pub(crate) fn writer_clones_retired(&self, expected_owners: usize) -> bool {
+        self.standalone_writer
+            .as_ref()
+            .is_none_or(|lease| Arc::strong_count(lease) <= expected_owners)
+    }
+
+    pub(crate) fn claim_runtime(&self) -> anyhow::Result<RuntimeAttachment> {
+        let writer = self
+            .standalone_writer
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("runtime requires writer admission"))?;
+        anyhow::ensure!(
+            !writer
+                .runtime_claimed
+                .swap(true, std::sync::atomic::Ordering::AcqRel),
+            "history writer admission was already attached to a runtime; reopen after all workers retire"
+        );
+        Ok(RuntimeAttachment {
+            path: self.path.clone(),
+        })
     }
 
     pub(crate) fn activate(self) -> anyhow::Result<Self> {

@@ -24,6 +24,7 @@ fn config_refresh_cancels_old_work_and_passes_current_selection() {
     let (sender, receiver) = crossbeam_channel::bounded(4);
     let mut runtime = SummarizerRuntime {
         sender: Some(sender),
+        worker: None,
         mailbox: Arc::new(Mutex::new(None)),
         session: None,
         generation: 0,
@@ -80,6 +81,7 @@ fn full_command_queue_cancels_old_session_and_rejects_stale_snapshots() {
     let (sender, receiver) = crossbeam_channel::bounded(1);
     let mut runtime = SummarizerRuntime {
         sender: Some(sender),
+        worker: None,
         mailbox: Arc::new(Mutex::new(None)),
         session: None,
         generation: 0,
