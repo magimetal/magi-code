@@ -22,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Resume automatically after agent-requested `magi_control` compaction even when the turn previously recovered from an incomplete or reasoning-only response. Persistence and cancellation checks remain enforced.
 - Queue concurrent bash approvals without replacing pending requests; replies target exact request IDs and cancellation denies queued approvals (#776).
 - Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
 
