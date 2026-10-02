@@ -18,8 +18,32 @@
 //! cwd; histories stay in the session store and are referenced by `HistoryId`.
 
 mod copies;
+mod inventory;
 pub(crate) mod runtime;
 mod setup;
+pub(crate) fn random_session_name() -> String {
+    const WORDS: [&str; 16] = [
+        "amber", "birch", "cedar", "dawn", "elm", "fern", "grove", "harbor", "iris", "jade",
+        "kite", "lake", "maple", "north", "oak", "pine",
+    ];
+    let bytes = *uuid::Uuid::new_v4().as_bytes();
+    format!(
+        "{}-{}-{}",
+        WORDS[usize::from(bytes[0] % 16)],
+        WORDS[usize::from(bytes[1] % 16)],
+        WORDS[usize::from(bytes[2] % 16)]
+    )
+}
+
+pub(crate) fn validate_display_name(name: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(!name.trim().is_empty(), "Name cannot be empty");
+    anyhow::ensure!(
+        name.chars().count() <= 120 && !name.chars().any(char::is_control),
+        "Name must contain at most 120 printable characters"
+    );
+    Ok(())
+}
+pub(crate) use inventory::WorkspaceInventory;
 
 use std::{
     fs, io,
@@ -496,7 +520,7 @@ impl WorkspaceStore {
                 Err(error) if is_incompatible_workspace_record_error(&error) => {
                     incompatible.push(name);
                 }
-                Err(error) => return Err(error),
+                Err(error) => incompatible.push(format!("{name}: {error}")),
             }
         }
         instances.sort_by_key(|instance| instance.created_at);

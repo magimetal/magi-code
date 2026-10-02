@@ -86,6 +86,19 @@ pub(super) struct SessionRuntime {
 }
 
 impl SessionRuntime {
+    pub(super) fn instance_id(&self) -> &crate::workspaces::ActiveInstanceId {
+        &self.instance_id
+    }
+
+    pub(super) fn lifecycle_is_busy(&self) -> bool {
+        self.worker.is_some()
+            || self.active_run
+            || self.preference_save_worker.is_some()
+            || !self.model_selection_workers.is_empty()
+            || !self.rewind_workers.is_empty()
+            || !self.export_workers.is_empty()
+            || self.diff_worker.is_pending()
+    }
     pub(super) fn new(
         app: &MissionControlApp,
         mut state: ShellState,
@@ -329,6 +342,7 @@ impl MissionControlApp {
             });
         destination_ui.color_enabled = ui.color_enabled;
         destination_ui.reduced_motion = ui.reduced_motion;
+        destination_ui.modals.workspaces = ui.modals.workspaces.clone();
         destination_ui.modals.header_modals = ui.modals.header_modals.clone();
         destination_ui.modals.focused_header_modal = ui.modals.focused_header_modal;
         destination_ui.modals.header_modals_pinned = ui.modals.header_modals_pinned;
@@ -339,13 +353,15 @@ impl MissionControlApp {
         destination_ui.conversation_modal = ui.conversation_modal.take();
         let previous_ui = std::mem::replace(ui, destination_ui);
         destination.exchange(self);
-        self.parked_sessions.insert(
-            destination.instance_id.clone(),
-            ParkedSession {
-                runtime: destination,
-                ui: previous_ui,
-            },
-        );
+        if destination.state.current_session.is_some() {
+            self.parked_sessions.insert(
+                destination.instance_id.clone(),
+                ParkedSession {
+                    runtime: destination,
+                    ui: previous_ui,
+                },
+            );
+        }
         if let Some(context) = &self.config.paths.instance {
             self.session_setup
                 .queue(self.config.paths.root.clone(), context.clone());
@@ -444,6 +460,7 @@ impl MissionControlApp {
         self.worker.is_some()
             || self.session_setup.is_pending()
             || self.session_load.is_pending()
+            || self.workspaces.is_pending()
             || !self.session_receiver.is_empty()
             || !self.model_selection_workers.is_empty()
             || !self.rewind_workers.is_empty()

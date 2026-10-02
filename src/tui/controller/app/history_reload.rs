@@ -9,6 +9,7 @@ impl MissionControlApp {
         ui: &mut state::MissionControlState,
     ) {
         if self.worker.is_some()
+            || self.workspaces.is_pending()
             || self.active_run
             || ui.modals.bash_approval.is_some()
             || self.preference_save_worker.is_some()
@@ -160,6 +161,7 @@ impl MissionControlApp {
         self.default_config.paths = self.config.paths.clone();
         self.state.config = Some(self.config.clone());
         self.session_preferences = None;
+        self.invalidate_workspace_inventory();
     }
 }
 

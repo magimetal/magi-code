@@ -46,19 +46,20 @@ fn pinning_empty_stack_opens_all_and_last_keyboard_hide_unpins() {
         assert_eq!(
             state.modals.header_modals,
             [
+                ModalKind::Workspaces,
                 ModalKind::ActivityTree,
                 ModalKind::SessionFiles,
                 ModalKind::Summary
             ]
         );
         assert!(state.prompt_accepts_input());
-        for (index, number) in ['2', '1', '3'].into_iter().enumerate() {
+        for (index, number) in ['3', '2', '4', '1'].into_iter().enumerate() {
             handle_key(
                 modified_key(KeyCode::Char(number), KeyModifiers::ALT),
                 &mut state,
             );
-            assert_eq!(state.modals.header_modals.len(), 2 - index);
-            assert_eq!(state.modals.header_modals_pinned, index != 2);
+            assert_eq!(state.modals.header_modals.len(), 3 - index);
+            assert_eq!(state.modals.header_modals_pinned, index != 3);
         }
         assert_eq!(state.right_column_tab, tab);
         assert_eq!(state.prompt_plain_text(), "draft");
@@ -241,9 +242,9 @@ fn header_modals_preserve_tab_layout_focus_draft_and_scroll() {
     for tab in [RightColumnTab::Activity, RightColumnTab::Diff] {
         for focus in [TuiFocusPane::Prompt, TuiFocusPane::Transcript] {
             for (number, modal) in [
-                ('1', ModalKind::ActivityTree),
-                ('2', ModalKind::SessionFiles),
-                ('3', ModalKind::Summary),
+                ('2', ModalKind::ActivityTree),
+                ('3', ModalKind::SessionFiles),
+                ('4', ModalKind::Summary),
             ] {
                 let mut state = state_with_activity();
                 state.select_right_column_tab(tab);
@@ -320,22 +321,27 @@ fn header_modals_allow_prompt_typing_editing_paste_and_submission() {
 #[test]
 fn header_modals_stack_in_opening_order_and_keep_independent_focus() {
     for order in [
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
+        [0, 1, 2, 3],
+        [0, 3, 2, 1],
+        [1, 0, 3, 2],
+        [2, 3, 0, 1],
+        [3, 2, 1, 0],
+        [3, 0, 2, 1],
     ] {
         let modals = [
+            ModalKind::Workspaces,
             ModalKind::ActivityTree,
             ModalKind::SessionFiles,
             ModalKind::Summary,
         ];
         let mut state = state_with_activity();
         state.set_prompt_text("draft", 5);
-        let toggle =
-            |index: usize| modified_key(KeyCode::Char(['1', '2', '3'][index]), KeyModifiers::ALT);
+        let toggle = |index: usize| {
+            modified_key(
+                KeyCode::Char(['1', '2', '3', '4'][index]),
+                KeyModifiers::ALT,
+            )
+        };
         let mut expected = Vec::new();
         for index in order {
             handle_key(toggle(index), &mut state);
@@ -506,7 +512,7 @@ fn summary_files_keyboard_scroll_is_independent() {
     handle_key(key(KeyCode::Down), &mut state);
     assert_eq!(state.summary.scroll, 1);
     handle_key(
-        modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
+        modified_key(KeyCode::Char('3'), KeyModifiers::ALT),
         &mut state,
     );
     assert_eq!(state.top_modal(), Some(ModalKind::SessionFiles));
@@ -561,7 +567,7 @@ fn activity_details_enter_scroll_escape_and_input_isolation() {
     for event in [
         key(KeyCode::Tab),
         key(KeyCode::Char('x')),
-        modified_key(KeyCode::Char('1'), KeyModifiers::ALT),
+        modified_key(KeyCode::Char('2'), KeyModifiers::ALT),
     ] {
         handle_key(event, &mut state);
     }

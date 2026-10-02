@@ -13,9 +13,10 @@ use super::super::state::{MissionControlState, ModalKind};
 
 fn header_modal_close_hint(modal: ModalKind) -> &'static str {
     match modal {
-        ModalKind::ActivityTree => "[Alt-1] Hide",
-        ModalKind::SessionFiles => "[Alt-2] Hide",
-        ModalKind::Summary => "[Alt-3] Hide",
+        ModalKind::Workspaces => "[Alt-1] Hide",
+        ModalKind::ActivityTree => "[Alt-2] Hide",
+        ModalKind::SessionFiles => "[Alt-3] Hide",
+        ModalKind::Summary => "[Alt-4] Hide",
         _ => "",
     }
 }
@@ -24,7 +25,7 @@ pub(crate) fn header_modal_close_control_area(area: Rect, modal: ModalKind) -> O
     crate::tui::modal_container::close_control_area(area, Some(header_modal_close_hint(modal)))
 }
 
-pub(super) fn header_modal_block<'a>(
+pub(crate) fn header_modal_block<'a>(
     state: &MissionControlState,
     modal: ModalKind,
     title: &'a str,
@@ -51,6 +52,7 @@ pub(super) fn draw_header_modals(frame: &mut Frame<'_>, area: Rect, state: &Miss
     for &modal in &state.modals.header_modals {
         if let Some(area) = layout.header_modal_area(modal) {
             match modal {
+                ModalKind::Workspaces => crate::tui::workspaces::draw(frame, area, state),
                 ModalKind::Summary => super::draw_summary(frame, area, state),
                 ModalKind::ActivityTree => super::activity::draw_tree(frame, area, state),
                 ModalKind::SessionFiles => super::draw_session_files(frame, area, state),
@@ -62,9 +64,15 @@ pub(super) fn draw_header_modals(frame: &mut Frame<'_>, area: Rect, state: &Miss
 
 pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     match state.top_modal() {
-        Some(ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles) => {
+        Some(
+            ModalKind::Workspaces
+            | ModalKind::Summary
+            | ModalKind::ActivityTree
+            | ModalKind::SessionFiles,
+        ) => {
             draw_header_modals(frame, area, state);
         }
+        Some(ModalKind::WorkspaceEditor) => crate::tui::workspaces::draw_form(frame, area, state),
         Some(ModalKind::ActivityDetail) => {
             super::activity::draw_detail(frame, super::activity_detail_modal_area(area), state)
         }
@@ -103,11 +111,18 @@ pub(crate) fn top_modal_close_control_area(
 ) -> Option<Rect> {
     let mut hint = Some("[Esc] close");
     let modal = match state.top_modal()? {
-        modal @ (ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles) => {
+        modal @ (ModalKind::Workspaces
+        | ModalKind::Summary
+        | ModalKind::ActivityTree
+        | ModalKind::SessionFiles) => {
             return header_modal_close_control_area(
                 super::layout_for(area, state).header_modal_area(modal)?,
                 modal,
             );
+        }
+        ModalKind::WorkspaceEditor => {
+            hint = Some("[Esc] cancel");
+            modal_area(area, 80, 80)
         }
         ModalKind::Settings => {
             return crate::tui::settings_editor::close_control_area(

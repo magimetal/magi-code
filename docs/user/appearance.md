@@ -34,7 +34,7 @@ Edit global or project `settings.json`:
 
 ## Open activity views
 
-Header toggles open Activity Tree (`Alt-1`), Session Files (`Alt-2`), or Summary (`Alt-3`) over the right side. `Alt-A` pins them beside Transcript, narrowing it to make room. Open panels, their order, and pin behavior save globally and return on restart; without saved preferences they start closed and unpinned. Use the Hide controls or panel shortcuts to close them; `Esc` closes only unpinned panels. `Shift-Tab` switches Transcript/Changes.
+Header toggles open Workspaces (`Alt-1`), Activity Tree (`Alt-2`), Session Files (`Alt-3`), or Summary (`Alt-4`) over the right side. `Alt-A` pins them beside Transcript, narrowing it to make room. Open panels, their order, and pin behavior save globally and return on restart; without saved preferences they start closed and unpinned. Use the Hide controls or panel shortcuts to close them; `Esc` closes only unpinned panels. `Shift-Tab` switches Transcript/Changes.
 
 ## Show local images
 

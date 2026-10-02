@@ -8,6 +8,7 @@ const RIGHT_COLUMN_RAIL_SEPARATOR_ROWS: u16 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TuiPane {
+    Workspaces,
     Transcript,
     ActivityTree,
     Detail,
@@ -20,6 +21,7 @@ pub(crate) enum TuiPane {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TuiLayout {
     pub(super) header: Rect,
+    pub(super) workspaces: Option<Rect>,
     pub(super) transcript: Rect,
     pub(super) activity_tree: Option<Rect>,
     pub(super) detail: Option<Rect>,
@@ -38,6 +40,7 @@ impl TuiLayout {
             return Some(TuiPane::Summary);
         }
         [
+            (TuiPane::Workspaces, self.workspaces),
             (TuiPane::ActivityTree, self.activity_tree),
             (TuiPane::Detail, self.detail),
             (TuiPane::Transcript, Some(self.transcript)),
@@ -53,6 +56,7 @@ impl TuiLayout {
 
     pub(crate) fn pane_area(&self, pane: TuiPane) -> Option<Rect> {
         match pane {
+            TuiPane::Workspaces => self.workspaces,
             TuiPane::Transcript => Some(self.transcript),
             TuiPane::ActivityTree => self.activity_tree,
             TuiPane::Detail => self.detail,
@@ -65,6 +69,7 @@ impl TuiLayout {
 
     pub(crate) fn header_modal_area(&self, modal: ModalKind) -> Option<Rect> {
         match modal {
+            ModalKind::Workspaces => self.workspaces,
             ModalKind::Summary => self.summary,
             ModalKind::ActivityTree => self.activity_tree,
             ModalKind::SessionFiles => self.detail,
@@ -74,6 +79,7 @@ impl TuiLayout {
 
     pub(crate) fn header_modal_at(&self, column: u16, row: u16) -> Option<ModalKind> {
         [
+            ModalKind::Workspaces,
             ModalKind::Summary,
             ModalKind::ActivityTree,
             ModalKind::SessionFiles,
@@ -183,6 +189,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
     let mut layout = TuiLayout {
         header,
         transcript,
+        workspaces: None,
         activity_tree: None,
         detail: None,
         summary: None,
@@ -199,6 +206,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
             let height = modal.height / count + u16::from((index as u16) < modal.height % count);
             let area = non_empty(Rect::new(modal.x, y, modal.width, height));
             match kind {
+                ModalKind::Workspaces => layout.workspaces = area,
                 ModalKind::Summary => layout.summary = area,
                 ModalKind::ActivityTree => layout.activity_tree = area,
                 ModalKind::SessionFiles => layout.detail = area,

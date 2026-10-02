@@ -90,6 +90,10 @@ impl MissionControlApp {
     }
 
     pub(super) fn start_new_instance(&mut self, ui: &mut state::MissionControlState) {
+        if self.config.paths.workspace_required {
+            self.create_workspace_session_form(ui);
+            return;
+        }
         let Some(context) = self.config.paths.instance.clone() else {
             return;
         };

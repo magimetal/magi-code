@@ -159,7 +159,8 @@ pub(crate) fn mouse_scroll_batch(
         render::TuiPane::Transcript => MouseScrollTarget::Transcript,
         render::TuiPane::Help => MouseScrollTarget::Help,
         // Header panes exist only while a header modal is open, which returns above.
-        render::TuiPane::ActivityTree
+        render::TuiPane::Workspaces
+        | render::TuiPane::ActivityTree
         | render::TuiPane::Detail
         | render::TuiPane::Summary
         | render::TuiPane::RightColumnRail
@@ -187,6 +188,7 @@ pub(crate) fn classify_mouse_input(
             )
         {
             return input::InputCommand::display(match modal {
+                state::ModalKind::Workspaces => input::DisplayCommand::ToggleWorkspacesModal,
                 state::ModalKind::Summary => input::DisplayCommand::ToggleSummaryModal,
                 state::ModalKind::ActivityTree => input::DisplayCommand::ToggleActivityTreeModal,
                 _ => input::DisplayCommand::ToggleSessionFilesModal,
@@ -254,6 +256,12 @@ pub(crate) fn classify_mouse_input(
         return input::InputCommand::action(input::InputAction::SetSkillEnabled { name, enabled });
     }
 
+    if state.header_modal_visible()
+        && render::layout_for(area, state).header_modal_at(mouse.column, mouse.row)
+            == Some(state::ModalKind::Workspaces)
+    {
+        return input::InputCommand::action(input::InputAction::WorkspaceMouse(mouse, area));
+    }
     classify_mouse_event(mouse, area, state, scroll_rows)
         .map(input::InputCommand::display)
         .unwrap_or(input::InputCommand::None)
@@ -291,7 +299,8 @@ pub(crate) fn classify_mouse_event(
     if (matches!(
         top_modal,
         Some(
-            state::ModalKind::Summary
+            state::ModalKind::Workspaces
+                | state::ModalKind::Summary
                 | state::ModalKind::ActivityTree
                 | state::ModalKind::SessionFiles
         )
@@ -306,6 +315,7 @@ pub(crate) fn classify_mouse_event(
         for (area, command) in render::header_toggle_areas(layout.header, state)
             .into_iter()
             .zip([
+                input::DisplayCommand::ToggleWorkspacesModal,
                 input::DisplayCommand::ToggleActivityTreeModal,
                 input::DisplayCommand::ToggleSessionFilesModal,
                 input::DisplayCommand::ToggleSummaryModal,

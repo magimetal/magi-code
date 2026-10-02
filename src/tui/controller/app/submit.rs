@@ -56,6 +56,18 @@ impl MissionControlApp {
         _receiver: &Receiver<TuiEvent>,
         terminal_area: ratatui::layout::Rect,
     ) -> bool {
+        if self.config.paths.workspace_required
+            && self.config.paths.instance.is_none()
+            && !matches!(
+                tui_submit_command(&prompt, &self.commands),
+                TuiSubmitCommand::Quit | TuiSubmitCommand::Help
+            )
+        {
+            Self::restore_prompt_input(ui_state, prompt);
+            ui_state.focus_header_modal(state::ModalKind::Workspaces);
+            ui_state.status = "Create or select a workspace session before starting work".into();
+            return false;
+        }
         self.release_notes.dismiss_restart_welcome(ui_state);
         if let TuiSubmitCommand::Side(arg) = tui_submit_command(&prompt, &self.commands) {
             if arg.is_none() {

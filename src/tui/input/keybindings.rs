@@ -27,6 +27,7 @@ pub(crate) enum KeyCommand {
     FocusActivityTree,
     CyclePrimaryAgent,
     ToggleHelp,
+    ToggleWorkspacesModal,
     ToggleActivityTreeModal,
     ToggleSessionFilesModal,
     ToggleHeaderModalsPinned,
@@ -106,6 +107,13 @@ pub(crate) struct KeyBinding {
 
 pub(super) const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
     KeyBinding {
+        action: KeyCommand::ToggleWorkspacesModal,
+        context: KeyContext::Global,
+        key: KeyPattern::new(KeyCode::Char('1'), KeyModifiers::ALT),
+        label: "Alt-1",
+        description: "show/hide Workspaces",
+    },
+    KeyBinding {
         action: KeyCommand::ToggleSummary,
         context: KeyContext::Summary,
         key: KeyPattern::new(KeyCode::Enter, KeyModifiers::NONE),
@@ -178,22 +186,22 @@ pub(super) const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
     KeyBinding {
         action: KeyCommand::ToggleActivityTreeModal,
         context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('1'), KeyModifiers::ALT),
-        label: "Alt-1",
+        key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
+        label: "Alt-2",
         description: "show/hide Activity Tree",
     },
     KeyBinding {
         action: KeyCommand::ToggleSessionFilesModal,
         context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('2'), KeyModifiers::ALT),
-        label: "Alt-2",
+        key: KeyPattern::new(KeyCode::Char('3'), KeyModifiers::ALT),
+        label: "Alt-3",
         description: "show/hide Session Files",
     },
     KeyBinding {
         action: KeyCommand::ToggleSummaryModal,
         context: KeyContext::Global,
-        key: KeyPattern::new(KeyCode::Char('3'), KeyModifiers::ALT),
-        label: "Alt-3",
+        key: KeyPattern::new(KeyCode::Char('4'), KeyModifiers::ALT),
+        label: "Alt-4",
         description: "show/hide Summary",
     },
     KeyBinding {
@@ -542,8 +550,9 @@ fn build_help_text() -> String {
         "Activity Tree: click a row or press [Enter] to open details; [Up]/[Down] move selection; [Left]/[Right] collapse/expand; [Alt-E]/[Alt-C] expand/collapse all; [Alt-F]/[Alt-R] select failed/running. [Ctrl-T] opens Activity Tree; [Esc] closes it only when unpinned.".to_string(),
         "Selected Activity Detail modal: [Up]/[Down]/[PageUp]/[PageDown] or mouse wheel scroll detail; [Esc] closes and returns to the tree.".to_string(),
         "Long prompt: use cursor keys to navigate; the prompt does not scroll with the mouse wheel.".to_string(),
-        "Header: Panels shows [Alt-1] Activities, [Alt-2] Files, [Alt-3] Summary; a filled dot marks each open panel. Open modals stack in opening order and share height equally. Closing one expands the others; reopening adds it at the bottom. Hide shortcuts stay visible regardless of focus or pinning. When unpinned, [Esc] closes the focused modal, or the last opened when no modal has focus, after dismissing autocomplete. Letters, numbers, or / focus Prompt; editing, paste, and submission keep modals open. Click a rail tab or press [Shift-Tab] to switch views.".to_string(),
-        "Pin: [Alt-A] or the header Pin toggle pins/unpins all column modals. Pinning with none open opens all three; unpinning then closes them. Otherwise unpinning restores overlays. Pinned modals reserve a column beside Transcript and hide on Changes without closing. They ignore [Esc]. Other shortcut hints and focused border color follow modal focus. Closing the last modal turns pin off. Open panels, their order, and pin behavior survive session switches and save globally for restart. Startup focuses Prompt; focus and scroll are not saved.".to_string(),
+        "Header: Panels shows [Alt-1] Workspaces, [Alt-2] Activities, [Alt-3] Files, [Alt-4] Summary; a filled dot marks each open panel. Open modals stack in opening order and share height equally. Closing one expands the others; reopening adds it at the bottom. Hide shortcuts stay visible regardless of focus or pinning. When unpinned, [Esc] closes the focused modal, or the last opened when no modal has focus, after dismissing autocomplete. Letters, numbers, or / focus Prompt; editing, paste, and submission keep modals open. Click a rail tab or press [Shift-Tab] to switch views.".to_string(),
+        "Pin: [Alt-A] or the header Pin toggle pins/unpins all column modals. Pinning with none open opens all four; unpinning then closes them. Otherwise unpinning restores overlays. Pinned modals reserve a column beside Transcript and hide on Changes without closing. They ignore [Esc]. Other shortcut hints and focused border color follow modal focus. Closing the last modal turns pin off. Open panels, their order, and pin behavior survive session switches and save globally for restart. Startup focuses Prompt; focus and scroll are not saved.".to_string(),
+        "Workspaces: [Up]/[Down] select, [Enter] opens session without stopping other runs; [Ctrl-W] creates workspace and first session; [Ctrl-N] creates session; [Ctrl-E] edits roots for new sessions only; [Ctrl-R] renames; [Ctrl-D] deletes with explicit confirmation; [Ctrl-H] shows retained history; [Ctrl-L] retries recovery. [Tab] changes form field, [Enter] saves, [Esc] cancels. Launch cwd never selects a workspace. Restart restores idle sessions, not interrupted runs.".to_string(),
         "Help: [F1] toggles this overlay; mouse wheel over Help scrolls this text.".to_string(),
         "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
         "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),

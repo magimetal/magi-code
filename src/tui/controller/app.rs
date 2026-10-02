@@ -407,6 +407,7 @@ impl MissionControlApp {
         redraw_requested |= self.reap_auth_worker(ui_state);
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
         redraw_requested |= self.reap_panel_layout_persistence(ui_state);
+        redraw_requested |= self.poll_workspaces(ui_state);
         if self.reap_settings_persistence_worker(ui_state) {
             refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);
             if self.settings_persistence.take_runtime_refresh_requested() {
@@ -675,6 +676,7 @@ impl MissionControlApp {
     }
 }
 pub(crate) struct MissionControlApp {
+    workspaces: workspaces::WorkspacesRuntime,
     side: side::SideRuntime,
     parked_sessions: std::collections::BTreeMap<
         crate::workspaces::ActiveInstanceId,
@@ -797,6 +799,7 @@ mod session_maintenance;
 mod session_setup;
 mod settings_persistence;
 mod system_prompt;
+mod workspaces;
 use fast_mode_persistence::FastModePersistenceRuntime;
 mod display_reducer;
 mod export;
@@ -892,6 +895,7 @@ impl MissionControlApp {
             session_setup: Default::default(),
             events,
             side,
+            workspaces: Default::default(),
             parked_sessions: Default::default(),
             instance_id,
             last_polled_session: None,

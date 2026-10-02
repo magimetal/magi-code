@@ -6,104 +6,103 @@ use crate::{
 };
 use std::path::PathBuf;
 
-/// Bind roots before reading project settings; never change process cwd.
+/// Resolve registry before project settings. Launch cwd never determines membership.
 pub(super) fn bind(
     args: &mut CliArgs,
-    paths: McPaths,
-    cwd: PathBuf,
+    mut paths: McPaths,
+    _cwd: PathBuf,
 ) -> AppResult<(McPaths, PathBuf)> {
+    if args.no_session {
+        return Err(AppError::usage(anyhow::anyhow!(
+            "--no-session is unavailable: work requires a workspace session"
+        )));
+    }
+    paths.workspace_required = true;
     let store = WorkspaceStore::for_config_root(&paths.root);
+    let inventory = runtime(store.inventory())?;
     let manager = SessionManager::new(paths.sessions.clone());
-    if let Some(workspace) = &args.workspace {
+    let instance = if let Some(workspace) = &args.workspace {
         let workspace = WorkspaceId::try_from(workspace.clone()).map_err(AppError::usage)?;
-        let instance = if let Some(instance) = &args.instance {
+        Some(if let Some(instance) = &args.instance {
             let instance = ActiveInstanceId::try_from(instance.clone()).map_err(AppError::usage)?;
             runtime(store.read_instance(&workspace, &instance))?
         } else {
-            runtime(store.create_isolated_instance(&workspace, "session", &Default::default()))?
-        };
-        let instance = runtime(store.ensure_instance_history(&instance, &manager))?;
-        args.resume = instance
-            .history_id
-            .as_ref()
-            .map(|id| id.as_str().to_owned());
-        let context = runtime(store.instance_context(&instance))?;
-        runtime(store.save_instance_setup(&context))?;
-        let cwd = context.cwd.clone();
-        return Ok((paths.with_instance(context), cwd));
-    }
-    let history = if let Some(id) = &args.resume {
-        Some(id.clone())
-    } else if args.continue_session {
-        runtime(manager.most_recent())?.map(|session| session.id().to_owned())
+            runtime(store.create_isolated_instance(
+                &workspace,
+                &crate::workspaces::random_session_name(),
+                &Default::default(),
+            ))?
+        })
+    } else if let Some(history) = &args.resume {
+        let history =
+            crate::sessions::validate_session_id(history.clone()).map_err(AppError::usage)?;
+        Some(
+            inventory.instances.iter().find(|instance| {
+                instance.history_id.as_ref().is_some_and(|id| id.as_str() == history)
+            }).cloned().ok_or_else(|| {
+                AppError::usage(anyhow::anyhow!(
+                    "--resume requires an active workspace history; load retained history through Workspaces"
+                ))
+            })?
+        )
     } else {
-        None
-    };
-    if args.continue_session && history.is_some() {
-        args.resume = history.clone();
-        args.continue_session = false;
-    }
-    if let Some(history) = history
-        && let Some(context) = runtime(store.context_for_history(&history))?
-    {
-        let cwd = context.cwd.clone();
-        runtime(store.save_instance_setup(&context))?;
-        return Ok((paths.with_instance(context), cwd));
-    }
-    if !args.no_session
-        && args.resume.is_none()
-        && !args.continue_session
-        && let Some(mut instance) = runtime(store.setup_for_cwd(&cwd))?
-    {
-        let mut context = runtime(store.instance_context(&instance))?;
-        let admission = instance
-            .history_id
+        inventory
+            .selected
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("saved setup has no history"))
-            .and_then(|history| {
-                manager
-                    .open_existing(history.as_str())?
-                    .admit_standalone_writer()
+            .and_then(|id| {
+                inventory
+                    .instances
+                    .iter()
+                    .find(|instance| &instance.id == id)
             })
-            .and_then(|session| {
-                session.admit_instance_writer(
-                    &store.instance_writer_target(&context.workspace_id, &context.instance_id),
-                )
-            });
-        let session = match admission {
-            Ok(session) => session,
-            Err(_) => {
-                eprintln!(
-                    "warning: saved session is unavailable or attached elsewhere; preserving its history and copies, starting a new idle workspace session"
-                );
-                instance = runtime(store.create_isolated_instance(
-                    &instance.workspace_id,
-                    "session",
-                    &Default::default(),
-                ))?;
-                instance = runtime(store.ensure_instance_history(&instance, &manager))?;
-                context = runtime(store.instance_context(&instance))?;
-                let history = instance.history_id.as_ref().expect("history admitted");
-                runtime(
-                    manager
-                        .open_existing(history.as_str())?
-                        .admit_standalone_writer()
-                        .and_then(|session| {
-                            session.admit_instance_writer(&store.instance_writer_target(
-                                &context.workspace_id,
-                                &context.instance_id,
-                            ))
-                        }),
+            .or_else(|| inventory.instances.first())
+            .cloned()
+    };
+    args.continue_session = false;
+    if let Some(instance) = instance {
+        let admission = (|| -> anyhow::Result<_> {
+            let instance = store.ensure_instance_history(&instance, &manager)?;
+            let context = store.instance_context(&instance)?;
+            let session = manager
+                .open_existing(
+                    instance
+                        .history_id
+                        .as_ref()
+                        .expect("history admitted")
+                        .as_str(),
                 )?
+                .admit_standalone_writer()?
+                .admit_instance_writer(
+                    &store.instance_writer_target(&context.workspace_id, &context.instance_id),
+                )?;
+            Ok((context, session))
+        })();
+        match admission {
+            Ok((context, session)) => {
+                runtime(store.save_instance_setup(&context))?;
+                args.resume = Some(session.id().to_owned());
+                args.startup_session = Some(session);
+                let cwd = context.cwd.clone();
+                return Ok((paths.with_instance(context), cwd));
             }
-        };
-        args.resume = Some(session.id().to_owned());
-        args.startup_session = Some(session);
-        runtime(store.save_instance_setup(&context))?;
-        let cwd = context.cwd.clone();
-        return Ok((paths.with_instance(context), cwd));
+            Err(error) => eprintln!(
+                "warning: workspace {} / {}: {error}; use Workspaces to retry or repair",
+                instance.workspace_id, instance.id
+            ),
+        }
     }
-    Ok((paths, cwd))
+    args.resume = None;
+    if args.initial_prompt.is_some() {
+        return Err(AppError::usage(anyhow::anyhow!(
+            "--prompt requires an available workspace session; create or select one in Workspaces first"
+        )));
+    }
+    // Neutral context loads global settings only, never launch-directory settings.
+    let cwd = paths.state.join("workspace-startup");
+    let mut neutral = McPaths::from_root_and_project_dir(paths.root.clone(), cwd.clone());
+    neutral.local_settings_file = None;
+    neutral.workspace_required = true;
+    Ok((neutral, cwd))
 }
 
 #[cfg(test)]

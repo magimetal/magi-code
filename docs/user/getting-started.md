@@ -53,13 +53,15 @@ Magi-code does not ask you to paste API keys into the interface. Set the provide
 
 ## Send a first prompt
 
+On first launch, create a workspace: enter its name and absolute repository path, then press `Enter`. Magi-code creates an isolated session; source files stay unchanged. Later launches restore workspace selection regardless of launch directory.
+
 Try a read-only task first:
 
 ```text
 Summarize this repository and identify its main entry points. Do not change files.
 ```
 
-Press `Enter` to submit. Mission Control shows responses in the transcript. Open Activity Tree from the header or with `Alt-1` to inspect tool activity.
+Press `Enter` to submit. Mission Control shows responses in the transcript. Open Activity Tree from the header or with `Alt-2` to inspect tool activity.
 
 Next, try a small change with a clear verification step:
 

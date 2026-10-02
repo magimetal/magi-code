@@ -802,6 +802,8 @@ impl RewindModalState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModalKind {
+    Workspaces,
+    WorkspaceEditor,
     Summary,
     ActivityTree,
     SessionFiles,
@@ -839,6 +841,7 @@ pub(crate) struct SubagentViewerState {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct ModalState {
+    pub(crate) workspaces: crate::tui::workspaces::WorkspacesPane,
     pub(crate) header_modals: Vec<ModalKind>,
     pub(crate) focused_header_modal: Option<ModalKind>,
     pub(crate) header_modals_pinned: bool,
@@ -917,6 +920,9 @@ impl MissionControlState {
     }
 
     pub(crate) fn top_modal(&self) -> Option<ModalKind> {
+        if self.modals.workspaces.form.is_some() {
+            return Some(ModalKind::WorkspaceEditor);
+        }
         if self.modals.tools_modal.is_some() {
             return Some(ModalKind::Tools);
         }

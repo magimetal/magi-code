@@ -2,146 +2,163 @@ use super::*;
 use clap::Parser;
 
 #[test]
-fn workspace_attachment_resume_and_continue_keep_persisted_identity_and_copies() {
+fn conflicting_launch_directories_restore_same_workspace_identity_and_roots() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source");
-    std::fs::create_dir(&source).unwrap();
-    std::fs::write(source.join("file.txt"), "original").unwrap();
-    let paths = McPaths::from_root_and_project_dir(temp.path().join("config"), source.clone());
-    let store = WorkspaceStore::for_config_root(&paths.root);
+    let other = temp.path().join("other");
+    std::fs::create_dir_all(source.join(".magi-code")).unwrap();
+    std::fs::create_dir_all(other.join(".magi-code")).unwrap();
+    std::fs::write(source.join(".magi-code/settings.json"), "invalid project A").unwrap();
+    std::fs::write(other.join(".magi-code/settings.json"), "invalid project B").unwrap();
+    let root = temp.path().join("config");
+    let paths = McPaths::from_root_and_project_dir(root.clone(), source.clone());
+    let store = WorkspaceStore::for_config_root(&root);
     let workspace = store
-        .create_workspace("workspace", std::slice::from_ref(&source))
-        .unwrap();
-    let mut args =
-        CliArgs::try_parse_from(["magi-code", "--workspace", &workspace.id.to_string()]).unwrap();
-    let (bound, cwd) = bind(&mut args, paths.clone(), source.clone()).unwrap();
-    let context = bound.instance.as_ref().unwrap();
-    assert_eq!(cwd, context.cwd);
-    assert_ne!(cwd, source);
-    let history = args.resume.as_ref().unwrap();
-    assert_eq!(context.history_id.as_ref().unwrap().as_str(), history);
-    std::fs::write(context.roots[0].copy.join("file.txt"), "edited").unwrap();
-    for arguments in [
-        vec![
-            "magi-code".into(),
-            "--workspace".into(),
-            workspace.id.to_string(),
-            "--instance".into(),
-            context.instance_id.to_string(),
-        ],
-        vec!["magi-code".into(), "--resume".into(), history.clone()],
-        vec!["magi-code".into(), "--continue".into()],
-    ] {
-        let mut args = CliArgs::try_parse_from(arguments).unwrap();
-        let (resumed, resumed_cwd) = bind(&mut args, paths.clone(), source.clone()).unwrap();
-        assert_eq!(resumed.instance, bound.instance);
-        assert_eq!(resumed_cwd, cwd);
-        assert_eq!(args.resume.as_ref(), Some(history));
-    }
-    assert_eq!(
-        std::fs::read_to_string(source.join("file.txt")).unwrap(),
-        "original"
-    );
-    let fork = store
-        .fork_isolated_instance(context, &Default::default())
-        .unwrap();
-    let fork = store
-        .ensure_instance_history(&fork, &SessionManager::new(paths.sessions.clone()))
-        .unwrap();
-    let fork_context = store.instance_context(&fork).unwrap();
-    assert_ne!(fork_context.instance_id, context.instance_id);
-    assert_eq!(fork_context.roots[0].source, context.roots[0].source);
-    assert_eq!(
-        std::fs::read_to_string(fork_context.roots[0].copy.join("file.txt")).unwrap(),
-        "edited"
-    );
-    std::fs::write(fork_context.roots[0].copy.join("file.txt"), "fork-edited").unwrap();
-    assert_eq!(
-        std::fs::read_to_string(context.roots[0].copy.join("file.txt")).unwrap(),
-        "edited"
-    );
-}
-
-#[test]
-fn concurrent_empty_instance_attachment_admits_one_history() {
-    let temp = tempfile::tempdir().unwrap();
-    let source = temp.path().join("source");
-    std::fs::create_dir(&source).unwrap();
-    let paths = McPaths::from_root_and_project_dir(temp.path().join("config"), source.clone());
-    let store = WorkspaceStore::for_config_root(&paths.root);
-    let workspace = store
-        .create_workspace("workspace", std::slice::from_ref(&source))
+        .create_workspace("project", std::slice::from_ref(&source))
         .unwrap();
     let instance = store
-        .create_isolated_instance(&workspace.id, "empty", &Default::default())
+        .create_isolated_instance(&workspace.id, "amber-pine", &Default::default())
         .unwrap();
-    let histories = std::thread::scope(|scope| {
-        let jobs = (0..2)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut args = CliArgs::try_parse_from([
-                        "magi-code",
-                        "--workspace",
-                        &workspace.id.to_string(),
-                        "--instance",
-                        &instance.id.to_string(),
-                    ])
-                    .unwrap();
-                    bind(&mut args, paths.clone(), source.clone()).unwrap();
-                    args.resume.unwrap()
-                })
-            })
-            .collect::<Vec<_>>();
-        jobs.into_iter()
-            .map(|job| job.join().unwrap())
-            .collect::<Vec<_>>()
-    });
-    assert_eq!(histories[0], histories[1]);
-    assert_eq!(
-        SessionManager::new(paths.sessions)
-            .list_metadata_summaries()
-            .unwrap()
-            .len(),
-        1
-    );
+    let instance = store
+        .ensure_instance_history(&instance, &SessionManager::new(paths.sessions.clone()))
+        .unwrap();
+    let context = store.instance_context(&instance).unwrap();
+    store.save_instance_setup(&context).unwrap();
+    let workspace_id = workspace.id.to_string();
+    let instance_id = instance.id.to_string();
+    let history_id = instance.history_id.as_ref().unwrap().as_str();
+    for cwd in [source, other] {
+        for flags in [
+            vec!["magi-code"],
+            vec!["magi-code", "--continue"],
+            vec!["magi-code", "--update-restart"],
+            vec!["magi-code", "--resume", history_id],
+            vec![
+                "magi-code",
+                "--workspace",
+                &workspace_id,
+                "--instance",
+                &instance_id,
+            ],
+        ] {
+            let mut args = CliArgs::parse_from(flags);
+            let (bound, actual_cwd) = bind(
+                &mut args,
+                McPaths::from_root_and_project_dir(root.clone(), cwd.clone()),
+                cwd.clone(),
+            )
+            .unwrap();
+            assert_eq!(bound.instance.as_deref(), Some(&context));
+            assert_eq!(actual_cwd, context.cwd);
+            assert!(args.initial_prompt.is_none());
+            assert!(args.startup_session.is_some());
+            assert_eq!(bound.project_settings_file, context.manifest_path);
+        }
+    }
+    assert_eq!(store.inventory().unwrap().instances.len(), 1);
 }
 
 #[test]
-fn startup_restores_idle_setup_and_recovers_locked_history_without_running_work() {
+fn empty_registry_uses_neutral_context_and_requires_workspace_for_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths =
+        McPaths::from_root_and_project_dir(temp.path().join("config"), temp.path().to_owned());
+    let mut args = CliArgs::parse_from(["magi-code"]);
+    let (bound, cwd) = bind(&mut args, paths.clone(), temp.path().to_owned()).unwrap();
+    assert!(bound.workspace_required);
+    assert!(bound.instance.is_none());
+    assert!(bound.local_settings_file.is_none());
+    assert_eq!(cwd, paths.state.join("workspace-startup"));
+    assert!(args.startup_session.is_none());
+    for flags in [
+        vec!["magi-code", "--prompt", "hello"],
+        vec!["magi-code", "--no-session"],
+        vec!["magi-code", "--resume", "standalone"],
+    ] {
+        assert!(
+            bind(
+                &mut CliArgs::parse_from(flags),
+                paths.clone(),
+                temp.path().to_owned()
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn damaged_instance_and_locked_history_remain_visible_without_creating_replacements() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source");
     std::fs::create_dir(&source).unwrap();
     let paths = McPaths::from_root_and_project_dir(temp.path().join("config"), source.clone());
     let store = WorkspaceStore::for_config_root(&paths.root);
     let workspace = store
-        .create_workspace("workspace", std::slice::from_ref(&source))
+        .create_workspace("project", std::slice::from_ref(&source))
         .unwrap();
-    let mut args = CliArgs::parse_from(["magi-code", "--workspace", &workspace.id.to_string()]);
-    let (bound, cwd) = bind(&mut args, paths.clone(), source.clone()).unwrap();
-    let original = bound.instance.unwrap();
-    let mut restart = CliArgs::parse_from(["magi-code"]);
-    let (restored, restored_cwd) = bind(&mut restart, paths.clone(), source.clone()).unwrap();
-    assert_eq!(
-        restored.instance.as_ref().unwrap().instance_id,
-        original.instance_id
-    );
-    assert_eq!(restored_cwd, cwd);
-    assert!(restart.initial_prompt.is_none());
-    let retained_worker = restart.startup_session.take().unwrap();
-    let mut contender = CliArgs::parse_from(["magi-code"]);
-    let (fallback, _) = bind(&mut contender, paths.clone(), source).unwrap();
-    assert_ne!(
-        fallback.instance.as_ref().unwrap().instance_id,
-        original.instance_id
-    );
-    assert!(contender.initial_prompt.is_none());
-    assert!(cwd.exists());
-    assert!(retained_worker.path().exists());
+    let broken = store
+        .create_isolated_instance(&workspace.id, "broken", &Default::default())
+        .unwrap();
+    let healthy = store
+        .create_isolated_instance(&workspace.id, "healthy", &Default::default())
+        .unwrap();
+    let healthy = store
+        .ensure_instance_history(&healthy, &SessionManager::new(paths.sessions.clone()))
+        .unwrap();
+    std::fs::write(
+        paths
+            .root
+            .join("workspaces")
+            .join(workspace.id.to_string())
+            .join("instances")
+            .join(format!("{}.json", broken.id)),
+        "broken JSON",
+    )
+    .unwrap();
+    let inventory = store.inventory().unwrap();
+    assert_eq!(inventory.instances.len(), 1);
     assert!(
-        SessionManager::new(paths.sessions)
-            .open(retained_worker.id().to_owned())
-            .unwrap()
-            .admit_standalone_writer()
-            .is_err()
+        inventory
+            .errors
+            .iter()
+            .any(|message| message.contains(&broken.id.to_string()))
     );
+    let mut first = CliArgs::parse_from(["magi-code"]);
+    let (selected, _) = bind(&mut first, paths.clone(), source.clone()).unwrap();
+    assert_eq!(selected.instance.unwrap().instance_id, healthy.id);
+    let mut second = CliArgs::parse_from(["magi-code"]);
+    let (locked, _) = bind(&mut second, paths.clone(), source).unwrap();
+    assert!(locked.instance.is_none());
+    assert!(second.startup_session.is_none());
+    assert_eq!(store.inventory().unwrap().instances.len(), 1);
+    assert_eq!(store.inventory().unwrap().errors.len(), 1);
+}
+
+#[test]
+fn explicit_workspace_launch_saves_selection_for_continue_with_prompt() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let paths = McPaths::from_root_and_project_dir(temp.path().join("config"), source.clone());
+    let store = WorkspaceStore::for_config_root(&paths.root);
+    let workspace = store
+        .create_workspace("Project", std::slice::from_ref(&source))
+        .unwrap();
+    store
+        .create_isolated_instance(&workspace.id, "earlier-session", &Default::default())
+        .unwrap();
+    let mut explicit = CliArgs::parse_from(["magi-code", "--workspace", &workspace.id.to_string()]);
+    let (selected, _) = bind(&mut explicit, paths.clone(), source.clone()).unwrap();
+    let instance = selected.instance.unwrap();
+    assert_eq!(
+        store.inventory().unwrap().selected.as_ref(),
+        Some(&instance.instance_id)
+    );
+    drop(explicit);
+    let mut continued =
+        CliArgs::parse_from(["magi-code", "--continue", "--prompt", "inspect roots"]);
+    let (restored, _) = bind(&mut continued, paths, source).unwrap();
+    assert_eq!(restored.instance.as_deref(), Some(instance.as_ref()));
+    assert_eq!(continued.initial_prompt.as_deref(), Some("inspect roots"));
+    assert_eq!(store.inventory().unwrap().instances.len(), 2);
 }

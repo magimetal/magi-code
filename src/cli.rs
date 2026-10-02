@@ -192,13 +192,17 @@ pub struct CliArgs {
     )]
     pub theme: Option<String>,
 
-    #[arg(long, help = "Do not create or attach to a session")]
+    #[arg(long, help = "Unavailable: work requires a workspace session")]
     pub no_session: bool,
 
-    #[arg(long = "continue", help = "Continue the most recent session")]
+    #[arg(long = "continue", help = "Restore selected workspace session")]
     pub continue_session: bool,
 
-    #[arg(long, value_name = "SESSION_ID", help = "Resume a specific session")]
+    #[arg(
+        long,
+        value_name = "SESSION_ID",
+        help = "Resume an active workspace history"
+    )]
     pub resume: Option<String>,
 
     #[arg(long, value_name = "WORKSPACE_ID", conflicts_with_all = ["no_session", "resume", "continue_session"], help = "Create an isolated session in a logical workspace")]
@@ -353,7 +357,9 @@ pub fn run(mut args: CliArgs) -> AppResult<()> {
     let commands = CommandRegistry::mvp();
 
     let manager = SessionManager::new(paths.sessions.clone());
-    let (active_session, session_start_source) = if args.no_session {
+    let (active_session, session_start_source) = if args.no_session
+        || (paths.workspace_required && paths.instance.is_none())
+    {
         (None, None)
     } else if let Some(id) = args.resume {
         let id = crate::sessions::validate_session_id(id).map_err(AppError::usage)?;

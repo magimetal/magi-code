@@ -117,6 +117,9 @@ impl MissionControlApp {
             &mut state,
             &self.settings.tui.panel_layout,
         );
+        if self.config.paths.workspace_required && self.state.current_session.is_none() {
+            state.focus_header_modal(state::ModalKind::Workspaces);
+        }
         state.images.borrow_mut().sync_policy(
             &self.state.cwd,
             self.settings.tools.view_image.absolute_paths,

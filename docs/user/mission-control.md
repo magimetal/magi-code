@@ -25,15 +25,18 @@ Find where configuration is loaded. Explain current precedence, then add support
 
 The transcript shows your prompts and the agent's responses. Use `Shift-Tab` to switch between Transcript and Changes, which shows worktree changes and review comments. `Tab` moves between Prompt and Transcript, or between the Changes columns.
 
-The header shows `[Alt+1-3] [ ] Activities, [ ] Files, [ ] Summary • [Alt-A] Pin` on the first row and `[Shift-Tab] Cycle Tabs` on the second, both right-aligned. Open panels use `[•]` and the active color. Click a label or use its shortcut to toggle a right-side modal:
+The header shows `[Alt+1-4] [ ] Workspaces, [ ] Activities, [ ] Files, [ ] Summary • [Alt-A] Pin` on the first row and `[Shift-Tab] Cycle Tabs` on the second, both right-aligned. Open panels use `[•]` and the active color. Click a label or use its shortcut to toggle a right-side modal:
 
-- `Alt-1`: Activity Tree, with tools and subagents. Select an activity to inspect its captured output.
-- `Alt-2`: Session Files, with recorded reads, writes, and edits.
-- `Alt-3`: Summary, with optional session progress summaries.
+- `Alt-1`: Workspaces, with all registered projects, active sessions, status markers, and retained history. See [workspace sessions](../features/workspace-sessions.md).
+- `Alt-2`: Activity Tree, with tools and subagents. Select an activity to inspect its captured output.
+- `Alt-3`: Session Files, with recorded reads, writes, and edits.
+- `Alt-4`: Summary, with optional session progress summaries.
 
 Open several header modals to stack them top-to-bottom in opening order, sharing available height equally. Closing one expands the others; reopening adds it at the bottom. Letters, numbers, and `/` focus Prompt without closing them; clicking Prompt also focuses it. With modals unpinned, `Tab` cycles only Prompt and Transcript unless autocomplete accepts it. Rail clicks and `Shift-Tab` switch views while keeping the stack open. A close button or header toggle closes only its modal. `Esc` dismisses prompt autocomplete first, then closes the focused unpinned modal, or the last opened when no modal has focus.
 
-Click **Pin** in the header or press `Alt-A` to pin all column modals beside Transcript. If none are open, pinning opens all three and unpinning closes them. Otherwise unpinning restores overlays. Transcript narrows to make room instead of sitting behind them. Pinned modals hide on Changes and return when you switch back, keeping their order and scroll positions. `Tab` then cycles Prompt, Transcript, and open modals in opening order. Pinned modals ignore `Esc`; use their top-right Hide control or `Alt-1/2/3`. Hide shortcuts stay visible whether pinned or not; other shortcut hints and the focused border color appear only on the focused modal. Closing the last modal turns pin off. Switching sessions keeps your panel layout and pin state while replacing session content. Open panels, their order, and pin behavior save automatically in global settings and return on restart. Startup focuses Prompt; scroll positions and keyboard focus are not saved.
+Click **Pin** in the header or press `Alt-A` to pin all column modals beside Transcript. If none are open, pinning opens all four and unpinning closes them. Otherwise unpinning restores overlays. Transcript narrows to make room instead of sitting behind them. Pinned modals hide on Changes and return when you switch back, keeping their order and scroll positions. `Tab` then cycles Prompt, Transcript, and open modals in opening order. Pinned modals ignore `Esc`; use their top-right Hide control or `Alt-1/2/3/4`. Hide shortcuts stay visible whether pinned or not; other shortcut hints and the focused border color appear only on the focused modal. Closing the last modal turns pin off. Switching sessions keeps your panel layout and pin state while replacing session content. Open panels, their order, and pin behavior save automatically in global settings and return on restart. Startup focuses Prompt; scroll positions and keyboard focus are not saved.
+
+First launch opens workspace creation. Provide a name and absolute root paths separated by `;`; one first session is created automatically. In Workspaces, `Ctrl-W` creates a workspace, `Ctrl-N` creates a session, `Ctrl-E` edits roots for new sessions only, `Ctrl-R` renames, `Ctrl-D` deletes with confirmation, `Ctrl-H` shows history, and `Ctrl-L` retries recovery. Session deletion keeps history; workspace deletion loses it.
 
 ## Add repository context
 
@@ -97,7 +100,7 @@ Run `/help` for the complete list.
 | `Tab` | Move between panes. |
 | `Shift-Tab` | Switch Transcript/Changes. |
 | `F1` | Open help. |
-| `Alt-1` / `Alt-2` / `Alt-3` | Toggle Activity Tree / Session Files / Summary. |
+| `Alt-1` / `Alt-2` / `Alt-3` / `Alt-4` | Toggle Workspaces / Activity Tree / Session Files / Summary. |
 | `Alt-C` | Recall queued guidance or request cancellation. |
 | `Ctrl-D` | Exit. |
 | `Esc` | Close unpinned modal or return focus to prompt; pinned column modals stay open. |

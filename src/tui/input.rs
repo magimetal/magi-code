@@ -178,6 +178,9 @@ pub(crate) enum InputAction {
     Submit(String),
     SelectModel(String),
     SelectSession(String),
+    WorkspaceKey(KeyEvent, usize),
+    WorkspaceMouse(crossterm::event::MouseEvent, ratatui::layout::Rect),
+    WorkspacePaste(RedactedInputText),
     PreviewTheme(String),
     ConfirmTheme,
     CancelTheme,
@@ -301,6 +304,7 @@ pub(crate) enum DisplayCommand {
     Scroll(ScrollCommand),
     ToggleSummary,
     ToggleSummaryModal,
+    ToggleWorkspacesModal,
     ToggleActivityTreeModal,
     ToggleSessionFilesModal,
     ToggleHeaderModalsPinned,
@@ -722,22 +726,41 @@ fn classify_key_inner_at(
         theme_query_visible: viewports.theme_query_visible,
     };
 
+    if state.top_modal() == Some(super::state::ModalKind::WorkspaceEditor) {
+        return InputCommand::action(InputAction::WorkspaceKey(key, 1));
+    }
     if state.header_modal_visible() {
         let toggle = match (key.code, key.modifiers) {
-            (KeyCode::Char('3'), KeyModifiers::ALT) => Some(DisplayCommand::ToggleSummaryModal),
-            (KeyCode::Char('1'), KeyModifiers::ALT) => {
+            (KeyCode::Char('1'), KeyModifiers::ALT) => Some(DisplayCommand::ToggleWorkspacesModal),
+            (KeyCode::Char('4'), KeyModifiers::ALT) => Some(DisplayCommand::ToggleSummaryModal),
+            (KeyCode::Char('2'), KeyModifiers::ALT) => {
                 Some(DisplayCommand::ToggleActivityTreeModal)
             }
             (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
                 Some(DisplayCommand::Focus(FocusCommand::ActivityTree))
             }
-            (KeyCode::Char('2'), KeyModifiers::ALT) => {
+            (KeyCode::Char('3'), KeyModifiers::ALT) => {
                 Some(DisplayCommand::ToggleSessionFilesModal)
             }
             _ => None,
         };
         if let Some(command) = toggle {
             return InputCommand::display(command);
+        }
+        if state.modals.workspaces.loading && key.code == KeyCode::Esc {
+            return InputCommand::action(InputAction::WorkspaceKey(key, 1));
+        }
+        if state.modals.focused_header_modal == Some(super::state::ModalKind::Workspaces)
+            && (matches!(
+                key.code,
+                KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Enter
+            ) || (key.modifiers == KeyModifiers::CONTROL
+                && matches!(
+                    key.code,
+                    KeyCode::Char('w' | 'n' | 'e' | 'r' | 'd' | 'h' | 'l')
+                )))
+        {
+            return InputCommand::action(InputAction::WorkspaceKey(key, 10));
         }
         if !state.prompt_accepts_input()
             && let Some(ch) =
@@ -766,6 +789,7 @@ fn classify_key_inner_at(
                 return InputCommand::None;
             }
             return InputCommand::display(match state.top_modal() {
+                Some(super::state::ModalKind::Workspaces) => DisplayCommand::ToggleWorkspacesModal,
                 Some(super::state::ModalKind::Summary) => DisplayCommand::ToggleSummaryModal,
                 Some(super::state::ModalKind::ActivityTree) => {
                     DisplayCommand::ToggleActivityTreeModal
@@ -1110,6 +1134,9 @@ fn classify_keybinding_action(
             InputCommand::display(DisplayCommand::ToggleHeaderModalsPinned)
         }
         KeyCommand::OpenActivityDetail => InputCommand::display(DisplayCommand::OpenActivityDetail),
+        KeyCommand::ToggleWorkspacesModal => {
+            InputCommand::display(DisplayCommand::ToggleWorkspacesModal)
+        }
         KeyCommand::ToggleSummaryModal => InputCommand::display(DisplayCommand::ToggleSummaryModal),
         KeyCommand::ToggleActivityTreeModal => {
             InputCommand::display(DisplayCommand::ToggleActivityTreeModal)
@@ -1423,6 +1450,11 @@ pub(crate) fn classify_paste_with_all_viewports(
 ) -> InputCommand {
     if text.is_empty() {
         return InputCommand::None;
+    }
+    if state.top_modal() == Some(super::state::ModalKind::WorkspaceEditor) {
+        return InputCommand::action(InputAction::WorkspacePaste(RedactedInputText::new(
+            text.to_owned(),
+        )));
     }
     if state.top_modal().is_none() && state.diff.dialog.is_some() {
         return InputCommand::display(DisplayCommand::Diff(super::diff::DiffCommand::Paste(

@@ -2,6 +2,14 @@
 
 Workspace manifests live under `$MC_HOME/workspaces`. Instance IDs identify working copies; history IDs identify JSONL conversations. Removing copies does not remove their histories, compaction archives, or checkpoints.
 
+## Workspaces pane
+
+`Alt-1` opens Workspaces. Arrow keys select a row; `Enter` opens an active session without stopping other sessions. Status markers show running, idle, interrupted, error, and needs-input, including approvals waiting in an unselected session. Model and thinking controls remain in Prompt.
+
+`Ctrl-W` creates a workspace from a name and absolute roots separated by `;`, then creates its first isolated session. `Ctrl-N` creates another session with a random-word name; names must be nonempty, printable, and at most 120 characters. `Ctrl-E` edits roots for new sessions only. `Ctrl-R` renames a session. `Ctrl-D` deletes selected session copies or an entire workspace after typing `DELETE`. Session deletion retains history; workspace deletion loses all retained history. Both discard uncommitted changes and local-only commits, never source roots.
+
+`Ctrl-H` shows workspace histories separately from active instances. Select a destination session in that workspace first, then a history row; `Enter` opens a confirmation requiring `LOAD`. Loading keeps destination working directories and branches. `Ctrl-L` retries recovery. `Esc` cancels forms or requests cancellation of pending workspace work; already-published records remain visible.
+
 ## Rename or remove copies
 
 Find IDs with `magi-code workspaces list`. Quit processes attached to the instance before rename, removal, or recovery. Idle attachment still holds exclusive admission; a running tool, provider, title, or summary worker can keep cleanup blocked after cancellation.
@@ -36,9 +44,9 @@ Saved model selection is restored only when cached, enabled, and ready. Otherwis
 
 ## Restart
 
-Selection is saved per workspace, including switches back to parked sessions. Writes run off the UI thread; rapid switches keep the latest visible selection, and shutdown flushes it. Launching without session flags from an unambiguous matching source root or copy restores its selected setup and history. An unrelated cwd is unaffected. Explicit `--workspace WORKSPACE_ID --instance INSTANCE_ID` selects a particular setup.
+Selection is saved globally, including switches back to parked sessions. Writes run off the UI thread; rapid switches keep the latest visible selection, and shutdown flushes it. Startup loads the registry before project settings, instructions, skills, MCP, and tools. Launch cwd never determines membership or selection. `--continue` restores the saved selection; without a saved selection, startup selects an available active instance. `--resume HISTORY_ID` requires an active workspace history. `--workspace WORKSPACE_ID --instance INSTANCE_ID` selects a particular setup; omitting `--instance` creates fresh copies.
 
-Restart never queues an interrupted prompt. If automatic restoration finds a busy or unavailable history, it preserves that instance and creates a new idle isolated session in the workspace, with a warning. Explicit resume still rejects contention.
+Restart restores all active instances, including empty conversations, without queuing agent runs, approvals, or steering. Busy histories, missing roots, and damaged records remain recovery rows; startup never creates replacement sessions for them. An empty registry opens workspace creation. `--no-session` is rejected; `--prompt` requires an available workspace session. Updater restart attaches the exact active history without replaying the initial prompt.
 
 ## Delete workspace and history
 

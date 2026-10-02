@@ -8,9 +8,8 @@ Use Mission Control for terminal conversations. The only shipped binary is `magi
 
 ```sh
 magi-code                         # open Mission Control
-magi-code --no-session            # Mission Control without session persistence
-magi-code --continue              # continue the most recent session, or create one if none exists
-magi-code --resume <SESSION_ID>   # resume a specific session
+magi-code --continue              # restore saved workspace selection
+magi-code --resume <SESSION_ID>   # resume an active workspace history
 magi-code --provider local-provider # override provider
 magi-code --model gpt-5.5         # override model
 magi-code --version               # print the installed magi-code version and exit
@@ -21,7 +20,7 @@ magi-code --prompt "Prompt"       # Mission Control with an initial prompt
 
 Mission Control requires TTY stdin/stdout. `--prompt` supplies an initial prompt and rejects whitespace-only text. magi-code has no non-interactive conversation mode or positional prompt.
 
-Invalid `--resume` IDs are usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1) without exposing paths or saved content. `--continue` resumes the latest eligible session or creates one. Neither attachment flag works with `--no-session`.
+Startup uses the workspace registry, never launch cwd. Empty registries open creation; unavailable sessions remain recovery rows. `--resume` requires an active workspace history; malformed IDs and unregistered histories are usage errors (exit 2). `--continue` restores saved selection without creating a replacement. `--no-session` is rejected. `--prompt` requires an available workspace session. See [workspace sessions](workspace-sessions.md).
 
 ### Mission Control startup queue
 

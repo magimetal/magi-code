@@ -7,6 +7,7 @@ fn header_panel_controls_and_borders_follow_focus() {
     use crate::tui::state::ModalKind;
     let mut state = MissionControlState::default();
     let modals = [
+        ModalKind::Workspaces,
         ModalKind::ActivityTree,
         ModalKind::SessionFiles,
         ModalKind::Summary,
@@ -20,6 +21,7 @@ fn header_panel_controls_and_borders_follow_focus() {
         state.modals.header_modals_pinned = pinned;
         for focus in [
             None,
+            Some(ModalKind::Workspaces),
             Some(ModalKind::Summary),
             Some(ModalKind::ActivityTree),
             Some(ModalKind::SessionFiles),
@@ -273,7 +275,7 @@ fn summary_toggle_overlays_right_panel_without_resizing_body() {
         assert_eq!(summary.right(), layout.right_column_rail.unwrap().x);
         assert!(find_text(buffer, "[•] Summary").is_some());
         assert!(find_text_in_area(buffer, summary, "No summary yet.").is_some());
-        assert!(find_text_in_area(buffer, summary, "[Alt-3] Hide").is_some());
+        assert!(find_text_in_area(buffer, summary, "[Alt-4] Hide").is_some());
         assert_eq!(buffer[(summary.x, summary.y)].symbol(), "┌");
         state.toggle_summary_modal();
         terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -872,11 +874,12 @@ fn header_toggles_share_painted_and_clickable_rectangles() {
         terminal.draw(|frame| draw(frame, &state)).unwrap();
         let layout = layout_for(area, &state);
         let toggles = header_toggle_areas(layout.header, &state);
-        for (toggle, label) in
-            toggles
-                .into_iter()
-                .zip(["[ ] Activities", "[•] Files", "[ ] Summary"])
-        {
+        for (toggle, label) in toggles.into_iter().zip([
+            "[ ] Workspaces",
+            "[ ] Activities",
+            "[•] Files",
+            "[ ] Summary",
+        ]) {
             if let Some(toggle) = toggle {
                 assert!(toggle.right() <= layout.header.right());
                 assert_eq!(layout.pane_at(toggle.x, toggle.y), None);
@@ -897,9 +900,10 @@ fn header_toggles_share_painted_and_clickable_rectangles() {
                 &label[label.len() - usize::from(pin.width)..],
             );
         }
-        if width >= 80 {
+        if width >= 100 {
             let buffer = terminal.backend().buffer();
-            let label = "[Alt+1-3] [ ] Activities, [•] Files, [ ] Summary • [Alt-A] Pin";
+            let label =
+                "[Alt+1-4] [ ] Workspaces, [ ] Activities, [•] Files, [ ] Summary • [Alt-A] Pin";
             let panels = find_text_in_area(buffer, layout.header, label).unwrap();
             assert_eq!(panels.1, layout.header.y);
             assert_eq!(
@@ -913,7 +917,7 @@ fn header_toggles_share_painted_and_clickable_rectangles() {
             );
             for (index, toggle) in toggles.into_iter().enumerate() {
                 let toggle = toggle.unwrap();
-                let style = if index == 1 {
+                let style = if index == 2 {
                     state.theme.accent(false)
                 } else {
                     state.theme.muted(false)
@@ -1228,7 +1232,7 @@ fn session_files_and_activity_details_render_only_when_opened() {
     terminal.draw(|frame| draw(frame, &state)).unwrap();
     let text = rendered_text_in_area(terminal.backend().buffer(), area);
     assert!(text.contains("modal.rs R"));
-    assert!(text.contains("[Alt-2] Hide [X]"));
+    assert!(text.contains("[Alt-3] Hide [X]"));
     assert!(!text.contains("Selected Activity Detail"));
     state.focus_summary();
     terminal.draw(|frame| draw(frame, &state)).unwrap();
@@ -1244,4 +1248,49 @@ fn session_files_and_activity_details_render_only_when_opened() {
     assert!(text.contains("Selected Activity Detail"));
     assert!(text.contains("[Esc] close [X]"));
     assert!(text.contains("id: modal-activity"));
+}
+
+#[test]
+fn workspace_rows_remain_selectable_across_small_stacked_and_pinned_layouts() {
+    use crate::tui::{
+        state::ModalKind,
+        workspaces::{WorkspaceRow, WorkspaceTarget},
+    };
+    let mut state = MissionControlState::default();
+    state.modals.workspaces.rows = (0..100)
+        .map(|index| WorkspaceRow {
+            target: WorkspaceTarget::Recovery,
+            name: format!("session-{index} with a long name /long/root/path/that/does/not/fit"),
+            status: "[needs-input]".into(),
+            current: false,
+        })
+        .collect();
+    state.modals.workspaces.selected = 99;
+    for modal in [
+        ModalKind::ActivityTree,
+        ModalKind::SessionFiles,
+        ModalKind::Summary,
+        ModalKind::Workspaces,
+    ] {
+        state.focus_header_modal(modal);
+    }
+    for (width, height) in [(30, 12), (60, 20), (120, 40)] {
+        for pinned in [false, true] {
+            state.modals.header_modals_pinned = pinned;
+            let area = Rect::new(0, 0, width, height);
+            let layout = layout_for(area, &state);
+            let pane = layout.workspaces.unwrap();
+            assert!(pane.right() <= area.right());
+            assert!(pane.bottom() <= layout.prompt.y);
+            let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| draw(frame, &state)).unwrap();
+            if pane.height >= 3 && pane.width >= 17 {
+                assert!(
+                    rendered_text_in_area(terminal.backend().buffer(), pane)
+                        .contains("[needs-input]")
+                );
+            }
+            assert_eq!(state.modals.workspaces.selected, 99);
+        }
+    }
 }

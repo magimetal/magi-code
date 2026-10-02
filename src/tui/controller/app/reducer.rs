@@ -20,6 +20,11 @@ impl MissionControlApp {
         admitted_session: Option<Session>,
         ui_state: &mut state::MissionControlState,
     ) {
+        if self.workspaces.is_pending() {
+            ui_state.status =
+                "Workspace restoration or operation pending; wait before switching".into();
+            return;
+        }
         if self.session_maintenance.is_pruning() {
             ui_state.status = "session pruning in progress; please wait".into();
             return;
@@ -201,6 +206,23 @@ impl MissionControlApp {
             return AppControlFlow::Continue;
         }
         match action {
+            input::InputAction::WorkspaceKey(key, rows) => self.workspace_key(key, rows, ui_state),
+            input::InputAction::WorkspaceMouse(mouse, area) => {
+                self.workspace_mouse(mouse, area, ui_state)
+            }
+            input::InputAction::WorkspacePaste(text) => {
+                let text = text.into_inner();
+                if let Some(form) = &mut ui_state.modals.workspaces.form {
+                    let field = if form.edit_roots {
+                        &mut form.roots
+                    } else {
+                        &mut form.name
+                    };
+                    if field.value().len().saturating_add(text.len()) <= 16 * 1024 {
+                        field.insert_str(text.as_str());
+                    }
+                }
+            }
             input::InputAction::SettingsEditorKey(key) => {
                 self.handle_settings_editor_key(key, ui_state)
             }

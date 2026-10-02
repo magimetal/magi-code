@@ -14,8 +14,8 @@
 <p><a href="/docs/">Feature docs index</a> · <a href="https://github.com/magimetal/magi-code/blob/main/README.md">Repository README</a></p>
 <h2 id="choose-where-settings-live"><a href="#choose-where-settings-live" aria-label="Link to this section">Choose where settings live</a></h2>
 <p>Runtime state defaults to <code>~/.magi-code</code>. Set an absolute <code>MC_HOME</code> for a separate profile or test run:</p>
-<pre tabindex="0"><code class="language-sh">MC_HOME=/tmp/mc-local cargo run --bin magi-code -- --no-session</code></pre>
-<p>Global non-secret settings live in <code>$MC_HOME/settings.json</code> (or <code>~/.magi-code/settings.json</code>). Project overrides live in <code>&lt;cwd&gt;/.magi-code/settings.json</code>. magi-code checks only the current directory, not its parents.</p>
+<pre tabindex="0"><code class="language-sh">MC_HOME=/tmp/mc-local cargo run --bin magi-code</code></pre>
+<p>Global non-secret settings live in <code>$MC_HOME/settings.json</code> (or <code>~/.magi-code/settings.json</code>). Workspace project overrides live in its logical manifest, shared by its sessions. The registry selects workspace context before settings load; launch-directory settings never choose membership. See <a href="/docs/workspace-sessions/">workspace sessions</a>.</p>
 <p>Do not put API keys, OAuth/refresh tokens, account ids, bearer headers, auth metadata, or primary-agent prompt bodies in settings. See <a href="/docs/provider-authentication/">Provider authentication</a> for login and credential storage.</p>
 <h2 id="edit-settings-in-mission-control"><a href="#edit-settings-in-mission-control" aria-label="Link to this section">Edit settings in Mission Control</a></h2>
 <p>Run <code>/settings</code> to open the editor. It starts in <strong>Global</strong> scope. <strong>Project</strong> shows project overrides with inherited global values. Edits remain drafts until saved. A successful save reloads settings for future actions and refreshes affected Mission Control views.</p>

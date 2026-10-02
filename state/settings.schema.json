@@ -690,6 +690,7 @@
     "HeaderPanel": {
       "type": "string",
       "enum": [
+        "workspaces",
         "summary",
         "activity_tree",
         "session_files"

@@ -10,8 +10,8 @@ use ratatui::{
 };
 
 const CYCLE_TABS_LABEL: &str = "[Shift-Tab] Cycle Tabs";
-const PANEL_SHORTCUTS: &str = "[Alt+1-3] ";
-const PANEL_TOGGLE_LABELS: [&str; 3] = ["Activities", "Files", "Summary"];
+const PANEL_SHORTCUTS: &str = "[Alt+1-4] ";
+const PANEL_TOGGLE_LABELS: [&str; 4] = ["Workspaces", "Activities", "Files", "Summary"];
 const PIN_LABEL: &str = "[Alt-A] Pin";
 
 fn header_panels_width() -> u16 {
@@ -20,7 +20,7 @@ fn header_panels_width() -> u16 {
             .iter()
             .map(|label| label.len() + 4)
             .sum::<usize>()
-        + 4
+        + (PANEL_TOGGLE_LABELS.len() - 1) * 2
         + 3
         + PIN_LABEL.len()) as u16
 }
@@ -48,7 +48,7 @@ fn header_panel_control_area(
     (end > start).then(|| Rect::new(panels.x + start, panels.y, end - start, 1))
 }
 
-pub(crate) fn header_toggle_areas(header: Rect, state: &MissionControlState) -> [Option<Rect>; 3] {
+pub(crate) fn header_toggle_areas(header: Rect, state: &MissionControlState) -> [Option<Rect>; 4] {
     let mut offset = PANEL_SHORTCUTS.len() as u16;
     PANEL_TOGGLE_LABELS.map(|label| {
         let width = label.len() as u16 + 4;
@@ -65,7 +65,7 @@ pub(crate) fn header_pin_toggle_area(header: Rect, state: &MissionControlState) 
 
 #[cfg(test)]
 pub(crate) fn summary_toggle_area(header: Rect, state: &MissionControlState) -> Option<Rect> {
-    header_toggle_areas(header, state)[2]
+    header_toggle_areas(header, state)[3]
 }
 
 pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
@@ -115,6 +115,7 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         for (index, (label, modal)) in PANEL_TOGGLE_LABELS
             .into_iter()
             .zip([
+                super::super::state::ModalKind::Workspaces,
                 super::super::state::ModalKind::ActivityTree,
                 super::super::state::ModalKind::SessionFiles,
                 super::super::state::ModalKind::Summary,

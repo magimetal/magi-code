@@ -7,10 +7,10 @@
 Runtime state defaults to `~/.magi-code`. Set an absolute `MC_HOME` for a separate profile or test run:
 
 ```sh
-MC_HOME=/tmp/mc-local cargo run --bin magi-code -- --no-session
+MC_HOME=/tmp/mc-local cargo run --bin magi-code
 ```
 
-Global non-secret settings live in `$MC_HOME/settings.json` (or `~/.magi-code/settings.json`). Project overrides live in `<cwd>/.magi-code/settings.json`. magi-code checks only the current directory, not its parents.
+Global non-secret settings live in `$MC_HOME/settings.json` (or `~/.magi-code/settings.json`). Workspace project overrides live in its logical manifest, shared by its sessions. The registry selects workspace context before settings load; launch-directory settings never choose membership. See [workspace sessions](workspace-sessions.md).
 
 Do not put API keys, OAuth/refresh tokens, account ids, bearer headers, auth metadata, or primary-agent prompt bodies in settings. See [Provider authentication](provider-authentication.md) for login and credential storage.
 

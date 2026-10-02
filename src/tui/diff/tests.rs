@@ -789,9 +789,9 @@ fn diff_dialog_keeps_navigation_shortcuts_while_normal_diff_releases_them() {
     assert!(state.diff.dialog.is_some());
     key(&mut state, KeyCode::Esc);
     for (number, modal) in [
-        ('1', super::super::state::ModalKind::ActivityTree),
-        ('2', super::super::state::ModalKind::SessionFiles),
-        ('3', super::super::state::ModalKind::Summary),
+        ('2', super::super::state::ModalKind::ActivityTree),
+        ('3', super::super::state::ModalKind::SessionFiles),
+        ('4', super::super::state::ModalKind::Summary),
     ] {
         handle_key_with_all_viewports(
             KeyEvent::new(KeyCode::Char(number), KeyModifiers::ALT),

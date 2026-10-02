@@ -1,6 +1,6 @@
 pub(in crate::tui) mod activity;
 mod header;
-mod modals;
+pub(super) mod modals;
 #[cfg(test)]
 pub(crate) use header::summary_toggle_area;
 pub(crate) use header::{header_pin_toggle_area, header_toggle_areas};
@@ -789,7 +789,7 @@ pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
     match pane {
         TuiPane::Transcript => transcript_text_area_for_pane(area),
-        TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Summary => {
+        TuiPane::Workspaces | TuiPane::ActivityTree | TuiPane::Detail | TuiPane::Summary => {
             pane_text_area(bordered_block().inner(area))
         }
         TuiPane::Prompt => pane_text_area(inset_when_space_allows(area, 1, 1)),
