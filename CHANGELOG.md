@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split durable conversation replay construction and failed-turn recovery into focused modules (#672).
+
 - Split child worker setup, automatic compaction, agent selection, schema validation and bounded results into focused modules (#672).
 
 - Split input viewports, key classification, printable-key helpers and binding commands into focused modules (#672).
