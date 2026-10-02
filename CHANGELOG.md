@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split tool display sanitization, bounded JSON scanning, subagent formatting, detail metadata and summary metadata while retaining original display API and redaction behavior (#672).
+
 - Separate prompt semantic history, paste atoms and expansion, deletion ranges, cursor movement and text normalization from public editing operations (#672).
 
 - Save explicit model and requested thinking choices in session history instead of changing global defaults. Resume validates cached availability, preserves saved choices on fallback, and retains preferences through compaction (#776).
