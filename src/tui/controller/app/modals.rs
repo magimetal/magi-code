@@ -651,10 +651,30 @@ impl MissionControlApp {
             ui_state.status = "cannot change thinking while a prompt is running".to_string();
             return;
         }
-        self.start_settings_persistence(
-            super::settings_persistence::SettingsChange::Thinking(level),
-            ui_state,
-        );
+        let mut preferences = self.session_preferences.clone().unwrap_or_else(|| {
+            crate::sessions::preferences::SessionPreferences {
+                provider: self.state.auth_state.provider().to_string(),
+                model: self.state.model.clone(),
+                requested_thinking: level,
+            }
+        });
+        preferences.requested_thinking = level;
+        if let Err(error) = self.save_session_preferences(&preferences) {
+            ui_state.refresh_thinking_levels(
+                self.config.thinking_level,
+                ui_state.thinking_levels.clone(),
+            );
+            Self::apply_ui_error(ui_state, error);
+            return;
+        }
+        self.session_preferences = Some(preferences);
+        self.config.thinking_level = level;
+        if let Some(config) = &mut self.state.config {
+            config.thinking_level = level;
+        }
+        self.summarizer.refresh_config(&self.config, &self.settings);
+        ui_state.refresh_thinking_levels(level, ui_state.thinking_levels.clone());
+        ui_state.status = format!("session thinking set to {level}");
     }
 
     pub(crate) fn persist_primary_agent_selection(

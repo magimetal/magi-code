@@ -62,9 +62,8 @@ impl ToolDispatchOutcome {
 }
 
 impl ToolRuntime {
-    // Convenience wrapper for callers that do not have session/activity output context.
-    // Production prompt expansion and tests both route here; contextual tool activity uses
-    // `dispatch_with_context`.
+    // Test convenience wrapper; production dispatch carries cancellation context.
+    #[cfg(test)]
     pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
         self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
     }
@@ -353,7 +352,7 @@ impl ToolRuntime {
             self.cwd.join(path_buf)
         };
         let canonical = resolved.canonicalize().ok()?;
-        let inside_root = canonical.starts_with(&self.cwd_canonical);
+        let inside_root = self.root_for_path(&canonical).is_some();
         let is_dir = canonical.is_dir();
         let self_authored_agents_md = self_authored_on_agents
             && canonical
@@ -546,6 +545,7 @@ mod tests {
         let mut env = std::collections::BTreeMap::new();
         env.insert("MCP_MOCK_MODE".to_string(), mode.to_string());
         crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
+            cwd: None,
             command: "sh".to_string(),
             args: vec![format!(
                 "{}/tests/fixtures/mcp/mock_stdio_server.sh",

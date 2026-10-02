@@ -9,6 +9,7 @@ mod export;
 mod format;
 mod manager;
 mod metadata;
+pub(crate) mod preferences;
 mod prune;
 mod read;
 mod rewind;

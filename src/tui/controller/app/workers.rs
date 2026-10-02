@@ -69,6 +69,7 @@ impl MissionControlApp {
         ui_state.clear_running_prompt();
         if ui_state.active_worker_id == Some(worker.outcome.worker_id()) {
             ui_state.active_worker_id = None;
+            ui_state.runtime_event_worker_id = None;
         }
     }
 
@@ -103,6 +104,7 @@ impl MissionControlApp {
         let can_cancel = worker.shutdown_policy == WorkerShutdownPolicy::Cancel;
         if can_cancel {
             worker.cancel.store(true, Ordering::SeqCst);
+            ui_state.deny_pending_bash_approvals();
             let cleared = worker.steering.clear();
             if cleared > 0 || ui_state.pending_steering_count > 0 {
                 ui_state.set_pending_steering_count(0);

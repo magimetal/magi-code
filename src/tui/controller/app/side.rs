@@ -4,64 +4,16 @@ use super::{MissionControlApp, completion_worker::CompletionWorker, display_redu
 use crate::output::InvocationMode;
 use crate::tui::render::TranscriptModal;
 
-type ConversationMcp = Option<Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>;
+use super::session_runtime::{ConversationMcp, SessionRuntime};
 
 struct CreatedSide {
     state: ShellState,
     mcp: ConversationMcp,
 }
 
-/// Only conversation-owned fields are exchanged when calling the shared prompt
-/// and worker lifecycle code. There is one app, input reader, and terminal loop.
-struct ConversationExecution {
-    state: ShellState,
-    events: Sender<TuiEvent>,
-    receiver: Receiver<TuiEvent>,
-    worker: Option<WorkerState>,
-    mcp: ConversationMcp,
-    active_run: bool,
-    steering: crate::agent::steering::AgentSteering,
-    last_steering_pending_count: usize,
-}
-
-impl ConversationExecution {
-    fn with_app<T>(
-        &mut self,
-        app: &mut MissionControlApp,
-        action: impl FnOnce(&mut MissionControlApp) -> T,
-    ) -> T {
-        self.exchange(app);
-        let result = panic::catch_unwind(panic::AssertUnwindSafe(|| action(app)));
-        self.exchange(app);
-        match result {
-            Ok(result) => result,
-            Err(payload) => panic::resume_unwind(payload),
-        }
-    }
-    fn exchange(&mut self, app: &mut MissionControlApp) {
-        std::mem::swap(&mut self.state, &mut app.state);
-        std::mem::swap(&mut self.events, &mut app.events);
-        std::mem::swap(&mut self.worker, &mut app.worker);
-        std::mem::swap(&mut self.mcp, &mut app.mcp);
-        std::mem::swap(&mut self.active_run, &mut app.active_run);
-        std::mem::swap(&mut self.steering, &mut app.steering);
-        std::mem::swap(
-            &mut self.last_steering_pending_count,
-            &mut app.last_steering_pending_count,
-        );
-    }
-
-    fn cancel(&self) {
-        if let Some(worker) = &self.worker {
-            worker.cancel.store(true, Ordering::SeqCst);
-            worker.steering.clear();
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct SideRuntime {
-    conversation: Option<ConversationExecution>,
+    conversation: Option<SessionRuntime>,
     creation: Option<CompletionWorker<CreatedSide>>,
     creation_cancel: Option<crate::cancellation::AgentCancellationHandle>,
     reset_requested: bool,
@@ -101,10 +53,10 @@ impl SideRuntime {
         let mut errors = Vec::new();
         // Drop the event receiver before joining: terminal teardown no longer
         // drains it, so a full preview queue must not hold a worker in delivery.
-        let worker = self
-            .conversation
-            .take()
-            .and_then(|mut side| side.worker.take());
+        let worker = self.conversation.take().and_then(|mut side| {
+            side.shutdown();
+            side.worker.take()
+        });
         if let Some(worker) = worker
             && let Some(error) = join_provider_worker(worker)
         {
@@ -234,11 +186,11 @@ impl MissionControlApp {
             return false;
         };
         let result = worker.take_result();
+        let ready_to_reap = worker.ready_to_reap();
         let changed = result.is_some();
         if let Some(result) = result {
             match result {
                 Ok(CreatedSide { state: shell, mcp }) => {
-                    let (events, receiver) = bounded(1024);
                     if let Some(modal) = &mut ui.conversation_modal {
                         modal.state.reset_for_new_session();
                         modal.state.model = shell.model.clone();
@@ -258,16 +210,7 @@ impl MissionControlApp {
                         modal.state.focus_prompt();
                         modal.active = false;
                     }
-                    self.side.conversation = Some(ConversationExecution {
-                        state: shell,
-                        mcp,
-                        events,
-                        receiver,
-                        worker: None,
-                        active_run: false,
-                        steering: crate::agent::steering::AgentSteering::new(),
-                        last_steering_pending_count: 0,
-                    });
+                    self.side.conversation = Some(SessionRuntime::new(self, shell, mcp));
                 }
                 Err(error) => {
                     if let Some(modal) = &mut ui.conversation_modal {
@@ -276,9 +219,7 @@ impl MissionControlApp {
                 }
             }
         }
-        if worker.ready_to_reap()
-            && let Some(worker) = self.side.creation.take()
-        {
+        if ready_to_reap && let Some(worker) = self.side.creation.take() {
             let _ = worker.join();
             self.side.creation_cancel = None;
         }
@@ -296,19 +237,7 @@ impl MissionControlApp {
             return changed;
         };
         if let Some(modal) = &mut ui.conversation_modal {
-            let outcome = drain_tui_events_budgeted_from(
-                &side.receiver,
-                &mut modal.state,
-                UI_DRAIN_BUDGET,
-                0,
-                Instant::now(),
-                Instant::now,
-            );
-            changed |= outcome.result.changed;
-            changed |= side.with_app(self, |app| {
-                let finished = app.finish_worker_if_ready(&mut modal.state);
-                app.sync_steering_feedback(&mut modal.state) || finished
-            });
+            changed |= side.with_app(self, |app| app.poll_session_events(&mut modal.state, false));
             modal.active = side.worker.is_some();
             if modal.visible {
                 let last_blink = self.side.last_cursor_blink.get_or_insert_with(Instant::now);
@@ -319,8 +248,8 @@ impl MissionControlApp {
                 }
                 modal.state.images.borrow_mut().sync_policy(
                     &side.state.cwd,
-                    self.settings.tools.view_image.absolute_paths,
-                    self.settings.tools.view_image.max_image_bytes,
+                    side.settings.tools.view_image.absolute_paths,
+                    side.settings.tools.view_image.max_image_bytes,
                     side.state.active_session_id(),
                 );
                 changed |= modal.state.images.borrow_mut().poll();
@@ -345,6 +274,7 @@ impl MissionControlApp {
         if reset_ready {
             // Drop admission and the old channel only after completion has been
             // reconciled and the owned thread joined. No new run can overlap.
+            side.shutdown();
             let previous_mcp = side.mcp.take();
             drop(side);
             self.side.reset_requested = false;
@@ -516,6 +446,7 @@ impl MissionControlApp {
                 | input::InputAction::Submit(_)
                 | input::InputAction::CopySelectedPrompt(_)
                 | input::InputAction::CancelRunningPrompt
+                | input::InputAction::ResolveBashApproval { .. }
                 | input::InputAction::Exit
         ) {
             modal.state.status = "Only /reset is available in the side conversation".into();
@@ -532,6 +463,14 @@ impl MissionControlApp {
             input::InputAction::Submit(prompt) => self.submit_side(prompt, modal),
             input::InputAction::CancelRunningPrompt => self.side.request_shutdown(),
             input::InputAction::Exit => modal.visible = false,
+            input::InputAction::ResolveBashApproval {
+                request_id,
+                allowed,
+            } => {
+                modal
+                    .state
+                    .resolve_bash_approval_request(request_id, allowed);
+            }
             input::InputAction::CopySelectedPrompt(text) => {
                 Self::apply_copy_request(&text, &mut modal.state, clipboard, Instant::now());
             }
@@ -553,12 +492,6 @@ fn side_autocomplete_candidates(
         "Start a fresh side conversation",
     ));
     candidates
-}
-
-impl Drop for ConversationExecution {
-    fn drop(&mut self) {
-        self.cancel();
-    }
 }
 
 #[cfg(test)]

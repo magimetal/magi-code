@@ -63,6 +63,47 @@ pub(crate) fn session_picker_rows(
         .collect())
 }
 
+pub(crate) fn workspace_session_picker_rows(
+    manager: &SessionManager,
+    active: Option<&str>,
+    paths: &crate::config::McPaths,
+    cwd: &Path,
+) -> anyhow::Result<Vec<state::SessionPickerRow>> {
+    let Some(context) = &paths.instance else {
+        return session_picker_rows(manager, active, cwd);
+    };
+    let store = crate::workspaces::WorkspaceStore::for_config_root(&paths.root);
+    let summaries = manager.list_metadata_summaries()?;
+    let (mut instances, _) = store.list_instances(&context.workspace_id)?;
+    instances.reverse();
+    instances
+        .into_iter()
+        .filter(|instance| instance.copied_roots.is_some())
+        .map(|instance| {
+            let instance = store.ensure_instance_history(&instance, manager)?;
+            let id = instance
+                .history_id
+                .as_ref()
+                .expect("history admitted")
+                .as_str()
+                .to_owned();
+            let title = summaries
+                .iter()
+                .find(|summary| summary.session.id() == id)
+                .and_then(|summary| summary.latest_title.as_deref());
+            Ok(state::SessionPickerRow {
+                label: session_title_label(
+                    &id,
+                    title.or(instance.title.as_deref()).or(Some(&instance.name)),
+                ),
+                is_current: active == Some(id.as_str()),
+                id,
+                preview: None,
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()
+}
+
 pub(crate) const SESSION_PREVIEW_MESSAGE_MAX_CHARS: usize = 2_000;
 pub(crate) const SESSION_PREVIEW_MAX_FORWARD_EVENTS: usize = 256;
 pub(crate) const SESSION_PREVIEW_MAX_RECENT_EVENTS: usize = 256;
@@ -364,6 +405,8 @@ pub(crate) struct SessionSwitchLoad {
     pub(crate) snapshot: SessionHydrationSnapshot,
     pub(crate) diagnostics: Vec<String>,
     pub(crate) status: String,
+    pub(crate) preferences: Option<crate::sessions::preferences::RestoredSessionPreferences>,
+    pub(crate) runtime: Option<super::runtime::LoadedRuntime>,
 }
 
 pub(crate) fn hydrate_session_history_snapshot(
@@ -426,18 +469,30 @@ pub(crate) fn apply_session_hydration_snapshot(
     ui_state.invalidate_activity_render_cache();
 }
 
+#[cfg(test)]
 pub(crate) fn start_session_switch_load(
     manager: &SessionManager,
     config: Option<&crate::config::EffectiveConfig>,
     session_id: &str,
 ) -> Result<SessionSwitchLoad, String> {
-    load_session_switch(manager, config, session_id).map_err(|error| error.to_string())
+    start_session_switch_load_cancellable(manager, config, session_id, &Default::default())
+}
+
+pub(crate) fn start_session_switch_load_cancellable(
+    manager: &SessionManager,
+    config: Option<&crate::config::EffectiveConfig>,
+    session_id: &str,
+    cancellation: &crate::cancellation::AgentCancellation,
+) -> Result<SessionSwitchLoad, String> {
+    load_session_switch(manager, config, session_id, cancellation)
+        .map_err(|error| error.to_string())
 }
 
 fn load_session_switch(
     manager: &SessionManager,
     config: Option<&crate::config::EffectiveConfig>,
     session_id: &str,
+    cancellation: &crate::cancellation::AgentCancellation,
 ) -> anyhow::Result<SessionSwitchLoad> {
     let sessions = manager.list_metadata_summaries()?;
     let target_summary = sessions
@@ -450,14 +505,44 @@ fn load_session_switch(
     let session = manager
         .open_existing(session_id)?
         .admit_standalone_writer()?;
-    load_admitted_session_switch(session, config, latest_title)
+    load_admitted_session_switch_cancellable(session, config, latest_title, cancellation)
 }
 
+#[cfg(test)]
 pub(crate) fn load_admitted_session_switch(
     session: Session,
     config: Option<&crate::config::EffectiveConfig>,
     latest_title: Option<String>,
 ) -> anyhow::Result<SessionSwitchLoad> {
+    load_admitted_session_switch_cancellable(session, config, latest_title, &Default::default())
+}
+
+pub(crate) fn load_admitted_session_switch_cancellable(
+    session: Session,
+    config: Option<&crate::config::EffectiveConfig>,
+    latest_title: Option<String>,
+    cancellation: &crate::cancellation::AgentCancellation,
+) -> anyhow::Result<SessionSwitchLoad> {
+    load_session_history(session, config, latest_title, cancellation, true)
+}
+
+pub(crate) fn load_startup_session_history(
+    session: Session,
+    config: &crate::config::EffectiveConfig,
+    cancellation: &crate::cancellation::AgentCancellation,
+) -> anyhow::Result<SessionSwitchLoad> {
+    // Startup already owns discovery and MCP initialization for this context.
+    load_session_history(session, Some(config), None, cancellation, false)
+}
+
+fn load_session_history(
+    session: Session,
+    config: Option<&crate::config::EffectiveConfig>,
+    latest_title: Option<String>,
+    cancellation: &crate::cancellation::AgentCancellation,
+    load_runtime: bool,
+) -> anyhow::Result<SessionSwitchLoad> {
+    cancellation.check()?;
     let session = session.admit_standalone_writer()?;
     let status = format!("switched session: {}", short_session_id(session.id()));
     let tolerant = session
@@ -476,15 +561,53 @@ pub(crate) fn load_admitted_session_switch(
                     .and_then(crate::sessions::sanitize_session_title)
             })
     });
+    let runtime = config
+        .filter(|_| load_runtime)
+        .map(|config| {
+            let cwd = tolerant
+                .events
+                .first()
+                .map(|event| event.cwd.clone())
+                .or_else(|| {
+                    config
+                        .paths
+                        .instance
+                        .as_ref()
+                        .map(|instance| instance.cwd.clone())
+                })
+                .unwrap_or_else(|| {
+                    config
+                        .paths
+                        .project_settings_file
+                        .parent()
+                        .and_then(Path::parent)
+                        .unwrap_or(Path::new("."))
+                        .to_path_buf()
+                });
+            super::runtime::LoadedRuntime::load(config, session.id(), cwd, cancellation)
+        })
+        .transpose()?;
+    let config = runtime.as_ref().map(|runtime| &runtime.config).or(config);
     let injected_content_settings = config
         .and_then(|config| crate::config::read_settings(&config.paths).ok())
         .map(|settings| settings.hooks.injected_content)
         .unwrap_or_default();
     let snapshot = hydrate_session_history_snapshot(&tolerant.events, &injected_content_settings);
+    let mut preferences = None;
+    for event in &tolerant.events {
+        if event.session_id == session.id() {
+            crate::sessions::preferences::observe(&mut preferences, event);
+        }
+    }
+    let preferences = preferences
+        .zip(config)
+        .map(|(saved, config)| crate::sessions::preferences::restore(config, saved));
     Ok(SessionSwitchLoad {
         session,
         latest_title,
         snapshot,
+        preferences,
+        runtime,
         diagnostics: tolerant
             .diagnostics
             .into_iter()
@@ -636,6 +759,26 @@ pub(crate) fn current_git_branch(cwd: &Path) -> Option<String> {
         return Some(branch.to_string());
     }
     None
+}
+
+pub(crate) fn runtime_git_branches(paths: &crate::config::McPaths, cwd: &Path) -> Option<String> {
+    let Some(instance) = &paths.instance else {
+        return current_git_branch(cwd);
+    };
+    let branches = instance
+        .roots
+        .iter()
+        .filter_map(|root| {
+            // A folder root must not inherit an ancestor repository.
+            root.copy
+                .join(".git")
+                .exists()
+                .then(|| current_git_branch(&root.copy))
+                .flatten()
+                .map(|branch| format!("{}:{branch}", root.alias))
+        })
+        .collect::<Vec<_>>();
+    (!branches.is_empty()).then(|| branches.join(" · "))
 }
 
 fn find_git_dir(cwd: &Path) -> Option<PathBuf> {

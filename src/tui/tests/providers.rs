@@ -439,7 +439,7 @@ fn provider_refresh_failure_starts_worker_and_finishes_as_worker_error() {
     {
         std::thread::yield_now();
     }
-    let result = drain_tui_events(&receiver, &mut ui_state);
+    let result = drain_tui_events(&app.session_receiver, &mut ui_state);
     assert!(result.run_finished);
     assert!(app.finish_worker_if_ready(&mut ui_state));
     assert!(app.worker.is_none());
@@ -483,7 +483,7 @@ fn missing_auth_reports_one_blocked_provider_attempt() {
     {
         std::thread::yield_now();
     }
-    let result = drain_tui_events(&receiver, &mut ui_state);
+    let result = drain_tui_events(&app.session_receiver, &mut ui_state);
     assert!(result.run_finished);
     assert!(app.finish_worker_if_ready(&mut ui_state));
     assert_eq!(ui_state.status, "provider not configured for 'openai'");
@@ -524,7 +524,7 @@ fn pre_run_cancellation_reaches_tracked_provider_lifecycle_once() {
     {
         std::thread::yield_now();
     }
-    let result = drain_tui_events(&receiver, &mut ui_state);
+    let result = drain_tui_events(&app.session_receiver, &mut ui_state);
     assert!(result.run_finished);
     assert!(app.finish_worker_if_ready(&mut ui_state));
     assert_eq!(

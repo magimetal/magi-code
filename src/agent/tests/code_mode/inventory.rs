@@ -48,6 +48,7 @@ fn code_mode_discovers_and_calls_compact_hidden_mcp_tools() {
     servers.insert(
         "mock".into(),
         crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
+            cwd: None,
             command: "sh".into(),
             args: vec![format!(
                 "{}/tests/fixtures/mcp/mock_stdio_server.sh",

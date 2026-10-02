@@ -259,6 +259,7 @@ impl Fixture {
     fn stdio(reply: bool, timeout: u64) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let config = McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
+            cwd: None,
             command: "sh".to_string(),
             args: vec!["-c".to_string(), STDIO_SERVER.to_string()],
             env: [

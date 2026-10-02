@@ -11,6 +11,7 @@ mod prompt_editor;
 mod prompt_history;
 mod release_notes;
 pub(crate) mod render;
+pub(crate) mod runtime_events;
 mod screens;
 mod selection;
 mod session_usage;
@@ -29,6 +30,8 @@ mod usage_format;
 mod viewports;
 mod worker;
 
+#[cfg(test)]
+use self::sessions::commands::start_session_switch_load;
 use self::{
     events::delivery::send_tui_event,
     input::{
@@ -45,9 +48,8 @@ use self::{
     },
     sessions::commands::{
         SessionSwitchLoad, apply_footer_context, apply_session_hydration_snapshot,
-        execute_new_session_command, execute_prune_sessions_command, load_session_preview,
-        preserve_critical_tui_events, session_picker_rows, short_session_id,
-        start_session_switch_load,
+        execute_prune_sessions_command, load_session_preview, preserve_critical_tui_events,
+        short_session_id,
     },
     worker::{
         CompactionActivityFinal, CompactionRuntimeRefresh, WorkerFinalEvent,
@@ -194,6 +196,11 @@ pub(crate) struct TuiExportWorkerResult {
 
 #[derive(Clone)]
 pub(crate) enum TuiEvent {
+    RuntimeEvent {
+        identity: runtime_events::RuntimeEventIdentity,
+        worker_id: Option<u64>,
+        event: Box<TuiEvent>,
+    },
     PromptHistoryLoaded(prompt_history::PromptHistory),
     /// Wake only; the owning runtime retains the result for reconciliation.
     WorkerOutcomeReady,
@@ -313,6 +320,15 @@ fn debug_result_status<T, E>(result: &Result<T, E>) -> &'static str {
 impl std::fmt::Debug for TuiEvent {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::RuntimeEvent {
+                identity,
+                worker_id,
+                ..
+            } => formatter
+                .debug_struct("TuiEvent::RuntimeEvent")
+                .field("identity", identity)
+                .field("worker_id", worker_id)
+                .finish_non_exhaustive(),
             Self::WorkerOutcomeReady => formatter.write_str("TuiEvent::WorkerOutcomeReady"),
             Self::Output(_) => formatter
                 .debug_tuple("TuiEvent::Output")
@@ -520,28 +536,32 @@ const WORKER_EXIT_JOIN_TIMEOUT: Duration = CANCEL_JOIN_GRACE_PERIOD;
 const WORKER_EXIT_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 static NEXT_TUI_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
-pub(crate) fn send_critical(sender: &Sender<TuiEvent>, event: TuiEvent) -> anyhow::Result<()> {
+pub(crate) fn send_critical(
+    sender: &impl runtime_events::EventSender,
+    event: TuiEvent,
+) -> anyhow::Result<()> {
     // PRD-0005: user prompts, final assistant reconciliation, tool lifecycle,
     // tool results, errors, and Done are critical display-state events. Use a
     // bounded wait so the provider worker reports saturation instead of silently
     // losing final state or deadlocking forever.
     sender
-        .send_timeout(event, CRITICAL_EVENT_TIMEOUT)
+        .channel()
+        .send_timeout(sender.wrap(event), CRITICAL_EVENT_TIMEOUT)
         .map_err(|error| anyhow::anyhow!("tui event channel blocked or closed: {error}"))
 }
 
-pub(crate) fn send_best_effort(sender: &Sender<TuiEvent>, event: TuiEvent) {
+pub(crate) fn send_best_effort(sender: &impl runtime_events::EventSender, event: TuiEvent) {
     // High-volume previews use bounded drop-on-full backpressure. Keep a small
     // queue reserve so critical final/control events do not sit behind stale
     // preview bursts before their bounded send timeout starts failing.
     const BEST_EFFORT_QUEUE_RESERVE: usize = 64;
-    if sender.capacity().is_some_and(|capacity| {
+    if sender.channel().capacity().is_some_and(|capacity| {
         capacity > BEST_EFFORT_QUEUE_RESERVE
-            && sender.len() >= capacity.saturating_sub(BEST_EFFORT_QUEUE_RESERVE)
+            && sender.channel().len() >= capacity.saturating_sub(BEST_EFFORT_QUEUE_RESERVE)
     }) {
         return;
     }
-    match sender.try_send(event) {
+    match sender.channel().try_send(sender.wrap(event)) {
         Ok(()) | Err(crossbeam_channel::TrySendError::Full(_)) => {}
         Err(crossbeam_channel::TrySendError::Disconnected(_)) => {}
     }

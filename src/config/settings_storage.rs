@@ -62,6 +62,12 @@ pub(super) fn merge_local_settings_json(
     paths: &McPaths,
     raw: serde_json::Value,
 ) -> anyhow::Result<serde_json::Value> {
+    if paths.instance.is_some() {
+        return merge_local_settings_values(
+            raw,
+            read_settings_for_scope_json(paths, SettingsScope::Project)?,
+        );
+    }
     let local = paths
         .local_settings_file
         .as_ref()
@@ -119,6 +125,20 @@ pub(super) fn update_settings_json(
     scope: SettingsScope,
     mutate: impl FnOnce(&mut serde_json::Value) -> anyhow::Result<()>,
 ) -> anyhow::Result<bool> {
+    if scope == SettingsScope::Project
+        && let Some(instance) = &paths.instance
+    {
+        let deadline = Instant::now() + LOCK_WAIT_TIMEOUT;
+        return with_settings_file_lock(&paths.settings_file, deadline, || {
+            crate::workspaces::WorkspaceStore::for_config_root(&paths.root).mutate_settings(
+                &instance.workspace_id,
+                |raw| {
+                    validate_settings_schema_version(raw)?;
+                    mutate(raw)
+                },
+            )
+        });
+    }
     // Serialize scoped updates with global updates so effective-state validation cannot race
     // another cooperating writer changing the other layer.
     if scope == SettingsScope::Project && paths.settings_file != paths.project_settings_file {
@@ -160,6 +180,22 @@ fn update_settings_json_locked(
         let bytes = serde_json::to_vec_pretty(&raw)?;
         write_file_if_changed(&target, &bytes)
     })
+}
+
+pub(super) fn read_settings_for_scope_json(
+    paths: &McPaths,
+    scope: SettingsScope,
+) -> anyhow::Result<serde_json::Value> {
+    if scope == SettingsScope::Project
+        && let Some(instance) = &paths.instance
+    {
+        return Ok(serde_json::Value::Object(
+            crate::workspaces::WorkspaceStore::for_config_root(&paths.root)
+                .read_workspace(&instance.workspace_id)?
+                .settings,
+        ));
+    }
+    read_settings_json_or_empty(&settings_path_for_scope(paths, scope))
 }
 
 pub(super) fn settings_path_for_scope(paths: &McPaths, scope: SettingsScope) -> PathBuf {
