@@ -166,6 +166,8 @@ Fast mode highlights the provider/model label instead of showing a separate `Fas
 
 `/new` and `/sessions` can change the visible conversation while others run. Parked conversations retain their workers, output, drafts, model choices, and approval queues. Returning to a loaded conversation restores its local display state. Settings, authentication, and rewind work can temporarily block switching. The picker remains scoped to the current cwd.
 
+`/sessions --load <history_id>` replaces history in an idle workspace session without replacing its copies, branches, or instance ID. It preserves the old attachment on load or retirement failure and reports model fallback and filesystem changes. Rename, copy removal, restart selection, and permanent workspace deletion are covered in [Workspace session lifecycle](workspace-sessions.md).
+
 `/export` requires an idle run and active persisted session. It rejects arguments and duplicates, runs off the UI loop, and writes a private ZIP under `$MC_HOME/exports` without overwriting. Completion appears in normal status and is ignored if it belongs to a session changed during export. The unencrypted archive contains raw session data and a manifest and may be sensitive; see [export contents and safety](sessions-context-cache.md#export-a-session).
 
 ### Exit and cleanup limits

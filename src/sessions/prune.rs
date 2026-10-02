@@ -204,6 +204,42 @@ fn remove_session_sidecar(root: &Path, id: &str, extension: &str) -> io::Result<
     }
 }
 
+impl super::Session {
+    pub(crate) fn validate_history_deletion(&self) -> anyhow::Result<()> {
+        let root = self
+            .path()
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("missing session root"))?;
+        super::format::ensure_primary_session_format(root, self.id())?;
+        anyhow::ensure!(
+            history_archives_are_supported(root, self.id()),
+            "history archives are unsafe or incompatible; retained"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn delete_history_artifacts(&self) -> anyhow::Result<()> {
+        let _writer = self.clone().admit_standalone_writer()?;
+        let _append = CrossProcessFileLock::acquire(self.path())?;
+        self.validate_history_deletion()?;
+        let root = self
+            .path()
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("missing session root"))?;
+        if let Some(history) = validated_history_path(root, self.id()) {
+            fs::remove_dir_all(history)?;
+        }
+        if let Some(parent) = root.parent() {
+            crate::checkpoints::CheckpointStore::new(parent.join("checkpoints"))
+                .prune_session(self.id())?;
+        }
+        remove_session_sidecar(root, self.id(), "metadata.json")?;
+        remove_session_sidecar(root, self.id(), "jsonl")?;
+        crate::persistence::sync_parent_dir(root)?;
+        Ok(())
+    }
+}
+
 fn retention_cutoff(now: SystemTime, retention_days: u64) -> Option<SystemTime> {
     let seconds = retention_days.checked_mul(86_400)?;
     Some(

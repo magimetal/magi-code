@@ -53,7 +53,7 @@ pub(crate) fn restore(
         );
         Ok((config, notice))
     });
-    let (mut config, notice) = match selection {
+    let (mut config, mut notice) = match selection {
         Ok(selection) => selection,
         Err(error) => (
             destination.clone(),
@@ -67,6 +67,31 @@ pub(crate) fn restore(
         ),
     };
     config.thinking_level = saved.requested_thinking;
+    let model = config.model.as_deref().unwrap_or_default();
+    let cached = crate::model_catalog::cached_model_thinking_metadata(
+        &config.paths,
+        config.provider_id(),
+        model,
+    );
+    let levels = crate::thinking::available_thinking_levels(
+        config.provider_id(),
+        model,
+        cached.as_ref(),
+        crate::thinking::capability_scope_for_provider(
+            &config.custom_providers,
+            config.provider_id(),
+        ),
+    );
+    if !levels.contains(&saved.requested_thinking) {
+        let fallback = format!(
+            "Saved thinking {} is unsupported by {}/{}; using default thinking, saved preference retained.",
+            saved.requested_thinking,
+            config.provider_id(),
+            model
+        );
+        notice =
+            Some(notice.map_or_else(|| fallback.clone(), |notice| format!("{notice} {fallback}")));
+    }
     RestoredSessionPreferences {
         saved,
         config,

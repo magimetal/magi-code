@@ -15,6 +15,7 @@ mod mcp;
 mod runtime_context;
 mod sessions;
 mod validation;
+mod workspaces;
 
 use validation::{
     validate_initial_prompt_launch, validate_session_launch, validate_subcommand_launch,
@@ -210,6 +211,8 @@ pub struct CliArgs {
         help = "Attach an existing workspace instance"
     )]
     pub instance: Option<String>,
+    #[arg(skip)]
+    startup_session: Option<crate::sessions::Session>,
 
     #[command(subcommand)]
     pub command: Option<CliCommand>,
@@ -226,6 +229,11 @@ pub enum CliCommand {
     Mcp {
         #[command(subcommand)]
         command: McpCommand,
+    },
+    #[command(about = "Manage logical workspaces and disposable session copies")]
+    Workspaces {
+        #[command(subcommand)]
+        command: workspaces::WorkspaceCommand,
     },
 }
 
@@ -349,14 +357,22 @@ pub fn run(mut args: CliArgs) -> AppResult<()> {
         (None, None)
     } else if let Some(id) = args.resume {
         let id = crate::sessions::validate_session_id(id).map_err(AppError::usage)?;
-        let session = manager
+        let session = args.startup_session.take().map(Ok).unwrap_or_else(|| manager
             .open_existing(id)
-            .and_then(crate::sessions::Session::admit_standalone_writer)
+            .and_then(crate::sessions::Session::admit_standalone_writer))
             .map_err(|_| {
                 AppError::runtime(anyhow::anyhow!(
                     "cannot resume session: session is missing, unreadable, unsafe, or active elsewhere; use --continue or start a new session"
                 ))
             })?;
+        let session = if let Some(context) = &paths.instance {
+            let store = crate::workspaces::WorkspaceStore::for_config_root(&paths.root);
+            runtime(session.admit_instance_writer(
+                &store.instance_writer_target(&context.workspace_id, &context.instance_id),
+            ))?
+        } else {
+            session
+        };
         (
             Some(prepare_session_for_launch(session)?),
             Some(HerdrSessionStartSource::Resume),
@@ -425,6 +441,7 @@ pub fn run(mut args: CliArgs) -> AppResult<()> {
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {
     match command {
+        CliCommand::Workspaces { command } => workspaces::run(command),
         CliCommand::Sessions { command } => match command {
             SessionsCommand::MeasureCompression {
                 model,

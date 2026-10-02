@@ -135,6 +135,35 @@ impl SessionFiles {
         *labels |= label;
     }
 
+    /// Rebase only display paths. Durable tool parameters remain historical evidence.
+    pub(crate) fn relocate_workspace_paths(
+        &mut self,
+        destination_cwd: &std::path::Path,
+        roots: &[(PathBuf, PathBuf)],
+    ) {
+        let old_cwd = std::mem::replace(&mut self.cwd, destination_cwd.to_path_buf());
+        for (path, labels) in std::mem::take(&mut self.paths) {
+            let absolute = crate::path_utils::lexical_normalize(&old_cwd.join(&path));
+            let mapped = roots
+                .iter()
+                .find_map(|(old, destination)| {
+                    absolute
+                        .strip_prefix(old)
+                        .ok()
+                        .map(|relative| destination.join(relative))
+                })
+                .unwrap_or_else(|| {
+                    if std::path::Path::new(&path).is_relative() {
+                        crate::path_utils::lexical_normalize(&destination_cwd.join(path))
+                    } else {
+                        absolute
+                    }
+                });
+            self.add_path(&mapped.to_string_lossy(), labels);
+        }
+        self.rebuild_tree();
+    }
+
     fn rebuild_tree(&mut self) {
         let mut tree = FileTree::default();
         let mut nodes = 0;

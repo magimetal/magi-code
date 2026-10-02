@@ -157,6 +157,8 @@ impl MissionControlApp {
             "rewind execution is still in progress; please wait"
         } else if self.pending_model_selection.is_some() {
             "model selection is still in progress; please wait"
+        } else if self.pending_session_switch.is_some() {
+            "session history is loading; please wait"
         } else {
             return false;
         };

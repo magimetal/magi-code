@@ -43,6 +43,63 @@ fn ready_app(temp: &tempfile::TempDir) -> (MissionControlApp, state::MissionCont
     (app, ui)
 }
 
+#[test]
+fn workspace_side_shares_copy_admission_but_keeps_independent_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let (events, _) = bounded(1024);
+    let mut app = super::super::tests::test_app(&temp, events);
+    let store = crate::workspaces::WorkspaceStore::for_config_root(&app.config.paths.root);
+    let workspace = store.create_workspace("workspace", &[source]).unwrap();
+    let instance = store
+        .create_isolated_instance(&workspace.id, "primary", &Default::default())
+        .unwrap();
+    let instance = store
+        .ensure_instance_history(&instance, &app.state.session_manager)
+        .unwrap();
+    let context = store.instance_context(&instance).unwrap();
+    app.config.paths = app.config.paths.clone().with_instance(context.clone());
+    app.state.config = Some(app.config.clone());
+    app.state.cwd = context.cwd.clone();
+    app.state.current_session = Some(
+        app.state
+            .session_manager
+            .open_existing(context.history_id.as_ref().unwrap().as_str())
+            .unwrap(),
+    );
+    app.runtime_attachment = super::super::session_runtime::admit_runtime(&mut app.state).unwrap();
+    app.side.enabled = true;
+    let mut ui = app.initial_ui_state(None);
+    app.open_side(&mut ui);
+    poll_until(&mut app, &mut ui, |app| app.side.creation.is_none());
+    let side = app
+        .side
+        .conversation
+        .as_ref()
+        .expect("workspace side ready");
+    assert_eq!(side.state.cwd, context.cwd);
+    assert_ne!(
+        side.state.active_session_id(),
+        app.state.active_session_id()
+    );
+    let retained_side = side.state.current_session.clone().unwrap();
+    let manager = app.state.session_manager.clone();
+    app.cleanup_after_run().unwrap();
+    drop(app);
+    assert!(
+        store
+            .remove_instance_copies(&workspace.id, &instance.id, &manager, true)
+            .is_err()
+    );
+    assert!(context.cwd.exists());
+    drop(retained_side);
+    store
+        .remove_instance_copies(&workspace.id, &instance.id, &manager, true)
+        .unwrap();
+    assert!(!context.cwd.exists());
+}
+
 fn key(
     app: &mut MissionControlApp,
     ui: &mut state::MissionControlState,

@@ -48,6 +48,10 @@ impl WorkspaceStore {
         instance: &ActiveInstanceManifest,
     ) -> anyhow::Result<InstanceContext> {
         anyhow::ensure!(!instance.roots.roots.is_empty(), "instance has no roots");
+        anyhow::ensure!(
+            instance.removed_at.is_none(),
+            "session working directories were removed; load history into another idle session"
+        );
         let roots = instance
             .roots
             .roots
@@ -81,23 +85,81 @@ impl WorkspaceStore {
         &self,
         history_id: &str,
     ) -> anyhow::Result<Option<InstanceContext>> {
-        let mut found = None;
+        let mut found: Option<ActiveInstanceManifest> = None;
         for workspace in self.list_workspaces()?.workspaces {
             for instance in self.list_instances(&workspace.id)?.0 {
+                if instance.removed_at.is_some() {
+                    continue;
+                }
                 if instance
                     .history_id
                     .as_ref()
                     .is_some_and(|id| id.as_str() == history_id)
+                    && found.as_ref().is_none_or(|previous| {
+                        instance.history_loaded_at > previous.history_loaded_at
+                    })
                 {
-                    anyhow::ensure!(
-                        found.is_none(),
-                        "history is associated with multiple instances"
-                    );
-                    found = Some(self.instance_context(&instance)?);
+                    found = Some(instance);
                 }
             }
         }
-        Ok(found)
+        found
+            .map(|instance| self.instance_context(&instance))
+            .transpose()
+    }
+
+    /// Display-only mappings include removed copies; manifests retain their aliases.
+    pub(crate) fn history_root_mappings(
+        &self,
+        destination: &InstanceContext,
+    ) -> anyhow::Result<Vec<(PathBuf, PathBuf)>> {
+        let copies = self
+            .workspace_dir(&destination.workspace_id)
+            .canonicalize()?
+            .join("copies");
+        let mut mappings = Vec::new();
+        for instance in self.list_instances(&destination.workspace_id)?.0 {
+            for root in &instance.roots.roots {
+                if let Some(current) = destination
+                    .roots
+                    .iter()
+                    .find(|current| current.alias == root.alias)
+                {
+                    mappings.push((
+                        copies.join(instance.id.to_string()).join(&root.alias),
+                        current.copy.clone(),
+                    ));
+                    mappings.push((root.source_path.clone(), current.copy.clone()));
+                }
+            }
+        }
+        mappings.sort_by_key(|(path, _)| std::cmp::Reverse(path.components().count()));
+        mappings.dedup();
+        Ok(mappings)
+    }
+
+    pub(crate) fn replace_instance_history(
+        &self,
+        context: &InstanceContext,
+        history: HistoryId,
+    ) -> anyhow::Result<ActiveInstanceManifest> {
+        self.update_instance(&context.workspace_id, &context.instance_id, |instance| {
+            anyhow::ensure!(
+                self.instance_context(instance)? == *context,
+                "destination instance changed; old history retained"
+            );
+            if let Some(old) = instance.history_id.replace(history)
+                && !instance.previous_history_ids.contains(&old)
+            {
+                anyhow::ensure!(
+                    instance.previous_history_ids.len() < 4096,
+                    "retained history limit reached"
+                );
+                instance.previous_history_ids.push(old);
+            }
+            instance.history_loaded_at = Some(chrono::Utc::now());
+            Ok(())
+        })
     }
 
     pub(crate) fn mutate_settings(

@@ -1,6 +1,7 @@
 //! Independent working-copy creation. Manifests publish only after all roots succeed.
 mod files;
 mod git;
+mod lifecycle;
 
 use super::*;
 use crate::cancellation::AgentCancellation;
@@ -149,6 +150,9 @@ impl WorkspaceStore {
             roots: workspace.roots,
             copied_roots: Some(Vec::new()),
             history_id: None,
+            removed_at: None,
+            previous_history_ids: Vec::new(),
+            history_loaded_at: None,
             unknown_fields: Map::new(),
         };
         let parent = self.workspace_dir(workspace_id).join(COPIES_DIR);
@@ -177,6 +181,8 @@ impl WorkspaceStore {
                 instance.copied_roots.as_mut().unwrap().push(CopiedRoot {
                     alias: root.alias.clone(),
                     source_head: head,
+                    owned_branch: (root.kind == WorkspaceRootKind::Git)
+                        .then(|| instance.name.clone()),
                 });
                 snapshots.push(snapshot);
                 root_copied(&root.alias)?;

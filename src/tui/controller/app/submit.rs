@@ -290,8 +290,16 @@ impl MissionControlApp {
                 self.open_skills_modal(ui_state, terminal_area);
                 return false;
             }
-            TuiSubmitCommand::Sessions(Some(_)) => {
-                ui_state.status = "usage: /sessions".to_string();
+            TuiSubmitCommand::Sessions(Some(argument)) => {
+                if let Some(history) = argument
+                    .strip_prefix("--load ")
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+                {
+                    self.start_history_reload(history.to_owned(), ui_state);
+                } else {
+                    ui_state.status = "usage: /sessions [--load <history_id>]".into();
+                }
                 return false;
             }
             TuiSubmitCommand::Sessions(None) => {
@@ -330,12 +338,15 @@ impl MissionControlApp {
                     &mut destination_ui,
                 ) {
                     Ok(status) => {
-                        self.pending_session_switch = None;
-                        let runtime =
-                            super::session_runtime::SessionRuntime::new(self, shell, None);
-                        self.activate_session_runtime(runtime, destination_ui, ui_state);
-                        self.restore_session_preferences(ui_state, None);
-                        ui_state.status = status;
+                        match super::session_runtime::SessionRuntime::new(self, shell, None) {
+                            Ok(runtime) => {
+                                self.pending_session_switch = None;
+                                self.activate_session_runtime(runtime, destination_ui, ui_state);
+                                self.restore_session_preferences(ui_state, None);
+                                ui_state.status = status;
+                            }
+                            Err(error) => Self::apply_ui_error(ui_state, error),
+                        }
                     }
                     Err(error) => Self::apply_ui_error(ui_state, error),
                 }
@@ -396,6 +407,25 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         invocation_mode: crate::output::InvocationMode,
     ) -> bool {
+        if self
+            .runtime_attachment
+            .as_ref()
+            .map(|attachment| attachment.path.as_path())
+            != self
+                .state
+                .current_session
+                .as_ref()
+                .map(|session| session.path())
+        {
+            self.runtime_attachment = None;
+            match super::session_runtime::admit_runtime(&mut self.state) {
+                Ok(attachment) => self.runtime_attachment = attachment,
+                Err(error) => {
+                    Self::apply_ui_error(ui_state, error);
+                    return false;
+                }
+            }
+        }
         match submit_decision(self.active_run, &prompt) {
             SubmitDecision::Accept => {}
             SubmitDecision::IgnoreEmpty => {

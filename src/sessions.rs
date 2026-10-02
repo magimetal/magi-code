@@ -22,6 +22,7 @@ mod writer;
 
 pub(crate) use event::SessionEvent;
 pub(crate) use format::ensure_supported_session_format;
+pub(crate) use manager::RuntimeAttachment;
 pub use manager::{Session, SessionManager};
 pub use metadata::latest_session_title;
 pub(crate) use metadata::session_user_input_count;

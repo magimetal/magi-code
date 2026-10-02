@@ -48,7 +48,7 @@ fn concurrent_shell_runs_keep_roots_models_output_and_settings_when_selection_ch
     second_shell.model = "second-model".into();
     second_shell.config.as_mut().unwrap().model = Some("second-model".into());
     let second_session = second_shell.current_session.clone().unwrap();
-    let mut runtime = SessionRuntime::new(&app, second_shell, None);
+    let mut runtime = SessionRuntime::new(&app, second_shell, None).unwrap();
     runtime.settings.tools.view_image.absolute_paths = true;
     let mut second_ui = app.initial_ui_state(None);
     second_ui.model = "second-model".into();

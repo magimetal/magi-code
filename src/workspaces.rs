@@ -19,6 +19,7 @@
 
 mod copies;
 pub(crate) mod runtime;
+mod setup;
 
 use std::{
     fs, io,
@@ -165,6 +166,9 @@ pub(crate) struct WorkspaceManifest {
 pub(crate) struct CopiedRoot {
     pub(crate) alias: String,
     pub(crate) source_head: Option<String>,
+    /// Local ref created for this instance, never inferred from current HEAD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) owned_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -184,6 +188,12 @@ pub(crate) struct ActiveInstanceManifest {
     pub(crate) copied_roots: Option<Vec<CopiedRoot>>,
     #[serde(default)]
     pub(crate) history_id: Option<HistoryId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) removed_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) previous_history_ids: Vec<HistoryId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) history_loaded_at: Option<DateTime<Utc>>,
     #[serde(flatten)]
     unknown_fields: Map<String, Value>,
 }
@@ -410,6 +420,9 @@ impl WorkspaceStore {
             roots: workspace.roots,
             copied_roots: None,
             history_id: None,
+            removed_at: None,
+            previous_history_ids: Vec::new(),
+            history_loaded_at: None,
             unknown_fields: Map::new(),
         };
         write_record(&self.instance_path(workspace_id, &instance.id), &instance)?;
@@ -498,6 +511,24 @@ impl WorkspaceStore {
         id: &ActiveInstanceId,
         history_id: HistoryId,
     ) -> anyhow::Result<ActiveInstanceManifest> {
+        let _registry = CrossProcessFileLock::acquire(&self.root.join(REGISTRY_LOCK_TARGET))?;
+        for workspace in self.list_workspaces()?.workspaces {
+            if &workspace.id == workspace_id {
+                continue;
+            }
+            anyhow::ensure!(
+                !self
+                    .list_instances(&workspace.id)?
+                    .0
+                    .iter()
+                    .any(|instance| instance
+                        .history_id
+                        .iter()
+                        .chain(&instance.previous_history_ids)
+                        .any(|id| id == &history_id)),
+                "history belongs to another workspace"
+            );
+        }
         self.update_instance(workspace_id, id, |instance| {
             match &instance.history_id {
                 Some(existing) if existing != &history_id => {

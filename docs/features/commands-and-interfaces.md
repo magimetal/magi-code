@@ -77,7 +77,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/model` | Open cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with missing cache. Use `/settings` → Models → **Refresh catalog** to fetch models. |
 | `/settings` | Edit grouped Global/Project settings and apply saved changes to future actions. |
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
-| `/sessions` | Open the Mission Control session list and preview. |
+| `/sessions` | Open the Mission Control session list and preview. `/sessions --load <history_id>` loads same-workspace history into idle destination copies; see [workspace session lifecycle](workspace-sessions.md). |
 | `/skills`, `/subagents` | Enable/disable discovered items in Mission Control. Enable/disable tools in `/settings` → Tools. |
 | `/mcp` | Toggle configured MCP servers; changes apply on the next launch, not `/new`. |
 | `/system-prompt` | Inspect the computed system prompt as read-only source cards, each with its token estimate. |

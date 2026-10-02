@@ -62,7 +62,7 @@ fn workspace_new_switches_copies_without_canceling_run_and_rejects_retired_event
     .unwrap();
     let mut shell = app.state.clone();
     shell.current_session = Some(session.clone());
-    let runtime = SessionRuntime::from_loaded(&app, shell, loaded);
+    let runtime = SessionRuntime::from_loaded(&app, shell, loaded).unwrap();
     let mut ui = app.initial_ui_state(None);
     app.activate_session_runtime(runtime, app.initial_ui_state(None), &mut ui);
     app.restore_session_preferences(&mut ui, None);
@@ -254,7 +254,16 @@ fn workspace_new_switches_copies_without_canceling_run_and_rejects_retired_event
         std::fs::read_to_string(context.roots[0].copy.join("file.txt")).unwrap(),
         "after-turn"
     );
+    // Rapid parked selections coalesce; shutdown must flush the final visible setup.
+    assert!(app.activate_parked_session(&second_id, &mut ui));
+    assert!(app.activate_parked_session(session.id(), &mut ui));
+    assert_eq!(app.instance_id, first.id);
     app.cleanup_after_run().unwrap();
     assert!(app.parked_sessions.is_empty());
     assert!(!app.session_load.is_pending());
+    assert!(!app.session_setup.is_pending());
+    drop(app);
+    let restored = store.setup_for_cwd(&source).unwrap().unwrap();
+    assert_eq!(restored.id, first.id);
+    assert_eq!(store.instance_context(&restored).unwrap().cwd, context.cwd);
 }

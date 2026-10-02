@@ -1,7 +1,7 @@
 use super::*;
 use tempfile::TempDir;
 
-fn command(path: &Path, args: &[&str]) -> String {
+pub(super) fn command(path: &Path, args: &[&str]) -> String {
     git::run(
         path,
         args,
@@ -12,7 +12,7 @@ fn command(path: &Path, args: &[&str]) -> String {
     )
     .unwrap()
 }
-fn repository(temp: &TempDir, name: &str) -> PathBuf {
+pub(super) fn repository(temp: &TempDir, name: &str) -> PathBuf {
     let path = temp.path().join(name);
     fs::create_dir_all(&path).unwrap();
     command(&path, &["init", "-b", "main"]);
@@ -26,10 +26,10 @@ fn repository(temp: &TempDir, name: &str) -> PathBuf {
     command(&path, &["commit", "-m", "base"]);
     fs::canonicalize(path).unwrap()
 }
-fn store(temp: &TempDir) -> WorkspaceStore {
+pub(super) fn store(temp: &TempDir) -> WorkspaceStore {
     WorkspaceStore::for_config_root(&temp.path().join("config"))
 }
-fn create(
+pub(super) fn create(
     store: &WorkspaceStore,
     workspace: &WorkspaceManifest,
     name: &str,
@@ -38,7 +38,11 @@ fn create(
         .create_isolated_instance(&workspace.id, name, &AgentCancellation::default())
         .unwrap()
 }
-fn root(store: &WorkspaceStore, instance: &ActiveInstanceManifest, index: usize) -> PathBuf {
+pub(super) fn root(
+    store: &WorkspaceStore,
+    instance: &ActiveInstanceManifest,
+    index: usize,
+) -> PathBuf {
     store
         .instance_root_path(
             &instance.workspace_id,

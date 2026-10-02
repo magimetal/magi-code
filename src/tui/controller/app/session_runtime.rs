@@ -5,11 +5,43 @@ use super::{
     PendingModelCatalogConsumer, PendingModelSelection, PendingRewind, RewindWorker,
 };
 
+pub(super) fn admit_runtime(
+    state: &mut ShellState,
+) -> anyhow::Result<Option<Arc<crate::sessions::RuntimeAttachment>>> {
+    let Some(session) = state.current_session.take() else {
+        return Ok(None);
+    };
+    let admitted = (|| -> anyhow::Result<_> {
+        let mut session = session.clone().admit_standalone_writer()?;
+        if let Some(config) = &state.config
+            && let Some(context) = &config.paths.instance
+        {
+            let store = crate::workspaces::WorkspaceStore::for_config_root(&config.paths.root);
+            session = session.admit_instance_writer(
+                &store.instance_writer_target(&context.workspace_id, &context.instance_id),
+            )?;
+        }
+        let attachment = Arc::new(session.claim_runtime()?);
+        Ok((session, attachment))
+    })();
+    match admitted {
+        Ok((session, attachment)) => {
+            state.current_session = Some(session);
+            Ok(Some(attachment))
+        }
+        Err(error) => {
+            state.current_session = Some(session);
+            Err(error)
+        }
+    }
+}
+
 static SESSION_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 pub(super) type ConversationMcp = Option<Arc<std::sync::Mutex<crate::mcp::manager::McpManager>>>;
 
 pub(super) struct SessionRuntime {
     instance_id: crate::workspaces::ActiveInstanceId,
+    runtime_attachment: Option<Arc<crate::sessions::RuntimeAttachment>>,
     pub(super) state: ShellState,
     pub(super) events: Sender<TuiEvent>,
     pub(super) receiver: Receiver<TuiEvent>,
@@ -54,11 +86,16 @@ pub(super) struct SessionRuntime {
 }
 
 impl SessionRuntime {
-    pub(super) fn new(app: &MissionControlApp, state: ShellState, mcp: ConversationMcp) -> Self {
+    pub(super) fn new(
+        app: &MissionControlApp,
+        mut state: ShellState,
+        mcp: ConversationMcp,
+    ) -> anyhow::Result<Self> {
+        let runtime_attachment = admit_runtime(&mut state)?;
         let (events, receiver) = bounded(1024);
         let config = state.config.clone().unwrap_or_else(|| app.config.clone());
         let settings = app.settings.clone();
-        Self {
+        Ok(Self {
             instance_id: config
                 .paths
                 .instance
@@ -88,6 +125,7 @@ impl SessionRuntime {
             commands: app.commands.clone(),
             subagent_profile_discovery: app.subagent_profile_discovery.clone(),
             state,
+            runtime_attachment,
             mcp,
             events,
             receiver,
@@ -117,7 +155,7 @@ impl SessionRuntime {
             pending_footer_git_branch_request_id: None,
             footer_git_branch_worker: None,
             diff_worker: crate::tui::diff::worker::DiffWorker::default(),
-        }
+        })
     }
 
     pub(super) fn with_app<T>(
@@ -143,6 +181,7 @@ impl SessionRuntime {
         exchange_fields!(
             instance_id,
             state,
+            runtime_attachment,
             worker,
             mcp,
             active_run,
@@ -213,14 +252,14 @@ impl SessionRuntime {
         app: &MissionControlApp,
         mut state: ShellState,
         loaded: crate::tui::sessions::runtime::LoadedRuntime,
-    ) -> Self {
+    ) -> anyhow::Result<Self> {
         state.cwd = loaded.cwd;
         state.model = loaded.config.model.clone().unwrap_or_else(|| {
             crate::providers::default_model_for_provider(loaded.config.provider_id()).to_owned()
         });
         state.auth_state = loaded.config.auth_state();
         state.config = Some(loaded.config.clone());
-        let mut runtime = Self::new(app, state, loaded.mcp);
+        let mut runtime = Self::new(app, state, loaded.mcp)?;
         runtime.config = loaded.config.clone();
         runtime.default_config = loaded.config;
         runtime.disabled_tools = Arc::new(std::sync::Mutex::new(
@@ -240,7 +279,7 @@ impl SessionRuntime {
         runtime.instructions = loaded.instructions;
         runtime.discovered_skills = loaded.discovered_skills;
         runtime.skills = loaded.skills;
-        runtime
+        Ok(runtime)
     }
 }
 
@@ -307,6 +346,11 @@ impl MissionControlApp {
                 ui: previous_ui,
             },
         );
+        if let Some(context) = &self.config.paths.instance {
+            self.session_setup
+                .queue(self.config.paths.root.clone(), context.clone());
+            self.session_setup.poll(self.events.clone(), ui);
+        }
     }
 
     pub(super) fn poll_session_events(
@@ -359,7 +403,8 @@ impl MissionControlApp {
     }
 
     pub(super) fn poll_sessions(&mut self, ui: &mut state::MissionControlState) -> bool {
-        let changed = self.poll_session_events(ui, true);
+        let changed =
+            self.session_setup.poll(self.events.clone(), ui) | self.poll_session_events(ui, true);
         let mut parked_sessions = std::mem::take(&mut self.parked_sessions);
         let started = Instant::now();
         for visited in 0..parked_sessions.len() {
@@ -397,6 +442,7 @@ impl MissionControlApp {
 
     pub(super) fn sessions_pending(&self) -> bool {
         self.worker.is_some()
+            || self.session_setup.is_pending()
             || self.session_load.is_pending()
             || !self.session_receiver.is_empty()
             || !self.model_selection_workers.is_empty()

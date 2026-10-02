@@ -51,6 +51,7 @@ type Mailbox = Arc<Mutex<Option<(u64, SummarySnapshot)>>>;
 
 pub(crate) struct SummarizerRuntime {
     sender: Option<crossbeam_channel::Sender<Command>>,
+    worker: Option<std::thread::JoinHandle<()>>,
     mailbox: Mailbox,
     session: Option<Session>,
     generation: u64,
@@ -69,8 +70,10 @@ impl SummarizerRuntime {
             .spawn(move || {
                 worker(receiver, output);
             });
+        let worker = spawned.ok();
         Self {
-            sender: spawned.ok().map(|_| sender),
+            sender: worker.as_ref().map(|_| sender),
+            worker,
             mailbox,
             session: None,
             generation: 0,
@@ -152,6 +155,30 @@ impl SummarizerRuntime {
             handle.cancel();
         }
         self.sender.take();
+    }
+
+    /// Called off-thread before replacing history; timeout never authorizes deletion.
+    pub(crate) fn retire(&mut self, timeout: std::time::Duration) -> anyhow::Result<()> {
+        self.shutdown();
+        self.session.take();
+        let deadline = std::time::Instant::now() + timeout;
+        while self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| !worker.is_finished())
+        {
+            anyhow::ensure!(
+                std::time::Instant::now() < deadline,
+                "cleanup blocked: summary worker has not retired; directories retained"
+            );
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if let Some(worker) = self.worker.take() {
+            worker
+                .join()
+                .map_err(|_| anyhow::anyhow!("summary worker panicked"))?;
+        }
+        Ok(())
     }
 }
 
