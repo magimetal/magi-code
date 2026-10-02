@@ -232,11 +232,11 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
         saved.selected_model.provider.as_deref(),
         Some(crate::providers::OPENAI_CODEX_PROVIDER)
     );
-    assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-next"));
+    assert_eq!(saved.selected_model.model.as_deref(), Some("gpt-old"));
 }
 
 #[test]
-fn tui_direct_model_switch_reconciles_authoritative_result_after_runtime_state_changes() {
+fn tui_direct_model_switch_ignores_success_after_runtime_state_changes() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
@@ -275,9 +275,12 @@ fn tui_direct_model_switch_reconciles_authoritative_result_after_runtime_state_c
     app.state.model = "runtime-changed".to_string();
     reap_model_selection_worker(&mut app, &mut ui_state, &receiver);
 
-    assert_eq!(app.state.model, "gpt-next");
-    assert_eq!(ui_state.model, "gpt-next");
-    assert!(ui_state.status.starts_with("model switched to "));
+    assert_eq!(app.state.model, "runtime-changed");
+    assert_eq!(ui_state.model, "gpt-old");
+    assert_eq!(
+        ui_state.status,
+        "model selection result ignored: state changed"
+    );
     assert!(receiver.try_recv().is_err());
 }
 

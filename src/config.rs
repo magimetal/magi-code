@@ -95,7 +95,7 @@ pub(crate) use settings::{
     disabled_names_for_modal_scope, fast_mode_enabled, read_settings, remove_custom_provider,
     set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
     set_selected_primary_agent, set_skill_disabled_for_scope, set_subagent_profile_disabled,
-    set_thinking_level, set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
+    set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
 };
 #[cfg(test)]
 pub(crate) use settings::{

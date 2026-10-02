@@ -29,6 +29,7 @@ pub struct McPaths {
     pub project_settings_file: PathBuf,
     pub local_settings_file: Option<PathBuf>,
     pub auth_file: PathBuf,
+    pub(crate) instance: Option<std::sync::Arc<crate::workspaces::runtime::InstanceContext>>,
 }
 
 impl McPaths {
@@ -85,7 +86,18 @@ impl McPaths {
             local_settings_file,
             auth_file: root.join("auth.json"),
             root,
+            instance: None,
         }
+    }
+
+    pub(crate) fn with_instance(
+        mut self,
+        context: crate::workspaces::runtime::InstanceContext,
+    ) -> Self {
+        self.project_settings_file = context.manifest_path.clone();
+        self.local_settings_file = Some(context.manifest_path.clone());
+        self.instance = Some(std::sync::Arc::new(context));
+        self
     }
 
     pub fn ensure_runtime_dirs(&self) -> anyhow::Result<()> {

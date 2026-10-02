@@ -372,6 +372,9 @@ fn rotate_session_history_with_injected_failure(
         checkpoint.payload["task_scope_version"] = 1.into();
         checkpoint.payload["task_scope"] = usage_checkpoint["task_scope"].clone();
     }
+    if !usage_checkpoint["session_preferences"].is_null() {
+        checkpoint.payload["session_preferences"] = usage_checkpoint["session_preferences"].clone();
+    }
     let history_parent = parent.join(".history");
     ensure_directory_or_create(&history_parent)?;
     let history_root = history_parent.join(&session.id);
@@ -505,6 +508,8 @@ impl Session {
         if created {
             file.sync_all()?;
             sync_session_parent_dir(parent)?;
+        } else {
+            super::format::ensure_supported_session_format(&file, &self.id)?;
         }
         capture_session_snapshot(&self.path)
     }
@@ -869,6 +874,10 @@ impl Session {
             CrossProcessFileLock::acquire(&self.path).map_err(|error| not_written(&error))?;
         let (mut file, is_new_session_file) =
             super::store::open_primary(parent, &self.id).map_err(|error| not_written(&error))?;
+        if !is_new_session_file {
+            super::format::ensure_supported_session_format(&file, &self.id)
+                .map_err(|error| not_written(&error))?;
+        }
         let pre_append_metadata = file.metadata().map_err(|error| not_written(&error))?;
         // Check serialized, redacted bytes while holding the append locks. Refusal
         // never writes a partial record or races another session writer.

@@ -323,6 +323,7 @@ pub(crate) fn export_session_with_cancellation(
         manifest.lock_jsonl(&expected_primary, cancellation)?;
         let primary = open_existing_primary(root, &session.id)?
             .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))?;
+        super::format::ensure_supported_session_format(&primary, &session.id)?;
         let primary_length = checked_source_length(primary.metadata()?.len())?;
         let primary_children = discover_children(
             &primary,
@@ -662,6 +663,7 @@ fn collect_child(
         let Some(child) = open_existing_named(child_root, &format!("{child_id}.jsonl"))? else {
             return Ok(None);
         };
+        super::format::ensure_supported_session_format(&child, child_id)?;
         let child_length = checked_source_length(child.metadata()?.len())?;
         let child_children = discover_children(
             &child,
@@ -800,6 +802,15 @@ fn collect_history(
                 continue;
             }
         };
+        if let Err(error) = super::format::ensure_supported_session_format(&file, session_id) {
+            if fatal {
+                return Err(error);
+            }
+            manifest.warnings.push(format!(
+                "skipped incompatible session {session_id} history generation {generation}"
+            ));
+            continue;
+        }
         let length = checked_source_length(file.metadata()?.len())?;
         cancellation.check()?;
         let children = discover_children(
@@ -1296,6 +1307,18 @@ mod tests {
         (temp, manager, session, Vec::new())
     }
 
+    const VERSIONED_RAW_PRIMARY: &[u8] = b"{\"format_version\":1,raw primary\n";
+
+    /// Prefixes a raw fixture record with the current history format version.
+    fn versioned_line(record: &serde_json::Value) -> String {
+        let compact = record.to_string();
+        format!(
+            "{{\"format_version\":{},{}\n",
+            crate::sessions::format::SESSION_FORMAT_VERSION,
+            &compact[1..]
+        )
+    }
+
     fn write_private(path: &Path, bytes: &[u8]) {
         fs::write(path, bytes).unwrap();
         #[cfg(unix)]
@@ -1333,7 +1356,7 @@ mod tests {
             }]
         });
         let primary = format!(
-            "not-json-but-raw\n{}\n",
+            "{{\"format_version\":1,not-json-but-raw\n{}\n",
             json!({
                 "event_type": "tool_result",
                 "payload": {
@@ -1350,7 +1373,7 @@ mod tests {
             &root.join(format!("{}.metadata.json", session.id())),
             b"metadata with exact spacing\n",
         );
-        write_private(&child_path, b"child\x00raw\n");
+        write_private(&child_path, b"{\"format_version\":1,child\x00raw\n");
         write_private(
             &root.join("subagents/child.metadata.json"),
             b"child metadata\n",
@@ -1372,9 +1395,18 @@ mod tests {
             .unwrap();
             fs::set_permissions(&child_history, fs::Permissions::from_mode(0o700)).unwrap();
         }
-        write_private(&history.join("2.jsonl"), b"primary history 2\n");
-        write_private(&history.join("1.jsonl"), b"primary history 1\n");
-        write_private(&child_history.join("1.jsonl"), b"child history\n");
+        write_private(
+            &history.join("2.jsonl"),
+            b"{\"format_version\":1,primary history 2\n",
+        );
+        write_private(
+            &history.join("1.jsonl"),
+            b"{\"format_version\":1,primary history 1\n",
+        );
+        write_private(
+            &child_history.join("1.jsonl"),
+            b"{\"format_version\":1,child history\n",
+        );
         secure_test_session_root(&root);
 
         let destination = temp.path().join("export.zip");
@@ -1432,11 +1464,11 @@ mod tests {
             vec![
                 (
                     format!(".history/{}/1.jsonl", session.id()),
-                    b"primary history 1\n".to_vec(),
+                    b"{\"format_version\":1,primary history 1\n".to_vec(),
                 ),
                 (
                     format!(".history/{}/2.jsonl", session.id()),
-                    b"primary history 2\n".to_vec(),
+                    b"{\"format_version\":1,primary history 2\n".to_vec(),
                 ),
                 (format!("{}.jsonl", session.id()), primary),
                 (
@@ -1445,11 +1477,11 @@ mod tests {
                 ),
                 (
                     "subagents/.history/child/1.jsonl".to_string(),
-                    b"child history\n".to_vec(),
+                    b"{\"format_version\":1,child history\n".to_vec(),
                 ),
                 (
                     "subagents/child.jsonl".to_string(),
-                    b"child\0raw\n".to_vec()
+                    b"{\"format_version\":1,child\0raw\n".to_vec()
                 ),
                 (
                     "subagents/child.metadata.json".to_string(),
@@ -1477,7 +1509,7 @@ mod tests {
                 }
             }
         });
-        write_private(session.path(), format!("{primary}\n").as_bytes());
+        write_private(session.path(), versioned_line(&primary).as_bytes());
         secure_test_session_root(&root);
         let destination = root.parent().unwrap().join("missing-child.zip");
         let report = export_session(&manager, &session, &destination).unwrap();
@@ -1500,7 +1532,7 @@ mod tests {
             "results": [{"id":"task-1","status":"completed","intent":"x","agent":null,"identity":null,"cwd":root,"session_id":"unsafe","session_path":child_path,"changed_files":[],"output":"","output_truncated":false,"error":null}]
         });
         let primary = json!({"event_type":"tool_result","payload":{"result":{"tool_name":"subagents","content":serde_json::to_string(&child_output).unwrap()}}});
-        write_private(session.path(), format!("{primary}\n").as_bytes());
+        write_private(session.path(), versioned_line(&primary).as_bytes());
         secure_test_session_root(&root);
         let destination = root.parent().unwrap().join("unsafe-child.zip");
         let report = export_session(&manager, &session, &destination).unwrap();
@@ -1532,7 +1564,7 @@ mod tests {
     #[test]
     fn destination_is_not_overwritten() {
         let (temp, manager, session, _) = session_fixture();
-        write_private(session.path(), b"primary\n");
+        write_private(session.path(), VERSIONED_RAW_PRIMARY);
         secure_test_session_root(&manager.root);
         let destination = temp.path().join("existing.zip");
         write_private(&destination, b"keep me");
@@ -1546,7 +1578,7 @@ mod tests {
     fn published_archive_is_owner_private() {
         use std::os::unix::fs::PermissionsExt;
         let (temp, manager, session, _) = session_fixture();
-        write_private(session.path(), b"primary\n");
+        write_private(session.path(), VERSIONED_RAW_PRIMARY);
         secure_test_session_root(&manager.root);
         let destination = temp.path().join("private.zip");
         export_session(&manager, &session, &destination).unwrap();
@@ -1559,14 +1591,13 @@ mod tests {
     #[test]
     fn source_limit_is_checked_before_archive_creation() {
         let (temp, manager, session, _) = session_fixture();
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .write(true)
+            .create(true)
+            .truncate(true)
             .open(session.path())
-            .unwrap_or_else(|_| {
-                let mut options = OpenOptions::new();
-                options.write(true).create(true);
-                options.open(session.path()).unwrap()
-            });
+            .unwrap();
+        std::io::Write::write_all(&mut file, VERSIONED_RAW_PRIMARY).unwrap();
         file.set_len(SESSION_EXPORT_MAX_SOURCE_BYTES + 1).unwrap();
         secure_test_session_root(&manager.root);
         let destination = temp.path().join("too-large.zip");
@@ -1578,7 +1609,7 @@ mod tests {
     #[test]
     fn export_zip_is_deterministic_for_unchanged_sources() {
         let (temp, manager, session, _) = session_fixture();
-        write_private(session.path(), b"primary\n");
+        write_private(session.path(), VERSIONED_RAW_PRIMARY);
         secure_test_session_root(&manager.root);
         let first = temp.path().join("first.zip");
         let second = temp.path().join("second.zip");
@@ -1597,7 +1628,7 @@ mod tests {
                 "results": [{"id":"task-1","status":"completed","intent":"x","agent":null,"identity":null,"cwd":".","session_id":"child","changed_files":[],"output":"","output_truncated":false,"error":null}]
             })).unwrap()}}
         });
-        write_private(session.path(), format!("{primary}\n").as_bytes());
+        write_private(session.path(), versioned_line(&primary).as_bytes());
         secure_test_session_root(&manager.root);
         let destination = manager.root.parent().unwrap().join("malformed.zip");
         let report = export_session(&manager, &session, &destination).unwrap();

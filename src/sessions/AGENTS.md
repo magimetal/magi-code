@@ -7,6 +7,7 @@ Owns JSONL events, reads, metadata, retention, scope, and export.
 | Task | Path |
 | --- | --- |
 | Event kinds and local-only classification | `event.rs` |
+| Authoritative history format admission | `format.rs` |
 | Session creation/open/list | `manager.rs` |
 | Exclusive writer admission | `writer.rs` |
 | Id validation and bounded reads | `read.rs` |
@@ -21,6 +22,8 @@ Owns JSONL events, reads, metadata, retention, scope, and export.
 ## Local rules
 
 - Validate session ids before constructing paths. A new session may have no JSONL file until its first append.
+- Admit JSONL formats before listing, preview, metadata repair, export, append, compaction, retention, or permission repair. Unsupported histories and their artifacts stay untouched; metadata schema versions do not grant admission. Orphan archives require their own format check.
+- Logical workspaces and empty instances belong to `../workspaces.rs`. Persist history associations before first append; instance root snapshots never track later workspace edits.
 - Use `Session::append_with_outcome`; `append_owned_batch` owns validation, redaction, locking, writes, rollback and metadata updates. Distinguish rolled-back from uncertain outcomes.
 - Metadata markers include session id, schema, file length and modification time. Rebuild stale sidecars from JSONL.
 - Read limits count original line bytes. Tolerant diagnostics report line numbers and safe errors, never malformed line contents. Unknown event kinds stay readable; provider replay selection belongs to `../context/replay.rs`.

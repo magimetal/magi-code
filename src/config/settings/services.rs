@@ -98,6 +98,8 @@ impl McpServerConfig {
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct McpStdioServerConfig {
+    #[serde(skip)]
+    pub(crate) cwd: Option<std::path::PathBuf>,
     pub command: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,

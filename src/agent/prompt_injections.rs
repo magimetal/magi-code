@@ -63,15 +63,53 @@ pub(crate) fn expand_prompt_with_context_injections(
     Some(render_effective_prompt(prompt, &results))
 }
 
+/// One bounded bash call, rooted at the alias container; never inherit ancestor Git state.
+pub(super) fn mapped_git_status_command(
+    instance: &crate::workspaces::runtime::InstanceContext,
+) -> String {
+    #[cfg(not(windows))]
+    let mut command = String::from("status=0; ");
+    #[cfg(windows)]
+    let mut command = String::from("$status=0; ");
+    for root in &instance.roots {
+        #[cfg(not(windows))]
+        {
+            let alias = format!("'{}'", root.alias.replace('\'', "'\\''"));
+            command.push_str(&format!(
+                "echo; printf '%s' 'Root: '; echo {alias}; git -C {alias} --git-dir=.git --work-tree=. status || status=1; "
+            ));
+        }
+        #[cfg(windows)]
+        {
+            let alias = root.alias.replace('\'', "''");
+            command.push_str(&format!(
+                "Write-Output 'Root: {alias}'; git -C '{alias}' --git-dir=.git --work-tree=. status; if ($LASTEXITCODE -ne 0) {{ $status=1 }}; "
+            ));
+        }
+    }
+    #[cfg(not(windows))]
+    command.push_str("exit \"$status\"");
+    #[cfg(windows)]
+    command.push_str("exit $status");
+    command
+}
+
 /// Runs on the agent worker, never while the editor is matching tags.
 pub(super) fn expand_user_prompt(
     prompt: &str,
     cwd: &std::path::Path,
     cancellation: &crate::cancellation::AgentCancellation,
+    paths: Option<&crate::config::McPaths>,
     run: impl FnMut(&ContextInjectionDefinition) -> ToolResult,
 ) -> Option<String> {
     expand_user_prompt_with_diff_context(prompt, run, || {
-        crate::diff_review::comments_context(cwd, cancellation)
+        if let Some(paths) = paths
+            && let Some(instance) = &paths.instance
+        {
+            crate::diff_review::instance::comments_context(instance, &paths.state, cancellation)
+        } else {
+            crate::diff_review::comments_context(cwd, cancellation)
+        }
     })
 }
 

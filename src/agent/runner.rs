@@ -1304,6 +1304,20 @@ mod primary_agent_tests {
                                 "data: [DONE]\n\n"
                             )
                             .to_string()
+                        } else if text == "__reasoning_only__" {
+                            concat!(
+                                "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Need to preserve context before continuing.\"}}]}\n\n",
+                                "data: {\"choices\":[{\"finish_reason\":\"stop\"}]}\n\n",
+                                "data: [DONE]\n\n"
+                            )
+                            .to_string()
+                        } else if text == "__request_compaction__" {
+                            concat!(
+                                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_compact\",\"function\":{\"name\":\"magi_control\",\"arguments\":\"{\\\"action\\\":\\\"compact\\\",\\\"context\\\":\\\"Keep the next step: finish current task.\\\"}\"}}]}}]}\n\n",
+                                "data: {\"choices\":[{\"finish_reason\":\"tool_calls\"}]}\n\n",
+                                "data: [DONE]\n\n"
+                            )
+                            .to_string()
                         } else {
                             format!(
                                 "data: {{\"choices\":[{{\"delta\":{{\"content\":\"{text}\"}}}}]}}\n\ndata: {{\"choices\":[{{\"finish_reason\":\"stop\"}}],\"usage\":{{\"prompt_tokens\":17,\"completion_tokens\":3,\"total_tokens\":29}}}}\n\ndata: [DONE]\n\n"
@@ -2498,6 +2512,63 @@ mod primary_agent_tests {
             options,
             steering.unwrap_or_default(),
         )
+    }
+
+    #[test]
+    fn agent_requested_compaction_resumes_even_after_recovery_with_auto_disabled() {
+        for auto_enabled in [false, true] {
+            for after_recovery in [false, true] {
+                let temp = tempfile::TempDir::new().unwrap();
+                let mut responses = Vec::new();
+                if after_recovery {
+                    responses.push(Ok("__reasoning_only__"));
+                }
+                responses.extend([
+                    Ok("__request_compaction__"),
+                    Ok("summary"),
+                    Ok("continued done"),
+                ]);
+                let (base_url, server) = start_auto_compact_server(responses, true);
+                let (config, mut settings, session) =
+                    prepare_auto_compact_fixture_with_history(&temp, &base_url, 400_000, 100);
+                settings.compaction.auto.enabled = auto_enabled;
+                let mut sink = AutoCompactSink::default();
+
+                let output = run_auto_compact_fixture_in_mode(
+                    &temp,
+                    &config,
+                    settings,
+                    &session,
+                    &mut sink,
+                    None,
+                    None,
+                    InvocationMode::MissionControl,
+                )
+                .unwrap();
+
+                assert!(
+                    output.text.contains("continued done"),
+                    "auto_enabled={auto_enabled}, after_recovery={after_recovery}"
+                );
+                let requests = server.join().unwrap().unwrap();
+                assert_eq!(requests.len(), 3 + usize::from(after_recovery));
+                let summary_request =
+                    String::from_utf8_lossy(&requests[1 + usize::from(after_recovery)]);
+                assert!(summary_request.contains("Keep the next step: finish current task."));
+                assert!(sink.events.iter().any(|event| matches!(
+                    event, OutputEvent::CompactionTriggered { threshold, .. }
+                        if threshold == "agent-requested compaction"
+                )));
+                assert!(sink.events.iter().any(|event| matches!(
+                    event, OutputEvent::AutomaticUserPrompt { text } if text == "continue"
+                )));
+                let events = session.read_events().unwrap();
+                assert!(events.iter().any(|event| event.event_type == "user_input"
+                    && event.payload["origin"] == "automatic_compaction"
+                    && event.payload["text"] == "continue"));
+                assert_no_failed_turn_status(&session);
+            }
+        }
     }
 
     #[test]

@@ -4,13 +4,11 @@ use crate::{
     config::{
         CustomProviderConfig, McPaths,
         settings_storage::{
-            insert_default_schema_ref_if_absent, read_settings_json_or_empty,
-            settings_path_for_scope, update_settings_json,
+            insert_default_schema_ref_if_absent, read_settings_for_scope_json, update_settings_json,
         },
         validate_custom_provider_id,
     },
     primary_agents::validate_primary_agent_id,
-    thinking::ThinkingLevel,
 };
 
 use super::{
@@ -166,16 +164,6 @@ pub(crate) fn toggle_fast_mode(paths: &McPaths) -> anyhow::Result<bool> {
     Ok(enabled)
 }
 
-pub(crate) fn set_thinking_level(
-    paths: &McPaths,
-    level: ThinkingLevel,
-) -> anyhow::Result<ThinkingLevel> {
-    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
-        settings.selected_model.thinking_level = Some(level);
-    })?;
-    Ok(level)
-}
-
 pub(crate) fn set_selected_primary_agent(
     paths: &McPaths,
     selected: Option<&str>,
@@ -291,7 +279,7 @@ pub(crate) fn scope_has_disabled_list(
     scope: SettingsScope,
     kind: SettingsListKind,
 ) -> anyhow::Result<bool> {
-    let raw = read_settings_json_or_empty(&settings_path_for_scope(paths, scope))?;
+    let raw = read_settings_for_scope_json(paths, scope)?;
     validate_settings_schema_version(&raw)?;
     Ok(match kind {
         SettingsListKind::Skills => has_path(raw.as_object(), &["knowledge", "skills", "disabled"]),

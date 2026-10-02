@@ -416,6 +416,7 @@ fn tui_fast_mode_model_switch_uses_provider_cache_without_aggregate() {
     crate::config::set_fast_mode(&paths, true).unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = ready_codex_app(&temp, sender);
+    app.state.model = "gpt-5.4".into();
     let mut target = crate::model_catalog::ModelCatalogEntry::new_codex("gpt-5.5");
     target.service_tiers = Some(Vec::new());
     crate::model_catalog::write_catalog_cache(

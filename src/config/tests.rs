@@ -469,7 +469,10 @@ fn thinking_level_settings_default_valid_invalid_and_persistence() {
         )
         .unwrap();
 
-    set_thinking_level(&paths, ThinkingLevel::Medium).unwrap();
+    update_settings_preserving_unknown_top_level_fields(&paths, |settings| {
+        settings.selected_model.thinking_level = Some(ThinkingLevel::Medium);
+    })
+    .unwrap();
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&paths.settings_file).unwrap()).unwrap();
     assert_eq!(value["agent"]["model"]["thinking_level"], "medium");

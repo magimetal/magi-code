@@ -142,6 +142,22 @@ pub(crate) fn apply_tui_event_to_state(
     result: &mut DrainResult,
 ) {
     match event {
+        TuiEvent::RuntimeEvent {
+            identity,
+            worker_id,
+            event,
+        } => {
+            if state.runtime_event_identity.as_ref() == Some(&identity)
+                && worker_id.is_none_or(|id| state.runtime_event_worker_id == Some(id))
+            {
+                // No nested envelopes: identity is checked once at ingress.
+                if !matches!(*event, TuiEvent::RuntimeEvent { .. }) {
+                    apply_tui_event_to_state(state, *event, result);
+                }
+            } else if let TuiEvent::BashApprovalRequested { response, .. } = *event {
+                let _ = response.try_send(false);
+            }
+        }
         TuiEvent::Output(event) => apply_output_event_to_state(state, event, result),
         TuiEvent::Activity(event) => apply_activity_event_to_state(state, event, result),
         event => apply_control_event_to_state(state, event, result),
@@ -371,12 +387,11 @@ pub(crate) fn apply_control_event_to_state(
             if let Some(event) = final_event {
                 apply_worker_final_event_to_state(state, *event, result);
             }
-            if state.modals.bash_approval.is_some() {
-                state.resolve_bash_approval(false);
-            }
+            state.deny_pending_bash_approvals();
             state.finish_assistant_streaming();
             state.clear_running_prompt();
             state.active_worker_id = None;
+            state.runtime_event_worker_id = None;
             state.last_run_finished_worker_id = Some(worker_id);
             result.run_finished = true;
             result.run_finished_worker_ids.push(worker_id);
@@ -478,7 +493,7 @@ pub(crate) fn apply_control_event_to_state(
                 .theme_persisted
                 .push((request_id, theme_id, revision, persistence_result));
         }
-        TuiEvent::Output(_) | TuiEvent::Activity(_) => {}
+        TuiEvent::Output(_) | TuiEvent::Activity(_) | TuiEvent::RuntimeEvent { .. } => {}
     }
     result.changed = true;
 }
