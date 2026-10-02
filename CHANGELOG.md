@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split input viewports, key classification, printable-key helpers and binding commands into focused modules (#672).
+
 - Separate transcript rendering caches, entry and tool data, streaming control-sequence sanitization and visual wrapping from transcript storage and reconciliation (#672).
 
 - Separate rewind models, planning, path containment and secret redaction, platform-specific file access, atomic mutations, execution, replay context and argument parsing; preserve security checks and cfg gates (#672).
