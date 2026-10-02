@@ -17,6 +17,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Save explicit model and requested thinking choices in session history instead of changing global defaults. Resume validates cached availability, preserves saved choices on fallback, and retains preferences through compaction (#776).
 - Session history events now start with `"format_version":1`. Legacy or unsupported histories are left byte-for-byte unchanged and are excluded from listing, preview, metadata, export, child recovery, append, compaction, permission repair and pruning. Orphan archive admission preserves associated metadata and checkpoint ledgers; workspace recovery preserves incompatible manifests and temporary artifacts (#774).
+- Split each transcript tool card builder and its helpers into per-tool modules, retaining shared bounded previews, error formatting and protection metadata (#672).
+
+- Split modal picker helpers, provider connection/redaction, login/logout, approvals, theme/session/model/capability pickers, usage, system prompt, rewind and field editing into focused modules without changing modal behavior (#672).
+
+- Split agent session configuration, output, preflight requests, cache keys, titles, tool advertising, execution, preparation, continuation, completion, and context-budget errors into focused production modules; preserve persistence and cancellation ordering (#672).
+- Split transcript visual-line production code into focused types, scrollback, card/body rendering, copy-range, user-prompt, subagent, assistant, and display-width modules without changing rendering behavior (#672).
 - Separate direct-tool and Code Mode permissions, so tools disabled for direct calls can remain available inside batches. Preserve inspection and profile restrictions, MCP approvals, and saved delegation limits on both surfaces. Include subagent profile instructions when subagents are available through either surface.
 - Move inline tests from all 16 priority modules into sibling `tests.rs` files. Relocate shared test helpers and group private-state test adapters behind bottom-of-file `#[cfg(test)] impl` blocks, preserving test names and behavior (#673).
 
