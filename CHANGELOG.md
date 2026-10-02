@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add two-workspace lifecycle fixtures with multiple Git roots and ordinary folders, cross-process attachment contention, concurrent output/approval routing, session-scoped model restore, and restart/deletion checks. Document release evidence and outstanding platform/terminal verification (#779).
 - Add Workspaces header pane (Alt-1), shifting Activities/Files/Summary to Alt-2/3/4. Restore workspace sessions independently of launch cwd, preserve empty and damaged records, and expose creation, root editing, rename, confirmed deletion and retained history loading. Work requires a workspace session; restart restores sessions without resuming runs (#778).
 
 - Add local-only multi-root session branch rename with recovery journals, stopped-session copy removal that retains histories and compaction archives, and confirmed workspace/history deletion. `/sessions --load <history_id>` keeps destination copies and instance identity, restores model preferences with fallback notices, and blocks detach until writer/tool/title work retires. Restart restores matching workspace setup without running interrupted prompts (#777).
@@ -25,8 +26,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Resume reloaded history in its newest destination instance instead of selecting the original working copies (#779).
 - Queue concurrent bash approvals without replacing pending requests; replies target exact request IDs and cancellation denies queued approvals (#776).
 - Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
+
+### Documentation
+
+- Explain fixed root snapshots, ignored-file copying, Git branch integration, retained history, and foreground-only workspace concurrency; correct launch-directory guidance (#779).
 
 ## [0.95.3] - 2026-10-01
 

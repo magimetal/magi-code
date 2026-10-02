@@ -37,9 +37,9 @@ pub(super) fn bind(
         let history =
             crate::sessions::validate_session_id(history.clone()).map_err(AppError::usage)?;
         Some(
-            inventory.instances.iter().find(|instance| {
+            inventory.instances.iter().filter(|instance| {
                 instance.history_id.as_ref().is_some_and(|id| id.as_str() == history)
-            }).cloned().ok_or_else(|| {
+            }).max_by_key(|instance| instance.history_loaded_at).cloned().ok_or_else(|| {
                 AppError::usage(anyhow::anyhow!(
                     "--resume requires an active workspace history; load retained history through Workspaces"
                 ))

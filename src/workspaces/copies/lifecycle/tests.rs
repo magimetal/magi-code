@@ -273,3 +273,240 @@ fn rename_refuses_git_metadata_redirected_to_source() {
         "main"
     );
 }
+
+#[test]
+fn workspace_lifecycle_matrix_keeps_roots_histories_and_writer_ownership_independent() {
+    use crate::sessions::{SessionEventKind, SessionManager, record_session_event};
+    const CONFIG_ROOT: &str = "MAGI_TEST_WORKSPACE_MATRIX_ROOT";
+    const TEST_NAME: &str = "workspaces::copies::lifecycle::tests::workspace_lifecycle_matrix_keeps_roots_histories_and_writer_ownership_independent";
+    if let Some(config) = std::env::var_os(CONFIG_ROOT) {
+        let config = PathBuf::from(config);
+        let store = WorkspaceStore::for_config_root(&config);
+        let manager = SessionManager::new(config.join("sessions"));
+        let inventory = store.inventory().unwrap();
+        assert_eq!(inventory.instances.len(), 4);
+        for instance in inventory.instances {
+            let history = instance.history_id.as_ref().unwrap();
+            assert!(
+                manager
+                    .open_existing(history.as_str())
+                    .unwrap()
+                    .admit_standalone_writer()
+                    .is_err()
+            );
+            // A different history cannot evade exclusive attachment to these copies.
+            assert!(
+                manager
+                    .create()
+                    .unwrap()
+                    .admit_standalone_writer()
+                    .unwrap()
+                    .admit_instance_writer(
+                        &store.instance_writer_target(&instance.workspace_id, &instance.id)
+                    )
+                    .is_err()
+            );
+        }
+        return;
+    }
+    let temp = TempDir::new().unwrap();
+    let store = store(&temp);
+    let config = temp.path().join("config");
+    let manager = SessionManager::new(config.join("sessions"));
+    let folder = temp.path().join("notes");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("file"), "base\n").unwrap();
+    let sources = [
+        repository(&temp, "alpha"),
+        repository(&temp, "beta"),
+        folder,
+    ];
+    let mut workspaces = Vec::new();
+    let mut instances = Vec::new();
+    let mut owners = Vec::new();
+    for name in ["one", "two"] {
+        let workspace = store.create_workspace(name, &sources).unwrap();
+        for name in ["first", "second"] {
+            let instance = create(&store, &workspace, name);
+            let instance = store.ensure_instance_history(&instance, &manager).unwrap();
+            let context = store.instance_context(&instance).unwrap();
+            let owner = manager
+                .open_existing(context.history_id.as_ref().unwrap().as_str())
+                .unwrap()
+                .admit_standalone_writer()
+                .unwrap()
+                .admit_instance_writer(&store.instance_writer_target(&workspace.id, &instance.id))
+                .unwrap();
+            assert!(
+                manager
+                    .open_existing(owner.id())
+                    .unwrap()
+                    .admit_standalone_writer()
+                    .is_err()
+            );
+            owners.push(owner);
+            instances.push(instance);
+        }
+        workspaces.push(workspace);
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", TEST_NAME, "--quiet"])
+        .env(CONFIG_ROOT, &config)
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    assert!(
+        child.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let barrier = std::sync::Barrier::new(instances.len());
+    std::thread::scope(|scope| {
+        for (instance, owner) in instances.iter().zip(&owners) {
+            let context = store.instance_context(instance).unwrap();
+            let barrier = &barrier;
+            scope.spawn(move || {
+                barrier.wait();
+                for root in &context.roots {
+                    let text = format!(
+                        "{}/{}/{}",
+                        context.workspace_id, context.instance_id, root.alias
+                    );
+                    fs::write(root.copy.join("file"), &text).unwrap();
+                    record_session_event(
+                        Some(owner),
+                        &context.cwd,
+                        SessionEventKind::UserInput,
+                        serde_json::json!({"text":text}),
+                    )
+                    .unwrap();
+                }
+            });
+        }
+    });
+    for (instance, owner) in instances.iter().zip(&owners) {
+        let context = store.instance_context(instance).unwrap();
+        let events = owner.read_events().unwrap();
+        let prompts = events
+            .iter()
+            .filter(|event| event.kind() == Some(SessionEventKind::UserInput))
+            .collect::<Vec<_>>();
+        assert_eq!(prompts.len(), sources.len());
+        for (root, event) in context.roots.iter().zip(prompts) {
+            assert_eq!(event.session_id, owner.id());
+            assert_eq!(event.cwd, context.cwd);
+            assert_eq!(
+                event.payload["text"],
+                fs::read_to_string(root.copy.join("file")).unwrap()
+            );
+        }
+        assert!(
+            store
+                .remove_instance_copies(&instance.workspace_id, &instance.id, &manager, true)
+                .is_err()
+        );
+        assert!(context.cwd.exists());
+    }
+    drop(owners);
+    // Edit roots for future instances without changing any published root snapshot.
+    store.remove_root(&workspaces[0].id, "beta").unwrap();
+    for instance in &instances {
+        assert_eq!(
+            store
+                .read_instance(&instance.workspace_id, &instance.id)
+                .unwrap()
+                .roots,
+            instance.roots
+        );
+    }
+    for [origin, destination] in instances.as_chunks::<2>().0 {
+        let history = origin.history_id.as_ref().unwrap();
+        let session = manager.open_existing(history.as_str()).unwrap();
+        let history_before = fs::read(session.path()).unwrap();
+        store
+            .rename_instance(
+                &destination.workspace_id,
+                &destination.id,
+                "renamed",
+                &manager,
+            )
+            .unwrap();
+        for index in 0..2 {
+            assert_eq!(
+                command(
+                    &root(&store, destination, index),
+                    &["branch", "--show-current"]
+                )
+                .trim(),
+                "renamed"
+            );
+        }
+        let renamed = store
+            .read_instance(&destination.workspace_id, &destination.id)
+            .unwrap();
+        let context = store.instance_context(&renamed).unwrap();
+        let reloaded = store
+            .replace_instance_history(&context, history.clone())
+            .unwrap();
+        let destination_context = store.instance_context(&reloaded).unwrap();
+        assert_eq!(destination_context.cwd, context.cwd);
+        assert_eq!(destination_context.roots, context.roots);
+        assert!(
+            reloaded
+                .previous_history_ids
+                .contains(destination.history_id.as_ref().unwrap())
+        );
+        let mappings = store.history_root_mappings(&destination_context).unwrap();
+        for source in &store.instance_context(origin).unwrap().roots {
+            assert!(
+                mappings.contains(&(
+                    source.copy.clone(),
+                    destination_context
+                        .roots
+                        .iter()
+                        .find(|root| root.alias == source.alias)
+                        .unwrap()
+                        .copy
+                        .clone()
+                ))
+            );
+        }
+        store
+            .remove_instance_copies(&origin.workspace_id, &origin.id, &manager, true)
+            .unwrap();
+        assert_eq!(fs::read(session.path()).unwrap(), history_before);
+        let restarted = WorkspaceStore::for_config_root(&config);
+        assert_eq!(
+            restarted
+                .context_for_history(history.as_str())
+                .unwrap()
+                .as_ref(),
+            Some(&destination_context)
+        );
+        for root in &destination_context.roots {
+            assert_eq!(
+                fs::read_to_string(root.copy.join("file")).unwrap(),
+                format!(
+                    "{}/{}/{}",
+                    destination.workspace_id, destination.id, root.alias
+                )
+            );
+        }
+        restarted
+            .remove_instance_copies(&destination.workspace_id, &destination.id, &manager, true)
+            .unwrap();
+        restarted
+            .delete_workspace(&destination.workspace_id, &manager, true)
+            .unwrap();
+        assert!(!session.path().exists());
+    }
+    assert!(store.inventory().unwrap().workspaces.is_empty());
+    for source in sources {
+        assert_eq!(fs::read_to_string(source.join("file")).unwrap(), "base\n");
+    }
+}

@@ -32,7 +32,7 @@ cd /path/to/your/repository
 magi-code
 ```
 
-Mission Control opens in your terminal. Magi-code works from the directory where you launch it, so start it at your repository root unless you intend to limit work to a subdirectory.
+Mission Control opens in your terminal. Work uses isolated workspace copies, not the launch directory. First launch asks for a workspace name and absolute roots; later launches restore the saved workspace selection.
 
 ## Connect a provider
 

@@ -162,3 +162,61 @@ fn explicit_workspace_launch_saves_selection_for_continue_with_prompt() {
     assert_eq!(continued.initial_prompt.as_deref(), Some("inspect roots"));
     assert_eq!(store.inventory().unwrap().instances.len(), 2);
 }
+
+#[test]
+fn reloaded_histories_resume_latest_destination_across_workspaces_and_launch_directories() {
+    let temp = tempfile::tempdir().unwrap();
+    let sources = [temp.path().join("alpha"), temp.path().join("beta")];
+    for source in &sources {
+        std::fs::create_dir(source).unwrap();
+    }
+    let config_root = temp.path().join("config");
+    let paths = McPaths::from_root_and_project_dir(config_root.clone(), temp.path().to_owned());
+    let store = WorkspaceStore::for_config_root(&config_root);
+    let manager = SessionManager::new(paths.sessions.clone());
+    let mut instances = Vec::new();
+    for name in ["one", "two"] {
+        let workspace = store.create_workspace(name, &sources).unwrap();
+        let mut pair = Vec::new();
+        for name in ["origin", "destination"] {
+            let instance = store
+                .create_isolated_instance(&workspace.id, name, &Default::default())
+                .unwrap();
+            pair.push(store.ensure_instance_history(&instance, &manager).unwrap());
+        }
+        let origin = store.instance_context(&pair[0]).unwrap();
+        let destination = store.instance_context(&pair[1]).unwrap();
+        let old_history = destination.history_id.clone().unwrap();
+        let reloaded = store
+            .replace_instance_history(&destination, origin.history_id.clone().unwrap())
+            .unwrap();
+        assert!(reloaded.previous_history_ids.contains(&old_history));
+        instances.push((origin, store.instance_context(&reloaded).unwrap()));
+    }
+    for (origin, destination) in &instances {
+        let history = destination.history_id.as_ref().unwrap().as_str();
+        assert_eq!(
+            store.context_for_history(history).unwrap().as_ref(),
+            Some(destination)
+        );
+        // Selection deliberately points elsewhere; --resume must resolve the loaded history.
+        let other = instances
+            .iter()
+            .find(|(other, _)| other.workspace_id != origin.workspace_id)
+            .unwrap();
+        for cwd in &sources {
+            store.save_instance_setup(&other.0).unwrap();
+            let mut args = CliArgs::parse_from(["magi-code", "--resume", history]);
+            let (bound, actual_cwd) = bind(
+                &mut args,
+                McPaths::from_root_and_project_dir(config_root.clone(), cwd.clone()),
+                cwd.clone(),
+            )
+            .unwrap();
+            assert_eq!(bound.instance.as_deref(), Some(destination));
+            assert_eq!(actual_cwd, destination.cwd);
+            assert_eq!(args.startup_session.as_ref().unwrap().id(), history);
+        }
+    }
+    assert_eq!(store.inventory().unwrap().instances.len(), 4);
+}

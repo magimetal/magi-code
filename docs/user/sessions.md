@@ -36,6 +36,35 @@ Within a workspace, `/new` creates fresh copies without stopping another session
 
 While a bash approval waits, `Ctrl-S` opens sessions and `Ctrl-N` starts another session without answering it. Return to the original session to approve its exact pending request. Working copies are not a security sandbox: shell commands and explicitly permitted external paths can still reach other files.
 
+### Root snapshots and copied files
+
+Each session keeps the roots and aliases recorded at creation. Editing workspace roots changes future sessions only. Moving or deleting a source does not move existing copies; creating fresh copies requires available sources.
+
+Git roots preserve committed files, staged changes, unstaged changes, and untracked files that Git does not ignore. Ignored files such as `.env` and `node_modules` are omitted unless tracked. Ordinary folders copy their contents, including dotfiles. Supply required local dependencies or configuration inside each copy before running commands; do not assume ignored secrets were copied.
+
+Unsupported Git layouts stop creation without publishing a usable session. See [workspace lifecycle](../features/workspace-sessions.md) for recovery and deletion rules.
+
+### Integrate Git work
+
+Each copied Git root has independent Git objects and a local session-name branch. Commits and edits stay there until you integrate them yourself. Source remote URLs retain their destination meaning; there is no added remote pointing back to the source. Renaming a session changes owned local branches, not remote refs.
+
+Review and commit changes inside each copied root. To bring a committed branch into its source repository, use ordinary Git commands, for example:
+
+```sh
+git -C /path/to/source fetch /absolute/path/to/copied/root session-name
+git -C /path/to/source merge FETCH_HEAD
+```
+
+Check the destination branch and handle conflicts before merging. Integrate each Git root separately. Copy ordinary-folder changes manually. Removing session copies discards uncommitted changes and commits that you have not saved elsewhere.
+
+### Retained history and concurrency
+
+Deleting a session's copies retains conversation history, compaction archives, and checkpoints. Deleting an entire workspace permanently deletes its retained histories after every copy has been removed. Neither operation deletes source roots.
+
+To read retained history as an active conversation, choose an idle destination session in that workspace, open histories with `Ctrl-H`, then confirm `LOAD`. `/sessions --load HISTORY_ID` does the same. Destination files, branches, aliases, and instance ID stay unchanged; history is not a filesystem snapshot. Saved model and requested thinking choices restore when available. An attached history cannot be loaded by another runtime or process.
+
+Concurrent sessions run only while this Mission Control process stays open. There is no background service. Exit cancels runs and waits for cleanup; restart restores sessions without resuming prompts, approvals, or steering. Run a new prompt when ready.
+
 ## Manage context
 
 Long conversations eventually approach a model's context limit. `/compact` asks a provider to summarize earlier work, then continues from that summary. Local history remains available even though future provider requests use compacted context.
