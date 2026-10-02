@@ -122,6 +122,7 @@ pub(crate) enum EditorRequest {
     RefreshCatalog,
     ResetJevCache,
     OpenTools,
+    OpenCodeModeTools,
 }
 
 impl SettingsEditor {
@@ -513,13 +514,20 @@ impl SettingsEditor {
                     .current_index()
                     .filter(|index| self.fields[*index].kind == FieldType::Action)
                 {
-                    return if self.fields[index].path == "capabilities.tools.manage" {
+                    return if matches!(
+                        self.fields[index].path,
+                        "capabilities.tools.manage" | "capabilities.tools.code_mode.manage"
+                    ) {
                         if dirty {
                             self.notice =
                                 "Save or discard changes before managing tool availability.".into();
                             EditorRequest::None
                         } else {
-                            EditorRequest::OpenTools
+                            if self.fields[index].path == "capabilities.tools.code_mode.manage" {
+                                EditorRequest::OpenCodeModeTools
+                            } else {
+                                EditorRequest::OpenTools
+                            }
                         }
                     } else {
                         EditorRequest::ResetJevCache
@@ -1248,6 +1256,14 @@ fn fields(s: &Settings) -> Vec<SettingsField> {
         Boolean,
         s.tools.code_mode.nudges_enabled,
         "At most one advisory hint per turn; never forces batching."
+    );
+    field!(
+        3,
+        "capabilities.tools.code_mode.manage",
+        "Manage Code Mode tools",
+        Action,
+        Value::Null,
+        "Choose tools available inside Code Mode, independently of direct tools."
     );
     field!(
         3,

@@ -732,16 +732,7 @@ pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'
     Line::styled(padded, style)
 }
 #[cfg(test)]
-pub(super) fn themed_block_with_theme(
-    theme: MissionControlTheme,
-    title: impl Into<String>,
-    active: bool,
-) -> Block<'static> {
-    bordered_block()
-        .border_style(theme.border(active))
-        .title(padded_title_text(title, theme.title(active)))
-        .style(theme.app())
-}
+pub(super) use test_support::themed_block_with_theme;
 
 pub(super) fn overlay_block_with_theme(
     theme: MissionControlTheme,

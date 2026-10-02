@@ -9,6 +9,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
+### Added
+
+- Add **Manage Code Mode tools** under `/settings` → Tools → Code Mode, with independent global/project exclusions at `capabilities.tools.code_mode.disabled`. Project lists can override global exclusions with `[]`; changes require restart.
+
+### Changed
+
+- Separate direct-tool and Code Mode permissions, so tools disabled for direct calls can remain available inside batches. Preserve inspection and profile restrictions, MCP approvals, and saved delegation limits on both surfaces. Include subagent profile instructions when subagents are available through either surface.
+- Move inline tests from all 16 priority modules into sibling `tests.rs` files. Relocate shared test helpers and group private-state test adapters behind bottom-of-file `#[cfg(test)] impl` blocks, preserving test names and behavior (#673).
 
 ## [0.95.3] - 2026-10-01
 

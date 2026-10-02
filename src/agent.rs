@@ -11,6 +11,12 @@ pub(crate) mod skill_suggestion;
 pub(crate) mod steering;
 mod subdir_instructions;
 #[cfg(test)]
+mod test_helpers;
+#[cfg(test)]
+pub use test_helpers::AssistantTextSink;
+#[cfg(test)]
+use test_helpers::{DeterministicProjectionMetrics, advertised_tool_names_for_request};
+#[cfg(test)]
 mod tests;
 mod tool_continuation;
 mod tool_lifecycle;
@@ -19,8 +25,6 @@ mod turn_state;
 mod util;
 
 use self::completion_verification::{CompletionVerificationDecision, verify_completion};
-#[cfg(test)]
-use self::util::AssistantOnlySink;
 use self::{
     prompt::build_system_prompt_with_prompt_dir_and_subagents,
     provider_stream::{
@@ -40,8 +44,6 @@ use self::{
     turn_state::AgentTurnState,
     util::{AssistantChunkBatch, normalize_agent_identifier},
 };
-#[cfg(test)]
-use crate::context::{build_conversation_replay, conversation_cache_material};
 use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
     config::{CompletionVerificationSettings, TextVerbosity},
@@ -130,11 +132,6 @@ pub(crate) use self::prompt::{
     SystemPromptSection, build_system_prompt_sections_with_prompt_dir_and_subagents,
     load_compact_prompt,
 };
-
-// Retained for crate-internal compatibility tests around text-delta callbacks;
-// normal CLI/TUI paths use `AgentOutputSink`.
-#[cfg(test)]
-pub type AssistantTextSink<'a> = dyn FnMut(&str) -> anyhow::Result<()> + 'a;
 
 pub trait AgentOutputSink {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
@@ -703,23 +700,7 @@ struct RequestTokenProjectionCache {
     deterministic_projection_metrics: DeterministicProjectionMetrics,
 }
 
-#[cfg(test)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-struct DeterministicProjectionMetrics {
-    delta_projections: usize,
-    projected_items: usize,
-}
-
 impl RequestTokenProjectionCache {
-    #[cfg(test)]
-    fn new(provider_id: &str, model: &str, base_items: &[ProviderConversationItem]) -> Self {
-        Self::new_with_base_projection(
-            provider_id,
-            model,
-            project_provider_conversation_items_tokens(provider_id, model, base_items),
-        )
-    }
-
     fn new_for_request(provider_id: &str, request: &ProviderRequest) -> Self {
         Self::new_with_base_projection(
             provider_id,
@@ -812,11 +793,6 @@ impl RequestTokenProjectionCache {
         self.deterministic_projected_turn_items = 0;
         self.deterministic_projected_turn_tokens = 0;
         self.calibrated_input_tokens = None;
-    }
-
-    #[cfg(test)]
-    fn deterministic_projection_metrics(&self) -> DeterministicProjectionMetrics {
-        self.deterministic_projection_metrics
     }
 
     fn calibrate_anthropic_input_tokens(&mut self, estimated_tokens: usize, input_tokens: usize) {
@@ -926,47 +902,7 @@ fn tool_request_configuration(tools: Option<&ToolRuntime>) -> ToolRequestConfigu
     }
 }
 
-#[cfg(test)]
-fn advertised_tool_names_for_request(tools: Option<&ToolRuntime>) -> HashSet<String> {
-    tool_request_configuration(tools).advertised_tool_names
-}
 impl AgentSession {
-    #[cfg(test)]
-    pub fn new(
-        model: impl Into<String>,
-        instructions: &[InstructionFile],
-        skills: &SkillDiscovery,
-    ) -> Self {
-        Self::try_new(model, instructions, skills)
-            .expect("bundled prompt templates must render successfully")
-    }
-
-    #[cfg(test)]
-    pub fn try_new(
-        model: impl Into<String>,
-        instructions: &[InstructionFile],
-        skills: &SkillDiscovery,
-    ) -> anyhow::Result<Self> {
-        Self::new_with_prompt_dir(model, None, instructions, skills)
-    }
-
-    #[cfg(test)]
-    pub fn new_with_prompt_dir(
-        model: impl Into<String>,
-        prompt_dir: Option<&Path>,
-        instructions: &[InstructionFile],
-        skills: &SkillDiscovery,
-    ) -> anyhow::Result<Self> {
-        Self::new_with_prompt_dir_and_subagents(
-            model,
-            prompt_dir,
-            instructions,
-            skills,
-            None,
-            false,
-        )
-    }
-
     pub(crate) fn new_with_prompt_dir_and_subagents(
         model: impl Into<String>,
         prompt_dir: Option<&Path>,
@@ -1046,10 +982,6 @@ impl AgentSession {
             .with_context_budget(config.context_budget)
     }
 
-    #[cfg(test)]
-    pub(crate) fn system_prompt(&self) -> &str {
-        &self.system_prompt
-    }
     pub(crate) fn provider_id(&self) -> &str {
         &self.provider_id
     }
@@ -2746,14 +2678,6 @@ impl AgentSession {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn replay_cache_metrics(&self) -> crate::context::ReplayCacheMetrics {
-        self.replay_cache
-            .lock()
-            .map(|cache| cache.metrics())
-            .unwrap_or_default()
-    }
-
     fn request_from_conversation(
         &self,
         conversation: Vec<ProviderConversationItem>,
@@ -2861,6 +2785,36 @@ impl AgentSession {
             self.context_budget.reserve_tokens,
         )
         .into())
+    }
+}
+
+// Test adapters need access to private runtime state and constructors.
+#[cfg(test)]
+impl RequestTokenProjectionCache {
+    fn new(provider_id: &str, model: &str, base_items: &[ProviderConversationItem]) -> Self {
+        Self::new_with_base_projection(
+            provider_id,
+            model,
+            project_provider_conversation_items_tokens(provider_id, model, base_items),
+        )
+    }
+
+    fn deterministic_projection_metrics(&self) -> DeterministicProjectionMetrics {
+        self.deterministic_projection_metrics
+    }
+}
+
+#[cfg(test)]
+impl AgentSession {
+    pub(crate) fn system_prompt(&self) -> &str {
+        &self.system_prompt
+    }
+
+    pub(crate) fn replay_cache_metrics(&self) -> crate::context::ReplayCacheMetrics {
+        self.replay_cache
+            .lock()
+            .map(|cache| cache.metrics())
+            .unwrap_or_default()
     }
 }
 

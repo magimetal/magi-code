@@ -15,6 +15,7 @@ fn code_mode_catalog_tracks_settings_and_capability_ceiling() {
     assert_eq!(enabled.resolved_catalog, Some(definitions));
     assert!(enabled.dynamic_tool_definitions.is_empty());
     tools.set_tool_enabled("write", false).unwrap();
+    tools.code_mode.disabled.push("write".into());
     let ceiling = crate::tools::ToolCeiling::capture(&tools).unwrap();
     let mut narrowed = enabled_tools(temp.path());
     ceiling.apply(&mut narrowed).unwrap();
@@ -70,6 +71,9 @@ fn code_mode_discovers_and_calls_compact_hidden_mcp_tools() {
         Some(manager.clone()),
     )
     .unwrap();
+    for (name, _) in manager.lock().unwrap().list_tool_definitions() {
+        tools.set_tool_enabled(&name.to_string(), false).unwrap();
+    }
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();

@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod test_helpers;
 use crate::config::HerdrSettings;
 use serde::Serialize;
 #[cfg(unix)]
@@ -13,6 +15,8 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
+#[cfg(test)]
+use test_helpers::RecordingHerdrTransport;
 
 const SOURCE: &str = "custom:magi-code";
 const METADATA_SOURCE: &str = "custom:magi-code:metadata";
@@ -169,24 +173,6 @@ impl HerdrOwner {
         HerdrReporter {
             shared: Arc::clone(&self.shared),
         }
-    }
-
-    /// Test-only construction still returns the non-cloneable owner; tests must obtain a
-    /// reporting handle through [`Self::reporter`].
-    #[cfg(test)]
-    pub(crate) fn new_for_test() -> (Self, Arc<Mutex<Vec<String>>>) {
-        let lines = Arc::new(Mutex::new(Vec::new()));
-        let transport = Arc::new(RecordingHerdrTransport {
-            lines: Arc::clone(&lines),
-        });
-        (
-            Self::new_with_transport(
-                "pane-test".to_string(),
-                PathBuf::from("/tmp/herdr-test.sock"),
-                transport,
-            ),
-            lines,
-        )
     }
 
     /// Fence every reporting handle, clear metadata owned by the metadata source, then release
@@ -364,13 +350,6 @@ impl HerdrReporter {
 
     fn report_unfinished_blocked(&self) {
         self.report(HerdrAgentState::Blocked, Some("turn incomplete"));
-    }
-
-    /// Report the independent native session identity. Only the session ID is accepted and sent;
-    /// filesystem session paths are intentionally not part of this integration.
-    #[cfg(test)]
-    pub(crate) fn report_agent_session(&self, session_id: &str) {
-        self.report_agent_session_with_optional_source(session_id, None);
     }
 
     pub(crate) fn report_agent_session_with_source(
@@ -878,20 +857,34 @@ impl HerdrEnv for RealEnv {
 }
 
 #[cfg(test)]
-struct RecordingHerdrTransport {
-    lines: Arc<Mutex<Vec<String>>>,
-}
+mod tests;
 
+// Test adapters need access to private runtime state and constructors.
 #[cfg(test)]
-impl HerdrTransport for RecordingHerdrTransport {
-    fn write_line(&self, _socket_path: &Path, line: &str) -> io::Result<()> {
-        self.lines
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(line.to_string());
-        Ok(())
+impl HerdrOwner {
+    /// Test-only construction still returns the non-cloneable owner; tests must obtain a
+    /// reporting handle through [`Self::reporter`].
+    pub(crate) fn new_for_test() -> (Self, Arc<Mutex<Vec<String>>>) {
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let transport = Arc::new(RecordingHerdrTransport {
+            lines: Arc::clone(&lines),
+        });
+        (
+            Self::new_with_transport(
+                "pane-test".to_string(),
+                PathBuf::from("/tmp/herdr-test.sock"),
+                transport,
+            ),
+            lines,
+        )
     }
 }
 
 #[cfg(test)]
-mod tests;
+impl HerdrReporter {
+    /// Report the independent native session identity. Only the session ID is accepted and sent;
+    /// filesystem session paths are intentionally not part of this integration.
+    pub(crate) fn report_agent_session(&self, session_id: &str) {
+        self.report_agent_session_with_optional_source(session_id, None);
+    }
+}

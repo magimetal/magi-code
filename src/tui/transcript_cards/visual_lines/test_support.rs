@@ -1,4 +1,10 @@
 use super::*;
+use std::cell::Cell;
+
+thread_local! {
+    pub(super) static VISUAL_BLOCK_REBUILDS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static VISUAL_ROW_MEASUREMENTS: Cell<usize> = const { Cell::new(0) };
+}
 
 pub(crate) fn reset_visual_cache_counters_for_test() {
     VISUAL_BLOCK_REBUILDS.with(|count| count.set(0));

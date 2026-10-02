@@ -178,7 +178,16 @@ impl MissionControlApp {
             .tools_modal_scope()
             .unwrap_or(SettingsScope::Global)
             .toggle();
-        match self.tool_rows_for_scope(scope) {
+        let code_mode_tools = ui_state
+            .modals
+            .tools_modal
+            .as_ref()
+            .is_some_and(|modal| modal.code_mode_tools);
+        match if code_mode_tools {
+            self.code_mode_tool_rows_for_scope(scope)
+        } else {
+            self.tool_rows_for_scope(scope)
+        } {
             Ok(rows) => {
                 ui_state.set_tools_modal_scope_rows(
                     scope,
@@ -290,6 +299,51 @@ impl MissionControlApp {
             self.scope_label(scope),
         );
         ui_state.status = self.showing_scope_status("tools", scope);
+    }
+
+    fn code_mode_tool_rows_for_scope(
+        &self,
+        scope: SettingsScope,
+    ) -> anyhow::Result<Vec<state::ToolToggleRow>> {
+        let settings = crate::config::load_settings_editor(&self.config.paths, scope)?;
+        let disabled = settings
+            .tools
+            .code_mode
+            .disabled
+            .iter()
+            .map(|name| crate::tools::ToolRuntime::canonical_disabled_key(name))
+            .collect::<anyhow::Result<std::collections::HashSet<_>>>()?;
+        let mut rows = self.tool_rows_for_scope(scope)?;
+        rows.retain(|row| !matches!(row.name.as_str(), "code_mode" | "magi_control"));
+        for row in &mut rows {
+            row.enabled = !disabled.contains(&row.name);
+        }
+        Ok(rows)
+    }
+
+    pub(crate) fn open_code_mode_tools_modal(
+        &mut self,
+        ui: &mut state::MissionControlState,
+        area: ratatui::layout::Rect,
+    ) {
+        let scope = ui
+            .modals
+            .settings_editor
+            .as_ref()
+            .map_or(SettingsScope::Global, |editor| editor.scope);
+        match self.code_mode_tool_rows_for_scope(scope) {
+            Ok(rows) => {
+                ui.open_tools_modal_scoped(
+                    rows,
+                    tools_modal_visible_rows(area),
+                    scope,
+                    self.scope_label(scope),
+                );
+                ui.modals.tools_modal.as_mut().unwrap().code_mode_tools = true;
+                ui.status = self.showing_scope_status("Code Mode tools", scope);
+            }
+            Err(error) => ui.status = format!("failed to read Code Mode tool settings: {error}"),
+        }
     }
 
     pub(crate) fn open_subagents_modal(
@@ -474,7 +528,18 @@ impl MissionControlApp {
         let scope = ui_state
             .tools_modal_scope()
             .unwrap_or(SettingsScope::Global);
-        let change = if name == crate::code_mode::TOOL_NAME {
+        let change = if ui_state
+            .modals
+            .tools_modal
+            .as_ref()
+            .is_some_and(|modal| modal.code_mode_tools)
+        {
+            super::settings_persistence::SettingsChange::ToggleCodeModeTool {
+                scope,
+                name: name.to_string(),
+                enabled,
+            }
+        } else if name == crate::code_mode::TOOL_NAME {
             super::settings_persistence::SettingsChange::ToggleCodeMode { scope, enabled }
         } else {
             super::settings_persistence::SettingsChange::Toggle {
