@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Separate rewind models, planning, path containment and secret redaction, platform-specific file access, atomic mutations, execution, replay context and argument parsing; preserve security checks and cfg gates (#672).
+
 - Split tool display sanitization, bounded JSON scanning, subagent formatting, detail metadata and summary metadata while retaining original display API and redaction behavior (#672).
 
 - Separate prompt semantic history, paste atoms and expansion, deletion ranges, cursor movement and text normalization from public editing operations (#672).
