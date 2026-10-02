@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Separate prompt semantic history, paste atoms and expansion, deletion ranges, cursor movement and text normalization from public editing operations (#672).
+
 - Save explicit model and requested thinking choices in session history instead of changing global defaults. Resume validates cached availability, preserves saved choices on fallback, and retains preferences through compaction (#776).
 - Session history events now start with `"format_version":1`. Legacy or unsupported histories are left byte-for-byte unchanged and are excluded from listing, preview, metadata, export, child recovery, append, compaction, permission repair and pruning. Orphan archive admission preserves associated metadata and checkpoint ledgers; workspace recovery preserves incompatible manifests and temporary artifacts (#774).
 - Split each transcript tool card builder and its helpers into per-tool modules, retaining shared bounded previews, error formatting and protection metadata (#672).
