@@ -48,7 +48,7 @@ macro_rules! uuid_id {
         pub(crate) struct $name(String);
 
         impl $name {
-            fn generate() -> Self {
+            pub(crate) fn generate() -> Self {
                 Self(uuid::Uuid::new_v4().to_string())
             }
         }

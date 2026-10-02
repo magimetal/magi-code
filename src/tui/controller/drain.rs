@@ -371,9 +371,7 @@ pub(crate) fn apply_control_event_to_state(
             if let Some(event) = final_event {
                 apply_worker_final_event_to_state(state, *event, result);
             }
-            if state.modals.bash_approval.is_some() {
-                state.resolve_bash_approval(false);
-            }
+            state.deny_pending_bash_approvals();
             state.finish_assistant_streaming();
             state.clear_running_prompt();
             state.active_worker_id = None;

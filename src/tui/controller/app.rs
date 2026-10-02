@@ -671,12 +671,23 @@ impl MissionControlApp {
 }
 pub(crate) struct MissionControlApp {
     side: side::SideRuntime,
+    parked_sessions: std::collections::BTreeMap<
+        crate::workspaces::ActiveInstanceId,
+        session_runtime::ParkedSession,
+    >,
+    instance_id: crate::workspaces::ActiveInstanceId,
+    last_polled_session: Option<crate::workspaces::ActiveInstanceId>,
+    image_cell_pixels: Option<(u16, u16)>,
+    pub(in crate::tui) session_events: Sender<TuiEvent>,
+    pub(in crate::tui) session_receiver: Receiver<TuiEvent>,
+    diff_worker: crate::tui::diff::worker::DiffWorker,
     release_notes: crate::tui::release_notes::WelcomeReleaseNotes,
     release_notes_eligible: bool,
     update_restart_launch: bool,
     update_checks: crate::updates::UpdateChecks,
     pub(crate) update_restart: Option<crate::updates::RestartContext>,
     pub(crate) config: EffectiveConfig,
+    default_config: EffectiveConfig,
     pub(crate) settings: crate::config::Settings,
     summarizer: crate::summarizer::SummarizerRuntime,
     pub(crate) appearance: crate::appearance::RuntimeAppearance,
@@ -725,6 +736,9 @@ pub(crate) struct MissionControlApp {
     startup_input_boundary: Option<StartupInputBoundary>,
     deferred_startup_critical_loaded: Vec<(u64, Result<TuiStartupCritical, String>)>,
     session_generation: u64,
+    session_preferences: Option<crate::sessions::preferences::SessionPreferences>,
+    session_title: Option<String>,
+    preference_save_worker: Option<completion_worker::CompletionWorker<()>>,
     next_session_preview_request_id: u64,
     active_session_preview: Option<PendingSessionPreview>,
     next_session_switch_request_id: u64,
@@ -775,9 +789,11 @@ use fast_mode_persistence::FastModePersistenceRuntime;
 mod display_reducer;
 mod export;
 mod modals;
+mod preferences;
 mod reducer;
 mod rewind;
 mod run_loop;
+mod session_runtime;
 mod side;
 mod startup;
 mod submit;
@@ -793,6 +809,7 @@ impl MissionControlApp {
     }
     pub(crate) fn new(config: TuiSessionConfig, events: Sender<TuiEvent>) -> Self {
         let config = config;
+        let (session_events, session_receiver) = bounded(1024);
         let appearance = config.appearance;
         let theme_cli_override = config.theme_cli_override;
         let (initial_prompt, initial_prompt_rejected) = match config.initial_prompt.as_deref() {
@@ -835,6 +852,7 @@ impl MissionControlApp {
                 config.config.clone(),
                 config.settings.clone(),
             ),
+            default_config: config.config.clone(),
             config: config.config,
             settings: config.settings,
             appearance,
@@ -848,6 +866,12 @@ impl MissionControlApp {
             state,
             events,
             side,
+            parked_sessions: Default::default(),
+            instance_id: crate::workspaces::ActiveInstanceId::generate(),
+            last_polled_session: None,
+            image_cell_pixels: None,
+            session_events,
+            session_receiver,
             active_run: false,
             last_steering_pending_count: 0,
             worker: None,
@@ -886,6 +910,10 @@ impl MissionControlApp {
             deferred_startup_critical_loaded: Vec::new(),
             startup_input_boundary: None,
             session_generation: 0,
+            session_preferences: None,
+            session_title: None,
+            preference_save_worker: None,
+            diff_worker: crate::tui::diff::worker::DiffWorker::default(),
             next_session_preview_request_id: 0,
             active_session_preview: None,
             queued_session_preview: None,
@@ -933,7 +961,7 @@ impl MissionControlApp {
         let cwd = self.state.cwd.clone();
         match completion_worker::CompletionWorker::spawn(
             "magi-footer-branch",
-            self.events.clone(),
+            self.session_events.clone(),
             move || {
                 Ok(TuiEvent::FooterGitBranchLoaded {
                     request_id,
@@ -1024,8 +1052,7 @@ impl MissionControlApp {
             }
             match result {
                 Ok(loaded) => {
-                    if self.active_run
-                        || self.session_generation != pending.generation
+                    if self.session_generation != pending.generation
                         || self.state.active_session_id() == Some(session_id.as_str())
                     {
                         ui_state.status =
@@ -1034,11 +1061,21 @@ impl MissionControlApp {
                         continue;
                     }
                     preserve_critical_tui_events(receiver, &mut self.pending_critical_events);
-                    self.state.current_session = Some(loaded.session.clone());
-                    self.state.clear_fast_observations();
-                    self.session_generation = self.session_generation.saturating_add(1);
-                    ui_state.reset_for_new_session();
+                    let shell = ShellState::new(
+                        self.state.session_manager.clone(),
+                        Some(loaded.session.clone()),
+                        self.state.cwd.clone(),
+                        self.default_config.model.clone().unwrap_or_default(),
+                        self.default_config.auth_state(),
+                    )
+                    .with_config(self.default_config.clone())
+                    .with_herdr_reporter(self.state.herdr_reporter.clone());
+                    let runtime = session_runtime::SessionRuntime::new(self, shell, None);
+                    let mut destination_ui = self.initial_ui_state(self.image_cell_pixels);
+                    destination_ui.clear_prompt_input();
+                    self.activate_session_runtime(runtime, destination_ui, ui_state);
                     apply_session_hydration_snapshot(ui_state, loaded.snapshot.clone());
+                    self.restore_session_preferences(ui_state, loaded.preferences.clone());
                     for diagnostic in &loaded.diagnostics {
                         ui_state.apply_output_event(&OutputEvent::Diagnostic {
                             level: "warning".to_string(),
@@ -1053,6 +1090,7 @@ impl MissionControlApp {
                     );
                     ui_state.close_session_picker();
                     ui_state.status = loaded.status.clone();
+                    self.session_title = loaded.latest_title.clone();
                     if let Some(reporter) = self.state.herdr_reporter.as_ref() {
                         reporter.report_agent_session_with_source(
                             loaded.session.id(),

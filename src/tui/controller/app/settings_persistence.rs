@@ -28,7 +28,6 @@ pub(super) enum SettingsChange {
         name: String,
         enabled: bool,
     },
-    Thinking(crate::thinking::ThinkingLevel),
     PrimaryAgent(Option<String>),
     ResetJevCache,
 }
@@ -83,9 +82,6 @@ impl SettingsChange {
             }
             Self::Mcp { name, enabled } => {
                 crate::config::set_mcp_server_enabled(paths, name, *enabled)?
-            }
-            Self::Thinking(level) => {
-                crate::config::set_thinking_level(paths, *level)?;
             }
             Self::PrimaryAgent(id) => {
                 crate::config::set_selected_primary_agent(paths, id.as_deref())?;
@@ -377,9 +373,6 @@ impl MissionControlApp {
     ) {
         // Input toggles optimistically. Keep the old row until durable success.
         change.set_row(ui, false);
-        if matches!(change, SettingsChange::Thinking(_)) {
-            ui.refresh_thinking_levels(self.config.thinking_level, ui.thinking_levels.clone());
-        }
         if matches!(change, SettingsChange::PrimaryAgent(_)) {
             ui.set_selected_primary_agent_id(self.settings.selected_primary_agent.as_deref());
         }
@@ -587,14 +580,6 @@ impl MissionControlApp {
                         self.settings.tools.code_mode = settings.tools.code_mode;
                         self.settings_persistence.runtime_refresh_requested = true;
                     }
-                    SettingsChange::Thinking(level) => {
-                        self.config.thinking_level = *level;
-                        self.summarizer.refresh_config(&self.config, &self.settings);
-                        if let Some(config) = &mut self.state.config {
-                            config.thinking_level = *level;
-                        }
-                        ui.refresh_thinking_levels(*level, ui.thinking_levels.clone());
-                    }
                     SettingsChange::PrimaryAgent(_) => {
                         self.settings.selected_primary_agent = settings.selected_primary_agent;
                         ui.set_selected_primary_agent_id(
@@ -610,9 +595,6 @@ impl MissionControlApp {
                     SettingsChange::ResetJevCache => "Jev cache reset".into(),
                     SettingsChange::Mcp { .. } => {
                         "MCP server setting saved; takes effect next magi-code launch".into()
-                    }
-                    SettingsChange::Thinking(_) => {
-                        format!("thinking level selected: {}", ui.thinking_label())
                     }
                     SettingsChange::PrimaryAgent(Some(id)) => {
                         format!("primary agent selected: {id}")

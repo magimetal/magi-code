@@ -278,7 +278,7 @@ fn selected_session_is_used_for_next_provider_run() {
     {
         std::thread::yield_now();
     }
-    assert!(drain_tui_events(&receiver, &mut ui_state).run_finished);
+    assert!(drain_tui_events(&app.session_receiver, &mut ui_state).run_finished);
     assert!(app.finish_worker_if_ready(&mut ui_state));
 
     assert_eq!(app.state.active_session_id(), Some(target.id()));

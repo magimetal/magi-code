@@ -51,7 +51,7 @@ impl MissionControlApp {
         }
         let pruning = prune_arg.is_some();
         if pruning
-            && (self.pending_session_switch.is_some() || self.active_run || self.worker.is_some())
+            && (self.pending_session_switch.is_some() || self.active_run || self.sessions_pending())
         {
             ui.status = "cannot prune sessions while a prompt or session switch is running".into();
             return;

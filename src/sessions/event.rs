@@ -39,6 +39,7 @@ pub(crate) enum SessionEventKind {
     SkillSuggestion,
     SessionUsage,
     SessionActiveTime,
+    SessionPreferences,
 }
 
 impl SessionEventKind {
@@ -77,6 +78,7 @@ impl SessionEventKind {
             Self::SkillSuggestion => "skill_suggestion",
             Self::SessionUsage => "session_usage",
             Self::SessionActiveTime => "session_active_time",
+            Self::SessionPreferences => "session_preferences",
         }
     }
 
@@ -115,6 +117,7 @@ impl SessionEventKind {
             "skill_suggestion" => Some(Self::SkillSuggestion),
             "session_usage" => Some(Self::SessionUsage),
             "session_active_time" => Some(Self::SessionActiveTime),
+            "session_preferences" => Some(Self::SessionPreferences),
             _ => None,
         }
     }
@@ -146,6 +149,7 @@ impl SessionEventKind {
                 | Self::SkillSuggestion
                 | Self::SessionUsage
                 | Self::SessionActiveTime
+                | Self::SessionPreferences
         )
     }
 }

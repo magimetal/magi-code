@@ -97,6 +97,7 @@ impl MissionControlApp {
             .as_ref()
             .is_some_and(|worker| worker.handle.is_finished())
         {
+            self.poll_session_events(ui_state, true);
             let _ = self.finish_worker_if_ready(ui_state);
             if self.worker.is_some() {
                 Self::restore_prompt_input(ui_state, prompt);
@@ -302,14 +303,35 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::New => {
-                match execute_new_session_command(&mut self.state, ui_state) {
+                if self.settings_persistence.is_pending()
+                    || self.fast_mode_persistence.is_pending()
+                    || self.auth_worker.is_some()
+                    || self.system_prompt.is_pending()
+                    || self.pending_rewind.is_some()
+                {
+                    ui_state.status =
+                        "wait for settings, authentication, or rewind work before switching sessions".into();
+                    return false;
+                }
+                let mut shell = self.state.clone();
+                shell.config = Some(self.default_config.clone());
+                shell.model = self.default_config.model.clone().unwrap_or_default();
+                shell.auth_state = self.default_config.auth_state();
+                let mut destination_ui = self.initial_ui_state(self.image_cell_pixels);
+                destination_ui.clear_prompt_input();
+                match crate::tui::sessions::commands::execute_new_session_command(
+                    &mut shell,
+                    &mut destination_ui,
+                ) {
                     Ok(status) => {
-                        self.session_generation = self.session_generation.saturating_add(1);
+                        self.pending_session_switch = None;
+                        let runtime =
+                            super::session_runtime::SessionRuntime::new(self, shell, None);
+                        self.activate_session_runtime(runtime, destination_ui, ui_state);
+                        self.restore_session_preferences(ui_state, None);
                         ui_state.status = status;
                     }
-                    Err(error) => {
-                        Self::apply_ui_error(ui_state, error);
-                    }
+                    Err(error) => Self::apply_ui_error(ui_state, error),
                 }
                 return false;
             }
@@ -430,7 +452,7 @@ impl MissionControlApp {
             return false;
         }
         ui_state.session_usage.fold_completed_run();
-        let sender = self.events.clone();
+        let sender = self.session_events.clone();
         let activity_namespace = next_activity_namespace();
         let outcome = Arc::new(WorkerOutcomeState::default());
         let usage_recorder = Arc::new(crate::tui::session_usage::SessionUsageRecorder::new(
@@ -587,6 +609,27 @@ impl MissionControlApp {
                 run_config.auth = auth_state.credential().cloned();
             }
 
+            let mcp = if mcp.is_none() && !is_bash_mode && !settings.mcp_servers.is_empty() {
+                let cancellation =
+                    crate::cancellation::AgentCancellation::new(Arc::clone(&worker_cancel));
+                match crate::mcp::manager::McpManager::from_settings_strict_cancellable(
+                    &settings.mcp_servers,
+                    Some(&run_config.paths.root),
+                    &cancellation,
+                ) {
+                    Ok(manager) => Some(Arc::new(std::sync::Mutex::new(manager))),
+                    Err(error) => {
+                        send_completion(
+                            &sender,
+                            &worker_outcome,
+                            Some(WorkerFinalEvent::Error(error.to_string())),
+                        );
+                        return;
+                    }
+                }
+            } else {
+                mcp
+            };
             let mut sink =
                 events::TuiOutputSink::new(sender.clone(), activity_sender, activity_namespace);
             sink.usage_recorder = Some(usage_recorder);

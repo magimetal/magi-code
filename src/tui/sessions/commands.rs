@@ -364,6 +364,7 @@ pub(crate) struct SessionSwitchLoad {
     pub(crate) snapshot: SessionHydrationSnapshot,
     pub(crate) diagnostics: Vec<String>,
     pub(crate) status: String,
+    pub(crate) preferences: Option<crate::sessions::preferences::RestoredSessionPreferences>,
 }
 
 pub(crate) fn hydrate_session_history_snapshot(
@@ -481,10 +482,20 @@ pub(crate) fn load_admitted_session_switch(
         .map(|settings| settings.hooks.injected_content)
         .unwrap_or_default();
     let snapshot = hydrate_session_history_snapshot(&tolerant.events, &injected_content_settings);
+    let mut preferences = None;
+    for event in &tolerant.events {
+        if event.session_id == session.id() {
+            crate::sessions::preferences::observe(&mut preferences, event);
+        }
+    }
+    let preferences = preferences
+        .zip(config)
+        .map(|(saved, config)| crate::sessions::preferences::restore(config, saved));
     Ok(SessionSwitchLoad {
         session,
         latest_title,
         snapshot,
+        preferences,
         diagnostics: tolerant
             .diagnostics
             .into_iter()

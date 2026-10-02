@@ -128,12 +128,26 @@ pub(super) fn classify_modal_key(
             viewports.connect_provider_oauth_fallback_visible,
         )),
         ModalKind::BashApproval => Some(match (key.code, key.modifiers) {
-            (KeyCode::Enter | KeyCode::Char('a'), KeyModifiers::NONE) => {
-                super::InputCommand::action(super::InputAction::ResolveBashApproval(true))
-            }
-            (KeyCode::Esc | KeyCode::Char('d'), KeyModifiers::NONE) => {
-                super::InputCommand::action(super::InputAction::ResolveBashApproval(false))
-            }
+            (KeyCode::Enter | KeyCode::Char('a'), KeyModifiers::NONE) => state
+                .modals
+                .bash_approval
+                .as_ref()
+                .map_or(super::InputCommand::None, |approval| {
+                    super::InputCommand::action(super::InputAction::ResolveBashApproval {
+                        request_id: approval.request_id,
+                        allowed: true,
+                    })
+                }),
+            (KeyCode::Esc | KeyCode::Char('d'), KeyModifiers::NONE) => state
+                .modals
+                .bash_approval
+                .as_ref()
+                .map_or(super::InputCommand::None, |approval| {
+                    super::InputCommand::action(super::InputAction::ResolveBashApproval {
+                        request_id: approval.request_id,
+                        allowed: false,
+                    })
+                }),
             _ => super::InputCommand::None,
         }),
         ModalKind::LogoutConfirmation => Some(classify_logout_confirmation_key(

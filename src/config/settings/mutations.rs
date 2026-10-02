@@ -10,7 +10,6 @@ use crate::{
         validate_custom_provider_id,
     },
     primary_agents::validate_primary_agent_id,
-    thinking::ThinkingLevel,
 };
 
 use super::{
@@ -164,16 +163,6 @@ pub(crate) fn toggle_fast_mode(paths: &McPaths) -> anyhow::Result<bool> {
         },
     )?;
     Ok(enabled)
-}
-
-pub(crate) fn set_thinking_level(
-    paths: &McPaths,
-    level: ThinkingLevel,
-) -> anyhow::Result<ThinkingLevel> {
-    update_settings_preserving_unknown_top_level_fields(paths, |settings| {
-        settings.selected_model.thinking_level = Some(level);
-    })?;
-    Ok(level)
 }
 
 pub(crate) fn set_selected_primary_agent(

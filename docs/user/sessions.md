@@ -18,6 +18,10 @@ magi-code --no-session
 
 Inside Mission Control, `/sessions` lists saved sessions and `/new` starts another one.
 
+Switching with `/sessions` or starting `/new` leaves running conversations active. Return to a session to see its output or answer its pending approval. Exiting cancels and waits for provider workers; an in-flight request may finish before shutdown returns.
+
+Explicit `/model` and thinking choices belong to the current saved session, not global defaults. Resume uses cached model availability. If restoration fails, the destination default model remains active, a warning explains why, and the saved preference remains intact. Unsupported requested thinking resolves to the active model's supported default.
+
 ## Manage context
 
 Long conversations eventually approach a model's context limit. `/compact` asks a provider to summarize earlier work, then continues from that summary. Local history remains available even though future provider requests use compacted context.

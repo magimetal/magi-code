@@ -1804,8 +1804,9 @@ fn footer_branch_event_updates_branch_and_ignores_stale() {
 #[test]
 fn footer_branch_refresh_does_not_queue_duplicate_pending_request() {
     let temp = tempfile::TempDir::new().unwrap();
-    let (sender, receiver) = bounded::<TuiEvent>(4);
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
+    let receiver = app.session_receiver.clone();
 
     app.request_footer_git_branch_refresh();
     let request_id = app.next_footer_git_branch_request_id;

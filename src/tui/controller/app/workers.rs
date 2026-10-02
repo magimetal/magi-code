@@ -103,6 +103,7 @@ impl MissionControlApp {
         let can_cancel = worker.shutdown_policy == WorkerShutdownPolicy::Cancel;
         if can_cancel {
             worker.cancel.store(true, Ordering::SeqCst);
+            ui_state.deny_pending_bash_approvals();
             let cleared = worker.steering.clear();
             if cleared > 0 || ui_state.pending_steering_count > 0 {
                 ui_state.set_pending_steering_count(0);

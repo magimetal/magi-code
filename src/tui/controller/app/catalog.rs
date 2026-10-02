@@ -29,9 +29,6 @@ fn run_model_selection_job(
     if cancel.load(Ordering::SeqCst) {
         return None;
     }
-    if let Err(error) = crate::model_catalog::persist_selected_model(&paths, &provider, &model) {
-        return Some(Err(error.to_string()));
-    }
     let thinking_levels = cached_thinking_levels_for_model(
         &config.paths,
         &provider,
@@ -100,7 +97,7 @@ impl MissionControlApp {
         let model_id = model_id.to_string();
         let session = self.state.current_session.clone();
         let cwd = self.state.cwd.clone();
-        let sender = self.events.clone();
+        let sender = self.session_events.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let worker_session_id = session_id.clone();
@@ -187,8 +184,8 @@ impl MissionControlApp {
                 || self.state.model != pending.model
                 || ui_state.provider != pending.provider
                 || ui_state.model != pending.model;
-            if state_changed && result.is_err() {
-                ui_state.status = "model selection failed: state changed".to_string();
+            if state_changed {
+                ui_state.status = "model selection result ignored: state changed".to_string();
                 changed = true;
                 continue;
             }
@@ -204,6 +201,20 @@ impl MissionControlApp {
                         thinking_levels,
                         context_max_tokens,
                     } = result.clone();
+                    let requested_thinking = self.config.thinking_level;
+                    let mut config = config;
+                    config.thinking_level = requested_thinking;
+                    let preferences = crate::sessions::preferences::SessionPreferences {
+                        provider: provider.clone(),
+                        model: model.clone(),
+                        requested_thinking,
+                    };
+                    if let Err(error) = self.save_session_preferences(&preferences) {
+                        Self::apply_ui_error(ui_state, error);
+                        changed = true;
+                        continue;
+                    }
+                    self.session_preferences = Some(preferences);
                     self.state.model = model.clone();
                     self.state.auth_state = config.auth_state();
                     self.state.config = Some(config.clone());
@@ -352,7 +363,7 @@ impl MissionControlApp {
         let request_id = self.next_model_catalog_request_id;
         ui_state.pending_model_catalog_request_id = Some(request_id);
         let paths = self.config.paths.clone();
-        let sender = self.events.clone();
+        let sender = self.session_events.clone();
         // fire-and-forget: model catalog load is short-lived; completion returns through TUI channel with request id.
         thread::spawn(move || {
             let agg = crate::model_catalog::load_aggregated_catalog(
@@ -395,7 +406,7 @@ mod tests {
             let temp = tempfile::TempDir::new().unwrap();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
-            let (sender, receiver) = crossbeam_channel::bounded(8);
+            let (sender, _receiver) = crossbeam_channel::bounded(8);
             let mut app = test_app(&temp, sender);
             let paths = app.config.paths.clone();
             let settings: crate::config::Settings = serde_json::from_value(serde_json::json!({
@@ -425,8 +436,10 @@ mod tests {
             }
             let mut ui = state::MissionControlState::default();
             app.open_model_picker(&mut ui, test_area());
-            let TuiEvent::ModelCatalog { result, .. } =
-                receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+            let TuiEvent::ModelCatalog { result, .. } = app
+                .session_receiver
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
             else {
                 panic!("expected cached catalog completion");
             };
@@ -461,7 +474,7 @@ mod tests {
                         .selected_model
                         .model
                         .as_deref(),
-                    Some("cached-model")
+                    None
                 );
             } else {
                 assert!(

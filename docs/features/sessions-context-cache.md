@@ -14,6 +14,8 @@ Provider requests replay the ordered conversation until a valid compaction check
 
 Local-only events (`hook_diagnostic`, `hook_lifecycle`, `context_cache`, `session_title`, and `diagnostic`) stay out of provider replay. Hook lifecycle records preserve sanitized start/success/failure history for local audit and TUI replay without rerunning hooks. They also stay out of recent-context helpers, budget accounting, and cache keys.
 
+Explicit provider/model and requested thinking selections use local-only `session_preferences` events. Resume validates cached model availability and provider readiness without writing global defaults or generating a turn. Failed restoration retains the destination model and saved preference, with a notice describing the failure. Requested thinking resolves against that retained model. Compaction checkpoints preserve the last valid preference across repeated rotations.
+
 ### Provider cache affinity and diagnostics
 
 Codex requests send stable `session-id` and `thread-id` values for each conversation. Child sessions have separate identities. A bounded server-issued `x-codex-turn-state` value persists only within one execution turn, including tool continuations and retries. New turns and account changes do not inherit it. This improves routing consistency but does not guarantee cache hits.

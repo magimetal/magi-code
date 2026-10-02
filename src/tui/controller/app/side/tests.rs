@@ -763,3 +763,36 @@ fn side_shutdown_cancels_pending_mcp_initialization() {
     assert!(app.side.conversation.is_none());
     assert!(app.side.cleanup().is_empty());
 }
+
+#[test]
+fn side_approval_key_answers_only_side_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, mut ui) = ready_app(&temp);
+    let request = crate::bash_protection::BashApprovalRequest {
+        command: "rm example".into(),
+        score: 1.9,
+        confidence: 0.95,
+        probabilities: Default::default(),
+    };
+    let (primary_sender, primary_reply) = bounded(1);
+    ui.open_bash_approval(request.clone(), primary_sender);
+    let (side_sender, side_reply) = bounded(1);
+    app.side
+        .conversation
+        .as_ref()
+        .unwrap()
+        .events
+        .send(TuiEvent::BashApprovalRequested {
+            request,
+            response: side_sender,
+        })
+        .unwrap();
+    app.poll_side(&mut ui);
+    key(&mut app, &mut ui, KeyCode::Enter, KeyModifiers::NONE);
+    assert!(side_reply.recv_timeout(Duration::from_secs(1)).unwrap());
+    assert!(primary_reply.is_empty());
+    assert!(ui.modals.bash_approval.is_some());
+    ui.deny_pending_bash_approvals();
+    assert!(!primary_reply.recv().unwrap());
+    app.cleanup_after_run().unwrap();
+}

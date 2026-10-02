@@ -334,7 +334,7 @@ impl MissionControlApp {
 
         let paths = self.config.paths.clone();
         let cwd = self.state.cwd.clone();
-        let sender = self.events.clone();
+        let sender = self.session_events.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let worker_session_id = session_id.clone();
@@ -997,7 +997,10 @@ mod controller_rewind_tests {
             session_id,
             generation,
             result: event_result,
-        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        } = app
+            .session_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
         else {
             panic!("expected preview");
         };
@@ -1012,7 +1015,10 @@ mod controller_rewind_tests {
             session_id,
             generation,
             result: event_result,
-        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        } = app
+            .session_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
         else {
             panic!("expected execution");
         };

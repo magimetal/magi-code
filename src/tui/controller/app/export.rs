@@ -132,7 +132,7 @@ impl MissionControlApp {
         let manager = self.state.session_manager.clone();
         let worker_session = session.clone();
         let worker_session_id = session_id.clone();
-        let sender = self.events.clone();
+        let sender = self.session_events.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let handle = thread::Builder::new()
