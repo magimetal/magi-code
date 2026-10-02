@@ -8,11 +8,13 @@ fn code_mode_settings_merge_edit_roundtrip_and_validate() {
     assert!(defaults.tools.code_mode.enabled);
     assert!(!defaults.tools.code_mode.compact_direct_tools);
     assert!(defaults.tools.code_mode.nudges_enabled);
+    set_tool_disabled(&paths, SettingsScope::Global, "read", true).unwrap();
     save_settings_editor(
         &paths,
         SettingsScope::Global,
         &[
             ("capabilities.tools.code_mode.enabled", json!(true)),
+            ("capabilities.tools.code_mode.disabled", json!(["shell"])),
             (
                 "capabilities.tools.code_mode.limits.max_inner_calls",
                 json!(25),
@@ -29,6 +31,7 @@ fn code_mode_settings_merge_edit_roundtrip_and_validate() {
                 json!(true),
             ),
             ("capabilities.tools.code_mode.nudges_enabled", json!(false)),
+            ("capabilities.tools.code_mode.disabled", json!([])),
             (
                 "capabilities.tools.code_mode.limits.max_return_bytes",
                 json!(1024),
@@ -40,6 +43,8 @@ fn code_mode_settings_merge_edit_roundtrip_and_validate() {
     assert!(!merged.tools.code_mode.nudges_enabled);
     assert_eq!(merged.tools.code_mode.limits.max_inner_calls, 25);
     assert_eq!(merged.tools.code_mode.limits.max_return_bytes, 1024);
+    assert!(merged.tools.code_mode.disabled.is_empty());
+    assert_eq!(merged.tools.disabled, vec!["read"]);
     let encoded = serde_json::to_value(&merged).unwrap();
     let roundtrip: Settings = serde_json::from_value(encoded).unwrap();
     assert_eq!(roundtrip.tools.code_mode, merged.tools.code_mode);
@@ -62,6 +67,9 @@ fn code_mode_settings_merge_edit_roundtrip_and_validate() {
         ("limits.max_inner_result_bytes", json!(0)),
         ("limits.max_total_result_bytes", json!(u64::MAX)),
         ("limits.max_return_bytes", json!(1.5)),
+        ("disabled", json!(["nonexistent"])),
+        ("disabled", json!(["magi_control"])),
+        ("disabled", json!(["code_mode"])),
     ] {
         assert!(
             save_settings_editor(
@@ -77,5 +85,18 @@ fn code_mode_settings_merge_edit_roundtrip_and_validate() {
     assert!(
         parse_validated_settings(r#"{"capabilities":{"tools":{"disabled":["code_mode"]}}}"#)
             .is_err()
+    );
+}
+
+#[test]
+fn unknown_code_mode_field_error_names_full_settings_path() {
+    let error = parse_validated_settings(
+        r#"{"capabilities":{"tools":{"code_mode":{"unknown_field":["subagents"]}}}}"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("capabilities.tools.code_mode.unknown_field"),
+        "{error}"
     );
 }

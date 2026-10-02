@@ -9,14 +9,30 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Add persistent logical workspaces under `~/.magi-code/workspaces`. They have versioned workspace and active-instance manifests, separate workspace, instance and history IDs, Git and non-Git roots with collision-free aliases, root revisions, and root snapshots that stay fixed per instance. Empty instances are saved before the first message, and interrupted publication can be recovered. Runtime selection, settings and MCP wiring follow in #775/#776 (#774).
+- Add **Manage Code Mode tools** under `/settings` → Tools → Code Mode, with independent global/project exclusions at `capabilities.tools.code_mode.disabled`. Project lists can override global exclusions with `[]`; changes require restart.
 
 ### Changed
 
 - Session history events now start with `"format_version":1`. Legacy or unsupported histories are left byte-for-byte unchanged and are excluded from listing, preview, metadata, export, child recovery, append, compaction, permission repair and pruning. Orphan archive admission preserves associated metadata and checkpoint ledgers; workspace recovery preserves incompatible manifests and temporary artifacts (#774).
+- Separate direct-tool and Code Mode permissions, so tools disabled for direct calls can remain available inside batches. Preserve inspection and profile restrictions, MCP approvals, and saved delegation limits on both surfaces. Include subagent profile instructions when subagents are available through either surface.
+- Move inline tests from all 16 priority modules into sibling `tests.rs` files. Relocate shared test helpers and group private-state test adapters behind bottom-of-file `#[cfg(test)] impl` blocks, preserving test names and behavior (#673).
+
+### Fixed
+
+- Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
+
+## [0.95.3] - 2026-10-01
+
+### Changed
+
+- Rename 23 `*_tests.rs` files to the `foo/tests.rs` or `foo/tests/<name>.rs` layout, move `prompt_footer.rs` to `prompt/footer.rs` and `hooks/tests.rs` to `hooks/runtime/tests.rs`, and remove the last 4 `#[path]` attributes. Ignored diagnostic test paths change (for example `tui::render::text_modal_viewport_tests::…` → `tui::render::tests::text_modal_viewport::…`); `ignored-diagnostics.yml` and `docs/features/ignored-tests.md` are updated (#675, part 4).
 
 ### Fixed
 
 - Fix dropped release-notes scroll movement during mouse-wheel bursts. Scrolling can reach the end without marking skipped notes as read.
+- Keep Codex usage visible in the prompt border when a subscription has no preferred quota window. Fall back to an available window and show its actual duration or label.
+- Include the full settings path in parsing errors to identify invalid nested values.
+- Restore Rust 1.88 compilation of the skills picker and accept Windows CRLF checkouts when bundling release notes.
 
 ## [0.95.2] - 2026-09-29
 

@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod test_helpers;
 use crate::{
     config::{ConfigError, EffectiveConfig, TextVerbosity},
     providers::{
@@ -11,14 +13,14 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(test)]
-use serde_json::json;
-#[cfg(test)]
 use std::borrow::Cow;
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
     time::Duration,
 };
+#[cfg(test)]
+use test_helpers::provider_tool_result_response_item;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderSelection {
@@ -170,16 +172,6 @@ impl ProviderConversation {
         };
         base.iter().chain(turn.iter())
     }
-
-    #[cfg(test)]
-    fn to_cow(&self) -> Cow<'_, [ProviderConversationItem]> {
-        match self {
-            Self::Owned(items) => Cow::Borrowed(items.as_slice()),
-            Self::Shared { base, turn } => {
-                Cow::Owned(base.iter().chain(turn.iter()).cloned().collect())
-            }
-        }
-    }
 }
 
 pub(crate) fn conversation_id_for_session(session_id: &str) -> String {
@@ -214,13 +206,6 @@ pub struct ProviderRequest {
 }
 
 impl ProviderRequest {
-    // Retained for provider construction characterization tests; runtime request assembly
-    // uses `from_conversation` or `new_without_tools`.
-    #[cfg(test)]
-    pub fn new(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
-        Self::from_messages(model, messages, ProviderToolMode::Enabled)
-    }
-
     pub fn new_without_tools(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
         Self::from_messages(model, messages, ProviderToolMode::Disabled)
     }
@@ -258,15 +243,6 @@ impl ProviderRequest {
         )
     }
 
-    #[cfg(test)]
-    pub fn conversation_items(&self) -> Cow<'_, [ProviderConversationItem]> {
-        if self.skill_projection.is_empty() {
-            self.conversation_items.to_cow()
-        } else {
-            Cow::Owned(self.conversation_items_iter().cloned().collect())
-        }
-    }
-
     /// Provider-visible view only. Rebuilds and snapshots must use raw storage so
     /// removing a witness can restore previously projected skill bodies.
     pub(crate) fn conversation_items_iter(
@@ -287,133 +263,8 @@ impl ProviderRequest {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn to_owned_request(&self) -> Self {
-        let mut request = Self::from_conversation_with_tool_mode(
-            self.model.clone(),
-            self.conversation_items.iter().cloned().collect(),
-            self.tool_mode,
-        )
-        .with_thinking_level(self.thinking_level)
-        .with_text_verbosity(self.text_verbosity)
-        .with_default_reasoning_summary(self.send_default_reasoning_summary)
-        .with_subagents_tool_enabled(self.subagents_tool_enabled)
-        .with_disabled_tool_names(self.disabled_tool_names.to_vec())
-        .with_dynamic_tool_definitions(self.dynamic_tool_definitions.to_vec());
-        request.conversation_id.clone_from(&self.conversation_id);
-        request
-            .resolved_tool_catalog
-            .clone_from(&self.resolved_tool_catalog);
-        request.stream = self.stream;
-        request.semantic_progress_timeout = self.semantic_progress_timeout;
-        request.prompt_cache_key.clone_from(&self.prompt_cache_key);
-        request
-    }
-
-    #[cfg(test)]
-    pub(crate) fn messages(&self) -> Vec<ChatMessage> {
-        self.conversation_items_iter()
-            .filter_map(|item| match item {
-                ProviderConversationItem::Message(message) => Some(message.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn response_items(&self) -> Vec<Value> {
-        self.conversation_items_iter()
-            .filter_map(|item| match item {
-                ProviderConversationItem::ResponseItem(item) => Some(item.clone()),
-                ProviderConversationItem::ToolResult(result) => {
-                    Some(provider_tool_result_response_item(result))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn tool_results(&self) -> Vec<ProviderToolResult> {
-        self.conversation_items_iter()
-            .filter_map(|item| match item {
-                ProviderConversationItem::ToolResult(result) => Some(result.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
     pub fn tools_enabled(&self) -> bool {
         self.tool_mode == ProviderToolMode::Enabled
-    }
-
-    // Retained for provider continuation characterization tests that build legacy
-    // response-item compatibility views directly. Conversation items remain source of truth.
-    #[cfg(test)]
-    pub fn with_response_items(mut self, response_items: Vec<Value>) -> Self {
-        let messages = self.messages();
-        let tool_results = self
-            .conversation_items
-            .iter()
-            .filter_map(|item| match item {
-                ProviderConversationItem::ToolResult(result) => Some(result.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        self.conversation_items = ProviderConversation::Owned(
-            messages
-                .into_iter()
-                .map(ProviderConversationItem::Message)
-                .chain(
-                    response_items
-                        .into_iter()
-                        .map(ProviderConversationItem::ResponseItem),
-                )
-                .chain(
-                    tool_results
-                        .into_iter()
-                        .map(ProviderConversationItem::ToolResult),
-                )
-                .collect(),
-        );
-        self.refresh_skill_projection();
-        self
-    }
-
-    // Retained for provider continuation characterization tests that build legacy
-    // tool-result compatibility views directly. Conversation items remain source of truth.
-    #[cfg(test)]
-    pub fn with_tool_results(mut self, tool_results: Vec<ProviderToolResult>) -> Self {
-        let messages = self.messages();
-        let response_items = self.stored_response_items();
-        self.conversation_items = ProviderConversation::Owned(
-            messages
-                .into_iter()
-                .map(ProviderConversationItem::Message)
-                .chain(
-                    response_items
-                        .into_iter()
-                        .map(ProviderConversationItem::ResponseItem),
-                )
-                .chain(
-                    tool_results
-                        .into_iter()
-                        .map(ProviderConversationItem::ToolResult),
-                )
-                .collect(),
-        );
-        self.refresh_skill_projection();
-        self
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_conversation_items(
-        mut self,
-        conversation_items: Vec<ProviderConversationItem>,
-    ) -> Self {
-        self.conversation_items = ProviderConversation::Owned(conversation_items);
-        self.refresh_skill_projection();
-        self
     }
 
     pub fn with_thinking_level(mut self, thinking_level: ThinkingLevel) -> Self {
@@ -526,11 +377,6 @@ impl ProviderRequest {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn subagents_tool_enabled(&self) -> bool {
-        self.subagents_tool_enabled
-    }
-
     pub(crate) fn static_tool_definitions_variant(&self) -> Option<bool> {
         (self.tools_enabled()
             && self.resolved_tool_catalog.is_none()
@@ -634,8 +480,159 @@ impl ProviderRequest {
     fn refresh_skill_projection(&mut self) {
         self.skill_projection = super::skill_projection::project(self.conversation_items.iter());
     }
+}
 
-    #[cfg(test)]
+// Test adapters need access to private runtime state and constructors.
+#[cfg(test)]
+impl ProviderConversation {
+    fn to_cow(&self) -> Cow<'_, [ProviderConversationItem]> {
+        match self {
+            Self::Owned(items) => Cow::Borrowed(items.as_slice()),
+            Self::Shared { base, turn } => {
+                Cow::Owned(base.iter().chain(turn.iter()).cloned().collect())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+impl ProviderRequest {
+    // Retained for provider construction characterization tests; runtime request assembly
+    // uses `from_conversation` or `new_without_tools`.
+    pub fn new(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
+        Self::from_messages(model, messages, ProviderToolMode::Enabled)
+    }
+
+    pub fn conversation_items(&self) -> Cow<'_, [ProviderConversationItem]> {
+        if self.skill_projection.is_empty() {
+            self.conversation_items.to_cow()
+        } else {
+            Cow::Owned(self.conversation_items_iter().cloned().collect())
+        }
+    }
+
+    pub(crate) fn to_owned_request(&self) -> Self {
+        let mut request = Self::from_conversation_with_tool_mode(
+            self.model.clone(),
+            self.conversation_items.iter().cloned().collect(),
+            self.tool_mode,
+        )
+        .with_thinking_level(self.thinking_level)
+        .with_text_verbosity(self.text_verbosity)
+        .with_default_reasoning_summary(self.send_default_reasoning_summary)
+        .with_subagents_tool_enabled(self.subagents_tool_enabled)
+        .with_disabled_tool_names(self.disabled_tool_names.to_vec())
+        .with_dynamic_tool_definitions(self.dynamic_tool_definitions.to_vec());
+        request.conversation_id.clone_from(&self.conversation_id);
+        request
+            .resolved_tool_catalog
+            .clone_from(&self.resolved_tool_catalog);
+        request.stream = self.stream;
+        request.semantic_progress_timeout = self.semantic_progress_timeout;
+        request.prompt_cache_key.clone_from(&self.prompt_cache_key);
+        request
+    }
+
+    pub(crate) fn messages(&self) -> Vec<ChatMessage> {
+        self.conversation_items_iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::Message(message) => Some(message.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn response_items(&self) -> Vec<Value> {
+        self.conversation_items_iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::ResponseItem(item) => Some(item.clone()),
+                ProviderConversationItem::ToolResult(result) => {
+                    Some(provider_tool_result_response_item(result))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn tool_results(&self) -> Vec<ProviderToolResult> {
+        self.conversation_items_iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::ToolResult(result) => Some(result.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // Retained for provider continuation characterization tests that build legacy
+    // response-item compatibility views directly. Conversation items remain source of truth.
+    pub fn with_response_items(mut self, response_items: Vec<Value>) -> Self {
+        let messages = self.messages();
+        let tool_results = self
+            .conversation_items
+            .iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::ToolResult(result) => Some(result.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        self.conversation_items = ProviderConversation::Owned(
+            messages
+                .into_iter()
+                .map(ProviderConversationItem::Message)
+                .chain(
+                    response_items
+                        .into_iter()
+                        .map(ProviderConversationItem::ResponseItem),
+                )
+                .chain(
+                    tool_results
+                        .into_iter()
+                        .map(ProviderConversationItem::ToolResult),
+                )
+                .collect(),
+        );
+        self.refresh_skill_projection();
+        self
+    }
+
+    // Retained for provider continuation characterization tests that build legacy
+    // tool-result compatibility views directly. Conversation items remain source of truth.
+    pub fn with_tool_results(mut self, tool_results: Vec<ProviderToolResult>) -> Self {
+        let messages = self.messages();
+        let response_items = self.stored_response_items();
+        self.conversation_items = ProviderConversation::Owned(
+            messages
+                .into_iter()
+                .map(ProviderConversationItem::Message)
+                .chain(
+                    response_items
+                        .into_iter()
+                        .map(ProviderConversationItem::ResponseItem),
+                )
+                .chain(
+                    tool_results
+                        .into_iter()
+                        .map(ProviderConversationItem::ToolResult),
+                )
+                .collect(),
+        );
+        self.refresh_skill_projection();
+        self
+    }
+
+    pub(crate) fn with_conversation_items(
+        mut self,
+        conversation_items: Vec<ProviderConversationItem>,
+    ) -> Self {
+        self.conversation_items = ProviderConversation::Owned(conversation_items);
+        self.refresh_skill_projection();
+        self
+    }
+
+    pub(crate) fn subagents_tool_enabled(&self) -> bool {
+        self.subagents_tool_enabled
+    }
+
     fn stored_response_items(&self) -> Vec<Value> {
         self.conversation_items
             .iter()
@@ -648,18 +645,10 @@ impl ProviderRequest {
 }
 
 #[cfg(test)]
-fn provider_tool_result_response_item(result: &ProviderToolResult) -> Value {
-    json!({
-        "type": "function_call_output",
-        "call_id": result.call_id,
-        "output": result.output,
-    })
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::config::{McPaths, ProviderCredential};
+    use serde_json::json;
 
     #[test]
     fn provider_request_empty_dynamic_tools_preserves_static_definitions_byte_for_byte() {

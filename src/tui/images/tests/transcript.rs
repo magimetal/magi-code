@@ -1,4 +1,4 @@
-use super::*;
+use super::super::*;
 use crate::tui::{render, state::MissionControlState, transcript_projection};
 use ratatui::{Terminal, backend::TestBackend};
 

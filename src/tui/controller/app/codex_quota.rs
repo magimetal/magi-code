@@ -277,8 +277,14 @@ fn codex_quota_label(usage: &CodexUsage, now: chrono::DateTime<chrono::Utc>) -> 
     let window = usage
         .windows
         .iter()
-        .find(|window| window.limit_window_seconds == Some(seconds))?;
-    let suffix = if weekly { "w" } else { "5h" };
+        .find(|window| window.limit_window_seconds == Some(seconds))
+        .or_else(|| usage.windows.first())?;
+    let weekly = window.limit_window_seconds == Some(604_800);
+    let suffix = match window.limit_window_seconds {
+        Some(604_800) => "w",
+        Some(18_000) => "5h",
+        _ => window.label.as_str(),
+    };
     let reset = window
         .reset_at
         .and_then(|timestamp| chrono::DateTime::from_timestamp(timestamp, 0))
@@ -547,6 +553,23 @@ mod tests {
             );
         }
         usage.windows.pop();
+        assert_eq!(
+            codex_quota_label(&usage, chrono::Utc::now()).as_deref(),
+            Some("Codex 72/100%(w)")
+        );
+        usage.plan = Some("pro".into());
+        usage.windows[0].limit_window_seconds = Some(18_000);
+        assert_eq!(
+            codex_quota_label(&usage, chrono::Utc::now()).as_deref(),
+            Some("Codex 72/100%(5h)")
+        );
+        usage.windows[0].limit_window_seconds = None;
+        usage.windows[0].label = "Primary".into();
+        assert_eq!(
+            codex_quota_label(&usage, chrono::Utc::now()).as_deref(),
+            Some("Codex 72/100%(Primary)")
+        );
+        usage.windows.clear();
         assert_eq!(codex_quota_label(&usage, chrono::Utc::now()), None);
     }
 

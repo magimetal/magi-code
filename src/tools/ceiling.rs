@@ -10,6 +10,8 @@ pub(crate) struct ToolCeiling {
     inspection: bool,
     enabled_builtins: BTreeSet<String>,
     disabled_tools: BTreeSet<String>,
+    #[serde(default)]
+    code_mode_disabled_tools: Option<BTreeSet<String>>,
     read_absolute_paths: bool,
     view_image_absolute_paths: bool,
     hashline_absolute_paths: bool,
@@ -48,6 +50,13 @@ impl ToolCeiling {
                 .map(|tool| tool.canonical_name().to_string())
                 .collect(),
             disabled_tools: tools.disabled_tool_names()?.into_iter().collect(),
+            code_mode_disabled_tools: Some(
+                tools
+                    .for_code_mode()
+                    .disabled_tool_names()?
+                    .into_iter()
+                    .collect(),
+            ),
             read_absolute_paths: tools.read_absolute_paths,
             view_image_absolute_paths: tools.view_image_absolute_paths,
             hashline_absolute_paths: tools.hashline_absolute_paths,
@@ -83,6 +92,15 @@ impl ToolCeiling {
                 "invalid task tool ceiling"
             );
         }
+        if let Some(names) = &self.code_mode_disabled_tools {
+            anyhow::ensure!(names.len() <= 1024, "oversized Code Mode tool ceiling");
+            for name in names {
+                anyhow::ensure!(
+                    name.len() <= 512 && ToolRuntime::canonical_disabled_key(name)? == *name,
+                    "invalid Code Mode tool ceiling"
+                );
+            }
+        }
         Ok(())
     }
 
@@ -104,6 +122,12 @@ impl ToolCeiling {
                 .iter()
                 .filter(|tool| !self.enabled_builtins.contains(tool.canonical_name()))
                 .map(|tool| tool.canonical_name().to_string()),
+        );
+        tools.code_mode.disabled.extend(
+            self.code_mode_disabled_tools
+                .as_ref()
+                .map(|names| names.iter().cloned().collect::<Vec<_>>())
+                .unwrap_or_else(|| disabled.iter().cloned().collect()),
         );
         tools.disabled_tools = std::sync::Arc::new(std::sync::Mutex::new(disabled));
         tools.read_absolute_paths &= self.read_absolute_paths;
@@ -135,6 +159,10 @@ mod tests {
         for enabled in [false, true] {
             let mut tools = ToolRuntime::new(temp.path()).unwrap();
             let mut saved = serde_json::to_value(ToolCeiling::capture(&tools).unwrap()).unwrap();
+            saved
+                .as_object_mut()
+                .unwrap()
+                .remove("code_mode_disabled_tools");
             let names = if enabled {
                 "enabled_builtins"
             } else {
@@ -158,6 +186,7 @@ mod tests {
                     .success
             );
             assert!(!temp.path().join("blocked.txt").exists());
+            assert!(tools.for_code_mode().is_tool_disabled("write"));
             assert!(
                 tools
                     .dispatch(

@@ -235,8 +235,7 @@ impl McpManager {
             let qualified = QualifiedMcpToolName::new(server_name, &tool.name)?;
             if self.routes.contains_key(&qualified) || routes.contains_key(&qualified) {
                 return Err(McpError::Config(format!(
-                    "duplicate MCP tool route '{}'",
-                    qualified
+                    "duplicate MCP tool route '{qualified}'"
                 )));
             }
             routes.insert(qualified, (server_index, tool.name.clone()));

@@ -23,6 +23,7 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 
 - `MVP_TOOL_CAPABILITIES` is the canonical built-in registry, not a directory inventory. Keep its order, aliases, typed arguments, dispatch, descriptions, and schemas aligned.
 - `ceiling.rs` intersects persisted task permissions with the runtime; inspection is a deny-by-default allowlist enforced in schemas and dispatch, including MCP and aliases. Never relax it through text or command matching. Trusted hooks/runtime persistence remain outside this tool-level guarantee.
+- Direct exclusions (`tools.disabled`) and Code Mode exclusions (`tools.code_mode.disabled`) are independent. `ToolRuntime::for_code_mode` changes only tool availability; profile/inspection restrictions and saved per-surface ceilings must survive. `magi_control` and recursive `code_mode` remain unavailable inside batches.
 - Resolve paths with each tool's runtime absolute-path setting and filesystem policy; neither blanket root-only checks nor string-prefix checks replace these policies.
 - Mutation locks use canonical paths, with lexical normalization for missing paths. Preserve final-symlink rejection, cross-process locks, and atomic writes. `fs.rs` rechecks parents after creation; this reduces races but is not a complete OS sandbox.
 - Prose protection runs on prepared before/after content under mutation locks in `fs.rs` and `hash_edit/tool.rs`, before writes. Do not assess raw patch syntax or report service failures as prose defects.

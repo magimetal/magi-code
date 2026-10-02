@@ -1,6 +1,6 @@
 //! Visible-cell regressions against the former full-document ScrollView path.
 
-use super::*;
+use super::super::*;
 use crate::tui::state::{
     PreviewMessage, SessionPickerRow, SessionPreview, SessionPreviewPartial, SessionPreviewState,
     SystemPromptCard, SystemPromptModalState,

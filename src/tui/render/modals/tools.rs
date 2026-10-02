@@ -24,7 +24,11 @@ pub(in crate::tui::render) fn draw_tools_modal(
     let Some(a) = draw_modal_panel_with_hotkeys(
         frame,
         area,
-        "Tools",
+        if m.code_mode_tools {
+            "Code Mode tools"
+        } else {
+            "Tools"
+        },
         PICKER_MODAL,
         theme,
         "[Tab] scope • [↑/↓] move • [Enter] toggle",

@@ -144,6 +144,7 @@ pub(super) fn execute(
         let source = call.arguments["code"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("code_mode requires JavaScript code"))?;
+        let internal_tools = tools.for_code_mode();
         QuickJsEngine.execute(source, &tools.code_mode.limits, cancellation, &mut |request| {
             cancellation.check()?;
             if request.operation != "call" {
@@ -179,7 +180,7 @@ pub(super) fn execute(
                 }
                 let mut inner_context = context.clone();
                 inner_context.parent_activity_id = Some(activity.activity_id.clone());
-                let result = tool_lifecycle::execute_tool_call(Some(tools), hooks, &mut nested, &mut inner_sink,
+                let result = tool_lifecycle::execute_tool_call(Some(&internal_tools), hooks, &mut nested, &mut inner_sink,
                     instructions.as_deref_mut(), inner.clone(), inner_context);
                 let outcome = match result {
                     Ok(outcome) => outcome,

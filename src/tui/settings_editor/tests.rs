@@ -37,11 +37,12 @@ fn settings_editor_exposes_all_backend_fields_and_command_is_idle_only() {
                 *path,
                 "capabilities.tools.view_image.vision_model"
                     | "capabilities.tools.code_mode.enabled"
+                    | "capabilities.tools.code_mode.disabled"
             )
         })
         .collect();
     assert_eq!(actual, expected);
-    assert_eq!(actual.len() + 2, editor.fields.len());
+    assert_eq!(actual.len() + 3, editor.fields.len());
     let command = crate::tui::input::submit_command::tui_submit_command(
         "/settings",
         &crate::commands::CommandRegistry::mvp(),
@@ -654,6 +655,7 @@ fn settings_editor_context_and_tools_sections_preserve_field_membership() {
                     vec![
                         "capabilities.tools.code_mode.compact_direct_tools",
                         "capabilities.tools.code_mode.nudges_enabled",
+                        "capabilities.tools.code_mode.manage",
                         "capabilities.tools.code_mode.limits.max_source_bytes",
                         "capabilities.tools.code_mode.limits.max_inner_calls",
                         "capabilities.tools.code_mode.limits.max_runtime_ms",

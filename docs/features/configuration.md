@@ -296,6 +296,8 @@ See [Instructions, prompts, skills, and primary agents](instructions-prompts-ski
 
 `capabilities.tools.code_mode` controls JavaScript tool batches. Defaults: `enabled: true`, `compact_direct_tools: false`, `nudges_enabled: true`. Compact mode requires Code Mode enabled; hiding tools from direct inventory does not disable them internally. Resource budgets live under `limits` and require positive finite values. All fields support global/project settings and the Tools editor tab; restart to apply runtime changes. See [Code Mode](code-mode.md) for defaults, SDK methods, cancellation behavior, and partial-effect recovery.
 
+**Manage Code Mode tools** edits `capabilities.tools.code_mode.disabled` (default `[]`). Code Mode permissions are independent of direct-tool exclusions in `capabilities.tools.disabled`; tools can be enabled on either surface separately. Inspection, profile restrictions, saved delegation limits, and MCP approvals still apply.
+
 ### File paths and shell commands
 
 `capabilities.tools.<tool>.absolute_paths` defaults true for `read`, `view_image`, `hash_edit`, `write`, `grep`, `find`, `list_files`, `ast_grep`, `bash`, and `subagents`. Relative paths resolve from runtime cwd and cannot escape it; absolute paths can target outside cwd. Set a tool to false to keep absolute paths cwd-bounded. Scheme-based reads, browser-generated files, skills, and MCP arguments have separate guards.

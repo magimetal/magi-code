@@ -335,6 +335,12 @@
       "type": "object",
       "properties": {
         "compact_direct_tools": { "type": "boolean", "default": false },
+        "disabled": {
+          "description": "Tools unavailable inside Code Mode, independent of direct-tool availability.",
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
         "enabled": { "type": "boolean", "default": true },
         "limits": {
           "$ref": "#/$defs/CodeModeLimits",
@@ -1581,6 +1587,7 @@
           "$ref": "#/$defs/CodeModeToolSettings",
           "default": {
             "compact_direct_tools": false,
+            "disabled": [],
             "enabled": true,
             "limits": {
               "max_inner_calls": 100,

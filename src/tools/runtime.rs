@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod test_helpers;
 use crate::{
     lsp::LspManager,
     output::ToolDispatchContext,
@@ -57,6 +59,7 @@ pub struct ToolRuntime {
     pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
     lsp_manager: Option<Arc<LspManager>>,
     pub(super) disabled_tools: Arc<Mutex<HashSet<String>>>,
+    pub(super) restricted_tools: HashSet<String>,
     pub(super) inspection: bool,
     pub(crate) task_scope: Option<Arc<Mutex<crate::sessions::task_scope::TaskScope>>>,
 }
@@ -113,46 +116,6 @@ impl std::fmt::Debug for ToolRuntime {
 }
 
 impl ToolRuntime {
-    // Retained for crate-internal tests and profiling harness callers that construct the default,
-    // cwd-scoped built-in tool runtime directly; production paths use the full settings-aware
-    // constructor with the shared disabled-tool set.
-    #[cfg(test)]
-    pub fn new(cwd: impl Into<PathBuf>) -> anyhow::Result<Self> {
-        Self::new_with_settings(cwd, crate::config::ToolSettings::default())
-    }
-
-    #[cfg(test)]
-    pub fn new_with_settings(
-        cwd: impl Into<PathBuf>,
-        settings: crate::config::ToolSettings,
-    ) -> anyhow::Result<Self> {
-        let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(&settings)));
-        Self::new_with_settings_and_disabled_tools(cwd, settings, disabled_tools)
-    }
-    #[cfg(test)]
-    pub(super) fn with_forced_workspace_walk_diagnostics(
-        mut self,
-        walk_errors: usize,
-        entries_omitted: usize,
-    ) -> Self {
-        self.workspace_walker = Arc::new(workspace::WorkspaceWalker::with_forced_diagnostics(
-            walk_errors,
-            entries_omitted,
-        ));
-        self
-    }
-
-    #[cfg(test)]
-    fn settings_disabled_tool_names(settings: &crate::config::ToolSettings) -> HashSet<String> {
-        settings
-            .disabled
-            .iter()
-            .map(|name| name.trim())
-            .filter(|name| !name.is_empty())
-            .map(ToString::to_string)
-            .collect()
-    }
-
     fn new_with_settings_and_disabled_tools(
         cwd: impl Into<PathBuf>,
         settings: crate::config::ToolSettings,
@@ -202,29 +165,11 @@ impl ToolRuntime {
             web_cache: Arc::new(Mutex::new(WebCache::default())),
             mcp: None,
             disabled_tools,
+            restricted_tools: HashSet::new(),
             lsp_manager: None,
             inspection: false,
             task_scope: None,
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_with_full_settings_and_mcp(
-        cwd: impl Into<PathBuf>,
-        paths: crate::config::McPaths,
-        settings: crate::config::Settings,
-        mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
-    ) -> anyhow::Result<Self> {
-        let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(
-            &settings.tools,
-        )));
-        Self::new_with_full_settings_and_mcp_with_disabled_tools(
-            cwd,
-            paths,
-            settings,
-            mcp,
-            disabled_tools,
-        )
     }
 
     pub(crate) fn new_with_full_settings_and_mcp_with_disabled_tools(
@@ -305,15 +250,6 @@ impl ToolRuntime {
         self
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_disabled_tools(
-        mut self,
-        disabled_tools: Arc<Mutex<HashSet<String>>>,
-    ) -> Self {
-        self.disabled_tools = disabled_tools;
-        self
-    }
-
     pub(crate) fn clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
         &self,
         cwd: &Path,
@@ -326,6 +262,12 @@ impl ToolRuntime {
         }
         let mut cloned = self.clone_for_cwd_with_subagent_depth(cwd, depth)?;
         cloned.disabled_tools = Arc::new(Mutex::new(disabled_tools));
+        cloned.restricted_tools.extend(
+            additional_disabled_tools
+                .iter()
+                .map(|name| Self::canonical_disabled_key(name))
+                .collect::<anyhow::Result<HashSet<_>>>()?,
+        );
         Ok(cloned)
     }
 
@@ -341,27 +283,13 @@ impl ToolRuntime {
             .map_err(|error| anyhow::anyhow!(error))
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_tool_enabled(&self, name: &str, enabled: bool) -> anyhow::Result<()> {
-        let key = Self::canonical_disabled_key(name)?;
-        let mut disabled = self
-            .disabled_tools
-            .lock()
-            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
-        if enabled {
-            disabled.remove(&key);
-        } else {
-            disabled.insert(key);
-        }
-        Ok(())
-    }
-
     pub(crate) fn disabled_tool_names(&self) -> anyhow::Result<HashSet<String>> {
         let mut disabled = self
             .disabled_tools
             .lock()
             .map(|disabled| disabled.clone())
             .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+        disabled.extend(self.restricted_tools.iter().cloned());
         if self.inspection {
             disabled.extend(
                 super::MVP_TOOL_CAPABILITIES
@@ -380,10 +308,25 @@ impl ToolRuntime {
         let Ok(key) = Self::canonical_disabled_key(name) else {
             return false;
         };
+        if self.restricted_tools.contains(&key) {
+            return true;
+        }
         self.disabled_tools
             .lock()
             .map(|disabled| disabled.contains(&key))
             .unwrap_or(true)
+    }
+
+    pub(crate) fn for_code_mode(&self) -> Self {
+        let mut runtime = self.clone();
+        let disabled = self
+            .code_mode
+            .disabled
+            .iter()
+            .filter_map(|name| Self::canonical_disabled_key(name).ok())
+            .collect();
+        runtime.disabled_tools = Arc::new(Mutex::new(disabled));
+        runtime
     }
 
     pub(crate) fn assess_bash_command(
@@ -410,29 +353,11 @@ impl ToolRuntime {
             .map(crate::bash_protection::BashProtection::protection_level)
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_bash_protection(
-        mut self,
-        protection: crate::bash_protection::BashProtection,
-    ) -> Self {
-        self.bash_protection = Some(protection);
-        self
-    }
-
     pub(crate) fn prompt_injection_enforcement(&self, tool_name: &str) -> Option<bool> {
         self.prompt_injection_protection
             .as_ref()
             .filter(|protection| protection.applies_to(tool_name))
             .map(|protection| protection.enforcement_enabled())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_prompt_injection_protection(
-        mut self,
-        protection: crate::prompt_injection_protection::PromptInjectionProtection,
-    ) -> Self {
-        self.prompt_injection_protection = Some(protection);
-        self
     }
 
     pub(crate) fn assess_tool_result_for_prompt_injection(
@@ -520,6 +445,7 @@ impl ToolRuntime {
             web_cache: Arc::clone(&self.web_cache),
             mcp: self.mcp.clone(),
             disabled_tools: Arc::clone(&self.disabled_tools),
+            restricted_tools: self.restricted_tools.clone(),
             lsp_manager,
             inspection: self.inspection,
             task_scope: None,
@@ -537,6 +463,12 @@ impl ToolRuntime {
     pub(crate) fn subagents_schema_enabled(&self) -> bool {
         self.subagent_depth < self.subagents_max_depth
             && !self.is_tool_disabled(crate::tools::contract::tool_name::SUBAGENTS)
+    }
+
+    pub(crate) fn subagents_available_on_any_surface(&self) -> bool {
+        self.subagents_schema_enabled()
+            || (crate::code_mode::catalog::code_mode_available(self)
+                && self.for_code_mode().subagents_schema_enabled())
     }
 
     pub(crate) fn is_subagent(&self) -> bool {
@@ -561,16 +493,6 @@ impl ToolRuntime {
             .map_err(|_| anyhow::anyhow!("checkpoint context lock poisoned"))?;
         *slot = context;
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn poison_checkpoint_context_lock(&self) {
-        let checkpoint_context = Arc::clone(&self.checkpoint_context);
-        let _ = std::thread::spawn(move || {
-            let _guard = checkpoint_context.lock().expect("checkpoint context lock");
-            panic!("poison checkpoint context lock");
-        })
-        .join();
     }
 
     pub(crate) fn checkpoint_context(&self) -> Option<crate::checkpoints::SnapshotContext> {
@@ -624,6 +546,95 @@ impl ToolRuntime {
                 })
             })
             .unwrap_or_default()
+    }
+}
+
+// Test adapters need access to private runtime state and constructors.
+#[cfg(test)]
+impl ToolRuntime {
+    pub fn new_with_settings(
+        cwd: impl Into<PathBuf>,
+        settings: crate::config::ToolSettings,
+    ) -> anyhow::Result<Self> {
+        let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(&settings)));
+        Self::new_with_settings_and_disabled_tools(cwd, settings, disabled_tools)
+    }
+
+    pub(super) fn with_forced_workspace_walk_diagnostics(
+        mut self,
+        walk_errors: usize,
+        entries_omitted: usize,
+    ) -> Self {
+        self.workspace_walker = Arc::new(workspace::WorkspaceWalker::with_forced_diagnostics(
+            walk_errors,
+            entries_omitted,
+        ));
+        self
+    }
+
+    pub(crate) fn new_with_full_settings_and_mcp(
+        cwd: impl Into<PathBuf>,
+        paths: crate::config::McPaths,
+        settings: crate::config::Settings,
+        mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+    ) -> anyhow::Result<Self> {
+        let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(
+            &settings.tools,
+        )));
+        Self::new_with_full_settings_and_mcp_with_disabled_tools(
+            cwd,
+            paths,
+            settings,
+            mcp,
+            disabled_tools,
+        )
+    }
+
+    pub(crate) fn with_disabled_tools(
+        mut self,
+        disabled_tools: Arc<Mutex<HashSet<String>>>,
+    ) -> Self {
+        self.disabled_tools = disabled_tools;
+        self
+    }
+
+    pub(crate) fn set_tool_enabled(&self, name: &str, enabled: bool) -> anyhow::Result<()> {
+        let key = Self::canonical_disabled_key(name)?;
+        let mut disabled = self
+            .disabled_tools
+            .lock()
+            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+        if enabled {
+            disabled.remove(&key);
+        } else {
+            disabled.insert(key);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn with_bash_protection(
+        mut self,
+        protection: crate::bash_protection::BashProtection,
+    ) -> Self {
+        self.bash_protection = Some(protection);
+        self
+    }
+
+    pub(crate) fn with_prompt_injection_protection(
+        mut self,
+        protection: crate::prompt_injection_protection::PromptInjectionProtection,
+    ) -> Self {
+        self.prompt_injection_protection = Some(protection);
+        self
+    }
+
+    pub(crate) fn poison_checkpoint_context_lock(&self) {
+        let checkpoint_context = Arc::clone(&self.checkpoint_context);
+        let _ = std::thread::spawn(move || {
+            let _guard = checkpoint_context.lock().expect("checkpoint context lock");
+            panic!("poison checkpoint context lock");
+        })
+        .join();
     }
 }
 

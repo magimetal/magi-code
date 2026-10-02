@@ -5,8 +5,6 @@ mod modals;
 pub(crate) use header::summary_toggle_area;
 pub(crate) use header::{header_pin_toggle_area, header_toggle_areas};
 mod prompt;
-#[cfg(test)]
-mod text_modal_viewport_tests;
 pub(in crate::tui) mod transcript;
 mod transcript_modal;
 pub(crate) use transcript_modal::TranscriptModal;
@@ -390,7 +388,7 @@ pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     draw_toast(frame, area, state);
     // Native graphics sit above text. Hide them while any overlay is open,
     // rather than allowing an image to cover an interactive control.
-    if state.top_modal().is_some() || state.autocomplete.is_some() || state.toast.is_some() {
+    if state.modal_covers_transcript() || state.autocomplete.is_some() || state.toast.is_some() {
         state.images.borrow_mut().clear_frame();
         state.release_notes_drawn.set(false);
     }
@@ -734,16 +732,7 @@ pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'
     Line::styled(padded, style)
 }
 #[cfg(test)]
-pub(super) fn themed_block_with_theme(
-    theme: MissionControlTheme,
-    title: impl Into<String>,
-    active: bool,
-) -> Block<'static> {
-    bordered_block()
-        .border_style(theme.border(active))
-        .title(padded_title_text(title, theme.title(active)))
-        .style(theme.app())
-}
+pub(super) use test_support::themed_block_with_theme;
 
 pub(super) fn overlay_block_with_theme(
     theme: MissionControlTheme,
@@ -814,9 +803,6 @@ mod test_support;
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod primary_agent_render_tests;
 
 #[cfg(test)]
 mod scrollbar_alignment_tests {

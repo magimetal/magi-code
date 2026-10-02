@@ -38,6 +38,52 @@ fn run_batch(
 }
 
 #[test]
+fn code_mode_permissions_are_independent_and_preserve_delegation_restrictions() {
+    let temp = tempfile::tempdir().unwrap();
+    let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
+        .create()
+        .unwrap();
+    let mut tools = enabled_tools(temp.path());
+    tools.set_tool_enabled("write", false).unwrap();
+    tools.code_mode.disabled.push("read".into());
+    let ceiling = crate::tools::ToolCeiling::capture(&tools).unwrap();
+    ceiling.apply(&mut tools).unwrap();
+    assert!(tools.is_tool_disabled("write"));
+    assert!(!tools.is_tool_disabled("read"));
+    run_batch(
+        r#"
+        if (tools.describe('read') !== null) throw new Error('read should be disabled');
+        const result = tools.call('write', {path:'code-mode-only.txt',content:'written'});
+        if (!result.success) throw new Error(JSON.stringify(result));
+        return result;
+    "#,
+        &tools,
+        &session,
+        temp.path(),
+        &mut CapturingOutputSink::default(),
+    );
+    assert_eq!(
+        std::fs::read_to_string(temp.path().join("code-mode-only.txt")).unwrap(),
+        "written"
+    );
+
+    let restricted = tools
+        .clone_for_cwd_with_subagent_depth_and_additional_disabled_tools(
+            temp.path(),
+            1,
+            &std::collections::HashSet::from(["write".to_string()]),
+        )
+        .unwrap();
+    assert!(restricted.for_code_mode().is_tool_disabled("write"));
+    let mut narrowed = enabled_tools(temp.path());
+    tools.code_mode.disabled.push("shell".into());
+    let ceiling = crate::tools::ToolCeiling::capture(&tools).unwrap();
+    ceiling.apply(&mut narrowed).unwrap();
+    assert!(!narrowed.is_tool_disabled("bash"));
+    assert!(narrowed.for_code_mode().is_tool_disabled("shell"));
+}
+
+#[test]
 fn code_mode_batches_hidden_tools_and_replays_only_parent_with_mutations() {
     let temp = tempfile::tempdir().unwrap();
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
@@ -218,10 +264,11 @@ fn code_mode_respects_disabled_tools_and_direct_only_control() {
     let session = crate::sessions::SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    let tools = enabled_tools(temp.path());
+    let mut tools = enabled_tools(temp.path());
     for name in ["write", "bash", "find"] {
         tools.set_tool_enabled(name, false).unwrap();
     }
+    tools.code_mode.disabled = vec!["write".into(), "shell".into(), "find".into()];
     run_batch(
         r#"
         const names = tools.list().map(t => t.name);

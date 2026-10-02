@@ -8,7 +8,7 @@
 | Transcript pane and scroll labels | `transcript.rs` |
 | Activity tree/detail projection | `activity.rs` |
 | Prompt, cursor, selection, completion overlay | `prompt.rs` |
-| Header and prompt footer | `header.rs`, `prompt_footer.rs` |
+| Header and prompt footer | `header.rs`, `prompt/footer.rs` |
 | Shared modal shell, sizing and tabs | `../modal_container.rs` |
 | Top-modal dispatch and content geometry | `modals.rs` |
 | Subagent timeline and theme picker | `modals/subagent_viewer.rs`, `modals/theme.rs` |

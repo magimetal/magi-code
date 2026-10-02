@@ -890,5 +890,4 @@ pub(crate) fn synthetic_text_call(name: &str, message_id: &str, text: &str) -> T
 }
 
 #[cfg(test)]
-#[path = "tests.rs"]
 mod tests;
