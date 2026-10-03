@@ -12,7 +12,7 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 | Selection, auth, tools, hooks, title setup | `runner/preparation.rs` |
 | Preflight and continuation compaction | `runner/auto_compaction.rs` |
 | Optional early-compaction timing and terminal completion checks | `compaction_timing.rs`, `completion.rs`, `completion_verification.rs` |
-| Stream acceptance and turn state | `provider_stream.rs`, `turn_state.rs` |
+| Stream acceptance, incremental context projection and turn state | `provider_stream.rs`, `provider_stream/context_projection.rs`, `turn_state.rs` |
 | Tool records and continuation | `tool_lifecycle.rs`, `tool_continuation.rs`, `session_persistence.rs`; hook records and directory context: `tool_lifecycle/{hook_records,subdir_context}.rs` |
 | Guarded Code Mode host execution | `code_mode.rs`; sandbox contracts: `../code_mode/AGENTS.md` |
 | Prompt additions and directory instructions | `prompt.rs`, `prompt_injections.rs`, `subdir_instructions.rs` |
