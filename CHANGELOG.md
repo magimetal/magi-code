@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split Mission Control fast-mode display state and transcript-cache lifecycle into focused modules (#672).
+
 - Split session-history context injections, subagent hydration and hook event projection into focused modules (#672).
 
 - Split durable conversation replay construction and failed-turn recovery into focused modules (#672).
