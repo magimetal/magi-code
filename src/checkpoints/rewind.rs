@@ -43,12 +43,12 @@ use mutations::COMMITTED_UNDURABLE_WARNING;
 
 use mutations::MutationOutcome;
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 use mutations::move_entry_to_quarantine_with_attempts;
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 use mutations::TempFileCleanupGuard;
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 use mutations::prepare_rewind_temp_file;
 
 use execution::execute_plan;

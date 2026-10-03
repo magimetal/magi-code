@@ -146,8 +146,9 @@ impl Provider for ClaudeSubscriptionProvider {
         on_event: &mut dyn FnMut(ProviderEvent) -> Result<()>,
     ) -> Result<()> {
         cancellation.check()?;
-        #[cfg(not(unix))]
-        bail!("Claude subscription process-tree cleanup requires Unix");
+        if cfg!(not(unix)) {
+            bail!("Claude subscription process-tree cleanup requires Unix");
+        }
         let estimated_tokens = crate::context::project_provider_request_input_tokens(
             super::CLAUDE_SUBSCRIPTION_PROVIDER,
             &request,
