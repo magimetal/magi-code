@@ -17,14 +17,14 @@ magi-code --version               # print the installed magi-code version and ex
 magi-code --update                # update this Cargo installation without starting a session
 magi-code --theme <THEME>         # appearance theme for this run
 magi-code --prompt "Prompt"       # Mission Control with an initial prompt
-magi-code serve --stdio           # local-agent readiness, sessions and history over pipes
+magi-code serve --stdio           # local-agent sessions and streamed turns over pipes
 ```
 
 Mission Control requires TTY stdin/stdout. `--prompt` supplies an initial prompt and rejects whitespace-only text. magi-code has no non-interactive conversation mode or positional prompt.
 
 Invalid `--resume` IDs are usage errors (exit 2). Missing, unreadable, unsafe, or bounded-read sessions fail before provider execution (exit 1) without exposing paths or saved content. `--continue` resumes the latest eligible session or creates one. Neither attachment flag works with `--no-session`.
 
-`serve --stdio` is an explicit Unix-pipe integration endpoint, not a conversation mode. Initialization shares Mission Control configuration/discovery and approved MCP startup, without a TTY. It reports local provider readiness and supports owned lazy sessions, exact-ID opening and bounded chat-history pages. Turn/approval operations remain unavailable. External settings changes require child restart. See [Local-agent protocol](local-agent-protocol.md) for capabilities, effects, bounds and lifecycle.
+`serve --stdio` is an explicit Unix-pipe integration endpoint, not a text REPL. Initialization shares Mission Control configuration/discovery and approved MCP startup, without a TTY. It reports local provider readiness and supports owned lazy sessions, exact-ID opening, bounded chat-history pages and full agent turns with streamed text, safe activity, approvals and cancellation. One active run; no queued steering or automatic retry. External settings changes require child restart. See [Local-agent protocol](local-agent-protocol.md) for capabilities, effects, bounds and lifecycle.
 
 ### Mission Control startup queue
 

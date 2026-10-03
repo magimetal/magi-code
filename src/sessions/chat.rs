@@ -241,8 +241,16 @@ pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool
                 projection.prior.clear();
             }
             Some(SessionEventKind::ReasoningSummary) => {
-                projection.boundary();
                 let summary = required_text("text")?;
+                if event
+                    .payload
+                    .get("provider_summary")
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(true)
+                {
+                    continue;
+                }
+                projection.boundary();
                 if let Some(item_id) = event
                     .payload
                     .get("item_id")

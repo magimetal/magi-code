@@ -965,7 +965,7 @@ fn handle_reasoning_summary_completion(
         }
         sink.output_event(event)?;
     }
-    let mut payload = json!({"text": text});
+    let mut payload = json!({"text": text, "provider_summary": provider_summary});
     if let Some(item_id) = item_id {
         payload["item_id"] = json!(item_id);
     }

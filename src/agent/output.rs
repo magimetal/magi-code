@@ -2,6 +2,12 @@ use super::*;
 
 pub trait AgentOutputSink {
     fn assistant_delta(&mut self, text: &str) -> anyhow::Result<()>;
+    /// Required root user input is durable; called before provider work.
+    fn user_input_persisted(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// Durable history is incomplete even if the run later returns successfully.
+    fn persistence_degraded(&mut self) {}
     /// Original individual steering inputs, only after required persistence and acknowledgement.
     fn steering_prompts_acknowledged(&mut self, _prompts: &[String]) {}
     /// Receives only completed summaries from explicit provider summary fields.

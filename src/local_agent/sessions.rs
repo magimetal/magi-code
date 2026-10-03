@@ -93,7 +93,7 @@ struct Entry {
     part: usize,
     last_part: bool,
 }
-struct Snapshot {
+pub(super) struct Snapshot {
     revision: String,
     entries: Vec<Entry>,
     pages: Vec<Range<usize>>,
@@ -105,6 +105,32 @@ struct Snapshot {
 }
 
 impl Snapshot {
+    pub(super) fn read(session: &Session) -> Result<Self, &'static str> {
+        let (read, stats) = session
+            .read_events_tolerant_bounded_with_stats(
+                crate::context::REPLAY_JSONL_MAX_LINES,
+                crate::context::REPLAY_JSONL_MAX_BYTES,
+            )
+            .map_err(|_| "history_limit")?;
+        if !read.diagnostics.is_empty() || read.events.iter().any(|e| e.session_id != session.id())
+        {
+            return Err("session_invalid");
+        }
+        let mut snapshot = Self::from_events(
+            &read.events,
+            (stats.content_digest, stats.bytes_read),
+            session.replay_generation(),
+        )?;
+        snapshot.file_present = session.path().exists();
+        Ok(snapshot)
+    }
+    pub(super) fn input_identity(&self) -> Option<(&str, &str)> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| e.kind == "user")
+            .map(|e| (e.message_id.as_str(), self.revision.as_str()))
+    }
     fn from_events(
         events: &[crate::sessions::SessionEvent],
         fingerprint: ([u8; 32], usize),
@@ -252,16 +278,42 @@ pub(super) struct Attachment {
     pub(super) session: Session,
     pub(super) config: EffectiveConfig,
     // Preserve delegated control and saved preference without rewriting either on attachment.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "turn admission uses stored task ceiling in #823")
-    )]
     pub(super) task_scope: Option<crate::sessions::task_scope::TaskScope>,
     snapshot: Snapshot,
     notices: Vec<&'static str>,
     durable: bool,
 }
 impl Attachment {
+    pub(super) fn validate_for_turn(&mut self) -> Result<(), &'static str> {
+        let revision = self.snapshot.revision.clone();
+        self.snapshot.page(&self.session, &revision, None)?;
+        let read = self
+            .session
+            .read_events_tolerant_bounded(
+                crate::context::REPLAY_JSONL_MAX_LINES,
+                crate::context::REPLAY_JSONL_MAX_BYTES,
+            )
+            .map_err(|_| "history_limit")?;
+        let scope = crate::sessions::task_scope::from_events(self.session.id(), &read.events)
+            .map_err(|_| "session_invalid")?;
+        if scope != self.task_scope {
+            return Err("session_invalid");
+        }
+        Ok(())
+    }
+    pub(super) fn refresh_history(&mut self) -> Result<(), &'static str> {
+        self.snapshot.invalidated = true;
+        self.durable = self
+            .session
+            .history_bytes()
+            .map_err(|_| "session_invalid")?
+            > 0;
+        self.snapshot = Snapshot::read(&self.session)?;
+        Ok(())
+    }
+    pub(super) fn revision(&self) -> &str {
+        &self.snapshot.revision
+    }
     fn result(&self) -> Value {
         json!({"session_id": self.session.id(), "durable": self.durable,
             "revision": self.snapshot.revision, "notices": self.notices})

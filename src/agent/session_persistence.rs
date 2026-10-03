@@ -79,6 +79,7 @@ impl<'a> SessionPersistence<'a> {
         }
         self.warning_emitted = true;
         if let Some(sink) = output_sink.as_deref_mut() {
+            sink.persistence_degraded();
             sink.output_event(OutputEvent::Diagnostic {
                 level: "warning".to_string(),
                 message: format!(

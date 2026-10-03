@@ -624,7 +624,7 @@ fn recover_continuation_overflow(
     };
     let message = bounded_auto_compaction_diagnostic(message);
     emit_diagnostic(output_sink, "error", &message)?;
-    Err(anyhow::anyhow!(message))
+    Err(error.context(message))
 }
 
 fn merge_turn_output(
