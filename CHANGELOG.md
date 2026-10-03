@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Move tool-result display formatting under `output::tool_display` without behavior changes (#829).
 - Group shell, prose, and prompt-injection assessments under `protection` without behavior changes (#830).
 - Move provider credential readiness, Codex OAuth and login under `auth`, preserving storage and refresh behavior (#828).
+- Extract incremental stream context projection and theme-picker input into focused child modules; remaining production files stay below 1,000 lines (#827).
 
 ### Documentation
 
