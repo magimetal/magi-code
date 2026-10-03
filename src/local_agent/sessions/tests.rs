@@ -193,9 +193,17 @@ fn history_reconciles_tool_segments_completed_and_cancelled_replies_without_priv
             ),
             (
                 SessionEventKind::ReasoningSummary,
-                json!({"text":"permitted summary"}),
+                json!({"text":"permitted summary", "provider_summary":true}),
             ),
             (SessionEventKind::AssistantChunk, json!({"text":"Done."})),
+            (
+                SessionEventKind::ReasoningSummary,
+                json!({"text":"unverified legacy reasoning"}),
+            ),
+            (
+                SessionEventKind::ReasoningSummary,
+                json!({"text":"unverified current reasoning", "provider_summary":false}),
+            ),
             (
                 SessionEventKind::AssistantOutput,
                 json!({"text":"Read.Done."}),
@@ -251,6 +259,8 @@ fn history_reconciles_tool_segments_completed_and_cancelled_replies_without_priv
             "private chain",
             "private blob",
             "private tool body",
+            "unverified legacy reasoning",
+            "unverified current reasoning",
         ] {
             assert!(!page.to_string().contains(private));
         }
@@ -705,11 +715,11 @@ fn history_preserves_summary_order_identity_and_reconciles_split_secrets() {
             ("assistant_chunk", json!({"text":&secret[10..]})),
             (
                 "reasoning_summary",
-                json!({"item_id":"summary", "turn_id":"1", "text":"old summary"}),
+                json!({"item_id":"summary", "turn_id":"1", "text":"old summary", "provider_summary":true}),
             ),
             (
                 "reasoning_summary",
-                json!({"item_id":"summary", "turn_id":"1", "text":"permitted summary"}),
+                json!({"item_id":"summary", "turn_id":"1", "text":"permitted summary", "provider_summary":true}),
             ),
             ("assistant_chunk", json!({"text":"after summary"})),
             (

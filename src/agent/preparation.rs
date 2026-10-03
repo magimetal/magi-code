@@ -156,6 +156,11 @@ impl AgentSession {
             .session_persistence
             .record_required(SessionEventKind::UserInput, payload)
             .map_err(RequiredUserInputPersistenceError::new)?;
+        if run.prompt_origin == crate::output::UserPromptOrigin::User
+            && let Some(sink) = run.output_sink.as_deref_mut()
+        {
+            sink.user_input_persisted()?;
+        }
         Ok(())
     }
 

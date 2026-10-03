@@ -84,12 +84,6 @@ impl StartupResult {
 }
 
 impl RuntimeContext {
-    // Session and wire output ownership arrive in B3/B4. Keep execution on the existing
-    // complete runner; this options builder is exercised by shared-context workflow tests.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "session/turn transport lands in #822/#823")
-    )]
     pub(super) fn run_options<'a, 'sink>(
         &'a self,
         prompt: &'a str,
@@ -163,26 +157,34 @@ impl StartupWorker {
         mut self,
         runtime: Option<RuntimeContext>,
         session_worker: Option<super::sessions::SessionWorker>,
+        turn_worker: Option<super::turns::TurnWorker>,
         deadline: Instant,
     ) {
         self.cancel();
         if let Some(worker) = &session_worker {
             worker.cancel();
         }
+        if let Some(worker) = &turn_worker {
+            worker.cancel();
+        }
         // Never run MCP destruction in the protocol loop or on its Drop stack.
         // The one cleanup worker owns the startup result/manager until closed.
         // Spawn failure drops the closure: suppress synchronous MCP destruction then.
         // These resources deliberately survive until process exit under thread exhaustion.
-        let cleanup = std::mem::ManuallyDrop::new((self.worker.take(), runtime, session_worker));
+        let cleanup =
+            std::mem::ManuallyDrop::new((self.worker.take(), runtime, session_worker, turn_worker));
         if let Ok(worker) = std::thread::Builder::new()
             .name("local-agent-cleanup".into())
             .spawn(move || {
-                let (startup, runtime, session_worker) =
+                let (startup, runtime, session_worker, turn_worker) =
                     std::mem::ManuallyDrop::into_inner(cleanup);
                 if let Some(startup) = startup {
                     drop(startup.join());
                 }
                 if let Some(worker) = session_worker {
+                    worker.finish();
+                }
+                if let Some(worker) = turn_worker {
                     worker.finish();
                 }
                 drop(runtime);

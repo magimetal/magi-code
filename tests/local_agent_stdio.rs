@@ -128,7 +128,7 @@ fn handshake_preflights_capabilities_then_shared_runtime_status_and_shutdown() {
     input.extend(request(
         "unsupported",
         "initialize",
-        json!({"required_capabilities": ["turn.start"]}),
+        json!({"required_capabilities": ["turn.steer"]}),
     ));
     input.extend(request(
         "init",
@@ -158,14 +158,17 @@ fn handshake_preflights_capabilities_then_shared_runtime_status_and_shutdown() {
             "shutdown",
             "session.create",
             "session.open",
-            "history.page"
+            "history.page",
+            "turn.start",
+            "turn.cancel",
+            "approval.answer"
         ])
     );
     assert_eq!(frames[3]["result"]["readiness"], "ready");
     assert_eq!(frames[3]["result"]["provider"], "fixture");
     assert_eq!(frames[3]["result"]["model"], "fixture-model");
     assert_eq!(frames[4]["error"]["code"], "duplicate_id");
-    assert_eq!(frames[5]["error"]["code"], "unsupported_method");
+    assert_eq!(frames[5]["error"]["code"], "invalid_params");
     assert_eq!(frames[6]["result"]["state"], "stopping");
     for (index, frame) in frames.iter().enumerate() {
         assert_eq!(frame["seq"], index + 1);
@@ -834,4 +837,9 @@ fn concurrent_session_commands_reject_busy_and_shutdown_resolves_pending_operati
                 .extension()
                 .is_some_and(|extension| extension == "jsonl"))
     );
+}
+
+mod local_agent_stdio {
+    use super::*;
+    mod turns;
 }

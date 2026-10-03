@@ -72,6 +72,7 @@ pub(super) fn run() -> anyhow::Result<()> {
     let mut pending = VecDeque::<Pending>::new();
     let mut input = Vec::with_capacity(MAX_FRAME_BYTES);
     let mut closing = false;
+    let mut closing_deadline = None;
     loop {
         if !closing {
             if let Some(response) = connection.poll_startup() {
@@ -83,7 +84,18 @@ pub(super) fn run() -> anyhow::Result<()> {
         } else {
             connection.cancel_startup();
         }
-        if closing && pending.is_empty() {
+        if closing {
+            let deadline = closing_deadline.get_or_insert_with(|| Instant::now() + OUTPUT_DEADLINE);
+            if Instant::now() >= *deadline {
+                anyhow::bail!("closing deadline");
+            }
+        }
+        if pending.len() < MAX_PENDING
+            && let Some(event) = connection.poll_turn()
+        {
+            enqueue(&mut pending, event)?;
+        }
+        if closing && pending.is_empty() && connection.turn_worker.is_none() {
             return Ok(());
         }
         if pending

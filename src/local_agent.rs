@@ -5,6 +5,8 @@ mod sessions;
 mod startup;
 #[cfg(unix)]
 mod transport;
+#[cfg(unix)]
+mod turns;
 
 #[cfg(unix)]
 use serde::Deserialize;
@@ -22,13 +24,16 @@ const MAX_FRAME_BYTES: usize = 65_536;
 #[cfg(unix)]
 const MAX_REQUESTS: usize = 4096;
 #[cfg(unix)]
-const CAPABILITIES: [&str; 6] = [
+const CAPABILITIES: [&str; 9] = [
     "initialize",
     "status",
     "shutdown",
     "session.create",
     "session.open",
     "history.page",
+    "turn.start",
+    "turn.cancel",
+    "approval.answer",
 ];
 
 #[derive(Debug)]
@@ -89,6 +94,7 @@ struct Connection {
     startup: Option<startup::StartupWorker>,
     runtime: Option<startup::RuntimeContext>,
     session_worker: Option<sessions::SessionWorker>,
+    turn_worker: Option<turns::TurnWorker>,
     session_request_id: Option<String>,
     session_id: Option<String>,
     initialize_request_id: Option<String>,
@@ -110,6 +116,7 @@ impl Connection {
             startup: None,
             runtime: None,
             session_worker: None,
+            turn_worker: None,
             session_request_id: None,
             session_id: None,
             initialize_request_id: None,
@@ -184,6 +191,9 @@ impl Connection {
                     Err(code) => Err(code),
                 }
             }
+            "turn.start" => self.start_turn(&request.params),
+            "turn.cancel" => self.cancel_turn(&request.params),
+            "approval.answer" => self.answer_approval(&request.params),
             "status" if !self.initialized => Err("not_initialized"),
             "status" if empty_params(&request.params) => Ok(self.status()),
             "status" | "shutdown" => Err("invalid_params"),
@@ -238,11 +248,11 @@ impl Connection {
 
     fn status(&self) -> Value {
         json!({
-            "state": if self.initialize_request_id.is_some() { "starting" } else if self.startup_error.is_some() { "failed" } else { "idle" },
+            "state": if self.initialize_request_id.is_some() { "starting" } else if self.startup_error.is_some() { "failed" } else if self.turn_worker.is_some() { "running" } else { "idle" },
             "readiness": if self.initialize_request_id.is_some() { "initializing" } else { self.startup_error.unwrap_or("ready") },
             "provider": self.selection.as_ref().and_then(|selection| safe_name(&selection.provider)),
             "model": self.selection.as_ref().and_then(|selection| safe_name(&selection.model)),
-            "context_id": self.context_id, "session_id": self.session_id, "run_id": null,
+            "context_id": self.context_id, "session_id": self.session_id, "run_id": self.turn_worker.as_ref().map(|w| &w.run_id),
         })
     }
 
@@ -309,11 +319,108 @@ impl Connection {
         Some(self.response(Some(&id), result))
     }
 
+    fn require_ready(&self) -> Result<(), &'static str> {
+        if !self.initialized || self.initialize_request_id.is_some() {
+            return Err("not_initialized");
+        }
+        if let Some(code) = self.startup_error {
+            return Err(code);
+        }
+        Ok(())
+    }
+    fn start_turn(&mut self, params: &serde_json::value::RawValue) -> Result<Value, &'static str> {
+        self.require_ready()?;
+        let params: turns::StartParams = turns::parse(params)?;
+        if crate::sessions::validate_session_id(params.session_id.clone()).is_err()
+            || params.session_id.len() > 64
+            || params.prompt.len() > 16_384
+            || params.prompt.trim().is_empty()
+        {
+            return Err("invalid_params");
+        }
+        if self.turn_worker.is_some() || self.session_worker.is_some() {
+            return Err("busy");
+        }
+        let attached = self.session_id.as_ref().ok_or("session_missing")?;
+        if attached != &params.session_id {
+            return Err("stale_session");
+        }
+        let runtime = self.runtime.take().ok_or("busy")?;
+        match turns::TurnWorker::start(runtime, params.prompt) {
+            Ok(worker) => {
+                let result = json!({"run_id":worker.run_id,"accepted":true});
+                self.turn_worker = Some(worker);
+                Ok(result)
+            }
+            Err((runtime, code)) => {
+                self.runtime = Some(*runtime);
+                Err(code)
+            }
+        }
+    }
+    fn active_run(
+        &self,
+        session_id: &str,
+        run_id: &str,
+    ) -> Result<&turns::TurnWorker, &'static str> {
+        self.require_ready()?;
+        if !valid_id(session_id) || !valid_id(run_id) {
+            return Err("invalid_params");
+        }
+        let worker = self.turn_worker.as_ref().ok_or("stale_run")?;
+        if worker.session_id != session_id || worker.run_id != run_id {
+            return Err("stale_run");
+        }
+        Ok(worker)
+    }
+    fn cancel_turn(&self, params: &serde_json::value::RawValue) -> Result<Value, &'static str> {
+        let params: turns::RunParams = turns::parse(params)?;
+        self.active_run(&params.session_id, &params.run_id)?
+            .cancel();
+        Ok(json!({"cancellation_requested":true}))
+    }
+    fn answer_approval(&self, params: &serde_json::value::RawValue) -> Result<Value, &'static str> {
+        let params: turns::AnswerParams = turns::parse(params)?;
+        if !valid_id(&params.approval_id) {
+            return Err("invalid_params");
+        }
+        self.active_run(&params.session_id, &params.run_id)
+            .map_err(|code| {
+                if code == "stale_run" {
+                    "stale_approval"
+                } else {
+                    code
+                }
+            })?
+            .answer(&params.approval_id, params.allow)?;
+        Ok(json!({"recorded":true}))
+    }
+    fn event(&mut self, name: &str, data: Value) -> Vec<u8> {
+        self.sequence += 1;
+        let mut bytes = serde_json::to_vec(&json!({"protocol":PROTOCOL,"version":VERSION,"type":"event","instance_id":self.instance_id,"seq":self.sequence,"event":name,"data":data})).expect("wire values serializable");
+        bytes.push(b'\n');
+        bytes
+    }
+    fn poll_turn(&mut self) -> Option<Vec<u8>> {
+        let worker = self.turn_worker.as_mut()?;
+        if let Some(event) = worker.next_event() {
+            return Some(self.event(event.name, event.data));
+        }
+        let (runtime, mut terminal) = worker.poll()?;
+        terminal["session_id"] = json!(worker.session_id);
+        terminal["run_id"] = json!(worker.run_id);
+        self.turn_worker = None;
+        self.runtime = Some(runtime);
+        Some(self.event("run.finished", terminal))
+    }
     fn cancel_startup(&self) {
         if let Some(worker) = &self.startup {
             worker.cancel();
         }
         if let Some(worker) = &self.session_worker {
+            worker.cancel();
+        }
+        if let Some(worker) = &self.turn_worker {
             worker.cancel();
         }
     }
@@ -336,6 +443,7 @@ impl Drop for Connection {
             worker.cleanup(
                 self.runtime.take(),
                 self.session_worker.take(),
+                self.turn_worker.take(),
                 std::time::Instant::now() + std::time::Duration::from_secs(2),
             );
         }

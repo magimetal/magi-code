@@ -11,6 +11,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Add explicit `serve --stdio` local-agent handshake/status/shutdown with bounded JSON framing and a new versioned protocol contract (#820).
 - Share configuration, instructions, skills, profile selection and approved strict MCP startup between Mission Control and local-agent children; add asynchronous readiness, safe startup errors and bounded cancellation/cleanup (#821). Session/history and turn/approval wire operations remain unavailable pending #822/#823.
 - Expose owned lazy session creation, exact-ID attachment and bounded revision-scoped chat-history pages for local clients. Preserve writer/active leases, recorded workspace identity, delegated scope and saved preferences; reject unsafe or over-budget history without fallback (#822).
+- Stream full agent turns through `serve --stdio` with separate durable-input acknowledgement, redacted message reconciliation, safe activity, run-scoped default-deny approvals and cancellation. Preserve usage accounting and distinguish terminal outcome from history durability; no queued steering or automatic replay (#823).
 
 ### Changed
 
@@ -20,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Extract incremental stream context projection and theme-picker input into focused child modules; remaining production files stay below 1,000 lines (#827).
 - Remove seven implementation-only tests, six unscheduled ignored tests and their unused helpers; retain 37 scheduled diagnostics and document coverage limits (#832).
 - Split remaining oversized test files and profiling harness by topic; preserve test names and assertions and update diagnostic commands (#833).
+- Require explicit provider-summary provenance in local-agent history; omit unverified reasoning records without changing Mission Control hydration (#823).
 
 ### Documentation
 
