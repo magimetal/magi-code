@@ -35,7 +35,7 @@ CATEGORIES: list[tuple[str, list[str]]] = [
         "instructions-prompts-skills-and-agents", "parallel-subagents",
     ]),
     ("Tools and integrations", [
-        "tools-and-safety", "mcp-stdio-tools", "lsp-diagnostics",
+        "tools-and-safety", "mcp-stdio-tools", "local-agent-protocol", "lsp-diagnostics",
         "tool-call-hooks", "jev-and-internal-tooling", "tool-output-measurement",
     ]),
     ("Maintainer references", [

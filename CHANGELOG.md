@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add explicit `serve --stdio` local-agent handshake/status/shutdown with bounded JSON framing and a new versioned protocol contract (#820). Agent runtime, session and turn operations remain unavailable pending subsequent delivery slices.
+
 ## [0.96.0] - 2026-10-03
 
 ### Added
