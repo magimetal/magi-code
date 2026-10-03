@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Extract hash-edit success text, diff rendering and output bounds into a focused module (#672).
+
 - Extract read activity summaries, path labels and URL sanitization into a focused module (#672).
 
 - Extract view_image provider request builders and image encoding into a focused module (#672).
