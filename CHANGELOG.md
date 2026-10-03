@@ -6,17 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.96.1] - 2026-10-03
+
 ### Added
 
 - Add explicit `serve --stdio` local-agent handshake/status/shutdown with bounded JSON framing and a new versioned protocol contract (#820).
-- Share configuration, instructions, skills, profile selection and approved strict MCP startup between Mission Control and local-agent children; add asynchronous readiness, safe startup errors and bounded cancellation/cleanup (#821). Session/history and turn/approval wire operations remain unavailable pending #822/#823.
+- Share configuration, instructions, skills, profile selection and approved strict MCP startup between Mission Control and local-agent children; add asynchronous readiness, safe startup errors and bounded cancellation/cleanup (#821).
 - Expose owned lazy session creation, exact-ID attachment and bounded revision-scoped chat-history pages for local clients. Preserve writer/active leases, recorded workspace identity, delegated scope and saved preferences; reject unsafe or over-budget history without fallback (#822).
 - Stream full agent turns through `serve --stdio` with separate durable-input acknowledgement, redacted message reconciliation, safe activity, run-scoped default-deny approvals and cancellation. Preserve usage accounting and distinguish terminal outcome from history durability; no queued steering or automatic replay (#823).
 - Verify local-agent approvals (including real expiry), approved MCP continuation/cleanup and provider pipe-loss/pressure through actual child processes; publish versioned synthetic consumer traces and backend handoff (#824).
 
 ### Changed
 
-- Remove correctness tests, doctests, test-only support and test CI; retain 37 opt-in benchmark/profiling workloads and required support. Keep formatting, compilation, Clippy, dependency and public API checks.
+- Remove correctness tests, doctests, test-only support and all CI workflows; retain 37 opt-in benchmark/profiling workloads and required support. Formatting, compilation and Clippy remain manual verification commands.
 - Move tool-result display formatting under `output::tool_display` without behavior changes (#829).
 - Group shell, prose, and prompt-injection assessments under `protection` without behavior changes (#830).
 - Move provider credential readiness, Codex OAuth and login under `auth`, preserving storage and refresh behavior (#828).
