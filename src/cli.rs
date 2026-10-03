@@ -154,7 +154,7 @@ fn prepare_session_for_launch(
     name = "magi-code",
     about = "Coding agent with Mission Control",
     version,
-    after_long_help = "Mission Control slash commands: /help, /update, /login, /logout, /model, /settings, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /prune-sessions, /sessions, /skills, /subagents, /mcp, /system-prompt, /quit"
+    after_long_help = "Mission Control slash commands: /help, /update, /login, /logout, /model, /settings, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /ultrafast [on|off|status], /prune-sessions, /sessions, /skills, /subagents, /mcp, /system-prompt, /quit"
 )]
 pub struct CliArgs {
     #[arg(long, help = "Update this Cargo installation from crates.io")]

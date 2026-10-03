@@ -10,8 +10,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-// Cache schema 8 invalidates catalogs built before Codex service-tier metadata. Enrichment version 3 invalidates catalogs built before provider reasoning metadata parsing.
-pub(super) const CACHE_SCHEMA_VERSION: u32 = 8;
+// Cache schema 9 invalidates legacy Codex speed names used as wire-tier IDs. Enrichment version 3 invalidates catalogs built before provider reasoning metadata parsing.
+pub(super) const CACHE_SCHEMA_VERSION: u32 = 9;
 pub(super) const ENRICHMENT_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]

@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add `/ultrafast [on|off|status]` for catalog-advertised Codex Ultrafast support, including GPT-6 Astra. Share global Fast persistence with mutually exclusive modes and animate the model-label rainbow at twice the movement speed without extra redraws.
+
+### Fixed
+
+- Treat Codex `default` and `auto` response tiers as unconfirmed routing rather than evidence that Fast was ignored; remove misleading warnings while retaining status explanations. Map legacy and missing-catalog Fast selections to the accepted `priority` wire tier.
+
+### Documentation
+
+- Document Fast/Ultrafast eligibility, higher usage charges, command behavior, configuration and response-tier limitations; update settings schema, scoped agent guides and generated site pages.
+
 ## [0.96.1] - 2026-10-03
 
 ### Added

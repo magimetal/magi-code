@@ -140,7 +140,8 @@ pub fn handle_builtin(
         BuiltInCommand::Side => {
             anyhow::bail!("/side is only available in Mission Control TUI")
         }
-        BuiltInCommand::Fast => handle_fast_mode_builtin(arg, state),
+        BuiltInCommand::Fast => handle_fast_mode_builtin(arg, false, state),
+        BuiltInCommand::Ultrafast => handle_fast_mode_builtin(arg, true, state),
         BuiltInCommand::Compact => handle_compact_builtin(arg, state),
         BuiltInCommand::Changes => handle_changes_builtin(state),
         BuiltInCommand::Export => handle_export_builtin(arg, state),
@@ -224,18 +225,28 @@ pub fn handle_builtin(
         }
     }
 }
-fn handle_fast_mode_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow::Result<String> {
-    let command = parse_fast_mode_command(arg).map_err(anyhow::Error::msg)?;
+fn handle_fast_mode_builtin(
+    arg: Option<&str>,
+    ultrafast: bool,
+    state: &mut ShellState,
+) -> anyhow::Result<String> {
+    let command = parse_fast_mode_command(arg).map_err(|_| {
+        anyhow::anyhow!(if ultrafast {
+            crate::commands::ULTRAFAST_MODE_USAGE
+        } else {
+            crate::commands::FAST_MODE_USAGE
+        })
+    })?;
     let enabled = {
         let config = state
             .config
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("/fast requires loaded runtime config"))?;
         match command {
-            FastModeCommand::Toggle => crate::config::toggle_fast_mode(&config.paths)?,
-            FastModeCommand::On => crate::config::set_fast_mode(&config.paths, true)?,
-            FastModeCommand::Off => crate::config::set_fast_mode(&config.paths, false)?,
-            FastModeCommand::Status => crate::config::fast_mode_enabled(&config.paths)?,
+            FastModeCommand::Toggle => crate::config::toggle_fast_mode(&config.paths, ultrafast)?,
+            FastModeCommand::On => crate::config::set_fast_mode(&config.paths, true, ultrafast)?,
+            FastModeCommand::Off => crate::config::set_fast_mode(&config.paths, false, ultrafast)?,
+            FastModeCommand::Status => crate::config::fast_mode_enabled(&config.paths, ultrafast)?,
         }
     };
     // Keep the last observation while enabling Fast or while a persistence
@@ -267,8 +278,9 @@ fn handle_fast_mode_builtin(arg: Option<&str>, state: &mut ShellState) -> anyhow
     let observation = state
         .fast_observation(provider, model)
         .map(|stored| stored.observation.clone());
-    Ok(crate::fast::fast_status_message(
-        enabled,
+    Ok(crate::fast::speed_command_status(
+        &settings.fast,
+        ultrafast,
         provider,
         model,
         &capability,

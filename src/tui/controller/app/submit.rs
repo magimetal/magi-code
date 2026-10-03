@@ -123,14 +123,16 @@ impl MissionControlApp {
         if self.fast_mode_persistence.is_pending()
             && !matches!(
                 &command,
-                TuiSubmitCommand::Fast(crate::commands::FastModeCommand::Status)
-                    | TuiSubmitCommand::FastUsage
+                TuiSubmitCommand::Fast {
+                    command: crate::commands::FastModeCommand::Status,
+                    ..
+                } | TuiSubmitCommand::FastUsage { .. }
                     | TuiSubmitCommand::Help
                     | TuiSubmitCommand::Quit
             )
         {
             Self::restore_prompt_input(ui_state, prompt.clone());
-            ui_state.status = if matches!(&command, TuiSubmitCommand::Fast(_)) {
+            ui_state.status = if matches!(&command, TuiSubmitCommand::Fast { .. }) {
                 "fast mode persistence already in progress".to_string()
             } else {
                 "fast mode persistence pending; action blocked".to_string()
@@ -223,12 +225,17 @@ impl MissionControlApp {
         match command {
             TuiSubmitCommand::Update(arg) => return self.request_update(arg, ui_state),
             TuiSubmitCommand::Summarize { .. } | TuiSubmitCommand::Side(_) => return false,
-            TuiSubmitCommand::Fast(command) => {
-                self.handle_fast_mode_command(command, ui_state);
+            TuiSubmitCommand::Fast { command, ultrafast } => {
+                self.handle_fast_mode_command(command, ultrafast, ui_state);
                 return false;
             }
-            TuiSubmitCommand::FastUsage => {
-                ui_state.status = crate::commands::FAST_MODE_USAGE.to_string();
+            TuiSubmitCommand::FastUsage { ultrafast } => {
+                ui_state.status = if ultrafast {
+                    crate::commands::ULTRAFAST_MODE_USAGE
+                } else {
+                    crate::commands::FAST_MODE_USAGE
+                }
+                .to_string();
                 return false;
             }
             TuiSubmitCommand::Help => {

@@ -682,41 +682,23 @@ impl MissionControlApp {
         )
     }
 
-    pub(crate) fn fast_mode_status(&self, ui_state: &state::MissionControlState) -> String {
+    fn speed_command_status(
+        &self,
+        ui_state: &state::MissionControlState,
+        ultrafast: bool,
+    ) -> String {
         let capability = self.current_fast_request_state(ui_state);
-        let display_state = ui_state.fast_display_state(self.settings.fast.enabled, &capability);
         let observation = ui_state
             .selected_fast_observation()
             .map(state::StoredFastObservation::to_fast_observation);
-        match display_state {
-            state::FastDisplayState::Off => crate::commands::runtime::fast_mode_status(
-                false,
-                &ui_state.provider,
-                &ui_state.model,
-                false,
-            ),
-            state::FastDisplayState::Unavailable => crate::commands::runtime::fast_mode_status(
-                true,
-                &ui_state.provider,
-                &ui_state.model,
-                false,
-            ),
-            state::FastDisplayState::WillRequest => crate::commands::runtime::fast_mode_status(
-                true,
-                &ui_state.provider,
-                &ui_state.model,
-                true,
-            ),
-            state::FastDisplayState::Confirmed
-            | state::FastDisplayState::Different(_)
-            | state::FastDisplayState::Unconfirmed => crate::fast::fast_status_message(
-                self.settings.fast.enabled,
-                &ui_state.provider,
-                &ui_state.model,
-                &capability,
-                observation.as_ref(),
-            ),
-        }
+        crate::fast::speed_command_status(
+            &self.settings.fast,
+            ultrafast,
+            &ui_state.provider,
+            &ui_state.model,
+            &capability,
+            observation.as_ref(),
+        )
     }
     pub(crate) fn refresh_fast_mode_state(&self, ui_state: &mut state::MissionControlState) {
         let capability = self.current_fast_request_state(ui_state);

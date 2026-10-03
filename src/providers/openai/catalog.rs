@@ -264,7 +264,12 @@ fn parse_codex_service_tiers(model: &Value) -> Option<Vec<ModelCatalogServiceTie
             .filter_map(Value::as_str)
             .filter(|tier| !tier.trim().is_empty())
             .map(|tier| ModelCatalogServiceTier {
-                id: tier.to_string(),
+                // Legacy speed names are not Codex wire-tier identifiers.
+                id: if tier.trim().eq_ignore_ascii_case("fast") {
+                    "priority".to_string()
+                } else {
+                    tier.to_string()
+                },
                 name: tier.to_string(),
                 description: None,
             })

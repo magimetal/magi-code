@@ -101,10 +101,9 @@ fn disabled_names_from_settings(settings: &Settings, kind: SettingsListKind) -> 
     }
 }
 
-pub(crate) fn fast_mode_enabled(paths: &McPaths) -> anyhow::Result<bool> {
-    Ok(read_settings_for_scope(paths, SettingsScope::Global)?
-        .fast
-        .enabled)
+pub(crate) fn fast_mode_enabled(paths: &McPaths, ultrafast: bool) -> anyhow::Result<bool> {
+    let fast = read_settings_for_scope(paths, SettingsScope::Global)?.fast;
+    Ok(fast.enabled && fast.ultrafast == ultrafast)
 }
 
 pub(crate) fn set_panel_layout(
@@ -133,23 +132,31 @@ pub(crate) fn set_panel_layout(
     Ok(())
 }
 
-pub(crate) fn set_fast_mode(paths: &McPaths, enabled: bool) -> anyhow::Result<bool> {
+pub(crate) fn set_fast_mode(
+    paths: &McPaths,
+    enabled: bool,
+    ultrafast: bool,
+) -> anyhow::Result<bool> {
     update_settings_for_scope_preserving_unknown_top_level_fields(
         paths,
         SettingsScope::Global,
-        |settings| settings.fast.enabled = enabled,
+        |settings| {
+            settings.fast.enabled = enabled;
+            settings.fast.ultrafast = enabled && ultrafast;
+        },
     )?;
     Ok(enabled)
 }
 
-pub(crate) fn toggle_fast_mode(paths: &McPaths) -> anyhow::Result<bool> {
+pub(crate) fn toggle_fast_mode(paths: &McPaths, ultrafast: bool) -> anyhow::Result<bool> {
     let mut enabled = false;
     update_settings_for_scope_preserving_unknown_top_level_fields(
         paths,
         SettingsScope::Global,
         |settings| {
-            enabled = !settings.fast.enabled;
+            enabled = !(settings.fast.enabled && settings.fast.ultrafast == ultrafast);
             settings.fast.enabled = enabled;
+            settings.fast.ultrafast = enabled && ultrafast;
         },
     )?;
     Ok(enabled)
