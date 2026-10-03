@@ -421,11 +421,11 @@ fn provider_worker_gets_steering_handle_without_queuing_submit_input() {
         provider_id.clone(),
         crate::config::make_custom_provider_config("Local", &base_url, "").unwrap(),
     )]);
-    app.config.auth = Some(crate::config::ProviderCredential::NoAuth);
+    app.config.auth = Some(crate::auth::ProviderCredential::NoAuth);
     app.state.config = Some(app.config.clone());
-    app.state.auth_state = crate::config::AuthState::Ready {
+    app.state.auth_state = crate::auth::AuthState::Ready {
         provider: provider_id,
-        credential: crate::config::ProviderCredential::NoAuth,
+        credential: crate::auth::ProviderCredential::NoAuth,
     };
     let mut ui_state = state::MissionControlState::default();
 

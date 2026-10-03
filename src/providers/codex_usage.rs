@@ -1,10 +1,12 @@
+use crate::auth;
 use std::time::Duration;
 
 use reqwest::blocking::{Client, Response};
 use reqwest::{StatusCode, redirect::Policy};
 use serde::Deserialize;
 
-use crate::config::{self, McPaths, ProviderCredential};
+use crate::auth::ProviderCredential;
+use crate::config::McPaths;
 use crate::http_body::read_bounded_response_text;
 
 const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
@@ -42,7 +44,7 @@ impl CodexAccountIdentity {
         let account_id = account_id
             .filter(|id| !id.trim().is_empty())
             .map(str::to_owned)
-            .or_else(|| config::extract_chatgpt_account_id_from_jwt(access).ok())?;
+            .or_else(|| auth::extract_chatgpt_account_id_from_jwt(access).ok())?;
         Some(Self(Sha256::digest(account_id.as_bytes()).into()))
     }
 }
@@ -55,11 +57,10 @@ pub(crate) struct AccountCodexUsage {
 
 /// Fetches a fresh snapshot. Blocking: callers must run this outside the UI thread.
 pub(crate) fn load_codex_usage(paths: &McPaths) -> Result<AccountCodexUsage, String> {
-    let credential =
-        config::codex_credential_from_store(paths).map_err(|_| AUTH_ERROR.to_owned())?;
+    let credential = auth::codex_credential_from_store(paths).map_err(|_| AUTH_ERROR.to_owned())?;
     let client = usage_client(REQUEST_TIMEOUT)?;
     fetch_codex_usage(&client, CODEX_USAGE_URL, credential, || {
-        config::force_refresh_codex_credential_from_store(paths).map_err(|_| AUTH_ERROR.to_owned())
+        auth::force_refresh_codex_credential_from_store(paths).map_err(|_| AUTH_ERROR.to_owned())
     })
 }
 

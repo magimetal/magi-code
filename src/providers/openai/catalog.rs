@@ -297,7 +297,7 @@ fn is_hidden_visibility(visibility: &str) -> bool {
 }
 
 pub fn extract_chatgpt_account_id(access_token: &str) -> anyhow::Result<String> {
-    crate::config::extract_chatgpt_account_id_from_jwt(access_token)
+    crate::auth::extract_chatgpt_account_id_from_jwt(access_token)
 }
 
 #[cfg(test)]

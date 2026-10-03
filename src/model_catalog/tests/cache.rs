@@ -181,7 +181,7 @@ fn custom_provider_cache_invalidates_when_models_dev_provider_added() {
         &paths,
         "local-ai",
         &mapped,
-        Some(&crate::config::ProviderCredential::NoAuth),
+        Some(&crate::auth::ProviderCredential::NoAuth),
         CachePreference::RefreshAllowStale,
     );
 
@@ -291,7 +291,7 @@ fn custom_provider_cache_invalidates_when_models_dev_provider_removed_or_changed
             &paths,
             "local-ai",
             &custom,
-            Some(&crate::config::ProviderCredential::NoAuth),
+            Some(&crate::auth::ProviderCredential::NoAuth),
             CachePreference::RefreshAllowStale,
         );
         assert!(
@@ -323,7 +323,7 @@ fn custom_provider_cache_invalidates_when_extra_models_change() {
         &paths,
         "local-ai",
         &with_extra,
-        Some(&crate::config::ProviderCredential::NoAuth),
+        Some(&crate::auth::ProviderCredential::NoAuth),
         CachePreference::RefreshAllowStale,
     );
     assert!(
@@ -342,7 +342,7 @@ fn custom_provider_cache_invalidates_when_extra_models_change() {
         &paths,
         "local-ai",
         &without_extra,
-        Some(&crate::config::ProviderCredential::NoAuth),
+        Some(&crate::auth::ProviderCredential::NoAuth),
         CachePreference::RefreshAllowStale,
     );
     assert!(
@@ -364,7 +364,7 @@ fn custom_provider_invalid_extra_models_do_not_reach_catalog_cache() {
         &paths,
         "local-ai",
         &invalid,
-        Some(&crate::config::ProviderCredential::NoAuth),
+        Some(&crate::auth::ProviderCredential::NoAuth),
         CachePreference::RefreshAllowStale,
     )
     .unwrap_err();

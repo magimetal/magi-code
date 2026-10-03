@@ -234,7 +234,7 @@ pub(crate) enum TuiEvent {
     },
     OAuthInstructions {
         worker_id: u64,
-        instructions: crate::login::LoginInstructions,
+        instructions: crate::auth::login::LoginInstructions,
     },
     CompactionFinishedAuthoritative {
         result: Result<Option<crate::compaction::CompactionResult>, String>,

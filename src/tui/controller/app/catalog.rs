@@ -3,7 +3,7 @@ use super::{MissionControlApp, ModelSelectionWorkerOutcome};
 
 fn run_model_selection_job(
     paths: crate::config::McPaths,
-    auth_state: crate::config::AuthState,
+    auth_state: crate::auth::AuthState,
     model_id: String,
     cancel: &AtomicBool,
 ) -> Option<Result<TuiModelSelectionResult, String>> {

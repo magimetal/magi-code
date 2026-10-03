@@ -1,6 +1,6 @@
 use crate::{
+    auth::OPENAI_CODEX_RELOGIN_GUIDANCE,
     cancellation::{AgentCancellation, is_run_canceled},
-    config::OPENAI_CODEX_RELOGIN_GUIDANCE,
     model_catalog::types::ModelCatalogEntry,
     providers::{
         CODEX_MODELS_URL, CODEX_RESPONSES_URL, HttpRequest, HttpTransport, ProviderEvent,
@@ -99,8 +99,8 @@ impl<T> OpenAiCodexProvider<T> {
     pub(crate) fn with_store_auth_refresh(self, paths: crate::config::McPaths) -> Self {
         self.with_auth_refresh(move |cancellation| {
             cancellation.check()?;
-            let crate::config::ProviderCredential::OAuth { access, account_id } =
-                crate::config::force_refresh_codex_credential_from_store(&paths)?
+            let crate::auth::ProviderCredential::OAuth { access, account_id } =
+                crate::auth::force_refresh_codex_credential_from_store(&paths)?
             else {
                 unreachable!("Codex refresh returns OAuth credentials")
             };

@@ -586,19 +586,19 @@ fn unsupported_providers_reject_without_consuming_global_api_keys_or_selected_mo
 fn openai_codex_view_image_refreshes_expired_oauth_before_use() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-    crate::config::write_auth(
+    crate::auth::write_auth(
         &paths,
-        &crate::config::Auth {
+        &crate::auth::Auth {
             providers: BTreeMap::from([(
                 OPENAI_CODEX_PROVIDER.to_string(),
-                crate::config::AuthProviderRecord::OAuth {
+                crate::auth::AuthProviderRecord::OAuth {
                     access: "codex-old".to_string(),
                     refresh: Some("codex-refresh".to_string()),
                     expires: Some(1),
                     account_id: Some("acct_old".to_string()),
                 },
             )]),
-            ..crate::config::Auth::default()
+            ..crate::auth::Auth::default()
         },
     )
     .unwrap();
@@ -608,7 +608,7 @@ fn openai_codex_view_image_refreshes_expired_oauth_before_use() {
     let credential = resolve_openai_codex_view_image_credential_with_exchange(&paths, |refresh| {
         *calls_for_exchange.lock().unwrap() += 1;
         assert_eq!(refresh, "codex-refresh");
-        Ok(crate::config::NormalizedToken {
+        Ok(crate::auth::NormalizedToken {
             access: "codex-new".to_string(),
             refresh: None,
             expires: Some(4102444800),
@@ -631,19 +631,19 @@ fn openai_codex_view_image_refreshes_expired_oauth_before_use() {
 fn openai_codex_view_image_fresh_oauth_skips_refresh() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-    crate::config::write_auth(
+    crate::auth::write_auth(
         &paths,
-        &crate::config::Auth {
+        &crate::auth::Auth {
             providers: BTreeMap::from([(
                 OPENAI_CODEX_PROVIDER.to_string(),
-                crate::config::AuthProviderRecord::OAuth {
+                crate::auth::AuthProviderRecord::OAuth {
                     access: "codex-fresh".to_string(),
                     refresh: Some("codex-refresh".to_string()),
                     expires: Some(4102444800),
                     account_id: Some("acct_123".to_string()),
                 },
             )]),
-            ..crate::config::Auth::default()
+            ..crate::auth::Auth::default()
         },
     )
     .unwrap();
@@ -670,19 +670,19 @@ fn openai_codex_view_image_fresh_oauth_skips_refresh() {
 fn openai_codex_view_image_expired_without_refresh_reports_relogin() {
     let temp = tempfile::TempDir::new().unwrap();
     let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-    crate::config::write_auth(
+    crate::auth::write_auth(
         &paths,
-        &crate::config::Auth {
+        &crate::auth::Auth {
             providers: BTreeMap::from([(
                 OPENAI_CODEX_PROVIDER.to_string(),
-                crate::config::AuthProviderRecord::OAuth {
+                crate::auth::AuthProviderRecord::OAuth {
                     access: "codex-expired".to_string(),
                     refresh: None,
                     expires: Some(1),
                     account_id: Some("acct_123".to_string()),
                 },
             )]),
-            ..crate::config::Auth::default()
+            ..crate::auth::Auth::default()
         },
     )
     .unwrap();
@@ -707,19 +707,19 @@ fn openai_codex_uses_codex_backend_with_provider_keyed_oauth() {
     env.remove_var("OPENAI_API_KEY");
     let temp = tempfile::TempDir::new().unwrap();
     let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-    crate::config::write_auth(
+    crate::auth::write_auth(
         &paths,
-        &crate::config::Auth {
+        &crate::auth::Auth {
             providers: BTreeMap::from([(
                 OPENAI_CODEX_PROVIDER.to_string(),
-                crate::config::AuthProviderRecord::OAuth {
+                crate::auth::AuthProviderRecord::OAuth {
                     access: "codex-access".to_string(),
                     refresh: Some("codex-refresh".to_string()),
                     expires: Some(4102444800),
                     account_id: Some("acct_123".to_string()),
                 },
             )]),
-            ..crate::config::Auth::default()
+            ..crate::auth::Auth::default()
         },
     )
     .unwrap();
@@ -775,19 +775,19 @@ fn openai_codex_resolves_account_id_from_jwt_and_rejects_missing_account_before_
     env.remove_var("OPENAI_API_KEY");
     let temp = tempfile::TempDir::new().unwrap();
     let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-    crate::config::write_auth(
+    crate::auth::write_auth(
         &paths,
-        &crate::config::Auth {
+        &crate::auth::Auth {
             providers: BTreeMap::from([(
                 OPENAI_CODEX_PROVIDER.to_string(),
-                crate::config::AuthProviderRecord::OAuth {
+                crate::auth::AuthProviderRecord::OAuth {
                     access: fake_jwt("acct_jwt"),
                     refresh: Some("codex-refresh".to_string()),
                     expires: Some(4102444800),
                     account_id: None,
                 },
             )]),
-            ..crate::config::Auth::default()
+            ..crate::auth::Auth::default()
         },
     )
     .unwrap();
@@ -804,19 +804,19 @@ fn openai_codex_resolves_account_id_from_jwt_and_rejects_missing_account_before_
         "acct_jwt"
     );
 
-    crate::config::write_auth(
+    crate::auth::write_auth(
         &paths,
-        &crate::config::Auth {
+        &crate::auth::Auth {
             providers: BTreeMap::from([(
                 OPENAI_CODEX_PROVIDER.to_string(),
-                crate::config::AuthProviderRecord::OAuth {
+                crate::auth::AuthProviderRecord::OAuth {
                     access: "not-a-jwt".to_string(),
                     refresh: Some("codex-refresh".to_string()),
                     expires: Some(4102444800),
                     account_id: None,
                 },
             )]),
-            ..crate::config::Auth::default()
+            ..crate::auth::Auth::default()
         },
     )
     .unwrap();

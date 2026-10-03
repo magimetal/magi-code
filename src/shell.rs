@@ -4,12 +4,13 @@ pub(crate) mod runtime;
 
 use self::compact::handle_compact_builtin;
 use crate::{
+    auth::AuthState,
     checkpoints::{
         ChangeClassification, ChangesReadModel, CheckpointStore, ParsedRewindTarget, RestorePlan,
         RestoreStatus, parse_rewind_target, redacted_path_for_display,
     },
     commands::{BuiltInCommand, FastModeCommand, parse_fast_mode_command},
-    config::{AuthState, EffectiveConfig},
+    config::EffectiveConfig,
     herdr::{HerdrReporter, HerdrSessionStartSource},
     sessions::{
         Session, SessionExportReport, SessionManager, export_session, parse_prune_sessions_days,
@@ -168,7 +169,7 @@ pub fn handle_builtin(
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("/logout requires loaded runtime config"))?;
             let Some(provider_id) = arg else {
-                return crate::login::logout_provider_list_text(&config.paths);
+                return crate::auth::login::logout_provider_list_text(&config.paths);
             };
             let removal =
                 crate::commands::runtime::remove_logout_target(&config.paths, provider_id)?;
@@ -591,7 +592,7 @@ mod tests {
             file_autocomplete_respects_gitignore: true,
             custom_providers: std::collections::BTreeMap::new(),
             thinking_level: crate::thinking::ThinkingLevel::Default,
-            auth: Some(crate::config::ProviderCredential::ApiKey {
+            auth: Some(crate::auth::ProviderCredential::ApiKey {
                 key: "stored-test-key".to_string(),
             }),
             paths: paths.clone(),
@@ -922,14 +923,14 @@ mod tests {
         env.set_var("ANTHROPIC_API_KEY", "environment-test-key");
         let temp = TempDir::new().unwrap();
         let paths = crate::config::McPaths::from_root(temp.path().join("mc"));
-        let mut auth = crate::config::Auth::default();
+        let mut auth = crate::auth::Auth::default();
         auth.providers.insert(
             crate::providers::ANTHROPIC_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::ApiKey {
+            crate::auth::AuthProviderRecord::ApiKey {
                 key: "stored-test-key".to_string(),
             },
         );
-        crate::config::write_auth(&paths, &auth).unwrap();
+        crate::auth::write_auth(&paths, &auth).unwrap();
         let mut state = ready_anthropic_state(&temp, &paths);
 
         let message = handle_builtin(
@@ -946,13 +947,13 @@ mod tests {
             state.auth_state,
             AuthState::Ready {
                 provider,
-                credential: crate::config::ProviderCredential::ApiKey { key }
+                credential: crate::auth::ProviderCredential::ApiKey { key }
             } if provider == crate::providers::ANTHROPIC_PROVIDER && key == "environment-test-key"
         ));
         let config = state.config.as_ref().unwrap();
         assert!(matches!(
             config.auth,
-            Some(crate::config::ProviderCredential::ApiKey { ref key })
+            Some(crate::auth::ProviderCredential::ApiKey { ref key })
                 if key == "environment-test-key"
         ));
     }

@@ -84,7 +84,7 @@ pub(super) fn prepare_with_codex_exchange<'config>(
     skills: &SkillDiscovery,
     options: &mut ProviderRunOptions<'_, '_>,
     cancellation: AgentCancellation,
-    exchange: impl FnOnce(&str) -> anyhow::Result<crate::config::NormalizedToken>,
+    exchange: impl FnOnce(&str) -> anyhow::Result<crate::auth::NormalizedToken>,
 ) -> Result<PreparedRun<'config>> {
     prepare_with_codex_auth(
         config,
@@ -101,9 +101,7 @@ fn prepare_with_codex_auth<'config>(
     skills: &SkillDiscovery,
     options: &mut ProviderRunOptions<'_, '_>,
     cancellation: AgentCancellation,
-    resolve_codex_auth: impl FnOnce(
-        &EffectiveConfig,
-    ) -> anyhow::Result<crate::config::ProviderCredential>,
+    resolve_codex_auth: impl FnOnce(&EffectiveConfig) -> anyhow::Result<crate::auth::ProviderCredential>,
 ) -> Result<PreparedRun<'config>> {
     // Keep this sequence in sync with the runner's setup contract: credential refresh and
     // provider validation precede settings, tool construction, metadata, prompts, and hooks.

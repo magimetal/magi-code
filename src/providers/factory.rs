@@ -4,7 +4,8 @@ use super::{
     ReqwestHttpTransport, claude_subscription::ClaudeSubscriptionProvider,
 };
 use crate::{
-    config::{CustomProviderConfig, EffectiveConfig, ProviderCredential, Settings},
+    auth::ProviderCredential,
+    config::{CustomProviderConfig, EffectiveConfig, Settings},
     fast::FastWorkload,
 };
 use anyhow::Result;
@@ -115,7 +116,7 @@ pub(crate) fn provider_from_selection_with_settings_with_codex_exchange(
     selection: &ProviderSelection,
     cwd: &Path,
     settings: &Settings,
-    exchange: impl FnOnce(&str) -> anyhow::Result<crate::config::NormalizedToken>,
+    exchange: impl FnOnce(&str) -> anyhow::Result<crate::auth::NormalizedToken>,
 ) -> Result<Arc<dyn Provider>> {
     provider_from_selection_with_settings_for_workload_with_auth(
         config,
@@ -543,14 +544,14 @@ mod tests {
             }),
             paths: McPaths::from_root(temp.path().join("mc")),
         };
-        let mut auth = crate::config::Auth::default();
+        let mut auth = crate::auth::Auth::default();
         auth.providers.insert(
             ANTHROPIC_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::ApiKey {
+            crate::auth::AuthProviderRecord::ApiKey {
                 key: "anthropic-key".to_string(),
             },
         );
-        crate::config::write_auth(&config.paths, &auth).unwrap();
+        crate::auth::write_auth(&config.paths, &auth).unwrap();
         let selection = ProviderSelection::from_config(&config).unwrap();
 
         let _provider = provider_from_selection_with_settings(

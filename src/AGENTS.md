@@ -11,6 +11,7 @@
 | Local-agent wire boundary, startup ownership and pipe lifecycle | `local_agent.rs`, `local_agent/startup.rs`, `local_agent/transport.rs`; normative contract `../docs/features/local-agent-protocol.md` |
 | Slash-command grammar and runtime selection | `commands.rs`, `commands/runtime.rs` |
 | Turn provider selection and construction | `agent/runner/preparation.rs`, `providers/factory.rs` |
+| Provider credential storage, readiness and login | `auth.rs`, `auth/{readiness,codex_oauth,login}.rs`; MCP login stays in `mcp/oauth.rs` |
 | Cargo updates, version checks, process bounds and restart | `updates.rs`, `updates/`; idle handoff: `tui/controller/app/updates.rs` |
 | Title-provider orchestration versus durable recording | `session_titles.rs` versus `sessions/` |
 | Summary provider work and separate checkpoint log | `summarizer.rs`, `summarizer/`; display: `tui/state/summary.rs` |

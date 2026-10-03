@@ -1,5 +1,7 @@
-use super::McPaths;
-use super::auth::{self, AuthProviderRecord, AuthState, CredentialReadiness, ProviderCredential};
+use super::readiness::{
+    self as auth, AuthProviderRecord, AuthState, CredentialReadiness, ProviderCredential,
+};
+use crate::config::McPaths;
 use crate::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
 use crate::providers::OPENAI_CODEX_PROVIDER;
 use anyhow::Context;
@@ -375,14 +377,14 @@ mod tests {
     fn auth_persist_preserves_unrelated_records() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth.providers.insert(
             "openai".to_string(),
             AuthProviderRecord::ApiKey {
                 key: "secret".into(),
             },
         );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
         persist_codex_token(
             &paths,
             NormalizedToken {
@@ -393,7 +395,7 @@ mod tests {
             },
         )
         .unwrap();
-        let stored_auth = crate::config::read_auth(&paths).unwrap();
+        let stored_auth = crate::auth::read_auth(&paths).unwrap();
         assert!(matches!(
             stored_auth.providers.get("openai"),
             Some(AuthProviderRecord::ApiKey { .. })
@@ -408,7 +410,7 @@ mod tests {
     fn refresh_survives_unrelated_provider_update_and_returns_refreshed_credential() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
             AuthProviderRecord::OAuth {
@@ -418,7 +420,7 @@ mod tests {
                 account_id: Some("stored-account".into()),
             },
         );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
 
         let exchange_started = std::sync::Arc::new(std::sync::Barrier::new(2));
         let release_exchange = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -440,14 +442,18 @@ mod tests {
         });
 
         exchange_started.wait();
-        super::super::auth::update_auth(&paths, crate::providers::ANTHROPIC_PROVIDER, |auth| {
-            auth.providers.insert(
-                crate::providers::ANTHROPIC_PROVIDER.to_string(),
-                AuthProviderRecord::ApiKey {
-                    key: "anthropic-key".into(),
-                },
-            );
-        })
+        super::super::readiness::update_auth(
+            &paths,
+            crate::providers::ANTHROPIC_PROVIDER,
+            |auth| {
+                auth.providers.insert(
+                    crate::providers::ANTHROPIC_PROVIDER.to_string(),
+                    AuthProviderRecord::ApiKey {
+                        key: "anthropic-key".into(),
+                    },
+                );
+            },
+        )
         .unwrap();
         release_exchange.wait();
 
@@ -458,7 +464,7 @@ mod tests {
                 account_id: Some("refreshed-account".into()),
             }
         );
-        let final_auth = crate::config::read_auth(&paths).unwrap();
+        let final_auth = crate::auth::read_auth(&paths).unwrap();
         assert!(matches!(
             final_auth.providers.get(crate::providers::ANTHROPIC_PROVIDER),
             Some(AuthProviderRecord::ApiKey { key }) if key == "anthropic-key"
@@ -474,7 +480,7 @@ mod tests {
                 && refresh.as_deref() == Some("refreshed-refresh")
                 && account_id.as_deref() == Some("refreshed-account")
         ));
-        let final_store = super::super::auth::read_auth_store(&paths).unwrap();
+        let final_store = super::super::readiness::read_auth_store(&paths).unwrap();
         assert_eq!(final_store.provider_generation(OPENAI_CODEX_PROVIDER), 1);
         assert_eq!(
             final_store.provider_generation(crate::providers::ANTHROPIC_PROVIDER),
@@ -486,7 +492,7 @@ mod tests {
     fn persist_token_preserves_previous_refresh_when_response_omits_replacement() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
             AuthProviderRecord::OAuth {
@@ -496,7 +502,7 @@ mod tests {
                 account_id: Some("acct".into()),
             },
         );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
 
         persist_codex_token(
             &paths,
@@ -509,7 +515,7 @@ mod tests {
         )
         .unwrap();
 
-        let stored_auth = crate::config::read_auth(&paths).unwrap();
+        let stored_auth = crate::auth::read_auth(&paths).unwrap();
         let Some(AuthProviderRecord::OAuth {
             access, refresh, ..
         }) = stored_auth.providers.get(OPENAI_CODEX_PROVIDER)
@@ -524,7 +530,7 @@ mod tests {
     fn force_refresh_codex_credential_bypasses_future_expiry_and_persists_returned_identity() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
             AuthProviderRecord::OAuth {
@@ -534,7 +540,7 @@ mod tests {
                 account_id: Some("old-acct".into()),
             },
         );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let calls_for_exchange = std::sync::Arc::clone(&calls);
 
@@ -559,7 +565,7 @@ mod tests {
                 account_id: Some("new-acct".into())
             }
         );
-        let stored_auth = crate::config::read_auth(&paths).unwrap();
+        let stored_auth = crate::auth::read_auth(&paths).unwrap();
         let Some(AuthProviderRecord::OAuth {
             access,
             refresh,
@@ -583,7 +589,7 @@ mod tests {
         ] {
             let temp = TempDir::new().unwrap();
             let paths = McPaths::from_root(temp.path().join("mc"));
-            let mut stored_auth = crate::config::Auth::default();
+            let mut stored_auth = crate::auth::Auth::default();
             stored_auth.providers.insert(
                 OPENAI_CODEX_PROVIDER.to_string(),
                 AuthProviderRecord::OAuth {
@@ -593,7 +599,7 @@ mod tests {
                     account_id: Some("old-acct".into()),
                 },
             );
-            crate::config::write_auth(&paths, &stored_auth).unwrap();
+            crate::auth::write_auth(&paths, &stored_auth).unwrap();
 
             let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let calls_for_exchange = std::sync::Arc::clone(&calls);
@@ -623,7 +629,7 @@ mod tests {
                 "{stored_access:?}"
             );
             assert!(AuthState::for_provider(OPENAI_CODEX_PROVIDER, Some(&credential)).is_ready());
-            let stored_auth = crate::config::read_auth(&paths).unwrap();
+            let stored_auth = crate::auth::read_auth(&paths).unwrap();
             let Some(AuthProviderRecord::OAuth {
                 access,
                 refresh,
@@ -648,7 +654,7 @@ mod tests {
     fn codex_credential_from_store_refreshes_missing_account_with_refresh_token() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
             AuthProviderRecord::OAuth {
@@ -658,7 +664,7 @@ mod tests {
                 account_id: None,
             },
         );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let calls_for_exchange = std::sync::Arc::clone(&calls);
 
@@ -682,7 +688,7 @@ mod tests {
                 account_id: Some("refreshed-account".into()),
             }
         );
-        let stored_auth = crate::config::read_auth(&paths).unwrap();
+        let stored_auth = crate::auth::read_auth(&paths).unwrap();
         let Some(AuthProviderRecord::OAuth {
             access,
             refresh,
@@ -707,11 +713,11 @@ mod tests {
             expires: Some(1),
             account_id: Some("source-account".into()),
         };
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth
             .providers
             .insert(OPENAI_CODEX_PROVIDER.to_string(), source_record);
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
 
         let exchange_started = std::sync::Arc::new(std::sync::Barrier::new(2));
         let release_exchange = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -759,7 +765,7 @@ mod tests {
                 account_id: Some("login-account".into()),
             }
         );
-        let final_auth = crate::config::read_auth(&paths).unwrap();
+        let final_auth = crate::auth::read_auth(&paths).unwrap();
         assert_eq!(
             final_auth.providers.get(OPENAI_CODEX_PROVIDER),
             Some(&login_record)
@@ -776,11 +782,11 @@ mod tests {
             expires: Some(1),
             account_id: Some("source-account".into()),
         };
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth
             .providers
             .insert(OPENAI_CODEX_PROVIDER.to_string(), source_record.clone());
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
 
         let exchange_started = std::sync::Arc::new(std::sync::Barrier::new(2));
         let release_exchange = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -802,7 +808,7 @@ mod tests {
         });
 
         exchange_started.wait();
-        let removal = crate::config::remove_provider_auth(&paths, OPENAI_CODEX_PROVIDER).unwrap();
+        let removal = crate::auth::remove_provider_auth(&paths, OPENAI_CODEX_PROVIDER).unwrap();
         assert!(removal.removed);
         persist_codex_token(
             &paths,
@@ -820,8 +826,8 @@ mod tests {
         assert!(error.contains("not currently usable"), "{error}");
         assert!(error.contains(OPENAI_CODEX_RELOGIN_GUIDANCE), "{error}");
         assert!(!error.contains("stale-access"), "{error}");
-        let final_auth = crate::config::read_auth(&paths).unwrap();
-        let final_store = super::super::auth::read_auth_store(&paths).unwrap();
+        let final_auth = crate::auth::read_auth(&paths).unwrap();
+        let final_store = super::super::readiness::read_auth_store(&paths).unwrap();
         assert_eq!(final_store.revision(), 3);
         assert_eq!(
             final_auth.providers.get(OPENAI_CODEX_PROVIDER),
@@ -833,7 +839,7 @@ mod tests {
     fn refresh_does_not_resurrect_logout_that_commits_during_exchange() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
             AuthProviderRecord::OAuth {
@@ -843,7 +849,7 @@ mod tests {
                 account_id: Some("source-account".into()),
             },
         );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
 
         let exchange_started = std::sync::Arc::new(std::sync::Barrier::new(2));
         let release_exchange = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -865,7 +871,7 @@ mod tests {
         });
 
         exchange_started.wait();
-        let removal = crate::config::remove_provider_auth(&paths, OPENAI_CODEX_PROVIDER).unwrap();
+        let removal = crate::auth::remove_provider_auth(&paths, OPENAI_CODEX_PROVIDER).unwrap();
         assert!(removal.removed);
         release_exchange.wait();
 
@@ -875,7 +881,7 @@ mod tests {
             "{error}"
         );
         assert!(!error.contains("stale-access"), "{error}");
-        let final_auth = crate::config::read_auth(&paths).unwrap();
+        let final_auth = crate::auth::read_auth(&paths).unwrap();
         assert!(!final_auth.providers.contains_key(OPENAI_CODEX_PROVIDER));
     }
 
@@ -883,7 +889,7 @@ mod tests {
     fn concurrent_refreshes_preserve_first_rotated_token_and_return_current_credential() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
             AuthProviderRecord::OAuth {
@@ -893,7 +899,7 @@ mod tests {
                 account_id: Some("source-account".into()),
             },
         );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
 
         let exchanges_ready = std::sync::Arc::new(std::sync::Barrier::new(3));
         let release_exchanges = std::sync::Arc::new(std::sync::Barrier::new(3));
@@ -963,7 +969,7 @@ mod tests {
                 account_id: Some("first-account".into()),
             }
         );
-        let final_auth = crate::config::read_auth(&paths).unwrap();
+        let final_auth = crate::auth::read_auth(&paths).unwrap();
         assert_eq!(
             final_auth.providers.get(OPENAI_CODEX_PROVIDER),
             Some(&AuthProviderRecord::OAuth {
@@ -979,7 +985,7 @@ mod tests {
     fn failed_competing_refresh_returns_newer_winner_credential() {
         let temp = TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut stored_auth = crate::config::Auth::default();
+        let mut stored_auth = crate::auth::Auth::default();
         stored_auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
             AuthProviderRecord::OAuth {
@@ -989,7 +995,7 @@ mod tests {
                 account_id: Some("source-account".into()),
             },
         );
-        crate::config::write_auth(&paths, &stored_auth).unwrap();
+        crate::auth::write_auth(&paths, &stored_auth).unwrap();
 
         let exchanges_started = std::sync::Arc::new(std::sync::Barrier::new(2));
         let (winner_done_tx, winner_done_rx) = std::sync::mpsc::channel();
@@ -1033,7 +1039,7 @@ mod tests {
         assert_eq!(winner_credential, expected);
         assert_eq!(loser_credential, expected);
         assert_eq!(
-            super::super::auth::read_auth_store(&paths)
+            super::super::readiness::read_auth_store(&paths)
                 .unwrap()
                 .provider_generation(OPENAI_CODEX_PROVIDER),
             1
@@ -1060,7 +1066,7 @@ mod tests {
         ];
 
         for (access, refresh, expires, account_id) in cases {
-            let mut stored_auth = crate::config::Auth::default();
+            let mut stored_auth = crate::auth::Auth::default();
             stored_auth.providers.insert(
                 OPENAI_CODEX_PROVIDER.to_string(),
                 AuthProviderRecord::OAuth {
@@ -1070,8 +1076,8 @@ mod tests {
                     account_id,
                 },
             );
-            crate::config::write_auth(&paths, &stored_auth).unwrap();
-            let expected_auth = crate::config::read_auth(&paths).unwrap();
+            crate::auth::write_auth(&paths, &stored_auth).unwrap();
+            let expected_auth = crate::auth::read_auth(&paths).unwrap();
             let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let calls_for_exchange = std::sync::Arc::clone(&calls);
 
@@ -1084,7 +1090,7 @@ mod tests {
 
             assert!(error.contains(OPENAI_CODEX_RELOGIN_GUIDANCE), "{error}");
             assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-            assert_eq!(crate::config::read_auth(&paths).unwrap(), expected_auth);
+            assert_eq!(crate::auth::read_auth(&paths).unwrap(), expected_auth);
         }
     }
 }

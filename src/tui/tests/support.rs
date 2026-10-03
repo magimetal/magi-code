@@ -255,17 +255,17 @@ pub(super) fn test_app_with_active_session(
 }
 
 pub(super) fn write_codex_auth(paths: &crate::config::McPaths) {
-    let mut auth = crate::config::Auth::default();
+    let mut auth = crate::auth::Auth::default();
     auth.providers.insert(
         crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-        crate::config::AuthProviderRecord::OAuth {
+        crate::auth::AuthProviderRecord::OAuth {
             access: "access".into(),
             refresh: Some("refresh".into()),
             expires: None,
             account_id: Some("acct".into()),
         },
     );
-    crate::config::write_auth(paths, &auth).unwrap();
+    crate::auth::write_auth(paths, &auth).unwrap();
 }
 
 pub(super) fn ready_codex_app(
@@ -274,14 +274,14 @@ pub(super) fn ready_codex_app(
 ) -> MissionControlApp {
     let mut app = test_app(temp, sender);
     app.config.provider = Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
-    app.config.auth = Some(crate::config::ProviderCredential::OAuth {
+    app.config.auth = Some(crate::auth::ProviderCredential::OAuth {
         access: "access".into(),
         account_id: Some("acct".into()),
     });
     app.state.config = Some(app.config.clone());
-    app.state.auth_state = crate::config::AuthState::Ready {
+    app.state.auth_state = crate::auth::AuthState::Ready {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-        credential: crate::config::ProviderCredential::OAuth {
+        credential: crate::auth::ProviderCredential::OAuth {
             access: "access".into(),
             account_id: Some("acct".into()),
         },
@@ -296,14 +296,14 @@ pub(super) fn ready_anthropic_app(
     sender: Sender<TuiEvent>,
 ) -> MissionControlApp {
     let mut app = test_app(temp, sender);
-    let credential = crate::config::ProviderCredential::ApiKey {
+    let credential = crate::auth::ProviderCredential::ApiKey {
         key: "stored-test-key".to_string(),
     };
     app.config.provider = Some(crate::providers::ANTHROPIC_PROVIDER.to_string());
     app.config.model = Some(crate::providers::DEFAULT_ANTHROPIC_MODEL.to_string());
     app.config.auth = Some(credential.clone());
     app.state.config = Some(app.config.clone());
-    app.state.auth_state = crate::config::AuthState::Ready {
+    app.state.auth_state = crate::auth::AuthState::Ready {
         provider: crate::providers::ANTHROPIC_PROVIDER.to_string(),
         credential,
     };

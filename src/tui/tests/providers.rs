@@ -189,14 +189,14 @@ fn connect_provider_picker_uses_provider_specific_status_labels() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
-    let mut auth = crate::config::Auth::default();
+    let mut auth = crate::auth::Auth::default();
     auth.providers.insert(
         crate::providers::ANTHROPIC_PROVIDER.to_string(),
-        crate::config::AuthProviderRecord::ApiKey {
+        crate::auth::AuthProviderRecord::ApiKey {
             key: "anthropic-key".to_string(),
         },
     );
-    crate::config::write_auth(&app.config.paths, &auth).unwrap();
+    crate::auth::write_auth(&app.config.paths, &auth).unwrap();
     let mut ui_state = state::MissionControlState::default();
 
     app.open_connect_provider(&mut ui_state);
@@ -223,13 +223,13 @@ fn connect_provider_picker_uses_provider_specific_status_labels() {
             picker
                 .entries
                 .iter()
-                .find(|entry| entry.id == crate::login::CUSTOM_PROVIDER_LOGIN_ID)
+                .find(|entry| entry.id == crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID)
                 .map(|entry| entry.status.as_str()),
             Some("configure with prompts")
         );
     }
 
-    crate::config::write_auth(&app.config.paths, &crate::config::Auth::default()).unwrap();
+    crate::auth::write_auth(&app.config.paths, &crate::auth::Auth::default()).unwrap();
     app.open_connect_provider(&mut ui_state);
     reap_auth_workers(&mut app, &mut ui_state);
     let picker = ui_state.modals.connect_provider.as_ref().unwrap();
@@ -255,7 +255,7 @@ fn anthropic_connect_provider_shows_setup_guidance_without_starting_worker() {
 
     assert_eq!(
         ui_state.status,
-        crate::login::anthropic_api_key_setup_guidance()
+        crate::auth::login::anthropic_api_key_setup_guidance()
     );
     assert!(app.worker.is_none());
     assert!(!app.active_run);
@@ -327,14 +327,14 @@ fn logout_anthropic_keeps_environment_auth_in_all_tui_configs() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = ready_anthropic_app(&temp, sender);
-    let mut auth = crate::config::Auth::default();
+    let mut auth = crate::auth::Auth::default();
     auth.providers.insert(
         crate::providers::ANTHROPIC_PROVIDER.to_string(),
-        crate::config::AuthProviderRecord::ApiKey {
+        crate::auth::AuthProviderRecord::ApiKey {
             key: "stored-test-key".to_string(),
         },
     );
-    crate::config::write_auth(&app.config.paths, &auth).unwrap();
+    crate::auth::write_auth(&app.config.paths, &auth).unwrap();
     let mut ui_state = state::MissionControlState {
         provider: crate::providers::ANTHROPIC_PROVIDER.to_string(),
         provider_ready: true,
@@ -344,7 +344,7 @@ fn logout_anthropic_keeps_environment_auth_in_all_tui_configs() {
     app.remove_logout_provider(crate::providers::ANTHROPIC_PROVIDER, &mut ui_state);
     reap_auth_workers(&mut app, &mut ui_state);
 
-    let saved = crate::config::read_auth(&app.config.paths).unwrap();
+    let saved = crate::auth::read_auth(&app.config.paths).unwrap();
     assert!(
         !saved
             .providers
@@ -357,20 +357,20 @@ fn logout_anthropic_keeps_environment_auth_in_all_tui_configs() {
     assert!(ui_state.provider_ready);
     assert!(matches!(
         app.state.auth_state,
-        crate::config::AuthState::Ready {
+        crate::auth::AuthState::Ready {
             provider,
-            credential: crate::config::ProviderCredential::ApiKey { key }
+            credential: crate::auth::ProviderCredential::ApiKey { key }
         } if provider == crate::providers::ANTHROPIC_PROVIDER && key == "environment-test-key"
     ));
     assert!(matches!(
         app.config.auth,
-        Some(crate::config::ProviderCredential::ApiKey { ref key })
+        Some(crate::auth::ProviderCredential::ApiKey { ref key })
             if key == "environment-test-key"
     ));
     let state_config = app.state.config.as_ref().unwrap();
     assert!(matches!(
         state_config.auth,
-        Some(crate::config::ProviderCredential::ApiKey { ref key })
+        Some(crate::auth::ProviderCredential::ApiKey { ref key })
             if key == "environment-test-key"
     ));
 }
@@ -383,14 +383,14 @@ fn logout_anthropic_without_environment_auth_marks_all_tui_state_missing() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = ready_anthropic_app(&temp, sender);
-    let mut auth = crate::config::Auth::default();
+    let mut auth = crate::auth::Auth::default();
     auth.providers.insert(
         crate::providers::ANTHROPIC_PROVIDER.to_string(),
-        crate::config::AuthProviderRecord::ApiKey {
+        crate::auth::AuthProviderRecord::ApiKey {
             key: "stored-test-key".to_string(),
         },
     );
-    crate::config::write_auth(&app.config.paths, &auth).unwrap();
+    crate::auth::write_auth(&app.config.paths, &auth).unwrap();
     let mut ui_state = state::MissionControlState {
         provider: crate::providers::ANTHROPIC_PROVIDER.to_string(),
         provider_ready: true,
@@ -414,9 +414,9 @@ fn provider_refresh_failure_starts_worker_and_finishes_as_worker_error() {
     let mut app = test_app(&temp, sender);
     let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
     app.state.herdr_reporter = Some(owner.reporter());
-    app.state.auth_state = crate::config::AuthState::Ready {
+    app.state.auth_state = crate::auth::AuthState::Ready {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-        credential: crate::config::ProviderCredential::OAuth {
+        credential: crate::auth::ProviderCredential::OAuth {
             access: "expired-token".to_string(),
             account_id: Some("acct".to_string()),
         },
@@ -466,7 +466,7 @@ fn missing_auth_reports_one_blocked_provider_attempt() {
     let mut app = test_app(&temp, sender);
     let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
     app.state.herdr_reporter = Some(owner.reporter());
-    app.state.auth_state = crate::config::AuthState::Missing {
+    app.state.auth_state = crate::auth::AuthState::Missing {
         provider: "openai".to_string(),
     };
     let mut ui_state = state::MissionControlState {
@@ -503,7 +503,7 @@ fn pre_run_cancellation_reaches_tracked_provider_lifecycle_once() {
     let mut app = test_app(&temp, sender);
     let (owner, lines) = crate::herdr::HerdrOwner::new_for_test();
     app.state.herdr_reporter = Some(owner.reporter());
-    app.state.auth_state = crate::config::AuthState::Missing {
+    app.state.auth_state = crate::auth::AuthState::Missing {
         provider: "openai".to_string(),
     };
     let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
@@ -584,16 +584,16 @@ fn tui_openai_preset_saves_custom_provider_and_logout_removes_it_once() {
     assert_eq!(provider.models_dev_provider.as_deref(), Some("openai"));
     assert!(provider.use_responses_endpoint);
     assert!(
-        crate::config::read_auth(&app.config.paths)
+        crate::auth::read_auth(&app.config.paths)
             .unwrap()
             .providers
             .is_empty()
     );
     assert_eq!(
-        crate::login::login_provider_status_label(&app.config.paths, "openai").unwrap(),
+        crate::auth::login::login_provider_status_label(&app.config.paths, "openai").unwrap(),
         "configured (custom provider)"
     );
-    let logout = crate::login::logout_provider_list_text(&app.config.paths).unwrap();
+    let logout = crate::auth::login::logout_provider_list_text(&app.config.paths).unwrap();
     assert_eq!(logout.matches("OpenAI (openai)").count(), 1);
     ui.close_connect_provider();
     app.open_logout_picker(&mut ui, ratatui::layout::Rect::new(0, 0, 100, 30));
@@ -624,7 +624,7 @@ fn tui_openai_preset_replacement_requires_confirmation_and_can_cancel() {
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui = state::MissionControlState::default();
-    crate::login::configure_custom_provider(
+    crate::auth::login::configure_custom_provider(
         &app.config.paths,
         "openai",
         "Existing OpenAI",
@@ -660,7 +660,7 @@ fn tui_custom_provider_connect_persists_metadata_in_worker() {
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
 
-    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    app.start_connect_provider(crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
     let connect = ui_state.modals.connect_provider.as_mut().unwrap();
     connect.label.set_value("Local AI");
     connect.base_url.set_value("http://localhost:8080/v1");
@@ -700,12 +700,12 @@ fn tui_custom_provider_connect_reconciles_saturated_completion_once() {
     let model = "model-a";
     app.config.provider = Some(provider_id.to_string());
     app.config.model = Some(model.to_string());
-    app.config.auth = Some(crate::config::ProviderCredential::NoAuth);
+    app.config.auth = Some(crate::auth::ProviderCredential::NoAuth);
     app.state.config = Some(app.config.clone());
     app.state.model = model.to_string();
-    app.state.auth_state = crate::config::AuthState::Ready {
+    app.state.auth_state = crate::auth::AuthState::Ready {
         provider: provider_id.to_string(),
-        credential: crate::config::ProviderCredential::NoAuth,
+        credential: crate::auth::ProviderCredential::NoAuth,
     };
     let mut ui_state = state::MissionControlState {
         provider: provider_id.to_string(),
@@ -714,7 +714,7 @@ fn tui_custom_provider_connect_reconciles_saturated_completion_once() {
         ..Default::default()
     };
 
-    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    app.start_connect_provider(crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
     let connect = ui_state.modals.connect_provider.as_mut().unwrap();
     connect.label.set_value("Local AI");
     connect.base_url.set_value("http://localhost:8080/v1");
@@ -787,7 +787,7 @@ fn tui_custom_provider_rejects_secret_like_env_value_without_persisting_it() {
     let mut ui_state = state::MissionControlState::default();
     let fake_secret = "sk-rejected-persistence-secret";
 
-    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    app.start_connect_provider(crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
     let connect = ui_state.modals.connect_provider.as_mut().unwrap();
     connect.label.set_value("Rejected Provider");
     connect.base_url.set_value("http://localhost:8080/v1");
@@ -826,7 +826,7 @@ fn tui_custom_provider_connect_blank_env_var_persists_no_auth_without_key_instru
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
 
-    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    app.start_connect_provider(crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
     let connect = ui_state.modals.connect_provider.as_mut().unwrap();
     connect.label.set_value("Local Llama");
     connect.base_url.set_value("http://localhost:11434/v1");
@@ -850,7 +850,7 @@ fn tui_duplicate_custom_provider_connect_cancel_preserves_record() {
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
-    crate::login::configure_custom_provider(
+    crate::auth::login::configure_custom_provider(
         &app.config.paths,
         "local-ai",
         "Old Local AI",
@@ -860,7 +860,7 @@ fn tui_duplicate_custom_provider_connect_cancel_preserves_record() {
     )
     .unwrap();
 
-    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    app.start_connect_provider(crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
     let connect = ui_state.modals.connect_provider.as_mut().unwrap();
     connect.label.set_value("Local AI");
     connect.base_url.set_value("http://localhost:9090/v1");
@@ -899,7 +899,7 @@ fn tui_duplicate_custom_provider_connect_confirm_replaces_record() {
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
     let mut ui_state = state::MissionControlState::default();
-    crate::login::configure_custom_provider(
+    crate::auth::login::configure_custom_provider(
         &app.config.paths,
         "local-ai",
         "Old Local AI",
@@ -909,7 +909,7 @@ fn tui_duplicate_custom_provider_connect_confirm_replaces_record() {
     )
     .unwrap();
 
-    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    app.start_connect_provider(crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
     let connect = ui_state.modals.connect_provider.as_mut().unwrap();
     connect.label.set_value("Local AI");
     connect.base_url.set_value("http://localhost:9090/v1");
@@ -987,12 +987,12 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
     app.config.model = Some(model.to_string());
     app.config.custom_providers =
         std::collections::BTreeMap::from([(provider_id.to_string(), custom.clone())]);
-    app.config.auth = Some(crate::config::ProviderCredential::NoAuth);
+    app.config.auth = Some(crate::auth::ProviderCredential::NoAuth);
     app.state.config = Some(app.config.clone());
     app.state.model = model.to_string();
-    app.state.auth_state = crate::config::AuthState::Ready {
+    app.state.auth_state = crate::auth::AuthState::Ready {
         provider: provider_id.to_string(),
-        credential: crate::config::ProviderCredential::NoAuth,
+        credential: crate::auth::ProviderCredential::NoAuth,
     };
     let mut ui_state = state::MissionControlState {
         provider: provider_id.to_string(),
@@ -1001,7 +1001,7 @@ fn tui_active_custom_provider_reconfiguration_refreshes_runtime() {
         ..Default::default()
     };
 
-    app.start_connect_provider(crate::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
+    app.start_connect_provider(crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID, &mut ui_state);
     let connect = ui_state.modals.connect_provider.as_mut().unwrap();
     connect.label.set_value("Local AI");
     connect.base_url.set_value("http://localhost:9090/v1");

@@ -647,7 +647,8 @@ impl ProviderRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{McPaths, ProviderCredential};
+    use crate::auth::ProviderCredential;
+    use crate::config::McPaths;
     use serde_json::json;
 
     #[test]

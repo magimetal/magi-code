@@ -246,8 +246,8 @@ impl ToolRuntime {
         let paths = self.view_image_paths.as_ref().ok_or_else(|| {
             anyhow::anyhow!("Codex web search requires configured credential paths")
         })?;
-        let crate::config::ProviderCredential::OAuth { access, account_id } =
-            crate::config::codex_credential_from_store(paths)?
+        let crate::auth::ProviderCredential::OAuth { access, account_id } =
+            crate::auth::codex_credential_from_store(paths)?
         else {
             anyhow::bail!("Codex web search requires OAuth credentials")
         };

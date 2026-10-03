@@ -379,7 +379,7 @@ fn herdr_runner_setup_failure_is_blocked_before_provider_request() {
         file_autocomplete_respects_gitignore: true,
         custom_providers: std::collections::BTreeMap::new(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        auth: Some(crate::config::ProviderCredential::OAuth {
+        auth: Some(crate::auth::ProviderCredential::OAuth {
             access: "test-access".to_string(),
             account_id: Some("test-account".to_string()),
         }),

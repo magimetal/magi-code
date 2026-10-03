@@ -1,6 +1,6 @@
 # Configuration guide
 
-Owns effective settings, storage paths, provider readiness, and protected credentials.
+Owns effective settings and storage paths. Provider credentials belong to `../auth/`.
 
 ## Where to look
 
@@ -16,7 +16,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 | Validation and wire representation | `settings/validation.rs`, `settings/wire.rs` |
 | Checked-in settings schema | `../../state/settings.schema.json`; parity test: `settings/tests/persistence.rs` |
 | MCP definitions, expansion and approvals | `settings/mcp.rs` |
-| Credential storage and Codex refresh | `auth.rs`, `codex_auth.rs` |
+| Credential storage and Codex refresh | `../auth/readiness.rs`, `../auth/codex_oauth.rs` |
 | Hooks and custom endpoints | `hooks.rs`, `custom_provider_config.rs` |
 | Global release-note seen versions | `release_notes.rs` (`welcome_release_notes_seen` in global settings) |
 
@@ -34,7 +34,7 @@ Owns effective settings, storage paths, provider readiness, and protected creden
 - `agent.fast`, `interface.appearance`, and `interface.tui.panel_layout` are global-only. Panel preferences have no Settings-modal controls; save only open order and pin flags, preserving unknown nested fields. Other editor Appearance fields under `interface.tui` support project overrides; consult `settings/persistence.rs` and merge tests.
 - MCP definitions load from `root/.mcp.json` then exact-cwd `.mcp.json`; project entries replace whole same-name servers. Parse structural fields for all definitions; only enabled entries expand `${VAR}` / `${VAR:-default}` once and validate runtime fields. Disabled missing variables do not block loading; structural errors can. Ignore old settings definitions; do not migrate them automatically.
 - MCP defaults disabled. Only global `capabilities.mcp_approvals[canonical_source_path][name]` booleans approve servers, never project settings or definition `enabled`. Enabling validates the expanded winning definition before saving. Toggles apply next launch. Approval binds path/name, not fingerprints; edits at the same path/name retain it.
-- Keep refresh coordination in `codex_auth.rs`; distinguish built-in credentials, custom environment references and explicit no-auth readiness.
+- Keep refresh coordination in `../auth/codex_oauth.rs`; distinguish built-in credentials, custom environment references and explicit no-auth readiness.
 - Fresh login cannot inherit another account's refresh token.
 - Local login cancellation takes the commit's in-process auth lock before setting its flag; an unlocked store can race credential writes.
 - Long-lived preparation rereads Anthropic credentials so logout cannot leave a startup key usable. Environment-backed credentials remain process-owned.

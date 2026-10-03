@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, env, fmt, fs, io::Read, path::Path};
 
-use super::{CustomProviderConfig, McPaths};
+use crate::config::{CustomProviderConfig, McPaths};
 use anyhow::Context;
 
 const OAUTH_REFRESH_SKEW_SECS: i64 = 300;

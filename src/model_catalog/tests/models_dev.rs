@@ -638,7 +638,7 @@ fn custom_provider_catalog_includes_extra_models_and_dedupes_live_models() {
         &paths,
         "zai",
         &custom,
-        Some(&crate::config::ProviderCredential::NoAuth),
+        Some(&crate::auth::ProviderCredential::NoAuth),
         CachePreference::RefreshAllowStale,
         Some(&models_dev),
     )

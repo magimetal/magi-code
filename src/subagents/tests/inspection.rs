@@ -198,7 +198,7 @@ fn configure_compaction(cfg: &mut SubagentRunConfig, root: &Path, base_url: &str
         file_autocomplete_respects_gitignore: true,
         custom_providers: settings.custom_providers.clone(),
         thinking_level: crate::thinking::ThinkingLevel::Default,
-        auth: Some(crate::config::ProviderCredential::NoAuth),
+        auth: Some(crate::auth::ProviderCredential::NoAuth),
         paths: paths.clone(),
     };
     cfg.sessions_root = Some(paths.sessions);
