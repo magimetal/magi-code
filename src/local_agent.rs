@@ -1,5 +1,7 @@
 //! Private wire boundary, deliberately independent of runtime/display/session enums.
 #[cfg(unix)]
+mod sessions;
+#[cfg(unix)]
 mod startup;
 #[cfg(unix)]
 mod transport;
@@ -20,7 +22,14 @@ const MAX_FRAME_BYTES: usize = 65_536;
 #[cfg(unix)]
 const MAX_REQUESTS: usize = 4096;
 #[cfg(unix)]
-const CAPABILITIES: [&str; 3] = ["initialize", "status", "shutdown"];
+const CAPABILITIES: [&str; 6] = [
+    "initialize",
+    "status",
+    "shutdown",
+    "session.create",
+    "session.open",
+    "history.page",
+];
 
 #[derive(Debug)]
 pub(crate) struct TransportStopped;
@@ -79,6 +88,9 @@ struct Connection {
     selection: Option<crate::providers::ProviderSelection>,
     startup: Option<startup::StartupWorker>,
     runtime: Option<startup::RuntimeContext>,
+    session_worker: Option<sessions::SessionWorker>,
+    session_request_id: Option<String>,
+    session_id: Option<String>,
     initialize_request_id: Option<String>,
     startup_error: Option<&'static str>,
     initialized: bool,
@@ -97,6 +109,9 @@ impl Connection {
             selection: None,
             startup: None,
             runtime: None,
+            session_worker: None,
+            session_request_id: None,
+            session_id: None,
             initialize_request_id: None,
             startup_error: None,
             initialized: false,
@@ -160,6 +175,15 @@ impl Connection {
                 }
                 Err(code) => Err(code),
             },
+            "session.create" | "session.open" | "history.page" => {
+                match self.start_session_request(&request.method, &request.params) {
+                    Ok(()) => {
+                        self.session_request_id = Some(request.id.clone());
+                        return (None, false);
+                    }
+                    Err(code) => Err(code),
+                }
+            }
             "status" if !self.initialized => Err("not_initialized"),
             "status" if empty_params(&request.params) => Ok(self.status()),
             "status" | "shutdown" => Err("invalid_params"),
@@ -218,7 +242,7 @@ impl Connection {
             "readiness": if self.initialize_request_id.is_some() { "initializing" } else { self.startup_error.unwrap_or("ready") },
             "provider": self.selection.as_ref().and_then(|selection| safe_name(&selection.provider)),
             "model": self.selection.as_ref().and_then(|selection| safe_name(&selection.model)),
-            "context_id": self.context_id, "session_id": null, "run_id": null,
+            "context_id": self.context_id, "session_id": self.session_id, "run_id": null,
         })
     }
 
@@ -240,16 +264,68 @@ impl Connection {
         Some(self.response(Some(&id), result))
     }
 
+    fn start_session_request(
+        &mut self,
+        method: &str,
+        params: &serde_json::value::RawValue,
+    ) -> Result<(), &'static str> {
+        if !self.initialized || self.initialize_request_id.is_some() {
+            return Err("not_initialized");
+        }
+        if let Some(code) = self.startup_error {
+            return Err(code);
+        }
+        if self.session_worker.is_some() {
+            return Err("busy");
+        }
+        let action = sessions::Action::parse(method, params)?;
+        let runtime = self.runtime.take().ok_or("busy")?;
+        match sessions::SessionWorker::start(runtime, action) {
+            Ok(worker) => {
+                self.session_worker = Some(worker);
+                Ok(())
+            }
+            Err((runtime, code)) => {
+                self.runtime = Some(*runtime);
+                Err(code)
+            }
+        }
+    }
+
+    fn poll_session(&mut self) -> Option<Vec<u8>> {
+        let (runtime, result) = self.session_worker.as_mut()?.poll()?;
+        self.session_worker = None;
+        self.session_id = runtime
+            .attachment
+            .as_ref()
+            .map(|a| a.session.id().to_owned());
+        self.selection = Some(
+            crate::providers::ProviderSelection::from_config_without_auth(
+                runtime.effective_config(),
+            ),
+        );
+        self.runtime = Some(runtime);
+        let id = self.session_request_id.take()?;
+        Some(self.response(Some(&id), result))
+    }
+
     fn cancel_startup(&self) {
         if let Some(worker) = &self.startup {
+            worker.cancel();
+        }
+        if let Some(worker) = &self.session_worker {
             worker.cancel();
         }
     }
 
     fn begin_shutdown(&mut self) -> Option<Vec<u8>> {
         self.cancel_startup();
-        let id = self.initialize_request_id.take()?;
-        Some(self.response(Some(&id), Err("startup_cancelled")))
+        if let Some(id) = self.initialize_request_id.take() {
+            Some(self.response(Some(&id), Err("startup_cancelled")))
+        } else {
+            let id = self.session_request_id.take()?;
+            Some(self.response(Some(&id), Err("operation_cancelled")))
+        }
     }
 }
 
@@ -259,6 +335,7 @@ impl Drop for Connection {
         if let Some(worker) = self.startup.take() {
             worker.cleanup(
                 self.runtime.take(),
+                self.session_worker.take(),
                 std::time::Instant::now() + std::time::Duration::from_secs(2),
             );
         }

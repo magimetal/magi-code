@@ -7,7 +7,7 @@
 
 Mission Control is the conversation interface and requires TTY stdin/stdout. `--prompt` queues an initial prompt. There is no daemon, application service, `--app`, text REPL, print mode, positional prompt, `--tui`, or `--color`.
 
-`serve --stdio` is a Unix-pipe local-agent endpoint with initialize/status/shutdown only. Shared startup loads effective configuration, discovery and approved MCP policy without terminal state; session/history and turn/approval wire operations remain unavailable. Configuration is one snapshot per child; restart for external settings changes.
+`serve --stdio` is a Unix-pipe local-agent endpoint with initialization, status, shutdown, owned session attachment and bounded chat history. Shared startup loads effective configuration, discovery and approved MCP policy without terminal state; turn/approval wire operations remain unavailable. Configuration is one snapshot per child; restart for external settings changes.
 
 Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP notifications use an isolated Tokio current-thread runtime. Do not add a second general agent execution path. Capabilities ship unconditionally; add feature gates only with measured packaging value and a maintained verification matrix.
 

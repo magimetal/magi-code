@@ -18,6 +18,7 @@ use std::{
 pub(super) struct RuntimeContext {
     pub(super) launch: LaunchContext,
     pub(super) policy: StartupPolicy,
+    pub(super) attachment: Option<super::sessions::Attachment>,
 }
 
 pub(super) struct StartupResult {
@@ -71,7 +72,11 @@ impl StartupResult {
             if !ready {
                 return Err("provider_unavailable");
             }
-            Ok(RuntimeContext { launch, policy })
+            Ok(RuntimeContext {
+                launch,
+                policy,
+                attachment: None,
+            })
         })();
         loaded.result = result;
         loaded
@@ -154,19 +159,31 @@ impl StartupWorker {
         self.cancel.store(true, Ordering::SeqCst);
     }
 
-    pub(super) fn cleanup(mut self, runtime: Option<RuntimeContext>, deadline: Instant) {
+    pub(super) fn cleanup(
+        mut self,
+        runtime: Option<RuntimeContext>,
+        session_worker: Option<super::sessions::SessionWorker>,
+        deadline: Instant,
+    ) {
         self.cancel();
+        if let Some(worker) = &session_worker {
+            worker.cancel();
+        }
         // Never run MCP destruction in the protocol loop or on its Drop stack.
         // The one cleanup worker owns the startup result/manager until closed.
         // Spawn failure drops the closure: suppress synchronous MCP destruction then.
         // These resources deliberately survive until process exit under thread exhaustion.
-        let cleanup = std::mem::ManuallyDrop::new((self.worker.take(), runtime));
+        let cleanup = std::mem::ManuallyDrop::new((self.worker.take(), runtime, session_worker));
         if let Ok(worker) = std::thread::Builder::new()
             .name("local-agent-cleanup".into())
             .spawn(move || {
-                let (startup, runtime) = std::mem::ManuallyDrop::into_inner(cleanup);
+                let (startup, runtime, session_worker) =
+                    std::mem::ManuallyDrop::into_inner(cleanup);
                 if let Some(startup) = startup {
                     drop(startup.join());
+                }
+                if let Some(worker) = session_worker {
+                    worker.finish();
                 }
                 drop(runtime);
             })

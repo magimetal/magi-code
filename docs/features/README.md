@@ -43,7 +43,7 @@ This reference defines exact settings, limits, storage behavior, integration con
 - [Tools and safety model](tools-and-safety.md): built-in tools, examples, and limits.
 - [Code Mode](code-mode.md): JavaScript tool batches enabled by default, compact inventory, limits, and recovery.
 - [MCP stdio and HTTP tools](mcp-stdio-tools.md): connect external tool servers.
-- [Local-agent stdio protocol](local-agent-protocol.md): shared runtime readiness, bounded child lifecycle, and reserved session/turn contract.
+- [Local-agent stdio protocol](local-agent-protocol.md): shared runtime readiness, owned sessions, bounded chat history and child lifecycle; reserved turn/approval contract.
 - [LSP diagnostics](lsp-diagnostics.md): get language-server feedback after edits.
 - [Tool-call hooks](tool-call-hooks.md): run local scripts around tool calls and messages.
 - [Jev and internal tooling](jev-and-internal-tooling.md): configure skill suggestions, command and prose checks, prompt injection protection, completion verification, and cache handling.

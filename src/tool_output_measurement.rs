@@ -628,7 +628,7 @@ mod tests {
         let sessions = temp.path().join("sessions");
         let mut malformed =
             serde_json::from_str::<Value>(&event_with_content("malformed")).unwrap();
-        malformed.as_object_mut().unwrap().remove("cwd");
+        malformed.as_object_mut().unwrap().remove("timestamp");
         let lines = vec![
             event_with_payload(json!({"call_id":"missing-result"})),
             event_with_payload(json!({

@@ -152,7 +152,14 @@ fn handshake_preflights_capabilities_then_shared_runtime_status_and_shutdown() {
     assert_eq!(frames[1]["error"]["code"], "unsupported_capability");
     assert_eq!(
         frames[2]["result"]["capabilities"],
-        json!(["initialize", "status", "shutdown"])
+        json!([
+            "initialize",
+            "status",
+            "shutdown",
+            "session.create",
+            "session.open",
+            "history.page"
+        ])
     );
     assert_eq!(frames[3]["result"]["readiness"], "ready");
     assert_eq!(frames[3]["result"]["provider"], "fixture");
@@ -611,4 +618,220 @@ fn startup_reports_missing_auth_and_invalid_selected_profile_without_raw_errors(
             .unwrap();
         assert!(stderr.is_empty());
     }
+}
+
+#[test]
+fn session_protocol_owns_lazy_handles_exact_resume_and_cross_process_writers() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let mut owner = launch(&temp);
+    let home = temp.path().join("absent-home");
+    let root = home.join("sessions");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let text = "🙂\n\t\"\\".repeat(20_000);
+    let id = "durable-wire-fixture";
+    let path = root.join(format!("{id}.jsonl"));
+    let events = [
+        ("user_input", text.clone()),
+        ("assistant_chunk", "one copy".into()),
+        ("assistant_output", "one copy".into()),
+    ];
+    let bytes = events
+        .into_iter()
+        .map(|(kind, text)| {
+            serde_json::to_string(&json!({
+                "event_type":kind,"timestamp":"2026-01-01T00:00:00Z", "session_id":id,
+                "cwd":temp.path().canonicalize().unwrap(), "payload":{"text":text}
+            }))
+            .unwrap()
+                + "\n"
+        })
+        .collect::<String>();
+    std::fs::write(&path, bytes).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let mut follower = launch(&temp);
+    let mut restarted = launch(&temp);
+    let pipes = [&mut owner, &mut follower, &mut restarted]
+        .into_iter()
+        .map(|child| {
+            (
+                child.stdin.take().unwrap(),
+                BufReader::new(child.stdout.take().unwrap()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let consumer = thread::spawn(move || {
+        let mut clients = pipes;
+        let mut sequence = 0;
+        let mut send = |index: usize, method: &str, params: Value| {
+            sequence += 1;
+            let (stdin, stdout) = &mut clients[index];
+            stdin
+                .write_all(&request(&format!("r{sequence}"), method, params))
+                .unwrap();
+            read_response(stdout)
+        };
+        for index in 0..3 {
+            assert_eq!(
+                send(index, "session.create", json!({}))["error"]["code"],
+                "not_initialized"
+            );
+            assert_eq!(
+                send(
+                    index,
+                    "initialize",
+                    json!({"required_capabilities":["session.create","session.open","history.page"]})
+                )["result"]["status"]["readiness"],
+                "ready"
+            );
+        }
+        let lazy = send(0, "session.create", json!({}))["result"].clone();
+        assert_eq!(lazy["durable"], false);
+        assert!(
+            !root
+                .join(format!("{}.jsonl", lazy["session_id"].as_str().unwrap()))
+                .exists()
+        );
+        let again =
+            send(0, "session.open", json!({"session_id":lazy["session_id"]}))["result"].clone();
+        assert_eq!(again["durable"], false);
+        assert_eq!(
+            send(1, "session.open", json!({"session_id":lazy["session_id"]}))["error"]["code"],
+            "session_missing"
+        );
+        assert_eq!(
+            send(
+                0,
+                "history.page",
+                json!({"session_id":lazy["session_id"],"revision":lazy["revision"],"cursor":null})
+            )["error"]["code"],
+            "stale_revision"
+        );
+        let opened = send(0, "session.open", json!({"session_id":id}))["result"].clone();
+        assert_eq!(opened["durable"], true);
+        assert_eq!(send(0, "status", json!({}))["result"]["session_id"], id);
+        assert_eq!(
+            send(1, "session.open", json!({"session_id":id}))["error"]["code"],
+            "session_busy"
+        );
+        assert_eq!(
+            send(0, "session.open", json!({"session_id":"missing"}))["error"]["code"],
+            "session_missing"
+        );
+        assert_eq!(
+            send(0, "session.open", json!({"session_id":"../escape"}))["error"]["code"],
+            "invalid_params"
+        );
+        let mut cursor = Value::Null;
+        let mut reconstructed = String::new();
+        let mut assistant_copies = 0;
+        loop {
+            let response = send(
+                0,
+                "history.page",
+                json!({"session_id":id,"revision":opened["revision"],"cursor":cursor}),
+            );
+            assert!(serde_json::to_vec(&response).unwrap().len() <= 65_536);
+            let page = &response["result"];
+            assert!(serde_json::to_vec(page).unwrap().len() <= 32_768);
+            for entry in page["entries"].as_array().unwrap() {
+                if entry["kind"] == "user" {
+                    reconstructed.push_str(entry["text"].as_str().unwrap());
+                }
+                if entry["kind"] == "assistant" {
+                    assistant_copies += 1;
+                    assert_eq!(entry["text"], "one copy");
+                }
+            }
+            cursor = page["next_cursor"].clone();
+            if cursor.is_null() {
+                assert_eq!(page["complete"], true);
+                break;
+            }
+        }
+        assert_eq!(reconstructed, text);
+        assert_eq!(assistant_copies, 1);
+        assert!(send(0, "session.create", json!({})).get("result").is_some());
+        assert_eq!(
+            send(1, "session.open", json!({"session_id":id}))["result"]["durable"],
+            true
+        );
+        assert_eq!(
+            send(1, "shutdown", json!({}))["result"]["state"],
+            "stopping"
+        );
+        // Drain through EOF so cleanup releases writer before another process opens.
+        clients[1].1.read_to_end(&mut Vec::new()).unwrap();
+        let (stdin, stdout) = &mut clients[2];
+        stdin
+            .write_all(&request("resume", "session.open", json!({"session_id":id})))
+            .unwrap();
+        assert_eq!(read_response(stdout)["result"]["durable"], true);
+        stdin
+            .write_all(&request(
+                "lazy-gone",
+                "session.open",
+                json!({"session_id":lazy["session_id"]}),
+            ))
+            .unwrap();
+        assert_eq!(read_response(stdout)["error"]["code"], "session_missing");
+        for index in [0, 2] {
+            let (stdin, stdout) = &mut clients[index];
+            stdin
+                .write_all(&request("bye", "shutdown", json!({})))
+                .unwrap();
+            assert_eq!(read_response(stdout)["result"]["state"], "stopping");
+            stdout.read_to_end(&mut Vec::new()).unwrap();
+        }
+    });
+    for child in [&mut owner, &mut follower, &mut restarted] {
+        assert!(wait_bounded(child).success());
+    }
+    consumer.join().unwrap();
+}
+
+#[test]
+fn concurrent_session_commands_reject_busy_and_shutdown_resolves_pending_operation() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut child = launch(&temp);
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let consumer = thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        stdin
+            .write_all(&request(
+                "init",
+                "initialize",
+                json!({"required_capabilities":[]}),
+            ))
+            .unwrap();
+        assert!(read_response(&mut reader).get("result").is_some());
+        let commands = [
+            request("create", "session.create", json!({})),
+            request("overlap", "session.create", json!({})),
+            request("bye", "shutdown", json!({})),
+        ]
+        .concat();
+        stdin.write_all(&commands).unwrap();
+        let frames = (0..3)
+            .map(|_| read_response(&mut reader))
+            .collect::<Vec<_>>();
+        let response = |id| frames.iter().find(|f| f["id"] == id).unwrap();
+        assert_eq!(response("overlap")["error"]["code"], "busy");
+        assert_eq!(response("bye")["result"]["state"], "stopping");
+        assert_eq!(response("create")["error"]["code"], "operation_cancelled");
+        reader.read_to_end(&mut Vec::new()).unwrap();
+    });
+    assert!(wait_bounded(&mut child).success());
+    consumer.join().unwrap();
+    assert!(
+        !std::fs::read_dir(temp.path().join("absent-home/sessions"))
+            .unwrap()
+            .any(|e| e
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "jsonl"))
+    );
 }

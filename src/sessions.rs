@@ -3,6 +3,7 @@
 //! helpers remain crate-private implementation details.
 
 pub(crate) mod active_time;
+pub(crate) mod chat;
 pub(crate) mod effects;
 mod event;
 mod export;
@@ -20,6 +21,8 @@ mod write;
 mod writer;
 
 pub(crate) use event::SessionEvent;
+#[cfg(unix)]
+pub(crate) use manager::SessionWriterBusy;
 pub use manager::{Session, SessionManager};
 pub use metadata::latest_session_title;
 pub(crate) use metadata::session_user_input_count;

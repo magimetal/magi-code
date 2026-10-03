@@ -77,6 +77,9 @@ pub(super) fn run() -> anyhow::Result<()> {
             if let Some(response) = connection.poll_startup() {
                 enqueue(&mut pending, response)?;
             }
+            if let Some(response) = connection.poll_session() {
+                enqueue(&mut pending, response)?;
+            }
         } else {
             connection.cancel_startup();
         }
