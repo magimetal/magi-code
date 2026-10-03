@@ -37,12 +37,18 @@ impl StartupResult {
         let result = (|| {
             cancellation.check().map_err(|_| "startup_cancelled")?;
             let paths = McPaths::resolve().map_err(|_| "configuration_invalid")?;
-            use sha2::{Digest, Sha256};
-            let identity =
-                serde_json::to_vec(&(&cwd, &paths.root)).map_err(|_| "configuration_invalid")?;
-            loaded.context_id = Some(crate::hex::lower_hex(Sha256::digest(identity)));
             let launch = LaunchContext::load(cwd, paths, CliConfigOverrides::default())
                 .map_err(|_| "configuration_invalid")?;
+            let canonical_root = launch
+                .config
+                .paths
+                .root
+                .canonicalize()
+                .map_err(|_| "configuration_invalid")?;
+            use sha2::{Digest, Sha256};
+            let identity = serde_json::to_vec(&(&launch.cwd, &canonical_root))
+                .map_err(|_| "configuration_invalid")?;
+            loaded.context_id = Some(crate::hex::lower_hex(Sha256::digest(identity)));
             loaded.selection = Some(ProviderSelection::from_config_without_auth(&launch.config));
             let policy = StartupPolicy::load(
                 &launch.settings,

@@ -27,6 +27,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Canonicalize the admitted local-agent storage root after normal startup directory creation so equivalent `MC_HOME` aliases retain the same context identity (#846). Previously noncanonical root spellings yield a different digest on the next child launch; canonical spellings remain unchanged. No request replay or automatic conversation substitution.
 - Preserve cancellation when Stop or EOF interrupts a Bash approval, instead of classifying default-deny as execution failure (#824).
 
 ### Documentation
