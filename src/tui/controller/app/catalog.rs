@@ -97,7 +97,7 @@ impl MissionControlApp {
         let model_id = model_id.to_string();
         let session = self.state.current_session.clone();
         let cwd = self.state.cwd.clone();
-        let sender = self.session_events.clone();
+        let sender = self.events.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let worker_session_id = session_id.clone();
@@ -331,32 +331,12 @@ impl MissionControlApp {
         errors
     }
 
-    pub(super) fn reap_model_catalog_worker(&mut self) {
-        if self
-            .model_catalog_worker
-            .as_ref()
-            .is_some_and(|worker| worker.is_finished())
-        {
-            self.join_model_catalog_worker();
-        }
-    }
-
-    pub(super) fn join_model_catalog_worker(&mut self) {
-        if let Some(worker) = self.model_catalog_worker.take() {
-            let _ = worker.join();
-        }
-    }
-
     pub(crate) fn open_model_picker(
         &mut self,
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        self.reap_model_catalog_worker();
-        if self.settings_persistence.catalog_pending()
-            || self.model_catalog_loading
-            || self.model_catalog_worker.is_some()
-        {
+        if self.settings_persistence.catalog_pending() || self.model_catalog_loading {
             ui_state.status = "model catalog refresh already in progress".into();
             return;
         }
@@ -383,8 +363,9 @@ impl MissionControlApp {
         let request_id = self.next_model_catalog_request_id;
         ui_state.pending_model_catalog_request_id = Some(request_id);
         let paths = self.config.paths.clone();
-        let sender = self.session_events.clone();
-        self.model_catalog_worker = Some(thread::spawn(move || {
+        let sender = self.events.clone();
+        // fire-and-forget: model catalog load is short-lived; completion returns through TUI channel with request id.
+        thread::spawn(move || {
             let agg = crate::model_catalog::load_aggregated_catalog(
                 &paths,
                 crate::model_catalog::CachePreference::CacheOnly,
@@ -410,7 +391,7 @@ impl MissionControlApp {
                     visible_rows,
                 },
             );
-        }));
+        });
     }
 }
 
@@ -425,7 +406,7 @@ mod tests {
             let temp = tempfile::TempDir::new().unwrap();
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             listener.set_nonblocking(true).unwrap();
-            let (sender, _receiver) = crossbeam_channel::bounded(8);
+            let (sender, receiver) = crossbeam_channel::bounded(8);
             let mut app = test_app(&temp, sender);
             let paths = app.config.paths.clone();
             let settings: crate::config::Settings = serde_json::from_value(serde_json::json!({
@@ -455,10 +436,8 @@ mod tests {
             }
             let mut ui = state::MissionControlState::default();
             app.open_model_picker(&mut ui, test_area());
-            let TuiEvent::ModelCatalog { result, .. } = app
-                .session_receiver
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap()
+            let TuiEvent::ModelCatalog { result, .. } =
+                receiver.recv_timeout(Duration::from_secs(5)).unwrap()
             else {
                 panic!("expected cached catalog completion");
             };

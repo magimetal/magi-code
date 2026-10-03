@@ -171,7 +171,6 @@ pub(super) fn collect_child(
         let Some(child) = open_existing_named(child_root, &format!("{child_id}.jsonl"))? else {
             return Ok(None);
         };
-        super::format::ensure_supported_session_format(&child, child_id)?;
         let child_length = checked_source_length(child.metadata()?.len())?;
         let child_children = discover_children(
             &child,
@@ -310,15 +309,6 @@ pub(super) fn collect_history(
                 continue;
             }
         };
-        if let Err(error) = super::format::ensure_supported_session_format(&file, session_id) {
-            if fatal {
-                return Err(error);
-            }
-            manifest.warnings.push(format!(
-                "skipped incompatible session {session_id} history generation {generation}"
-            ));
-            continue;
-        }
         let length = checked_source_length(file.metadata()?.len())?;
         cancellation.check()?;
         let children = discover_children(

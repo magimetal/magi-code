@@ -18,7 +18,7 @@ impl MissionControlApp {
         let payload = serde_json::to_value(preferences)?;
         self.preference_save_worker = Some(super::completion_worker::CompletionWorker::spawn(
             "magi-session-preferences",
-            self.session_events.clone(),
+            self.events.clone(),
             move || {
                 record_session_event(
                     Some(&session),

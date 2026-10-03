@@ -83,22 +83,15 @@ struct LedgerIoMetrics {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CheckpointStore {
     pub(super) root: PathBuf,
-    pub(super) instance: Option<std::sync::Arc<crate::workspaces::runtime::InstanceContext>>,
 }
 
 impl CheckpointStore {
     pub(crate) fn new(root: PathBuf) -> Self {
-        Self {
-            root,
-            instance: None,
-        }
+        Self { root }
     }
 
     pub(crate) fn from_paths(paths: &McPaths) -> Self {
-        Self {
-            root: paths.checkpoints.clone(),
-            instance: paths.instance.clone(),
-        }
+        Self::new(paths.checkpoints.clone())
     }
 
     pub(crate) fn copy_before_turn(

@@ -63,10 +63,6 @@ Only global settings can approve servers. Project settings cannot approve themse
 
 Approval is tied only to the canonical source path and server name, not a definition fingerprint. Editing a definition at the same path and name retains approval; review those edits before the next launch.
 
-Workspace instances read each copied root's `.mcp.json` plus `CONFIG_DIR/.mcp.json`. Root server routes use `r<escaped-alias-length>-<escaped-alias>-<name>`; alias `-` becomes `-h` and `_` becomes `-u`. Global routes use `global-<name>`, so a root cannot replace a global server. Qualified tool names still have the 64-byte limit; aliases reduce the space available for server/tool names, and oversized routes fail rather than truncate.
-
-Root approval uses the canonical original `.mcp.json` source path and `instance:<INSTANCE_ID>/<name>` in global approvals. Global servers retain their canonical global source/name approval keys. Clones, rewind forks, root revisions and canonical source-path changes do not inherit root approval. Stdio root servers run in their copied root; global servers run in `CONFIG_DIR`. Workspace settings and copied definition bytes cannot grant approval.
-
 
 | Field | Behavior |
 | --- | --- |

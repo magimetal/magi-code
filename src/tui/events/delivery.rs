@@ -2,6 +2,7 @@ use crate::{
     output::{ActivityEvent, OutputEvent},
     tui::{TuiEvent, send_best_effort, send_critical},
 };
+use crossbeam_channel::Sender;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tui) enum EventDelivery {
@@ -59,7 +60,6 @@ pub(super) fn activity_event_delivery(event: &ActivityEvent) -> EventDelivery {
 
 pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
     match event {
-        TuiEvent::RuntimeEvent { event, .. } => tui_event_delivery(event),
         TuiEvent::WorkerOutcomeReady => EventDelivery::BestEffort,
         TuiEvent::Output(event) => output_event_delivery(event),
         TuiEvent::Activity(event) => activity_event_delivery(event),
@@ -92,7 +92,7 @@ pub(in crate::tui) fn tui_event_delivery(event: &TuiEvent) -> EventDelivery {
 }
 
 pub(in crate::tui) fn send_tui_event(
-    sender: &impl crate::tui::runtime_events::EventSender,
+    sender: &Sender<TuiEvent>,
     event: TuiEvent,
 ) -> anyhow::Result<()> {
     match tui_event_delivery(&event) {

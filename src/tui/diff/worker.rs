@@ -32,17 +32,11 @@ pub(crate) struct DiffWorker {
     active: bool,
     cache: Arc<std::sync::Mutex<diff_review::SnapshotCache>>,
     projections: Arc<std::sync::Mutex<super::projection::ProjectionCache>>,
-    instance: Option<Arc<crate::workspaces::runtime::InstanceContext>>,
-    state_dir: PathBuf,
 }
 
 impl DiffWorker {
     pub(crate) fn is_pending(&self) -> bool {
         self.task.is_some()
-    }
-    pub(crate) fn bind_paths(&mut self, paths: &crate::config::McPaths) {
-        self.instance = paths.instance.clone();
-        self.state_dir = paths.state.clone();
     }
     pub(crate) fn poll(&mut self, page: &mut DiffPage, cwd: &Path, active: bool) -> bool {
         let mut changed = false;
@@ -184,59 +178,43 @@ impl DiffWorker {
             .map(|file| file.path.clone());
         let cache = Arc::clone(&self.cache);
         let projections = Arc::clone(&self.projections);
-        let instance = self.instance.clone();
-        let state_dir = self.state_dir.clone();
         match thread::Builder::new()
             .name("magi-diff-review".into())
             .spawn(move || {
                 if notification_only {
-                    return Outcome::Notification(if let Some(instance) = &instance {
-                        diff_review::instance::instance_fingerprint(instance, &token)
-                    } else {
-                        diff_review::change_fingerprint(&path, &token)
-                    });
+                    return Outcome::Notification(diff_review::change_fingerprint(&path, &token));
                 }
                 let mutation = change.map(|change| {
                     if token.is_canceled() {
                         Err("Comment update canceled".into())
-                    } else if let Some(instance) = &instance {
-                        diff_review::instance::save_instance_comment(
-                            instance, &state_dir, change, &token,
-                        )
                     } else {
                         diff_review::save_comment(&path, change, &token)
                     }
                 });
-                let prepare = |source| {
-                    let mut projections = projections
-                        .lock()
-                        .map_err(|_| "Diff projection cache lock poisoned".to_owned())?;
-                    PreparedSnapshot::prepare(
-                        source,
-                        if full_refresh {
-                            None
-                        } else {
-                            previous.as_deref()
-                        },
-                        selected_path.as_deref(),
-                        &token,
-                        &mut projections,
-                    )
-                    .map_err(|error| error.to_string())
-                };
                 let snapshot = if token.is_canceled() {
                     Err("Diff refresh canceled".into())
-                } else if let Some(instance) = &instance {
-                    diff_review::instance::load_instance_snapshot(instance, &state_dir, &token)
-                        .and_then(|(source, fingerprint)| {
-                            Ok((Arc::new(prepare(source)?), fingerprint))
-                        })
                 } else {
                     cache
                         .lock()
                         .map_err(|_| "Diff cache lock poisoned".to_owned())
                         .and_then(|mut cache| {
-                            load_and_prepare_snapshot(&path, &token, &mut cache, prepare)
+                            load_and_prepare_snapshot(&path, &token, &mut cache, |source| {
+                                let mut projections = projections.lock().map_err(|_| {
+                                    "Diff projection cache lock poisoned".to_owned()
+                                })?;
+                                PreparedSnapshot::prepare(
+                                    source,
+                                    if full_refresh {
+                                        None
+                                    } else {
+                                        previous.as_deref()
+                                    },
+                                    selected_path.as_deref(),
+                                    &token,
+                                    &mut projections,
+                                )
+                                .map_err(|error| error.to_string())
+                            })
                         })
                 };
                 let (snapshot, fingerprint) = match snapshot {
@@ -300,8 +278,8 @@ impl Drop for DiffWorker {
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
         }
-        if let Some(task) = self.task.take() {
-            let _ = task.join();
+        if self.task.as_ref().is_some_and(|task| task.is_finished()) {
+            let _ = self.task.take().expect("finished worker").join();
         }
     }
 }

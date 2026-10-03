@@ -293,9 +293,6 @@ impl McpStdioTransport {
             ));
         }
         let mut command = Command::new(&config.command);
-        if let Some(cwd) = &config.cwd {
-            command.current_dir(cwd);
-        }
         command
             .args(&config.args)
             .stdin(Stdio::piped())
@@ -453,7 +450,6 @@ mod tests {
         timeout: Option<u64>,
     ) -> McpStdioServerConfig {
         let mut config = McpStdioServerConfig {
-            cwd: None,
             command: command.to_string(),
             args,
             env: std::collections::BTreeMap::new(),

@@ -2,7 +2,6 @@ pub(in crate::tui) mod delivery;
 
 use self::delivery::send_tui_event;
 use super::TuiEvent;
-use super::runtime_events::RuntimeEventSender;
 use crate::{
     agent::AgentOutputSink,
     output::{
@@ -11,11 +10,12 @@ use crate::{
     },
     tui::activity::{ReasoningSummaryGroup, sanitize_and_bound_preview},
 };
+use crossbeam_channel::Sender;
 
 const ASSISTANT_ACTIVITY_DELTA_BYTES: usize = 96;
 
 pub(crate) struct TuiOutputSink {
-    sender: RuntimeEventSender,
+    sender: Sender<TuiEvent>,
     activity_sender: ActivitySender,
     activity_namespace: String,
     reasoning_summary_group: ReasoningSummaryGroup,
@@ -30,12 +30,12 @@ pub(crate) struct TuiOutputSink {
 
 impl TuiOutputSink {
     pub(crate) fn new(
-        sender: impl Into<RuntimeEventSender>,
+        sender: Sender<TuiEvent>,
         activity_sender: ActivitySender,
         activity_namespace: String,
     ) -> Self {
         Self {
-            sender: sender.into(),
+            sender,
             activity_sender,
             activity_namespace,
             reasoning_summary_group: ReasoningSummaryGroup::default(),

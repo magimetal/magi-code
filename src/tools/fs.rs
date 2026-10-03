@@ -118,22 +118,6 @@ impl ToolRuntime {
         path: &str,
         policy: ExistingPathPolicy,
     ) -> anyhow::Result<PathBuf> {
-        if let Some(instance) = self.instance_context() {
-            let user_path = Path::new(path);
-            let canonical = self.cwd.join(user_path).canonicalize()?;
-            self.ensure_instance_data_path(&canonical, false)?;
-            if instance.root_for_path(&canonical).is_none()
-                && canonical != instance.cwd
-                && (!user_path.is_absolute() || !policy.allow_absolute_paths)
-            {
-                anyhow::bail!(
-                    "path '{}' is outside mapped roots ({})",
-                    canonical.display(),
-                    policy.setting_name
-                );
-            }
-            return Ok(canonical);
-        }
         resolve_existing_path_with_policy(&self.cwd, &self.cwd_canonical, path, policy)
     }
 
@@ -150,7 +134,6 @@ impl ToolRuntime {
         } else {
             self.cwd.join(user_path)
         };
-        self.ensure_instance_data_path(&lexical_normalize(&candidate), true)?;
         if let Ok(metadata) = fs::symlink_metadata(&candidate) {
             if metadata.file_type().is_symlink() {
                 anyhow::bail!(
@@ -159,7 +142,6 @@ impl ToolRuntime {
                 );
             }
             let canonical = candidate.canonicalize()?;
-            self.ensure_instance_data_path(&canonical, true)?;
             if !allow_absolute {
                 self.ensure_inside_with_setting(&canonical, "tools.write.absolute_paths")?;
             }
@@ -167,8 +149,12 @@ impl ToolRuntime {
         }
 
         let normalized = lexical_normalize(&candidate);
-        if !allow_absolute {
-            self.ensure_inside_with_setting(&normalized, "tools.write.absolute_paths")?;
+        if !allow_absolute && !normalized.starts_with(&self.cwd_canonical) {
+            anyhow::bail!(
+                "path '{}' escapes cwd '{}' (set tools.write.absolute_paths=true to allow absolute paths)",
+                normalized.display(),
+                self.cwd_canonical.display()
+            );
         }
 
         let parent = normalized
@@ -176,7 +162,6 @@ impl ToolRuntime {
             .ok_or_else(|| anyhow::anyhow!("path has no parent"))?;
         let existing_parent = nearest_existing_ancestor(parent)?;
         let parent_canonical = existing_parent.canonicalize()?;
-        self.ensure_instance_data_path(&parent_canonical, true)?;
         if !allow_absolute {
             self.ensure_inside_with_setting(&parent_canonical, "tools.write.absolute_paths")?;
         }
@@ -188,43 +173,12 @@ impl ToolRuntime {
         canonical: &Path,
         setting_name: &str,
     ) -> anyhow::Result<()> {
-        let inside = self.instance_context().map_or_else(
-            || canonical.starts_with(&self.cwd_canonical),
-            |instance| instance.root_for_path(canonical).is_some(),
-        );
-        if !inside {
+        if !canonical.starts_with(&self.cwd_canonical) {
             anyhow::bail!(
                 "path '{}' escapes cwd '{}' ({} does not allow this path)",
                 canonical.display(),
                 self.cwd_canonical.display(),
                 setting_name
-            );
-        }
-        Ok(())
-    }
-
-    /// Instance containers and configuration records are not editable roots.
-    pub(super) fn ensure_instance_data_path(
-        &self,
-        path: &Path,
-        mutation: bool,
-    ) -> anyhow::Result<()> {
-        if let Some(paths) = &self.view_image_paths
-            && let Some(instance) = &paths.instance
-        {
-            let mapped = instance.root_for_path(path).is_some();
-            let config_root = paths
-                .root
-                .canonicalize()
-                .unwrap_or_else(|_| paths.root.clone());
-            anyhow::ensure!(
-                mapped || (!mutation && path == instance.cwd) || !path.starts_with(&config_root),
-                "path '{}' is instance control storage, not a mapped root",
-                path.display()
-            );
-            anyhow::ensure!(
-                !mutation || path != instance.cwd,
-                "instance container is not editable"
             );
         }
         Ok(())
@@ -239,7 +193,6 @@ impl ToolRuntime {
         // before replacement. This reduces accidental/symlink escapes but is not
         // a full OS sandbox against a malicious concurrent local filesystem race.
         let canonical = parent.canonicalize()?;
-        self.ensure_instance_data_path(&canonical, true)?;
         if allow_absolute_paths {
             return Ok(());
         }
@@ -731,14 +684,9 @@ impl ToolRuntime {
             return false;
         };
         matches!(
-            classify_snapshot_eligibility(path, self.checkpoint_root(), &context.paths),
+            classify_snapshot_eligibility(path, &self.cwd_canonical, &context.paths),
             SnapshotEligibility::Eligible
         )
-    }
-
-    fn checkpoint_root(&self) -> &Path {
-        self.instance_context()
-            .map_or(&self.cwd_canonical, |instance| instance.cwd.as_path())
     }
 
     pub(super) fn pre_snapshot_bytes(&self, path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
@@ -759,7 +707,7 @@ impl ToolRuntime {
             return;
         };
         if let Err(error) =
-            capture_file_snapshot(&context, self.checkpoint_root(), tool, path, pre, post)
+            capture_file_snapshot(&context, &self.cwd_canonical, tool, path, pre, post)
         {
             eprintln!(
                 "warning: checkpoint snapshot failed: {}",

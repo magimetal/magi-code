@@ -114,7 +114,6 @@ impl MissionControlApp {
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
         redraw_requested |= self.reap_session_maintenance(ui_state);
-        redraw_requested |= self.reap_session_loading(&mut drain_outcome.result, ui_state);
         redraw_requested |= self.reap_auth_worker(ui_state);
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
         redraw_requested |= self.reap_panel_layout_persistence(ui_state);

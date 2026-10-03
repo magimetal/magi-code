@@ -210,13 +210,11 @@ impl SessionManager {
             return Ok(SessionListReport {
                 summaries: Vec::new(),
                 diagnostics: Vec::new(),
-                incompatible_session_ids: Vec::new(),
             });
         }
         super::store::validate_session_root(&self.root)?;
         let mut summaries = Vec::new();
         let mut diagnostics = Vec::new();
-        let mut incompatible_session_ids = Vec::new();
         for entry in fs::read_dir(&self.root)? {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -252,21 +250,6 @@ impl SessionManager {
                 );
                 continue;
             }
-            match super::format::ensure_primary_session_format(&self.root, &id) {
-                Ok(()) => {}
-                Err(error) if super::format::is_incompatible_session_format_error(&error) => {
-                    incompatible_session_ids.push(id);
-                    continue;
-                }
-                Err(error) => {
-                    push_session_diagnostic(
-                        &mut diagnostics,
-                        Some(id),
-                        format!("failed to inspect session format: {error}"),
-                    );
-                    continue;
-                }
-            }
             let session = Session::new(id, path);
             match session_metadata_summary(session) {
                 Ok(summary) => summaries.push(summary),
@@ -282,11 +265,9 @@ impl SessionManager {
                 .cmp(&right.latest_activity_time)
                 .then_with(|| left.session.id.cmp(&right.session.id))
         });
-        incompatible_session_ids.sort();
         Ok(SessionListReport {
             summaries,
             diagnostics,
-            incompatible_session_ids,
         })
     }
 }
@@ -491,11 +472,6 @@ pub(crate) fn write_rotated_session_metadata(
 pub(crate) fn session_metadata_for_listing(
     session: &Session,
 ) -> anyhow::Result<SessionMetadataRecord> {
-    let root = session
-        .path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
-    super::format::ensure_primary_session_format(root, &session.id)?;
     if let Some(record) = read_session_metadata(session)? {
         cache_session_metadata(session, Some(record.clone()))?;
         return Ok(record);
@@ -683,11 +659,6 @@ pub(crate) struct SessionTitleMetadata {
 }
 
 pub(crate) fn session_title_metadata(session: &Session) -> anyhow::Result<SessionTitleMetadata> {
-    let root = session
-        .path
-        .parent()
-        .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
-    super::format::ensure_primary_session_format(root, &session.id)?;
     if let Some(record) = read_session_metadata(session)? {
         return Ok(SessionTitleMetadata {
             latest_title: record.latest_title,

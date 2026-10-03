@@ -669,8 +669,14 @@ fn maybe_append_lsp_diagnostics(
     if tool_name != tool_name::WRITE && tool_name != tool_name::HASH_EDIT {
         return;
     }
-    let Some(tools) = tools else { return };
-    let started = Instant::now();
+    let Some(manager) = tools.and_then(ToolRuntime::lsp_manager) else {
+        return;
+    };
+    if !manager.is_enabled() || !manager.inject_diagnostics_on_edit() {
+        return;
+    }
+
+    let deadline = Instant::now() + manager.edit_budget();
     for touched in touched_paths.iter().filter(|path| {
         matches!(
             path.kind,
@@ -680,13 +686,6 @@ fn maybe_append_lsp_diagnostics(
             && !path.is_dir
     }) {
         let path = &touched.canonical;
-        let Some(manager) = tools.lsp_manager_for_path(path) else {
-            continue;
-        };
-        if !manager.is_enabled() || !manager.inject_diagnostics_on_edit() {
-            continue;
-        }
-        let deadline = started + manager.edit_budget();
         let Ok(content) = std::fs::read_to_string(path) else {
             continue;
         };

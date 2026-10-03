@@ -58,7 +58,6 @@ pub struct ToolRuntime {
     pub(super) web_cache: Arc<Mutex<WebCache>>,
     pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
     lsp_manager: Option<Arc<LspManager>>,
-    root_lsp_managers: BTreeMap<PathBuf, Arc<LspManager>>,
     pub(super) disabled_tools: Arc<Mutex<HashSet<String>>>,
     pub(super) restricted_tools: HashSet<String>,
     pub(super) inspection: bool,
@@ -168,7 +167,6 @@ impl ToolRuntime {
             disabled_tools,
             restricted_tools: HashSet::new(),
             lsp_manager: None,
-            root_lsp_managers: BTreeMap::new(),
             inspection: false,
             task_scope: None,
         })
@@ -218,19 +216,10 @@ impl ToolRuntime {
         runtime.view_image_text_verbosity = shared_text_verbosity;
         runtime.view_image_codex_text_verbosity = codex_text_verbosity;
         if lsp_settings.enabled {
-            if let Some(instance) = &paths.instance {
-                for root in &instance.roots {
-                    runtime.root_lsp_managers.insert(
-                        root.copy.clone(),
-                        Arc::new(LspManager::new(lsp_settings.clone(), root.copy.clone())),
-                    );
-                }
-            } else {
-                runtime.lsp_manager = Some(Arc::new(LspManager::new(
-                    lsp_settings,
-                    runtime.cwd_canonical.clone(),
-                )));
-            }
+            runtime.lsp_manager = Some(Arc::new(LspManager::new(
+                lsp_settings,
+                runtime.cwd_canonical.clone(),
+            )));
         }
         if let Some(mcp) = mcp {
             runtime.mcp = Some(mcp);
@@ -404,14 +393,6 @@ impl ToolRuntime {
         Ok(self)
     }
 
-    pub(crate) fn clone_for_cwd(&self, cwd: &Path) -> anyhow::Result<Self> {
-        let mut cloned = self.clone_for_cwd_with_subagent_depth(cwd, self.subagent_depth)?;
-        cloned.task_scope = self.task_scope.clone();
-        cloned.checkpoint_context = self.checkpoint_context.clone();
-        cloned.subagents = self.subagents.clone();
-        Ok(cloned)
-    }
-
     pub fn clone_for_cwd_with_subagent_depth(
         &self,
         cwd: &Path,
@@ -466,7 +447,6 @@ impl ToolRuntime {
             disabled_tools: Arc::clone(&self.disabled_tools),
             restricted_tools: self.restricted_tools.clone(),
             lsp_manager,
-            root_lsp_managers: self.root_lsp_managers.clone(),
             inspection: self.inspection,
             task_scope: None,
         })
@@ -526,31 +506,8 @@ impl ToolRuntime {
         &self.cwd_canonical
     }
 
-    pub(crate) fn instance_context(&self) -> Option<&crate::workspaces::runtime::InstanceContext> {
-        self.view_image_paths.as_ref()?.instance.as_deref()
-    }
-
-    pub(crate) fn root_for_path(&self, path: &Path) -> Option<&Path> {
-        if let Some(instance) = self.instance_context() {
-            instance.root_for_path(path).map(|root| root.copy.as_path())
-        } else {
-            path.starts_with(&self.cwd_canonical)
-                .then_some(self.cwd_canonical.as_path())
-        }
-    }
-
     pub(crate) fn lsp_manager(&self) -> Option<&LspManager> {
         self.lsp_manager.as_deref()
-    }
-
-    pub(crate) fn lsp_manager_for_path(&self, path: &Path) -> Option<&LspManager> {
-        if self.instance_context().is_some() {
-            self.root_lsp_managers
-                .get(self.root_for_path(path)?)
-                .map(Arc::as_ref)
-        } else {
-            self.lsp_manager()
-        }
     }
 
     pub(crate) fn dynamic_tool_output_schemas(&self) -> std::collections::HashMap<String, Value> {
@@ -693,7 +650,6 @@ mod disabled_tool_tests {
         settings.mcp_servers.insert(
             "spawncheck".to_string(),
             crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
-                cwd: None,
                 command: "/bin/sh".to_string(),
                 args: vec![
                     "-c".to_string(),

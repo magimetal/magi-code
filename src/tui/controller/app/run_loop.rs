@@ -21,6 +21,7 @@ struct RunLoopState {
     clipboard: input::clipboard::Osc52Clipboard,
     drain_budget_state: DrainLoopBudgetState,
     input_priority_turn: bool,
+    diff_worker: crate::tui::diff::worker::DiffWorker,
 }
 
 enum TimerTick {
@@ -37,7 +38,6 @@ enum InputWait {
 impl MissionControlApp {
     pub(crate) fn run(&mut self, receiver: Receiver<TuiEvent>) -> Result<()> {
         let image_cell_pixels = terminal::graphics::detect_cell_pixels();
-        self.image_cell_pixels = image_cell_pixels;
         // The reader is ready before terminal takeover. Declaring it first
         // makes TerminalGuard restore the terminal before the bridge joins its
         // reader thread on every return path.
@@ -71,7 +71,6 @@ impl MissionControlApp {
         let (initial_prompt, initial_prompt_cursor) =
             initial_prompt_text_and_cursor(self.pending_initial_prompt.as_deref());
         let mut state = state::MissionControlState {
-            runtime_event_identity: Some(self.runtime_event_identity()),
             provider,
             model,
             provider_ready: self.state.auth_state.is_ready(),
@@ -171,6 +170,7 @@ impl MissionControlApp {
             clipboard: input::clipboard::Osc52Clipboard,
             drain_budget_state: DrainLoopBudgetState::default(),
             input_priority_turn: false,
+            diff_worker: crate::tui::diff::worker::DiffWorker::default(),
         })
     }
 
@@ -371,15 +371,14 @@ impl MissionControlApp {
         run_loop: &mut RunLoopState,
         skip_loop: bool,
     ) -> TimerTick {
-        self.diff_worker.bind_paths(&self.config.paths);
-        if self.diff_worker.poll(
+        if self.reap_preference_save(state) {
+            run_loop.redraw_intent.request_immediate();
+        }
+        if run_loop.diff_worker.poll(
             &mut state.diff,
             &self.state.cwd,
             state.right_column_tab == state::RightColumnTab::Diff,
         ) {
-            run_loop.redraw_intent.request_immediate();
-        }
-        if self.poll_sessions(state) {
             run_loop.redraw_intent.request_immediate();
         }
         if self.poll_side(state) {
@@ -544,8 +543,8 @@ impl MissionControlApp {
             || self.session_maintenance.is_pending()
             || self.system_prompt.is_pending()
             || self.footer_git_branch_worker.is_some()
+            || self.preference_save_worker.is_some()
             || self.side.is_pending()
-            || self.sessions_pending()
             || state.images.borrow().is_pending()
         {
             Some(
@@ -560,7 +559,7 @@ impl MissionControlApp {
         if self.state.current_session.is_some()
             || state.right_column_tab == state::RightColumnTab::Diff
             || state.diff.saving
-            || self.diff_worker.is_pending()
+            || run_loop.diff_worker.is_pending()
         {
             Some(
                 timeout

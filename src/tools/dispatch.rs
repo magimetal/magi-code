@@ -352,7 +352,7 @@ impl ToolRuntime {
             self.cwd.join(path_buf)
         };
         let canonical = resolved.canonicalize().ok()?;
-        let inside_root = self.root_for_path(&canonical).is_some();
+        let inside_root = canonical.starts_with(&self.cwd_canonical);
         let is_dir = canonical.is_dir();
         let self_authored_agents_md = self_authored_on_agents
             && canonical
@@ -545,7 +545,6 @@ mod tests {
         let mut env = std::collections::BTreeMap::new();
         env.insert("MCP_MOCK_MODE".to_string(), mode.to_string());
         crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
-            cwd: None,
             command: "sh".to_string(),
             args: vec![format!(
                 "{}/tests/fixtures/mcp/mock_stdio_server.sh",

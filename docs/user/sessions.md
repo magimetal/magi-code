@@ -18,24 +18,9 @@ magi-code --no-session
 
 Inside Mission Control, `/sessions` lists saved sessions and `/new` starts another one.
 
-Switching with `/sessions` or starting `/new` leaves running conversations active. Return to a session to see its output or answer its pending approval. Exiting cancels and waits for provider workers; an in-flight request may finish before shutdown returns.
+Wait for the current run to finish before using `/new` or `/sessions`. `/new` restores startup model and thinking defaults.
 
 Explicit `/model` and thinking choices belong to the current saved session, not global defaults. Resume uses cached model availability. If restoration fails, the destination default model remains active, a warning explains why, and the saved preference remains intact. Unsupported requested thinking resolves to the active model's supported default.
-
-## Isolated workspace sessions
-
-For an existing logical workspace record:
-
-```sh
-magi-code --workspace <WORKSPACE_ID>
-magi-code --workspace <WORKSPACE_ID> --instance <INSTANCE_ID>
-```
-
-The first command copies every workspace root into a new instance. The second attaches its saved copies and history. `--resume` and `--continue` also restore registered workspace context. Workspace records currently come from storage APIs; there is no workspace-creation command.
-
-Within a workspace, `/new` creates fresh copies without stopping another session. `/sessions` includes published empty instances. Tools use `<root_alias>/...` paths; Changes combines Git roots with alias-prefixed filenames. Project settings belong to the logical workspace record, not one copied root. Existing runtimes retain their settings snapshots; restart to apply edits consistently.
-
-While a bash approval waits, `Ctrl-S` opens sessions and `Ctrl-N` starts another session without answering it. Return to the original session to approve its exact pending request. Working copies are not a security sandbox: shell commands and explicitly permitted external paths can still reach other files.
 
 ## Manage context
 
@@ -50,8 +35,6 @@ Compaction uses a provider call and can consume quota.
 Enter `/changes` to inspect recorded change checkpoints. `/rewind` creates a new session from an earlier prompt and can restore tracked file state when a suitable checkpoint exists.
 
 Rewind does not truncate the original session. Review the result: external changes, shell side effects, and unsupported files may not be recoverable.
-
-Workspace conversation rewind creates another instance from the current copies. With file restoration enabled, only the fork's mapped roots change; the original copies remain intact.
 
 ## Export a session
 

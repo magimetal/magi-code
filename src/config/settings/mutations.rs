@@ -4,7 +4,8 @@ use crate::{
     config::{
         CustomProviderConfig, McPaths,
         settings_storage::{
-            insert_default_schema_ref_if_absent, read_settings_for_scope_json, update_settings_json,
+            insert_default_schema_ref_if_absent, read_settings_json_or_empty,
+            settings_path_for_scope, update_settings_json,
         },
         validate_custom_provider_id,
     },
@@ -279,7 +280,7 @@ pub(crate) fn scope_has_disabled_list(
     scope: SettingsScope,
     kind: SettingsListKind,
 ) -> anyhow::Result<bool> {
-    let raw = read_settings_for_scope_json(paths, scope)?;
+    let raw = read_settings_json_or_empty(&settings_path_for_scope(paths, scope))?;
     validate_settings_schema_version(&raw)?;
     Ok(match kind {
         SettingsListKind::Skills => has_path(raw.as_object(), &["knowledge", "skills", "disabled"]),

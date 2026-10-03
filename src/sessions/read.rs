@@ -34,10 +34,8 @@ fn open_session_file(session: &Session) -> anyhow::Result<fs::File> {
         .path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
-    let file = super::store::open_existing_primary(root, &session.id)?
-        .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))?;
-    super::format::ensure_supported_session_format(&file, &session.id)?;
-    Ok(file)
+    super::store::open_existing_primary(root, &session.id)?
+        .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))
 }
 
 #[derive(Debug)]
@@ -577,12 +575,9 @@ mod tests {
             json!({"index": 2}),
         );
         let padded_compact_len = serde_json::to_vec(&padded).unwrap().len();
-        let compact_padded = serde_json::to_string(&padded).unwrap();
-        let padded_line = format!(
-            "{},\"padding\":\"{}\"}}",
-            &compact_padded[..compact_padded.len() - 1],
-            "x".repeat(2048)
-        );
+        let mut padded_line = serde_json::to_value(&padded).unwrap();
+        padded_line["padding"] = json!("x".repeat(2048));
+        let padded_line = serde_json::to_string(&padded_line).unwrap();
         let recent_line = serde_json::to_string(&recent).unwrap();
         fs::create_dir_all(session.path().parent().unwrap()).unwrap();
         fs::write(session.path(), format!("{padded_line}\n{recent_line}\n")).unwrap();
@@ -777,7 +772,6 @@ mod tests {
         for index in 0..(MAX_TOLERANT_READ_DIAGNOSTICS + 10) {
             lines.push(format!("not json {index}"));
         }
-        lines[0] = "{\"format_version\":1,not json 0".to_string();
         fs::write(session.path(), lines.join("\n")).unwrap();
         crate::sessions::store::secure_test_session_root(session.path().parent().unwrap());
 
@@ -899,7 +893,7 @@ mod tests {
         fs::write(
             session.path(),
             format!(
-                "{{\"format_version\":1,{}\nmalformed tail secret-token-should-not-leak\n{}\n",
+                "{}\nmalformed tail secret-token-should-not-leak\n{}\n",
                 "x".repeat(2 * 1024 * 1024),
                 serde_json::to_string(&visible).unwrap(),
             ),

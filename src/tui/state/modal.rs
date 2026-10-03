@@ -44,7 +44,7 @@ pub(crate) use capability_picker::SubagentsModalState;
 pub(crate) use capability_picker::ToolToggleRow;
 pub(crate) use capability_picker::ToolsModalState;
 pub(crate) use rewind::RewindModalState;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 pub(crate) use system_prompt::SystemPromptCard;
 pub(crate) use system_prompt::SystemPromptModalState;
 use unicode_segmentation::UnicodeSegmentation;
@@ -99,7 +99,6 @@ pub(crate) struct ModalState {
     pub(crate) logout_picker: Option<LogoutPickerState>,
     pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
     pub(crate) bash_approval: Option<BashApprovalState>,
-    pending_bash_approvals: VecDeque<BashApprovalState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
     pub(crate) usage_modal: Option<UsageModalState>,
     pub(crate) rewind_modal: Option<RewindModalState>,

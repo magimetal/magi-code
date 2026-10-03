@@ -51,7 +51,7 @@ impl MissionControlApp {
         }
         let pruning = prune_arg.is_some();
         if pruning
-            && (self.pending_session_switch.is_some() || self.active_run || self.sessions_pending())
+            && (self.pending_session_switch.is_some() || self.active_run || self.worker.is_some())
         {
             ui.status = "cannot prune sessions while a prompt or session switch is running".into();
             return;
@@ -59,20 +59,6 @@ impl MissionControlApp {
         let manager = self.state.session_manager.clone();
         let active = self.state.active_session_id().map(str::to_owned);
         let cwd = self.state.cwd.clone();
-        let paths = self.config.paths.clone();
-        let parked = self
-            .parked_sessions
-            .values()
-            .filter_map(|parked| {
-                let id = parked.runtime.state.active_session_id()?.to_owned();
-                Some(state::SessionPickerRow {
-                    label: parked.ui.footer_session.clone(),
-                    is_current: false,
-                    id,
-                    preview: None,
-                })
-            })
-            .collect::<Vec<_>>();
         let handle = super::completion_worker::CompletionWorker::spawn(
             "magi-session-maintenance",
             self.events.clone(),
@@ -84,21 +70,8 @@ impl MissionControlApp {
                     "select session".into()
                 };
                 // Preserve the prune report even if the following listing fails.
-                let rows = crate::tui::sessions::commands::workspace_session_picker_rows(
-                    &manager,
-                    active.as_deref(),
-                    &paths,
-                    &cwd,
-                )
-                .map(|mut rows| {
-                    for row in parked {
-                        if !rows.iter().any(|existing| existing.id == row.id) {
-                            rows.push(row);
-                        }
-                    }
-                    rows
-                })
-                .map_err(|error| format!("failed to list sessions: {error}"));
+                let rows = session_picker_rows(&manager, active.as_deref(), &cwd)
+                    .map_err(|error| format!("failed to list sessions: {error}"));
                 Ok(SessionMaintenanceResult { status, rows })
             },
         );

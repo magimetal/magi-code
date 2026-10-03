@@ -290,8 +290,6 @@ pub(crate) struct MissionControlState {
     pub(crate) running_prompt: Option<RunningPromptState>,
     pub(crate) active_worker_id: Option<u64>,
     pub(crate) last_run_finished_worker_id: Option<u64>,
-    pub(crate) runtime_event_identity: Option<super::runtime_events::RuntimeEventIdentity>,
-    pub(crate) runtime_event_worker_id: Option<u64>,
     pub(crate) pending_steering_count: usize,
 
     // prompt affordances and transient UI overlays

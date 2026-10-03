@@ -65,65 +65,6 @@ pub fn discover_skills(roots: &SkillRoots) -> SkillDiscovery {
     discovery
 }
 
-pub(crate) fn discover_for_runtime(
-    paths: &crate::config::McPaths,
-    cwd: &Path,
-    additional: &[PathBuf],
-) -> SkillDiscovery {
-    let mut roots = SkillRoots::from_paths(&paths.root, cwd);
-    roots.additional_paths = additional.to_vec();
-    let Some(instance) = &paths.instance else {
-        return discover_skills(&roots);
-    };
-    roots.additional_paths = additional
-        .iter()
-        .map(|path| instance.map_source_path(path))
-        .collect();
-    let mut discovery = SkillDiscovery::default();
-    discover_root(&roots.legacy_agents_skills, &mut discovery);
-    discover_root(&roots.mc_skills, &mut discovery);
-    for path in &roots.additional_paths {
-        discover_additional_root(path, &mut discovery);
-    }
-    let mut repositories = Vec::new();
-    for root in &instance.roots {
-        let mut repo = SkillDiscovery::default();
-        discover_root(&root.copy.join(".agents/skills"), &mut repo);
-        discovery.diagnostics.extend(repo.diagnostics);
-        repositories.push((&root.alias, repo.skills));
-    }
-    for (alias, skills) in &repositories {
-        for (name, skill) in skills {
-            let duplicate = repositories
-                .iter()
-                .filter(|(_, skills)| skills.contains_key(name))
-                .count()
-                > 1;
-            let mut key = if duplicate {
-                format!("{alias}-{name}")
-            } else {
-                name.clone()
-            };
-            if duplicate {
-                let base = key.clone();
-                let mut suffix = 2;
-                while discovery.skills.contains_key(&key)
-                    || repositories
-                        .iter()
-                        .any(|(_, skills)| skills.contains_key(&key))
-                {
-                    key = format!("{base}-{suffix}");
-                    suffix += 1;
-                }
-            }
-            let mut skill = skill.clone();
-            skill.name = key.clone();
-            discovery.skills.insert(key, skill);
-        }
-    }
-    discovery
-}
-
 fn discover_additional_root(root: &Path, discovery: &mut SkillDiscovery) {
     if !root.is_absolute() {
         discovery.diagnostics.push(SkillDiagnostic {

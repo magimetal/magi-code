@@ -4,7 +4,7 @@ use super::super::tests::{
 use super::*;
 
 #[test]
-fn startup_restores_persisted_history_with_or_without_update_restart() {
+fn startup_restores_persisted_history_on_resume_and_update_restart() {
     for restart in [false, true] {
         let temp = tempfile::TempDir::new().unwrap();
         let (sender, receiver) = bounded::<TuiEvent>(16);
@@ -502,8 +502,8 @@ fn critical_readiness_allows_queued_prompt_while_decorative_worker_is_blocked() 
     assert!(app.worker.is_some());
     assert!(app.pending_startup_prompt.is_none());
 
-    release_sender.send(()).unwrap();
     app.cleanup_after_run().unwrap();
+    release_sender.send(()).unwrap();
     while !decorative_finished.load(Ordering::SeqCst) {
         thread::yield_now();
     }
@@ -1436,7 +1436,7 @@ fn queued_prompt_waits_for_paint_and_flush_then_launches_once() {
     {
         std::thread::yield_now();
     }
-    assert!(drain_tui_events(&app.session_receiver, &mut ui_state).run_finished);
+    assert!(drain_tui_events(&receiver, &mut ui_state).run_finished);
     assert!(app.finish_worker_if_ready(&mut ui_state));
     assert!(app.worker.is_none());
     assert!(!app.active_run);
@@ -1482,7 +1482,7 @@ fn launching_queued_prompt_preserves_a_draft_typed_after_capture() {
     {
         std::thread::yield_now();
     }
-    assert!(drain_tui_events(&app.session_receiver, &mut ui_state).run_finished);
+    assert!(drain_tui_events(&receiver, &mut ui_state).run_finished);
     assert!(app.finish_worker_if_ready(&mut ui_state));
     assert_eq!(ui_state.prompt_plain_text(), "new draft");
     assert!(ui_state.running_prompt.is_none());
@@ -1528,51 +1528,104 @@ fn initial_prompt_manual_enter_converts_candidate_without_duplicate_launch() {
     assert!(app.pending_startup_prompt.is_none());
 }
 #[test]
-fn cleanup_joins_canceled_startup_workers() {
-    for decorative in [false, true] {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, _receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let cancel = app.startup_cancel.clone();
-        let finished = Arc::new(AtomicBool::new(false));
-        let worker_finished = finished.clone();
-        let worker = thread::spawn(move || {
-            while !cancel.load(Ordering::SeqCst) {
-                thread::yield_now();
-            }
-            worker_finished.store(true, Ordering::SeqCst);
-        });
-        if decorative {
-            app.startup_decorative_worker = Some(worker);
-        } else {
-            app.startup_critical_worker = Some(worker);
-        }
-        app.cleanup_after_run().unwrap();
-        assert!(finished.load(Ordering::SeqCst));
-        assert!(app.startup_critical_worker.is_none());
-        assert!(app.startup_decorative_worker.is_none());
+fn cleanup_detaches_blocked_decorative_worker_within_bound() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let (release_sender, release_receiver) = bounded(1);
+    let started = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
+    let worker_started = Arc::clone(&started);
+    let worker_finished = Arc::clone(&finished);
+    app.startup_decorative_worker = Some(thread::spawn(move || {
+        worker_started.store(true, Ordering::SeqCst);
+        let _ = release_receiver.recv();
+        worker_finished.store(true, Ordering::SeqCst);
+    }));
+    while !started.load(Ordering::SeqCst) {
+        thread::yield_now();
+    }
+
+    let cleanup_started = Instant::now();
+    app.cleanup_after_run().unwrap();
+    assert!(
+        cleanup_started.elapsed()
+            < DECORATIVE_STARTUP_JOIN_GRACE_PERIOD + Duration::from_millis(250),
+        "decorative cleanup exceeded its bounded grace period"
+    );
+    assert!(!finished.load(Ordering::SeqCst));
+    assert!(app.startup_decorative_worker.is_none());
+
+    release_sender.send(()).unwrap();
+    while !finished.load(Ordering::SeqCst) {
+        thread::yield_now();
     }
 }
 
 #[test]
-fn cleanup_waits_for_canceled_provider_worker_instead_of_detaching_agent() {
+fn cleanup_detaches_critical_worker_after_bounded_grace_and_reports_error() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
+    let release = Arc::new(AtomicBool::new(false));
+    let started = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicBool::new(false));
+    let worker_release = Arc::clone(&release);
+    let worker_started = Arc::clone(&started);
+    let worker_finished = Arc::clone(&finished);
+    app.startup_critical_worker = Some(thread::spawn(move || {
+        worker_started.store(true, Ordering::SeqCst);
+        while !worker_release.load(Ordering::SeqCst) {
+            thread::yield_now();
+        }
+        worker_finished.store(true, Ordering::SeqCst);
+    }));
+    while !started.load(Ordering::SeqCst) {
+        thread::yield_now();
+    }
+
+    let cleanup_started = Instant::now();
+    let error = app.cleanup_after_run().unwrap_err().to_string();
+
+    assert!(
+        cleanup_started.elapsed() < WORKER_EXIT_JOIN_TIMEOUT + Duration::from_millis(250),
+        "critical cleanup exceeded its bounded grace period"
+    );
+    assert!(
+        error.contains("critical startup worker did not stop"),
+        "{error}"
+    );
+    assert!(error.contains("detached"), "{error}");
+    assert!(app.startup_cancel.load(Ordering::SeqCst));
+    assert!(app.startup_critical_worker.is_none());
+
+    assert!(!finished.load(Ordering::SeqCst));
+
+    release.store(true, Ordering::SeqCst);
+    while !finished.load(Ordering::SeqCst) {
+        thread::yield_now();
+    }
+}
+
+#[test]
+fn cleanup_detaches_provider_worker_after_bounded_grace_and_reports_error() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let mut app = test_app(&temp, sender);
+    let release = Arc::new(AtomicBool::new(false));
     let started = Arc::new(AtomicBool::new(false));
     let finished = Arc::new(AtomicBool::new(false));
     let provider_cancel = Arc::new(AtomicBool::new(false));
-    let worker_cancel = Arc::clone(&provider_cancel);
+    let worker_release = Arc::clone(&release);
     let worker_started = Arc::clone(&started);
     let worker_finished = Arc::clone(&finished);
     app.active_run = true;
     app.worker = Some(WorkerState {
         handle: thread::spawn(move || {
             worker_started.store(true, Ordering::SeqCst);
-            while !worker_cancel.load(Ordering::SeqCst) {
+            while !worker_release.load(Ordering::SeqCst) {
                 thread::yield_now();
             }
-            thread::sleep(WORKER_EXIT_JOIN_TIMEOUT + Duration::from_millis(10));
             worker_finished.store(true, Ordering::SeqCst);
         }),
         cancel: Arc::clone(&provider_cancel),
@@ -1587,11 +1640,25 @@ fn cleanup_waits_for_canceled_provider_worker_instead_of_detaching_agent() {
         thread::yield_now();
     }
 
-    app.cleanup_after_run().unwrap();
+    let cleanup_started = Instant::now();
+    let error = app.cleanup_after_run().unwrap_err().to_string();
+
+    assert!(
+        cleanup_started.elapsed() < WORKER_EXIT_JOIN_TIMEOUT + Duration::from_millis(250),
+        "provider cleanup exceeded its bounded grace period"
+    );
+    assert!(error.contains("provider worker did not stop"), "{error}");
+    assert!(error.contains("detached"), "{error}");
     assert!(provider_cancel.load(Ordering::SeqCst));
     assert!(app.worker.is_none());
     assert!(!app.active_run);
-    assert!(finished.load(Ordering::SeqCst));
+
+    assert!(!finished.load(Ordering::SeqCst));
+
+    release.store(true, Ordering::SeqCst);
+    while !finished.load(Ordering::SeqCst) {
+        thread::yield_now();
+    }
 }
 
 #[test]

@@ -120,15 +120,13 @@ pub(super) fn discover_and_record_subdir_context_items(
         return Ok(Vec::new());
     };
 
+    let root = tools.cwd_canonical();
     let claimed = state.claimed_mut();
     let mut subdir_context_items = Vec::new();
     for touched in touched_paths {
         if !touched.inside_root || touched.self_authored_agents_md {
             continue;
         }
-        let Some(root) = tools.root_for_path(&touched.canonical) else {
-            continue;
-        };
         let (discovered, diagnostics) =
             discover_subdir_instructions(&touched.canonical, root, claimed);
         for message in &diagnostics {

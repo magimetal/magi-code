@@ -16,7 +16,7 @@ pub(super) fn draw_bash_approval(frame: &mut Frame<'_>, area: Rect, state: &Miss
         "Bash Protection",
         PICKER_MODAL,
         state.theme,
-        "[Enter/a] allow · [Ctrl-S] sessions · [Ctrl-N] new",
+        "[Enter/a] allow",
         Some("[Esc/d] deny"),
     ) else {
         return;

@@ -414,7 +414,7 @@ fn session_preview_malformed_payload_is_sanitized() {
     fs::create_dir_all(session.path().parent().unwrap()).unwrap();
     fs::write(
         session.path(),
-        "{\"format_version\":1,not json with /tmp/private/path and sk-1234567890abcdef\n",
+        "not json with /tmp/private/path and sk-1234567890abcdef\n",
     )
     .unwrap();
 
@@ -553,7 +553,7 @@ fn selecting_session_tolerates_malformed_jsonl_lines() {
     fs::create_dir_all(target.path().parent().unwrap()).unwrap();
     fs::write(
         target.path(),
-        format!("{}\nnot json\n", serde_json::to_string(&prompt).unwrap()),
+        format!("not json\n{}\n", serde_json::to_string(&prompt).unwrap()),
     )
     .unwrap();
     crate::sessions::secure_test_session_root(target.path().parent().unwrap());
@@ -613,7 +613,7 @@ fn selecting_session_caps_malformed_jsonl_warnings() {
     let mut lines = (0..100)
         .map(|index| format!("not json {index}"))
         .collect::<Vec<_>>();
-    lines.insert(0, serde_json::to_string(&prompt).unwrap());
+    lines.push(serde_json::to_string(&prompt).unwrap());
     fs::write(target.path(), format!("{}\n", lines.join("\n"))).unwrap();
     crate::sessions::secure_test_session_root(target.path().parent().unwrap());
     let (_sender, receiver) = bounded::<TuiEvent>(4);
@@ -667,14 +667,7 @@ fn selecting_oversized_session_fails_before_hydration() {
             serde_json::json!({}),
         ))
         .unwrap();
-    fs::write(
-        target.path(),
-        format!(
-            "{{\"format_version\":1,{}",
-            "x".repeat(SESSION_SWITCH_MAX_BYTES)
-        ),
-    )
-    .unwrap();
+    fs::write(target.path(), "x".repeat(SESSION_SWITCH_MAX_BYTES + 1)).unwrap();
     crate::sessions::secure_test_session_root(target.path().parent().unwrap());
     let (_sender, receiver) = bounded::<TuiEvent>(4);
     let mut shell_state = ShellState::new(
@@ -1081,5 +1074,88 @@ fn session_preview_uses_completed_output_or_chunk_fallback() {
             panic!("{case}: expected ready preview");
         };
         assert_eq!(preview.most_recent.unwrap().text, expected, "{case}");
+    }
+}
+
+#[test]
+fn released_and_development_histories_remain_available_through_compaction() {
+    for development_fields in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let manager = SessionManager::new(temp.path().join("sessions"));
+        manager.create().unwrap();
+        let session = manager.open("released-session").unwrap();
+        // Released 0.95.3 field layout; do not generate this with current serializers.
+        let mut history =
+            include_str!("../../../../tests/fixtures/sessions/0.95.3.jsonl").to_owned();
+        if development_fields {
+            history = history.replace("{\"event_type\"", "{\"format_version\":1,\"event_type\"");
+        }
+        fs::write(session.path(), &history).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(session.path(), fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(manager.list().unwrap()[0].id(), session.id());
+        let rows = session_picker_rows(&manager, None, Path::new("/project")).unwrap();
+        assert_eq!(rows[0].id, session.id());
+        let state::SessionPreviewState::Ready(preview) = load_session_preview(&session) else {
+            panic!("history preview unavailable");
+        };
+        assert_eq!(preview.first.text, "Review existing history");
+        assert_eq!(
+            preview.most_recent.unwrap().text,
+            "History remains available"
+        );
+        let resumed = manager.open_existing(session.id()).unwrap();
+        let loaded = load_admitted_session_switch(resumed.clone(), None, None).unwrap();
+        assert!(!loaded.snapshot.transcript.is_empty());
+        let replay = crate::context::build_conversation_replay(Some(&resumed)).unwrap();
+        assert!(replay.items.iter().any(|item| matches!(item,
+            crate::context::ProviderConversationItem::Message(message)
+                if message.content == "Review existing history")));
+        #[cfg(unix)]
+        {
+            use std::io::Read;
+            let destination = temp.path().join("history.zip");
+            crate::sessions::export_session(&manager, &resumed, &destination).unwrap();
+            let mut archive = zip::ZipArchive::new(fs::File::open(destination).unwrap()).unwrap();
+            let mut exported = String::new();
+            archive
+                .by_name("released-session.jsonl")
+                .unwrap()
+                .read_to_string(&mut exported)
+                .unwrap();
+            assert_eq!(exported, history);
+        }
+        crate::sessions::record_session_event(
+            Some(&resumed),
+            temp.path(),
+            SessionEventKind::UserInput,
+            serde_json::json!({"text": "Continue history"}),
+        )
+        .unwrap();
+        let appended = fs::read_to_string(session.path()).unwrap();
+        assert!(appended.starts_with(&history));
+        let appended_event: serde_json::Value =
+            serde_json::from_str(appended.lines().last().unwrap()).unwrap();
+        assert!(appended_event.get("format_version").is_none());
+        let cutoff = fs::metadata(session.path()).unwrap().len();
+        let snapshot = resumed.prepare_compaction_snapshot().unwrap();
+        crate::sessions::record_session_compaction_at_byte_offset_with_snapshot(
+            &resumed,
+            temp.path(),
+            "Existing history summary",
+            "local",
+            "model",
+            cutoff,
+            snapshot,
+        )
+        .unwrap();
+        assert_eq!(
+            resumed.read_events().unwrap()[0].payload["summary"],
+            "Existing history summary"
+        );
+        assert_eq!(manager.list().unwrap().len(), 1);
     }
 }
