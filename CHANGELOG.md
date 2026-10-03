@@ -17,6 +17,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Group shell, prose, and prompt-injection assessments under `protection` without behavior changes (#830).
 - Move provider credential readiness, Codex OAuth and login under `auth`, preserving storage and refresh behavior (#828).
 
+### Documentation
+
+- Document Mission Control's shared-layer versus single-feature organizing rule (#831).
+
 ## [0.96.0] - 2026-10-03
 
 ### Added

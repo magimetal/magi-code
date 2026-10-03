@@ -3,6 +3,12 @@
 
 Mission Control connects terminal input, worker events, and display projections.
 
+## Organizing code
+
+- Code shared by several features belongs in layer folders: `state/`, `render/`, `controller/`, `input/`, `events/`.
+- Code used by one feature belongs in that feature's folder: `sessions/`, `settings_editor/`, `prompt_editor/`, `diff/`, `transcript_cards/`, and similar owners.
+- Standalone `src/tui/foo.rs` is fine when several layers or features use it. Shared standalone modules stay in place; do not move them into one consumer's folder.
+
 ## Where to look
 
 | Task | Location |
