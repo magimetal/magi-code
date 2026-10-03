@@ -170,7 +170,7 @@ fn code_mode_batches_hidden_tools_and_replays_only_parent_with_mutations() {
             _ => None,
         })
         .unwrap();
-    let detail = crate::tool_display::tool_activity_detail(
+    let detail = crate::output::tool_display::tool_activity_detail(
         call,
         result,
         "code_mode",

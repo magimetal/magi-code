@@ -1,9 +1,9 @@
 use crate::{
-    providers::ToolCall,
-    tool_display::{
+    output::tool_display::{
         pending_tool_status, pending_tool_summary_metadata, should_show_pending_tool,
         tool_summary_metadata,
     },
+    providers::ToolCall,
     tools::ToolResult,
 };
 

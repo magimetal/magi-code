@@ -19,7 +19,7 @@
 | Lifecycle hooks | `hooks.rs`, `hooks/runtime.rs`, `hooks/payload.rs`, `hooks/records.rs` |
 | Language servers and post-edit diagnostics | `lsp.rs`, `lsp/` |
 | Display events and redaction versus semantic line projection | `output/` versus `rendering/`, `tui/` |
-| Tool-result display sanitization and metadata | `tool_display.rs`, `tool_display/{sanitize,json_scan,metadata,subagents,summary}.rs` |
+| Tool-result display sanitization and metadata | `output/tool_display.rs`, `output/tool_display/{sanitize,json_scan,metadata,subagents,summary}.rs` |
 | Appearance selection and theme roles | `appearance.rs`; roles/styles/gradients: `appearance/roles.rs` |
 | Checkpoint rewind plans, paths and file mutations | `checkpoints/rewind.rs`, `checkpoints/rewind/{model,plan,paths,fs_ops,mutations,execution}.rs` |
 | Shared active state and platform-shell spawning | `shell.rs`, `shell/runtime.rs`, `shell/child_pipe_writer.rs` |

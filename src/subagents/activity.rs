@@ -518,7 +518,9 @@ impl AgentOutputSink for SubagentActivitySink {
                 let status = crate::output::pending_activity_status(&call);
                 self.activity_event(ActivityEvent::ToolStartedDetail {
                     id: ActivityId::new(call.id.clone()),
-                    detail: crate::tool_display::tool_activity_detail_pending(&call, label, status),
+                    detail: crate::output::tool_display::tool_activity_detail_pending(
+                        &call, label, status,
+                    ),
                 })
             }
             OutputEvent::ToolResult {
@@ -536,7 +538,7 @@ impl AgentOutputSink for SubagentActivitySink {
                 };
                 self.activity_event(ActivityEvent::ToolResultDetail {
                     id: ActivityId::new(call.id.clone()),
-                    detail: crate::tool_display::tool_activity_detail(
+                    detail: crate::output::tool_display::tool_activity_detail(
                         &call,
                         &result,
                         summary.label.clone(),

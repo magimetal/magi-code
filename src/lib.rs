@@ -45,7 +45,6 @@ mod summarizer;
 mod test_support;
 mod thinking;
 mod thread_join;
-mod tool_display;
 mod tool_output_measurement;
 mod tools;
 mod tui;

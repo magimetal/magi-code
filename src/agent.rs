@@ -92,6 +92,7 @@ use crate::{
     hex::lower_hex,
     hooks::{HookPhase, HookPolicyError, HookRuntime},
     instructions::InstructionFile,
+    output::tool_display::format_tool_block,
     output::{
         ActivityEvent, ActivityId, ActivitySender, ContextUsageSource, HookContextMetadata,
         InvocationMode, OutputEvent,
@@ -101,7 +102,6 @@ use crate::{
     },
     sessions::{Session, SessionEventKind, SessionReadDiagnostic, TurnStatus},
     skills::SkillDiscovery,
-    tool_display::format_tool_block,
     tools::{ToolResult, ToolRuntime},
 };
 use serde_json::json;

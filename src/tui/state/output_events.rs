@@ -198,7 +198,7 @@ impl MissionControlState {
                     let id = ActivityId::new(call.id.clone());
                     self.apply_activity_event(crate::output::ActivityEvent::ToolStartedDetail {
                         id,
-                        detail: crate::tool_display::tool_activity_detail_pending(
+                        detail: crate::output::tool_display::tool_activity_detail_pending(
                             call,
                             label,
                             crate::output::pending_activity_status(call),
@@ -229,7 +229,7 @@ impl MissionControlState {
                 if !call.id.trim().is_empty() {
                     self.apply_activity_event(crate::output::ActivityEvent::ToolResultDetail {
                         id: ActivityId::new(call.id.clone()),
-                        detail: crate::tool_display::tool_activity_detail(
+                        detail: crate::output::tool_display::tool_activity_detail(
                             call,
                             result,
                             summary.label.clone(),

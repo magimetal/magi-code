@@ -11,6 +11,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Add explicit `serve --stdio` local-agent handshake/status/shutdown with bounded JSON framing and a new versioned protocol contract (#820).
 - Share configuration, instructions, skills, profile selection and approved strict MCP startup between Mission Control and local-agent children; add asynchronous readiness, safe startup errors and bounded cancellation/cleanup (#821). Session/history and turn/approval wire operations remain unavailable pending #822/#823.
 
+### Changed
+
+- Move tool-result display formatting under `output::tool_display` without behavior changes (#829).
+
 ## [0.96.0] - 2026-10-03
 
 ### Added
