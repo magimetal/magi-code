@@ -68,34 +68,12 @@ where
     Ok(area)
 }
 
-fn bounded_startup_diagnostic(message: impl std::fmt::Display) -> String {
-    const MAX_STARTUP_DIAGNOSTIC_CHARS: usize = 512;
-    let sanitized = crate::output::sanitize_display_text(&message.to_string());
-    let normalized = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut bounded = normalized
-        .chars()
-        .take(MAX_STARTUP_DIAGNOSTIC_CHARS)
-        .collect::<String>();
-    if normalized.chars().count() > MAX_STARTUP_DIAGNOSTIC_CHARS {
-        bounded.pop();
-        bounded.push('…');
-    }
-    bounded
-}
+use crate::runtime_context::{bounded_startup_diagnostic, enabled_subagent_diagnostic};
 fn startup_failure_message(message: impl std::fmt::Display) -> String {
     format!(
         "Mission Control startup failed: {}",
         bounded_startup_diagnostic(message)
     )
-}
-fn enabled_subagent_diagnostic(
-    diagnostic: &crate::subagents::profiles::SubagentProfileDiagnostic,
-    disabled: &std::collections::HashSet<String>,
-) -> bool {
-    diagnostic.id.as_deref().is_some_and(|id| {
-        crate::subagents::profiles::validate_subagent_identity_id(id).is_ok()
-            && !disabled.contains(id)
-    })
 }
 
 fn load_startup_critical_data(
@@ -104,71 +82,23 @@ fn load_startup_critical_data(
     paths: crate::config::McPaths,
     cancellation: &crate::cancellation::AgentCancellation,
 ) -> anyhow::Result<TuiStartupCritical> {
-    let disabled_tools = crate::config::disabled_tool_names_from_settings(&settings)
-        .into_iter()
-        .collect::<std::collections::HashSet<_>>();
-    let disabled_subagent_profiles =
-        crate::config::disabled_subagent_profile_names_from_settings(&settings)
-            .into_iter()
-            .collect::<std::collections::HashSet<_>>();
-    let skills = filter_enabled_skills(
+    let policy = crate::runtime_context::StartupPolicy::load(
+        &settings,
         &discovered_skills,
-        &crate::config::disabled_skill_names_from_settings(&settings),
-    );
-    let subagent_profile_discovery =
-        crate::subagents::profiles::discover_subagent_profiles(&paths.subagents);
-    if let Some(diagnostic) = subagent_profile_discovery
-        .diagnostics
-        .iter()
-        .find(|diagnostic| enabled_subagent_diagnostic(diagnostic, &disabled_subagent_profiles))
-    {
-        let id = diagnostic.id.as_deref().unwrap_or("<unknown>");
-        anyhow::bail!(
-            "enabled subagent profile '{}' failed discovery: {}",
-            bounded_startup_diagnostic(id),
-            bounded_startup_diagnostic(&diagnostic.message)
-        );
-    }
-
-    let primary_agent_discovery =
-        crate::primary_agents::discover_primary_agent_profiles(&paths.primary_agents);
-    let persisted_resolution = resolve_persisted_primary_agent_selection(
-        settings.selected_primary_agent.as_deref(),
-        &primary_agent_discovery.profiles,
-    );
-    if settings.selected_primary_agent.is_some() && persisted_resolution.selected_id.is_none() {
-        let detail = persisted_resolution
-            .diagnostics
-            .first()
-            .map(|diagnostic| diagnostic.message.as_str())
-            .unwrap_or("stored primary agent selection is unavailable");
-        anyhow::bail!(
-            "stored primary agent selection is unavailable: {}",
-            bounded_startup_diagnostic(detail)
-        );
-    }
-
-    let mcp = (!settings.mcp_servers.is_empty())
-        .then(|| {
-            crate::mcp::manager::McpManager::from_settings_strict_cancellable(
-                &settings.mcp_servers,
-                Some(&paths.root),
-                cancellation,
-            )
-            .map(|manager| std::sync::Arc::new(std::sync::Mutex::new(manager)))
-        })
-        .transpose()?;
+        &paths,
+        cancellation,
+    )?;
 
     Ok(TuiStartupCritical {
         update_restart_history: None,
-        disabled_tools,
-        disabled_subagent_profiles,
-        skills,
-        subagent_profile_discovery,
-        primary_agent_discovery,
-        selected_primary_agent: persisted_resolution.selected_id,
+        disabled_tools: policy.disabled_tools,
+        disabled_subagent_profiles: policy.disabled_subagent_profiles,
+        skills: policy.skills,
+        subagent_profile_discovery: policy.subagent_profile_discovery,
+        primary_agent_discovery: policy.primary_agent_discovery,
+        selected_primary_agent: policy.selected_primary_agent,
         subagent_card_rows: settings.tui.subagent_card_rows(),
-        mcp,
+        mcp: policy.mcp,
     })
 }
 

@@ -73,6 +73,13 @@ pub(super) fn run() -> anyhow::Result<()> {
     let mut input = Vec::with_capacity(MAX_FRAME_BYTES);
     let mut closing = false;
     loop {
+        if !closing {
+            if let Some(response) = connection.poll_startup() {
+                enqueue(&mut pending, response)?;
+            }
+        } else {
+            connection.cancel_startup();
+        }
         if closing && pending.is_empty() {
             return Ok(());
         }
@@ -156,6 +163,7 @@ pub(super) fn run() -> anyhow::Result<()> {
                 unsafe { libc::read(libc::STDIN_FILENO, buffer.as_mut_ptr().cast(), buffer.len()) };
             if count == 0 {
                 closing = true;
+                connection.cancel_startup();
                 if !input.is_empty() {
                     enqueue(
                         &mut pending,
@@ -176,8 +184,13 @@ pub(super) fn run() -> anyhow::Result<()> {
                     if byte == b'\n' {
                         let (response, stop) = connection.receive(&input);
                         input.clear();
-                        enqueue(&mut pending, response)?;
+                        if let Some(response) = response {
+                            enqueue(&mut pending, response)?;
+                        }
                         if stop {
+                            if let Some(response) = connection.begin_shutdown() {
+                                enqueue(&mut pending, response)?;
+                            }
                             closing = true;
                             break;
                         }

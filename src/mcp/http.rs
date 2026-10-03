@@ -235,6 +235,10 @@ impl HttpConnection {
         );
     }
 
+    pub(crate) fn request_shutdown(&self) {
+        self.close();
+    }
+
     pub(crate) fn shutdown(&self) {
         // Closing a failed request must not skip the eventual join and session DELETE.
         let mut complete = self

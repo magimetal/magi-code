@@ -72,6 +72,13 @@ impl McpConnection {
         }
     }
 
+    fn request_shutdown(&self) {
+        match self {
+            Self::Stdio(connection) => connection.request_shutdown(),
+            Self::Http(connection) => connection.request_shutdown(),
+        }
+    }
+
     fn shutdown(&self) {
         match self {
             Self::Stdio(connection) => connection.shutdown(),
@@ -301,6 +308,10 @@ impl McpClient {
         })
         .map_err(McpError::transport)?;
         decode(self.send_request_cancellable(METHOD_TOOLS_CALL, Some(params), cancellation)?)
+    }
+
+    pub(crate) fn request_shutdown(&self) {
+        self.connection.request_shutdown();
     }
 
     pub(crate) fn shutdown(&mut self) {

@@ -422,6 +422,11 @@ pub(crate) enum InvocationMode {
     )]
     Print,
     MissionControl,
+    #[cfg_attr(
+        all(not(unix), not(test)),
+        expect(dead_code, reason = "local-agent stdio requires Unix pipes")
+    )]
+    LocalAgent,
     Side,
     Subagent,
 }
@@ -431,6 +436,7 @@ impl InvocationMode {
         match self {
             Self::Print => "print",
             Self::MissionControl => "mission_control",
+            Self::LocalAgent => "local_agent",
             Self::Side => "side",
             Self::Subagent => "subagent",
         }

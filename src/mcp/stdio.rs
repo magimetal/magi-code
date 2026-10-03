@@ -152,7 +152,7 @@ impl StdioConnection {
                 .write(&encoded, started + self.timeout, cancellation)
         {
             let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-            self.close_after_inflight_failure();
+            self.request_shutdown();
             return Err(if started.elapsed() >= self.timeout {
                 McpError::Timeout {
                     seconds: self.timeout.as_secs(),
@@ -166,13 +166,13 @@ impl StdioConnection {
                 && let Err(error) = cancellation.check()
             {
                 let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                self.close_after_inflight_failure();
+                self.request_shutdown();
                 return Err(McpError::Transport(error.to_string()));
             }
             let remaining = self.timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
                 let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                self.close_after_inflight_failure();
+                self.request_shutdown();
                 return Err(McpError::Timeout {
                     seconds: self.timeout.as_secs(),
                 });
@@ -182,7 +182,7 @@ impl StdioConnection {
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                    self.close_after_inflight_failure();
+                    self.request_shutdown();
                     return Err(McpError::Transport(
                         "MCP reader thread disconnected before response".to_string(),
                     ));
@@ -207,16 +207,16 @@ impl StdioConnection {
             )
             .map_err(McpError::transport);
         if result.is_err() {
-            self.close_after_inflight_failure();
+            self.request_shutdown();
         }
         result
     }
 
-    fn close_after_inflight_failure(&self) {
+    pub(crate) fn request_shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         fail_pending(
             &self.pending,
-            McpError::Transport("MCP server closed after in-flight request failure".to_string()),
+            McpError::Transport("MCP server closed".to_string()),
         );
         self.transport.terminate();
     }
@@ -232,11 +232,7 @@ impl StdioConnection {
             .reader
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        self.closed.store(true, Ordering::SeqCst);
-        fail_pending(
-            &self.pending,
-            McpError::Transport("MCP server closed".to_string()),
-        );
+        self.request_shutdown();
         self.transport.shutdown();
         if let Some(reader) = reader.take() {
             match reader.done.recv_timeout(PIPE_READER_JOIN_TIMEOUT) {

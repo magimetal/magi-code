@@ -5,7 +5,9 @@
 
 `magi-code` is a repository-aware coding-agent CLI using Rust 2024 / Rust 1.88. The single binary is `magi-code` (`src/bin/magi-code.rs`); `src/lib.rs` exposes process entrypoints `run_from_env()` and `run_from_env_with_exit_code()`.
 
-Mission Control is the conversation interface and requires TTY stdin/stdout. `--prompt` queues an initial prompt. Explicit `serve --stdio` supports bounded local-agent initialize/status/shutdown over Unix pipes; agent runtime/session/turn operations remain unavailable. There is no daemon, application service, `--app`, text REPL, print mode, positional prompt, `--tui`, or `--color`.
+Mission Control is the conversation interface and requires TTY stdin/stdout. `--prompt` queues an initial prompt. There is no daemon, application service, `--app`, text REPL, print mode, positional prompt, `--tui`, or `--color`.
+
+`serve --stdio` is a Unix-pipe local-agent endpoint with initialize/status/shutdown only. Shared startup loads effective configuration, discovery and approved MCP policy without terminal state; session/history and turn/approval wire operations remain unavailable. Configuration is one snapshot per child; restart for external settings changes.
 
 Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP notifications use an isolated Tokio current-thread runtime. Do not add a second general agent execution path. Capabilities ship unconditionally; add feature gates only with measured packaging value and a maintained verification matrix.
 
@@ -14,7 +16,7 @@ Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP 
 | Task | Location |
 | --- | --- |
 | Runtime ownership, small subsystems (CLI, commands, hooks, LSP, output, rendering, shell) | `src/AGENTS.md`, `src/lib.rs` |
-| Local-agent wire contract and bounded stdio transport | `src/local_agent.rs`, `src/local_agent/transport.rs`, `docs/features/local-agent-protocol.md` |
+| Shared launch discovery/startup; local-agent protocol and lifecycle | `src/runtime_context.rs`, `src/local_agent.rs`, `src/local_agent/`; contract: `docs/features/local-agent-protocol.md` |
 | Agent turns and continuation | `src/agent/` |
 | Provider requests, authentication, streaming, retries | `src/providers/` |
 | Settings, credentials, durable writes | `src/config/`, `src/persistence.rs`, `src/login.rs` |

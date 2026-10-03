@@ -116,7 +116,10 @@ fn auto_compaction_eligible(
         && has_session
         && matches!(
             invocation_mode,
-            InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side
+            InvocationMode::Print
+                | InvocationMode::MissionControl
+                | InvocationMode::LocalAgent
+                | InvocationMode::Side
         )
 }
 
@@ -2680,7 +2683,11 @@ mod primary_agent_tests {
 
     #[test]
     fn auto_compaction_runs_through_mission_control_shared_orchestration() {
-        for mode in [InvocationMode::MissionControl, InvocationMode::Side] {
+        for mode in [
+            InvocationMode::MissionControl,
+            InvocationMode::LocalAgent,
+            InvocationMode::Side,
+        ] {
             let temp = tempfile::TempDir::new().unwrap();
             let (base_url, server) = start_auto_compact_server(
                 vec![Ok("first done"), Ok("summary"), Ok("continued done")],

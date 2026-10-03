@@ -37,6 +37,7 @@ struct HttpServer {
     seen: Arc<Mutex<HttpSeen>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+    hold_delete: Arc<AtomicBool>,
 }
 
 impl HttpServer {
@@ -53,6 +54,8 @@ impl HttpServer {
         let seen = Arc::new(Mutex::new(HttpSeen::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let worker_seen = Arc::clone(&seen);
+        let hold_delete = Arc::new(AtomicBool::new(false));
+        let worker_hold_delete = Arc::clone(&hold_delete);
         let worker_stop = Arc::clone(&stop);
         let worker = thread::spawn(move || {
             let mut get: Option<TcpStream> = None;
@@ -106,6 +109,11 @@ impl HttpServer {
                             .contains("mcp-session-id: concurrent-session")
                     );
                     worker_seen.lock().unwrap().deletes += 1;
+                    while worker_hold_delete.load(Ordering::SeqCst)
+                        && !worker_stop.load(Ordering::SeqCst)
+                    {
+                        thread::sleep(Duration::from_millis(5));
+                    }
                     respond(&mut stream, "204 No Content", "");
                 } else {
                     let request: Value = serde_json::from_slice(&body).unwrap();
@@ -155,6 +163,7 @@ impl HttpServer {
                 seen,
                 stop,
                 worker: Some(worker),
+                hold_delete,
             },
             config,
         )
@@ -164,6 +173,7 @@ impl HttpServer {
 impl Drop for HttpServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        self.hold_delete.store(false, Ordering::SeqCst);
         if let Some(worker) = self.worker.take() {
             // A failed workflow must not double-panic while unwinding the fixture.
             let _ = worker.join();
@@ -489,3 +499,46 @@ while IFS= read -r line; do
     esac
 done
 "#;
+
+#[cfg(unix)]
+#[test]
+fn shutdown_stops_stdio_children_before_waiting_for_http_delete() {
+    let temp = tempfile::tempdir().unwrap();
+    let log = temp.path().join("mcp.log");
+    let (http, http_config) = HttpServer::start(false, 5);
+    let stdio_config = McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
+        command: "/usr/bin/python3".into(),
+        args: vec![
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/local_agent_mcp.py"
+            )
+            .into(),
+            log.to_str().unwrap().into(),
+            "ready".into(),
+        ],
+        env: Default::default(),
+        enabled: true,
+        timeout: Some(5),
+    });
+    let mut manager = McpManager::from_settings_strict(
+        &McpServersSettings::from([
+            ("a-http".into(), http_config),
+            ("z-stdio".into(), stdio_config),
+        ]),
+        None,
+    )
+    .unwrap();
+    http.hold_delete.store(true, Ordering::SeqCst);
+    let shutdown = thread::spawn(move || manager.shutdown());
+    wait_until(|| http.seen.lock().unwrap().deletes == 1);
+    let records = std::fs::read_to_string(log).unwrap();
+    let pid = serde_json::from_str::<Value>(records.lines().next().unwrap()).unwrap()["pid"]
+        .as_i64()
+        .unwrap() as i32;
+    // SAFETY: signal 0 checks process existence without sending a signal.
+    let alive = unsafe { libc::kill(pid, 0) } == 0;
+    http.hold_delete.store(false, Ordering::SeqCst);
+    shutdown.join().unwrap();
+    assert!(!alive, "MCP subprocess remained alive during HTTP teardown");
+}

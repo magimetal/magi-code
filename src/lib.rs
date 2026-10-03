@@ -33,6 +33,7 @@ mod prompt_file;
 mod prompt_injection_protection;
 mod providers;
 mod rendering;
+mod runtime_context;
 mod security;
 mod session_titles;
 pub mod sessions;

@@ -27,7 +27,10 @@ pub(super) fn prompt_cache_key_for_run(
                 run.session
                     .map(|session| prompt_cache_key_for_session_id(session.id()))
             }),
-        InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side => run
+        InvocationMode::Print
+        | InvocationMode::MissionControl
+        | InvocationMode::LocalAgent
+        | InvocationMode::Side => run
             .session
             .map(|session| prompt_cache_key_for_session_id(session.id())),
     }

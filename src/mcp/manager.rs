@@ -329,6 +329,10 @@ impl McpManager {
 
     pub(crate) fn shutdown(&mut self) {
         self.shutting_down = true;
+        // Stop every server before any notification/pipe join or HTTP DELETE can wait.
+        for server in &self.servers {
+            server.client.request_shutdown();
+        }
         for server in &self.servers {
             server.client.shutdown_shared();
         }

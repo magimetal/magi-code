@@ -208,7 +208,10 @@ pub(crate) fn next_request_sequence(owner: &AtomicU64) -> u64 {
 fn should_expand_prompt_context(invocation_mode: InvocationMode) -> bool {
     matches!(
         invocation_mode,
-        InvocationMode::Print | InvocationMode::MissionControl | InvocationMode::Side
+        InvocationMode::Print
+            | InvocationMode::MissionControl
+            | InvocationMode::LocalAgent
+            | InvocationMode::Side
     )
 }
 

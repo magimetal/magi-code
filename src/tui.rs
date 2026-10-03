@@ -40,9 +40,7 @@ use self::{
         mouse::mouse_scroll_batch,
         submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},
     },
-    screens::primary_agent_startup::{
-        record_primary_agent_startup_diagnostics, resolve_persisted_primary_agent_selection,
-    },
+    screens::primary_agent_startup::record_primary_agent_startup_diagnostics,
     sessions::commands::{
         SessionSwitchLoad, apply_footer_context, apply_session_hydration_snapshot,
         execute_new_session_command, execute_prune_sessions_command, load_session_preview,

@@ -1,5 +1,7 @@
 //! Private wire boundary, deliberately independent of runtime/display/session enums.
 #[cfg(unix)]
+mod startup;
+#[cfg(unix)]
 mod transport;
 
 #[cfg(unix)]
@@ -72,7 +74,13 @@ fn empty_params(params: &serde_json::value::RawValue) -> bool {
 #[cfg(unix)]
 struct Connection {
     instance_id: String,
-    context_id: String,
+    cwd: std::path::PathBuf,
+    context_id: Option<String>,
+    selection: Option<crate::providers::ProviderSelection>,
+    startup: Option<startup::StartupWorker>,
+    runtime: Option<startup::RuntimeContext>,
+    initialize_request_id: Option<String>,
+    startup_error: Option<&'static str>,
     initialized: bool,
     request_ids: HashSet<String>,
     sequence: u64,
@@ -81,14 +89,16 @@ struct Connection {
 #[cfg(unix)]
 impl Connection {
     fn new() -> anyhow::Result<Self> {
-        use sha2::{Digest, Sha256};
         let cwd = std::env::current_dir()?.canonicalize()?;
-        let paths = crate::config::McPaths::resolve_read_only()?;
-        // Opaque resolved context identity: never return credential paths or path contents.
-        let identity = serde_json::to_vec(&(cwd, paths.root))?;
         Ok(Self {
             instance_id: uuid::Uuid::new_v4().to_string(),
-            context_id: crate::hex::lower_hex(Sha256::digest(identity)),
+            cwd,
+            context_id: None,
+            selection: None,
+            startup: None,
+            runtime: None,
+            initialize_request_id: None,
+            startup_error: None,
             initialized: false,
             request_ids: HashSet::new(),
             sequence: 0,
@@ -111,45 +121,54 @@ impl Connection {
     }
 
     // The boolean requests connection closure after bounded output draining.
-    fn receive(&mut self, frame: &[u8]) -> (Vec<u8>, bool) {
+    fn receive(&mut self, frame: &[u8]) -> (Option<Vec<u8>>, bool) {
         if !bounded_json_depth(frame) {
-            return (self.response(None, Err("invalid_frame")), false);
+            return (Some(self.response(None, Err("invalid_frame"))), false);
         }
         if frame.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
-            return (self.response(None, Err("invalid_request")), false);
+            return (Some(self.response(None, Err("invalid_request"))), false);
         }
         let request: Request = match serde_json::from_slice(frame) {
             Ok(request) => request,
-            Err(_) => return (self.response(None, Err("invalid_request")), false),
+            Err(_) => return (Some(self.response(None, Err("invalid_request"))), false),
         };
         if !valid_id(&request.id) || !valid_id(&request.method) {
-            return (self.response(None, Err("invalid_request")), false);
+            return (Some(self.response(None, Err("invalid_request"))), false);
         }
         let id = Some(request.id.as_str());
         if request.protocol != PROTOCOL || request.version != VERSION {
-            return (self.response(id, Err("protocol_mismatch")), true);
+            return (Some(self.response(id, Err("protocol_mismatch"))), true);
         }
         if self.request_ids.contains(&request.id) {
-            return (self.response(id, Err("duplicate_id")), false);
+            return (Some(self.response(id, Err("duplicate_id"))), false);
         }
         if self.request_ids.len() == MAX_REQUESTS {
-            return (self.response(id, Err("request_limit")), true);
+            return (Some(self.response(id, Err("request_limit"))), true);
         }
         self.request_ids.insert(request.id.clone());
         let result = match request.method.as_str() {
             "shutdown" if empty_params(&request.params) => {
-                return (self.response(id, Ok(json!({"state": "stopping"}))), true);
+                return (
+                    Some(self.response(id, Ok(json!({"state": "stopping"})))),
+                    true,
+                );
             }
-            "initialize" => self.initialize(&request.params),
+            "initialize" => match self.initialize(&request.params) {
+                Ok(()) => {
+                    self.initialize_request_id = Some(request.id.clone());
+                    return (None, false);
+                }
+                Err(code) => Err(code),
+            },
             "status" if !self.initialized => Err("not_initialized"),
             "status" if empty_params(&request.params) => Ok(self.status()),
             "status" | "shutdown" => Err("invalid_params"),
             _ => Err("unsupported_method"),
         };
-        (self.response(id, result), false)
+        (Some(self.response(id, result)), false)
     }
 
-    fn initialize(&mut self, params: &serde_json::value::RawValue) -> Result<Value, &'static str> {
+    fn initialize(&mut self, params: &serde_json::value::RawValue) -> Result<(), &'static str> {
         if self.initialized {
             return Err("already_initialized");
         }
@@ -173,8 +192,14 @@ impl Connection {
         {
             return Err("unsupported_capability");
         }
+        self.startup =
+            Some(startup::StartupWorker::start(self.cwd.clone()).map_err(|_| "startup_failed")?);
         self.initialized = true;
-        Ok(json!({
+        Ok(())
+    }
+
+    fn initialization_result(&self) -> Value {
+        json!({
             "capabilities": CAPABILITIES,
             "limits": {
                 "frame_bytes": MAX_FRAME_BYTES, "json_depth": 32, "id_bytes": 64,
@@ -184,16 +209,70 @@ impl Connection {
                 "output_deadline_ms": 2000,
             },
             "status": self.status(),
-        }))
+        })
     }
 
     fn status(&self) -> Value {
         json!({
-            "state": "idle", "readiness": "runtime_unavailable",
-            "provider": null, "model": null, "context_id": self.context_id,
-            "session_id": null, "run_id": null,
+            "state": if self.initialize_request_id.is_some() { "starting" } else if self.startup_error.is_some() { "failed" } else { "idle" },
+            "readiness": if self.initialize_request_id.is_some() { "initializing" } else { self.startup_error.unwrap_or("ready") },
+            "provider": self.selection.as_ref().and_then(|selection| safe_name(&selection.provider)),
+            "model": self.selection.as_ref().and_then(|selection| safe_name(&selection.model)),
+            "context_id": self.context_id, "session_id": null, "run_id": null,
         })
     }
+
+    fn poll_startup(&mut self) -> Option<Vec<u8>> {
+        let loaded = self.startup.as_mut()?.poll()?;
+        self.context_id = loaded.context_id;
+        self.selection = loaded.selection;
+        let id = self.initialize_request_id.take()?;
+        let result = match loaded.result {
+            Ok(runtime) => {
+                self.runtime = Some(runtime);
+                Ok(self.initialization_result())
+            }
+            Err(code) => {
+                self.startup_error = Some(code);
+                Err(code)
+            }
+        };
+        Some(self.response(Some(&id), result))
+    }
+
+    fn cancel_startup(&self) {
+        if let Some(worker) = &self.startup {
+            worker.cancel();
+        }
+    }
+
+    fn begin_shutdown(&mut self) -> Option<Vec<u8>> {
+        self.cancel_startup();
+        let id = self.initialize_request_id.take()?;
+        Some(self.response(Some(&id), Err("startup_cancelled")))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Connection {
+    fn drop(&mut self) {
+        if let Some(worker) = self.startup.take() {
+            worker.cleanup(
+                self.runtime.take(),
+                std::time::Instant::now() + std::time::Duration::from_secs(2),
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+fn safe_name(name: &str) -> Option<String> {
+    let redacted = crate::output::redact_sensitive_text(name);
+    (name.len() <= 256
+        && !name.chars().any(char::is_control)
+        && redacted == name
+        && !crate::config::looks_like_secret_value(name))
+    .then(|| name.to_owned())
 }
 
 #[cfg(unix)]
