@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split bounded session-export discovery and secure archive publication into focused modules while retaining platform gates (#672).
+
 - Split tool-lifecycle hook records, message-phase hooks and subdirectory context discovery into focused modules (#672).
 
 - Split settings editor field definitions and value conversion into a focused module (#672).
