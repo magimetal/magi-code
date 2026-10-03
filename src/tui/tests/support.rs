@@ -48,7 +48,7 @@ pub(super) fn reap_provider_worker(
 pub(super) fn reap_model_selection_worker(
     app: &mut MissionControlApp,
     ui_state: &mut state::MissionControlState,
-    _receiver: &Receiver<TuiEvent>,
+    receiver: &Receiver<TuiEvent>,
 ) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -56,7 +56,7 @@ pub(super) fn reap_model_selection_worker(
         // event since the previous poll. Drain that event before returning.
         let worker_reaped = app.reap_model_selection_workers(ui_state);
         let mut drain = DrainResult::default();
-        while let Ok(event) = app.session_receiver.try_recv() {
+        while let Ok(event) = receiver.try_recv() {
             apply_control_event_to_state(ui_state, event, &mut drain);
         }
         let completion_seen = !drain.model_selection_finished.is_empty();
@@ -95,12 +95,12 @@ pub(super) fn reap_model_selection_worker(
 pub(super) fn reap_rewind_worker(
     app: &mut MissionControlApp,
     ui_state: &mut state::MissionControlState,
-    _receiver: &Receiver<TuiEvent>,
+    receiver: &Receiver<TuiEvent>,
 ) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let mut drain = DrainResult::default();
-        while let Ok(event) = app.session_receiver.try_recv() {
+        while let Ok(event) = receiver.try_recv() {
             apply_control_event_to_state(ui_state, event, &mut drain);
         }
         let completion_seen = !drain.rewind_finished.is_empty();
@@ -122,12 +122,12 @@ pub(super) fn reap_rewind_worker(
 pub(super) fn reap_export_worker(
     app: &mut MissionControlApp,
     ui_state: &mut state::MissionControlState,
-    _receiver: &Receiver<TuiEvent>,
+    receiver: &Receiver<TuiEvent>,
 ) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let mut drain = DrainResult::default();
-        while let Ok(event) = app.session_receiver.try_recv() {
+        while let Ok(event) = receiver.try_recv() {
             apply_control_event_to_state(ui_state, event, &mut drain);
         }
         let completion_seen = !drain.export_finished.is_empty();

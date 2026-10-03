@@ -22,14 +22,12 @@
 | Checkpoint rewind plans, paths and file mutations | `checkpoints/rewind.rs`, `checkpoints/rewind/{model,plan,paths,fs_ops,mutations,execution}.rs` |
 | Shared active state and platform-shell spawning | `shell.rs`, `shell/runtime.rs`, `shell/child_pipe_writer.rs` |
 | Shared protected file access | `persistence.rs` |
-| Logical workspace IDs, root snapshots, instance/history associations; isolated-copy publication | `workspaces.rs`; copies: `workspaces/copies.rs`, `workspaces/copies/{files,git}.rs` |
 | Shared Jev requests, cache, and bounded evidence | `typesafe.rs`, `typesafe/evidence.rs`; feature policy stays in each protection/verifier module |
 | Neutral cancellation and lexical-path helpers | `cancellation.rs`, `path_utils.rs` |
 
 - Keep title-provider work outside session storage. Do not move durable or security-sensitive behavior into display modules.
 - Reuse `persistence::open_regular_file` and `read_regular_file_bounded`: handle checks reject final symlinks and Unix FIFOs, but callers still own parent-path containment and byte limits. Lock renewal verifies ownership and updates time through the same handle.
 - Shared cancellation/path helpers must not depend back on individual subsystems. CLI routing must not become a second provider, auth, tool, or session policy engine.
-- `create_instance` persists metadata only; `create_isolated_instance` verifies and publishes independent roots. Route by `instance_root_path` and alias, never source paths. Source snapshots remain immutable. Copy recovery shares the workspace lock; preserve copies whenever their manifest exists, including incompatible manifests.
 
 ## CLI and slash commands
 

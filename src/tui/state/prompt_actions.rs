@@ -235,7 +235,6 @@ impl MissionControlState {
         self.activity_motion = Default::default();
         self.active_worker_id = None;
         self.last_run_finished_worker_id = None;
-        self.runtime_event_worker_id = None;
         self.assistant_streaming = false;
         self.active_assistant_text.clear();
         self.active_assistant_redactor = StreamingRedactor::default();

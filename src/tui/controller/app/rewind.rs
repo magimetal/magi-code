@@ -4,7 +4,6 @@ use super::{
     RewindWorkerOutcome,
 };
 use crate::checkpoints::RewindMode;
-use anyhow::Context;
 
 fn execute_conversation_rewind(
     paths: &crate::config::McPaths,
@@ -13,9 +12,7 @@ fn execute_conversation_rewind(
     plan: &crate::checkpoints::RestorePlan,
     session: Option<&Session>,
     mode: RewindMode,
-    cancellation: &crate::cancellation::AgentCancellation,
 ) -> anyhow::Result<TuiRewindWorkerResult> {
-    cancellation.check()?;
     let source = session.ok_or_else(|| anyhow::anyhow!("rewind requires a persisted session"))?;
     anyhow::ensure!(source.id() == plan.session_id, "rewind session changed");
     let manager = SessionManager::new(paths.sessions.clone());
@@ -32,47 +29,8 @@ fn execute_conversation_rewind(
             error
         );
     }
-    let fork_paths = if let Some(context) = &paths.instance {
-        let workspaces = crate::workspaces::WorkspaceStore::for_config_root(&paths.root);
-        let instance = workspaces
-            .fork_isolated_instance(context, cancellation)
-            .map_err(|error| {
-                anyhow::anyhow!(
-                    "fork {} preserved; original files unchanged; instance copy failed: {error}",
-                    fork.id()
-                )
-            })?;
-        let instance = workspaces
-            .attach_history(
-                &context.workspace_id,
-                &instance.id,
-                fork.id().to_owned().try_into()?,
-            )
-            .with_context(|| {
-                format!(
-                    "fork {} and instance {} preserved; history association failed",
-                    fork.id(),
-                    instance.id
-                )
-            })?;
-        let context = workspaces.instance_context(&instance).with_context(|| {
-            format!(
-                "fork {} and instance {} preserved; runtime loading failed",
-                fork.id(),
-                instance.id
-            )
-        })?;
-        paths.clone().with_instance(context)
-    } else {
-        paths.clone()
-    };
-    let cwd = fork_paths
-        .instance
-        .as_ref()
-        .map_or(cwd, |context| context.cwd.as_path());
-    let fork_store = crate::checkpoints::CheckpointStore::from_paths(&fork_paths);
     if mode == RewindMode::Both {
-        let execution = fork_store.execute_plan(plan, cwd);
+        let execution = store.execute_plan(plan, cwd);
         let payload = crate::checkpoints::rewind_event_payload(plan, &execution);
         let record = record_session_event(Some(&fork), cwd, SessionEventKind::Rewind, payload);
         text.push('\n');
@@ -143,7 +101,7 @@ fn run_rewind_job(
     session_id: String,
     cwd: PathBuf,
     job: RewindJob,
-    cancel: &Arc<AtomicBool>,
+    cancel: &AtomicBool,
 ) -> Option<Result<TuiRewindWorkerResult, String>> {
     if cancel.load(Ordering::SeqCst) {
         return None;
@@ -229,7 +187,6 @@ fn run_rewind_job(
                         &plan,
                         session.as_ref(),
                         mode,
-                        &crate::cancellation::AgentCancellation::new(Arc::clone(cancel)),
                     )
                     .map_err(bounded_rewind_diagnostic),
                 );
@@ -377,7 +334,7 @@ impl MissionControlApp {
 
         let paths = self.config.paths.clone();
         let cwd = self.state.cwd.clone();
-        let sender = self.session_events.clone();
+        let sender = self.events.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let worker_session_id = session_id.clone();
@@ -1040,10 +997,7 @@ mod controller_rewind_tests {
             session_id,
             generation,
             result: event_result,
-        } = app
-            .session_receiver
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
         else {
             panic!("expected preview");
         };
@@ -1058,10 +1012,7 @@ mod controller_rewind_tests {
             session_id,
             generation,
             result: event_result,
-        } = app
-            .session_receiver
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap()
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
         else {
             panic!("expected execution");
         };
@@ -1071,12 +1022,17 @@ mod controller_rewind_tests {
             .push((request_id, session_id, generation, *event_result));
         assert!(app.handle_rewind_drain(&mut ui, &result));
         let mut result = DrainResult::default();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while result.session_switch_loaded.is_empty() {
-            app.reap_session_loading(&mut result, &mut ui);
-            assert!(Instant::now() < deadline, "session load did not finish");
-            thread::yield_now();
-        }
+        let TuiEvent::SessionSwitchLoaded {
+            request_id,
+            session_id,
+            result: event_result,
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected session load");
+        };
+        result
+            .session_switch_loaded
+            .push((request_id, session_id, *event_result));
         assert!(app.handle_session_switch_drain(&mut ui, &result, &receiver));
         assert_ne!(app.state.active_session_id(), Some(source.id()));
         assert_eq!(ui.prompt_plain_text(), "original prompt");

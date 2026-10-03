@@ -69,7 +69,7 @@ fn run_with_io<R: BufRead, W: Write, E: Write>(
     }
     let plan = discover_repair_plan(root).map_err(|_| {
         anyhow::anyhow!(
-            "session layout is unsafe, unreadable, or unrecognized (including incompatible history formats); no permissions changed; inspect {} manually",
+            "session layout is unsafe, unreadable, or unrecognized; inspect {} manually",
             root.display()
         )
     })?;
@@ -254,7 +254,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let root = temp.path().join("sessions");
         std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("id.jsonl"), b"{\"format_version\":1,session").unwrap();
+        std::fs::write(root.join("id.jsonl"), b"session").unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::set_permissions(
             root.join("id.jsonl"),
@@ -397,7 +397,7 @@ mod tests {
         let root = temp.path().join("sessions");
         std::fs::create_dir(&root).unwrap();
         let file = root.join("id.jsonl");
-        std::fs::write(&file, b"{\"format_version\":1,session").unwrap();
+        std::fs::write(&file, b"session").unwrap();
         std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o044)).unwrap();
         temp

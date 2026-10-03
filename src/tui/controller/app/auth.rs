@@ -604,8 +604,7 @@ impl MissionControlApp {
             &provider,
             &model,
         ) {
-            Ok(mut refreshed) => {
-                refreshed.thinking_level = self.config.thinking_level;
+            Ok(refreshed) => {
                 self.config = refreshed.clone();
                 self.summarizer.refresh_config(&self.config, &self.settings);
                 self.state.auth_state = refreshed.auth_state();

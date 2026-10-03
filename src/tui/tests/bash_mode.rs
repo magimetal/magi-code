@@ -27,7 +27,7 @@ fn bang_prompt_submit_starts_bash_worker_without_provider_auth() {
     if let Some(worker) = app.worker.take() {
         worker.handle.join().unwrap();
     }
-    let result = drain_tui_events(&app.session_receiver, &mut ui_state);
+    let result = drain_tui_events(&receiver, &mut ui_state);
 
     assert!(result.run_finished);
     assert!(

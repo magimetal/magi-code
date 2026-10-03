@@ -6,7 +6,6 @@ pub(crate) mod active_time;
 pub(crate) mod effects;
 mod event;
 mod export;
-mod format;
 mod manager;
 mod metadata;
 pub(crate) mod preferences;
@@ -21,7 +20,6 @@ mod write;
 mod writer;
 
 pub(crate) use event::SessionEvent;
-pub(crate) use format::ensure_supported_session_format;
 pub use manager::{Session, SessionManager};
 pub use metadata::latest_session_title;
 pub(crate) use metadata::session_user_input_count;
@@ -53,7 +51,7 @@ pub(crate) use scope::resolve_session_scope_path;
 pub(crate) use store::SESSION_ROOT_MODE;
 #[cfg(test)]
 pub(crate) use store::secure_test_session_root;
-pub(crate) use store::{SESSION_FILE_MODE, prepare_session_root, validate_session_root};
+pub(crate) use store::{SESSION_FILE_MODE, prepare_session_root};
 #[cfg(unix)]
 pub(crate) use store::{apply_repair_plan, discover_repair_plan};
 #[cfg(test)]

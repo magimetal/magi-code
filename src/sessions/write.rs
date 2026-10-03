@@ -517,8 +517,6 @@ impl Session {
         if created {
             file.sync_all()?;
             sync_session_parent_dir(parent)?;
-        } else {
-            super::format::ensure_supported_session_format(&file, &self.id)?;
         }
         capture_session_snapshot(&self.path)
     }
@@ -883,10 +881,6 @@ impl Session {
             CrossProcessFileLock::acquire(&self.path).map_err(|error| not_written(&error))?;
         let (mut file, is_new_session_file) =
             super::store::open_primary(parent, &self.id).map_err(|error| not_written(&error))?;
-        if !is_new_session_file {
-            super::format::ensure_supported_session_format(&file, &self.id)
-                .map_err(|error| not_written(&error))?;
-        }
         let pre_append_metadata = file.metadata().map_err(|error| not_written(&error))?;
         // Check serialized, redacted bytes while holding the append locks. Refusal
         // never writes a partial record or races another session writer.

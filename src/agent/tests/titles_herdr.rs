@@ -112,7 +112,7 @@ fn print_mode_title_guard_drop_detaches_blocked_thread_non_blocking() {
 }
 
 #[test]
-fn side_mode_title_guard_joins_when_canceled() {
+fn side_mode_title_guard_skips_join_when_canceled() {
     let (release_sender, worker_done, worker) = blocked_worker();
     let cancel = Arc::new(AtomicBool::new(true));
     let (receiver, operation) = run_operation(move || {
@@ -122,15 +122,11 @@ fn side_mode_title_guard_joins_when_canceled() {
             AgentCancellation::new(cancel),
         );
     });
-    assert!(receiver.recv_timeout(Duration::from_millis(30)).is_err());
-    release_sender.send(()).unwrap();
-    receiver.recv_timeout(OPERATION_TIMEOUT).unwrap();
-    operation.join().unwrap();
-    worker_done.recv_timeout(OPERATION_TIMEOUT).unwrap();
+    assert_blocked_operation_completes(receiver, operation, release_sender, worker_done);
 }
 
 #[test]
-fn managed_modes_join_active_title_generation() {
+fn non_print_modes_leave_active_title_generation_non_blocking() {
     for mode in [InvocationMode::MissionControl, InvocationMode::Subagent] {
         let (release_sender, worker_done, worker) = blocked_worker();
         let (receiver, operation) = run_operation(move || {
@@ -138,11 +134,10 @@ fn managed_modes_join_active_title_generation() {
             finish_title_generation_for_mode(&mut handle, mode);
             handle
         });
-        assert!(receiver.recv_timeout(Duration::from_millis(30)).is_err());
-        release_sender.send(()).unwrap();
-        assert!(receiver.recv_timeout(OPERATION_TIMEOUT).unwrap().is_none());
-        operation.join().unwrap();
-        worker_done.recv_timeout(OPERATION_TIMEOUT).unwrap();
+        let handle =
+            assert_blocked_operation_completes(receiver, operation, release_sender, worker_done)
+                .unwrap();
+        handle.join().unwrap();
     }
 }
 

@@ -445,7 +445,6 @@ mod tests {
         let mut env = std::collections::BTreeMap::new();
         env.insert("MCP_MOCK_MODE".to_string(), mode.to_string());
         crate::config::McpServerConfig::Stdio(crate::config::McpStdioServerConfig {
-            cwd: None,
             command: "sh".to_string(),
             args: vec![format!(
                 "{}/tests/fixtures/mcp/mock_stdio_server.sh",

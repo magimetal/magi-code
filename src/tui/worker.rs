@@ -1,4 +1,5 @@
 use super::{TuiEvent, send_critical, state};
+use crossbeam_channel::Sender;
 use std::{
     sync::{
         Arc, Mutex,
@@ -239,7 +240,7 @@ pub(super) struct WorkerState {
 }
 
 pub(super) fn send_completion(
-    sender: &impl super::runtime_events::EventSender,
+    sender: &Sender<TuiEvent>,
     outcome: &WorkerOutcomeState,
     final_event: Option<WorkerFinalEvent>,
 ) {
@@ -258,12 +259,10 @@ pub(super) fn send_completion(
         }
         Err(error) => {
             if outcome.mark_completion_delivery_failed() {
-                let _ = sender.channel().try_send(sender.wrap(
-                    TuiEvent::WorkerCompletionDeliveryFailed {
-                        worker_id,
-                        error: error.to_string(),
-                    },
-                ));
+                let _ = sender.try_send(TuiEvent::WorkerCompletionDeliveryFailed {
+                    worker_id,
+                    error: error.to_string(),
+                });
             }
         }
     }

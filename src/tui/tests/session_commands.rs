@@ -2,7 +2,7 @@ use super::support::*;
 use super::*;
 
 #[test]
-fn submit_new_parks_active_conversation() {
+fn submit_new_rejects_while_provider_run_active() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
@@ -11,8 +11,11 @@ fn submit_new_parks_active_conversation() {
 
     app.submit("/new".to_string(), &mut ui_state, &receiver, test_area());
 
-    assert!(app.state.current_session.is_some());
-    assert!(ui_state.status.starts_with("new session: "));
+    assert!(app.state.current_session.is_none());
+    assert_eq!(
+        ui_state.status,
+        "cannot start a new session while a prompt is running"
+    );
     assert!(receiver.try_recv().is_err());
 }
 

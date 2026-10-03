@@ -240,9 +240,7 @@ impl TurnStatusPayload {
     }
 }
 
-/// Authoritative history record. Serialization always leads with `format_version` so
-/// admission can classify a JSONL file from its first bytes; see `super::format`.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct SessionEvent {
     pub(crate) event_type: String,
     pub(crate) timestamp: DateTime<Utc>,
@@ -251,24 +249,6 @@ pub(crate) struct SessionEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) session_path: Option<PathBuf>,
     pub(crate) payload: Value,
-}
-
-impl Serialize for SessionEvent {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        let field_count = 6 + usize::from(self.session_path.is_some());
-        let mut state = serializer.serialize_struct("SessionEvent", field_count)?;
-        state.serialize_field("format_version", &super::format::SESSION_FORMAT_VERSION)?;
-        state.serialize_field("event_type", &self.event_type)?;
-        state.serialize_field("timestamp", &self.timestamp)?;
-        state.serialize_field("session_id", &self.session_id)?;
-        state.serialize_field("cwd", &self.cwd)?;
-        if let Some(session_path) = &self.session_path {
-            state.serialize_field("session_path", session_path)?;
-        }
-        state.serialize_field("payload", &self.payload)?;
-        state.end()
-    }
 }
 
 impl SessionEvent {

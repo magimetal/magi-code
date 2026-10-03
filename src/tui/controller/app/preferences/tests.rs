@@ -180,3 +180,81 @@ fn resume_rejects_disabled_or_unready_selection_without_overwriting_preferences(
         app.cleanup_after_run().unwrap();
     }
 }
+
+#[test]
+fn model_and_thinking_choices_survive_new_and_session_switch_without_global_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let (sender, receiver) = bounded(32);
+    let mut app = test_app(&temp, sender);
+    app.startup_readiness = StartupReadiness::Ready;
+    let paths = app.config.paths.clone();
+    let settings = serde_json::from_value(serde_json::json!({
+        "providers": {"custom": {"local": {
+            "label": "Local", "base_url": "http://127.0.0.1:1/v1"
+        }}}
+    }))
+    .unwrap();
+    crate::config::write_settings(&paths, &settings).unwrap();
+    crate::model_catalog::write_catalog_cache_for_configured_provider(
+        &paths,
+        "local",
+        &[crate::model_catalog::ModelCatalogEntry::new(
+            "local",
+            "saved-model",
+        )],
+    )
+    .unwrap();
+    let global_before = std::fs::read(&paths.settings_file).unwrap();
+    let session = app.state.session_manager.create().unwrap();
+    app.state.current_session = Some(session.clone());
+    let mut ui = app.initial_ui_state(None);
+    app.select_model("local/saved-model", &mut ui);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while ui.model != "saved-model" {
+        app.reap_model_selection_workers(&mut ui);
+        assert!(
+            Instant::now() < deadline,
+            "model selection failed: {}",
+            ui.status
+        );
+        thread::yield_now();
+    }
+    assert!(app.join_preference_save_for_cleanup().is_empty());
+    app.persist_thinking_level(crate::thinking::ThinkingLevel::High, &mut ui);
+    assert!(app.join_preference_save_for_cleanup().is_empty());
+    let saved = app.session_preferences.clone().unwrap();
+    app.submit(
+        "/new".into(),
+        &mut ui,
+        &receiver,
+        ratatui::layout::Rect::new(0, 0, 80, 24),
+    );
+    assert_ne!(app.state.active_session_id(), Some(session.id()));
+    assert_eq!(ui.model, "test-model");
+    assert!(app.session_preferences.is_none());
+    app.start_session_switch_worker(session.id().to_owned(), &mut ui);
+    let mut drain = DrainResult::default();
+    loop {
+        if let TuiEvent::SessionSwitchLoaded {
+            request_id,
+            session_id,
+            result,
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        {
+            drain
+                .session_switch_loaded
+                .push((request_id, session_id, *result));
+            break;
+        }
+    }
+    assert!(app.handle_session_switch_drain(&mut ui, &drain, &receiver));
+    assert_eq!(app.state.active_session_id(), Some(session.id()));
+    assert_eq!(ui.model, "saved-model");
+    assert_eq!(
+        app.config.thinking_level,
+        crate::thinking::ThinkingLevel::High
+    );
+    assert_eq!(app.session_preferences, Some(saved));
+    assert_eq!(std::fs::read(&paths.settings_file).unwrap(), global_before);
+    app.cleanup_after_run().unwrap();
+}

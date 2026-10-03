@@ -336,7 +336,6 @@ mod tests {
         let mut env = BTreeMap::new();
         env.insert("MCP_MOCK_MODE".to_string(), mode.to_string());
         McpStdioServerConfig {
-            cwd: None,
             command: "sh".to_string(),
             args: vec![format!(
                 "{}/tests/fixtures/mcp/mock_stdio_server.sh",

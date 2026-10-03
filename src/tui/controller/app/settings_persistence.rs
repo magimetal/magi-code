@@ -452,11 +452,10 @@ impl MissionControlApp {
         settings: Settings,
         ui: &mut state::MissionControlState,
     ) -> anyhow::Result<()> {
-        let discovered_skills = crate::skills::discover_for_runtime(
-            &self.config.paths,
-            &self.state.cwd,
-            &settings.skills.additional_paths,
-        );
+        let mut skill_roots =
+            crate::skills::SkillRoots::from_paths(&self.config.paths.root, &self.state.cwd);
+        skill_roots.additional_paths = settings.skills.additional_paths.clone();
+        let discovered_skills = crate::skills::discover_skills(&skill_roots);
         let skills = filter_enabled_skills(
             &discovered_skills,
             &crate::config::disabled_skill_names_from_settings(&settings),

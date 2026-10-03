@@ -1,6 +1,5 @@
 //! Worktree review data. All entrypoints perform blocking I/O and belong on workers.
 mod git;
-pub(crate) mod instance;
 mod store;
 #[cfg(test)]
 mod tests;

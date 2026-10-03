@@ -416,6 +416,10 @@ pub(crate) type ActivitySender = std::sync::Arc<dyn Fn(ActivityEvent) + Send + S
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InvocationMode {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "legacy history and hook fixtures")
+    )]
     Print,
     MissionControl,
     Side,

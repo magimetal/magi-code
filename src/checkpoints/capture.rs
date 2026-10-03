@@ -96,10 +96,7 @@ pub(crate) fn classify_snapshot_eligibility(
     cwd_canonical: &Path,
     paths: &McPaths,
 ) -> SnapshotEligibility {
-    if paths.instance.as_ref().map_or_else(
-        || !path.starts_with(cwd_canonical),
-        |instance| instance.root_for_path(path).is_none(),
-    ) {
+    if !path.starts_with(cwd_canonical) {
         return SnapshotEligibility::Excluded(SnapshotExclusionReason::PathEscape);
     }
     if path.starts_with(&paths.checkpoints) {

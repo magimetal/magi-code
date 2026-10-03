@@ -28,8 +28,7 @@ impl MissionControlApp {
         {
             return false;
         }
-        let mut config = refresh.config;
-        config.thinking_level = self.config.thinking_level;
+        let config = refresh.config;
         self.state.auth_state = config.auth_state();
         self.state.config = Some(config.clone());
         self.config = config;
@@ -82,11 +81,9 @@ impl MissionControlApp {
         ui_state.session_usage.fold_completed_run();
         self.active_run = true;
         let cwd = self.state.cwd.clone();
+        let sender = self.events.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let outcome = Arc::new(WorkerOutcomeState::default());
-        let sender = self.runtime_event_sender(Some(outcome.worker_id()));
-        ui_state.runtime_event_identity = Some(self.runtime_event_identity());
-        ui_state.runtime_event_worker_id = Some(outcome.worker_id());
         ui_state.active_worker_id = Some(outcome.worker_id());
         ui_state.last_run_finished_worker_id = None;
         let worker_cancel = Arc::clone(&cancel);

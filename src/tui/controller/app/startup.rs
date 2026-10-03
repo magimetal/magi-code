@@ -8,25 +8,43 @@ pub(super) struct PendingStartupPrompt {
     pub(super) painted: bool,
     pub(super) initial_candidate: bool,
 }
+const DECORATIVE_STARTUP_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
+
 fn join_decorative_startup_worker(worker: JoinHandle<()>) -> bool {
-    worker.join().is_err()
+    // Decorative startup owns only cloned data and a TUI sender. It never
+    // touches terminal state, so detaching is safer than allowing an optional
+    // load to hold up fatal/quit cleanup.
+    matches!(
+        crate::thread_join::join_with_timeout(worker, DECORATIVE_STARTUP_JOIN_GRACE_PERIOD),
+        Ok(Err(_))
+    )
 }
 
 fn join_critical_or_provider_worker(worker: JoinHandle<()>, worker_name: &str) -> Option<String> {
-    worker
-        .join()
-        .err()
-        .map(|_| format!("{worker_name} panicked"))
+    // These workers own cloned startup/provider inputs and communicate through
+    // channels. They never borrow the app or terminal, so a timed-out handle
+    // can be safely detached after the grace period.
+    match crate::thread_join::join_with_timeout(worker, WORKER_EXIT_JOIN_TIMEOUT) {
+        Ok(Ok(())) => None,
+        Ok(Err(_)) => Some(format!("{worker_name} panicked")),
+        Err(_detached) => Some(format!(
+            "{worker_name} did not stop within {}ms; detached",
+            WORKER_EXIT_JOIN_TIMEOUT.as_millis()
+        )),
+    }
 }
 
 pub(super) fn join_provider_worker(worker: WorkerState) -> Option<String> {
-    // Managed agents must retire before shutdown returns. Cancellation and
-    // disconnected delivery unblock them; provider transports retain their timeouts.
-    worker
-        .handle
-        .join()
-        .err()
-        .map(|_| "provider worker panicked".to_string())
+    match worker.shutdown_policy {
+        WorkerShutdownPolicy::Cancel => {
+            join_critical_or_provider_worker(worker.handle, "provider worker")
+        }
+        WorkerShutdownPolicy::WaitForCompletion => worker
+            .handle
+            .join()
+            .err()
+            .map(|_| "provider worker panicked".to_string()),
+    }
 }
 pub(super) fn initial_prompt_text_and_cursor(prompt: Option<&str>) -> (String, usize) {
     let text = prompt.unwrap_or_default().to_string();
@@ -194,8 +212,7 @@ fn load_startup_decorative_data(
     let fast_mode_service_tier = (provider == crate::providers::OPENAI_CODEX_PROVIDER)
         .then(|| crate::model_catalog::cached_codex_fast_service_tier(&config.paths, &model))
         .flatten();
-    let footer_git_branch =
-        crate::tui::sessions::commands::runtime_git_branches(&config.paths, &cwd);
+    let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
     TuiStartupDecorative {
         prompt_history: if crate::tui::prompt_history::enabled() {
             crate::tui::prompt_history::store_path(&config.paths.state, &cwd)
@@ -246,10 +263,10 @@ impl MissionControlApp {
                 )?;
                 loaded.update_restart_history = restart_session
                     .map(|session| {
-                        crate::tui::sessions::commands::load_startup_session_history(
+                        crate::tui::sessions::commands::load_admitted_session_switch(
                             session,
-                            &restart_config,
-                            &cancellation,
+                            Some(&restart_config),
+                            None,
                         )
                     })
                     .transpose()?;
@@ -310,9 +327,6 @@ impl MissionControlApp {
 
     pub(crate) fn cleanup_after_run(&mut self) -> anyhow::Result<()> {
         self.side.request_shutdown();
-        for parked in self.parked_sessions.values() {
-            parked.runtime.cancel();
-        }
         self.startup_cancel.store(true, Ordering::SeqCst);
         self.fast_mode_persistence.request_shutdown();
         if let Some(worker) = self.worker.as_ref()
@@ -324,10 +338,6 @@ impl MissionControlApp {
         self.cancel_rewind_workers();
         self.cancel_model_selection_workers();
         self.cancel_export_workers();
-        let (events, receiver) = bounded(1);
-        self.session_events = events;
-        self.session_receiver = receiver;
-        let parked_session_errors = self.shutdown_parked_sessions();
         self.summarizer.shutdown();
 
         let theme_worker_errors = self.join_theme_workers_for_cleanup();
@@ -343,9 +353,6 @@ impl MissionControlApp {
         let provider_worker = self.worker.take();
         let mut errors = theme_worker_errors;
         errors.extend(preference_save_errors);
-        self.join_model_catalog_worker();
-        errors.extend(self.session_load.cleanup());
-        errors.extend(parked_session_errors);
         errors.extend(self.release_notes.cleanup());
         errors.extend(self.join_auth_worker_for_cleanup());
         errors.extend(rewind_worker_errors);
@@ -467,7 +474,6 @@ impl MissionControlApp {
         {
             apply_session_hydration_snapshot(ui_state, history.snapshot);
             self.restore_session_preferences(ui_state, history.preferences);
-            self.session_title = history.latest_title.clone();
             apply_footer_context(
                 ui_state,
                 self.state.current_session.as_ref(),

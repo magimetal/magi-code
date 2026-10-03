@@ -118,7 +118,7 @@ fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() 
     let session = SessionManager::new(temp.path().join("sessions"))
         .create()
         .unwrap();
-    let (sender, _receiver) = bounded::<TuiEvent>(4);
+    let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
     app.config.provider = Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
     app.config.model = Some("active-model".to_string());
@@ -151,7 +151,7 @@ fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() 
     assert_eq!(ui_state.status, "compacting session…");
     let worker = app.worker.take().unwrap();
     worker.handle.join().unwrap();
-    let result = drain_tui_events(&app.session_receiver, &mut ui_state);
+    let result = drain_tui_events(&receiver, &mut ui_state);
     assert!(result.run_finished);
     assert!(
         ui_state.status.contains("compaction complete: session"),
@@ -265,6 +265,14 @@ fn submit_idle_only_commands_reject_while_provider_run_active() {
         (
             "/subagents",
             "cannot manage subagents while a prompt is running",
+        ),
+        (
+            "/sessions",
+            "cannot switch sessions while a prompt is running",
+        ),
+        (
+            "/new",
+            "cannot start a new session while a prompt is running",
         ),
     ];
 

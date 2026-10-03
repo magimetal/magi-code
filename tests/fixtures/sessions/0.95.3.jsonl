@@ -1,0 +1,2 @@
+{"event_type":"user_input","timestamp":"2026-10-01T12:00:00Z","session_id":"released-session","cwd":"/project","session_path":"/project","payload":{"text":"Review existing history"}}
+{"event_type":"assistant_output","timestamp":"2026-10-01T12:00:01Z","session_id":"released-session","cwd":"/project","session_path":"/project","payload":{"text":"History remains available"}}

@@ -109,63 +109,29 @@ impl AgentSession {
         if !should_expand_prompt_context(invocation_mode) {
             return None;
         }
-        let paths = tools.and_then(ToolRuntime::checkpoint_paths);
-        prompt_injections::expand_user_prompt(
-            prompt,
-            cwd,
-            cancellation,
-            paths.as_ref(),
-            |definition| match tools {
-                Some(tools) => {
-                    let mapped_tools;
-                    let mut command = definition.command.to_owned();
-                    let tools = if definition.name == "git-status"
-                        && let Some(instance) =
-                            paths.as_ref().and_then(|paths| paths.instance.as_ref())
-                    {
-                        command = prompt_injections::mapped_git_status_command(instance);
-                        match tools.clone_for_cwd(&instance.cwd) {
-                            Ok(runtime) => {
-                                mapped_tools = runtime;
-                                &mapped_tools
-                            }
-                            Err(error) => {
-                                return ToolResult {
-                                    tool_name: "context_injection".into(),
-                                    success: false,
-                                    content: error.to_string(),
-                                    metadata: serde_json::Value::Null,
-                                    display: Default::default(),
-                                };
-                            }
-                        }
-                    } else {
-                        tools
-                    };
-                    tools.dispatch_with_context(
-                        "bash",
-                        json!({
-                            "command": command,
-                            "intent": definition.description,
-                            "timeout": 30,
-                        }),
-                        crate::output::ToolDispatchContext::new_with_hook_context_and_cancellation(
-                            None,
-                            None,
-                            HookContextMetadata::new(invocation_mode),
-                            cancellation.clone(),
-                        ),
-                    )
-                }
-                None => ToolResult {
-                    tool_name: "context_injection".to_string(),
-                    success: false,
-                    content: "Context command unavailable: tools are disabled".to_string(),
-                    metadata: serde_json::Value::Null,
-                    display: Default::default(),
-                },
+        prompt_injections::expand_user_prompt(prompt, cwd, cancellation, |definition| match tools {
+            Some(tools) => tools.dispatch_with_context(
+                "bash",
+                json!({
+                    "command": definition.command,
+                    "intent": definition.description,
+                    "timeout": 30,
+                }),
+                crate::output::ToolDispatchContext::new_with_hook_context_and_cancellation(
+                    None,
+                    None,
+                    HookContextMetadata::new(invocation_mode),
+                    cancellation.clone(),
+                ),
+            ),
+            None => ToolResult {
+                tool_name: "context_injection".to_string(),
+                success: false,
+                content: "Context command unavailable: tools are disabled".to_string(),
+                metadata: serde_json::Value::Null,
+                display: Default::default(),
             },
-        )
+        })
     }
 
     pub(super) fn record_initial_user_input(

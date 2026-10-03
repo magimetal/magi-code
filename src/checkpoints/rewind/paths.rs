@@ -105,13 +105,6 @@ pub(super) fn safe_rewind_target_path(
     if !path_starts_with_ascii_case_insensitive(&path, &root) || path == root {
         return Err("denied path");
     }
-    if let Some(instance) = &store.instance
-        && (root != instance.cwd
-            || instance.root_for_path(&path).is_none()
-            || instance.roots.iter().any(|root| path == root.copy))
-    {
-        return Err("denied path");
-    }
 
     let checkpoint_root = store
         .root

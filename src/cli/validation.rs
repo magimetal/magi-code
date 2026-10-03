@@ -16,8 +16,6 @@ pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
         || args.continue_session
         || args.resume.is_some()
         || args.update_restart
-        || args.workspace.is_some()
-        || args.instance.is_some()
     {
         return Err(usage_error("--update must be used alone"));
     }
@@ -25,11 +23,6 @@ pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
 }
 
 pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
-    if args.workspace.is_some() || args.instance.is_some() {
-        return Err(usage_error(
-            "subcommands cannot be combined with --workspace or --instance",
-        ));
-    }
     if args.update_restart {
         return Err(usage_error(
             "subcommands cannot be combined with --update-restart",
