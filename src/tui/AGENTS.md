@@ -50,6 +50,7 @@ Mission Control connects terminal input, worker events, and display projections.
 - Prompt history is local display data, never provider context. Filesystem work stays in startup/run workers; durable user-prompt and steering announcements record submissions, not automatic continuations. Child and side prompts remain excluded. Right Arrow accepts only a painted suggestion at draft end; token completion takes priority.
 - `perf.rs` measures scroll apply-to-successful-draw time, not input queue wait or physical display latency.
 - Terminal restoration must cover errors and panics. Use the owning module's existing tests and inherited verification commands.
+- App workflow tests live in `controller/app/tests/` by prompt input, startup, sessions, delivery, settings and worker cleanup. Mouse routing tests live in `input/mouse/tests/`; transcript-state tests live in `state/tests/transcript/`.
 
 ## Session picker and hydration
 

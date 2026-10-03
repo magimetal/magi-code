@@ -18,6 +18,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Move provider credential readiness, Codex OAuth and login under `auth`, preserving storage and refresh behavior (#828).
 - Extract incremental stream context projection and theme-picker input into focused child modules; remaining production files stay below 1,000 lines (#827).
 - Remove seven implementation-only tests, six unscheduled ignored tests and their unused helpers; retain 37 scheduled diagnostics and document coverage limits (#832).
+- Split remaining oversized test files and profiling harness by topic; preserve test names and assertions and update diagnostic commands (#833).
 
 ### Documentation
 

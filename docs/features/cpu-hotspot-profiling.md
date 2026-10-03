@@ -51,7 +51,7 @@ python3 scripts/profile_cpu.py --repo . --scenario tui_render_pipeline --min-sec
 Run all render-pipeline scenarios once through the exact aggregate test (a partial filter also selects six individual tests):
 
 ```sh
-cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
+cargo test --release --lib test_support::profile_harness::render::profile_tui_render_pipeline -- --exact --ignored --nocapture
 ```
 
 Run one scenario directly:
@@ -74,9 +74,9 @@ target/profiling/issue-48/tui-render-pipeline.json
 Backend modes are selected by `PROFILE_TUI_RENDER_BACKEND`:
 
 ```sh
-PROFILE_TUI_RENDER_BACKEND=test cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
-PROFILE_TUI_RENDER_BACKEND=crossterm-sink cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
-PROFILE_TUI_RENDER_BACKEND=crossterm-real cargo test --release --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=test cargo test --release --lib test_support::profile_harness::render::profile_tui_render_pipeline -- --exact --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=crossterm-sink cargo test --release --lib test_support::profile_harness::render::profile_tui_render_pipeline -- --exact --ignored --nocapture
+PROFILE_TUI_RENDER_BACKEND=crossterm-real cargo test --release --lib test_support::profile_harness::render::profile_tui_render_pipeline -- --exact --ignored --nocapture
 ```
 
 | backend mode | purpose | caveat |

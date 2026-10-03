@@ -35,4 +35,4 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 
 ## Verification landmarks
 
-`tests/session_replay.rs`, `tests/cancellation.rs`, and `tests/tools_continuation.rs` cover ordering and interruption. Preparation and automatic-compaction tests also live in `runner.rs`.
+`tests/session_replay/`, `tests/cancellation.rs`, and `tests/tools_continuation/` cover ordering and interruption. `runner/tests/` separates provider preparation, primary-agent prompts, compaction policy, preflight and continuation.

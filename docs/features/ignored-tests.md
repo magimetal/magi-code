@@ -52,22 +52,22 @@ gh workflow run ignored-diagnostics.yml
 | `providers::openai::tests::optimization_harness_measures_large_chat_body_construction` | Build a 2,000-tool-pair request; checks message count without sending it. |
 | `rendering::highlight::tests::profile_source_highlighting` | Measure cold/warm Rust and Markdown highlighting; checks lossless plain-text projection. |
 | `sessions::write::tests::session_snapshot_size_measurement` | Measure snapshots of 64 KiB, 32 MiB and 128 MiB temporary files. |
-| `test_support::profile_harness::content_search_benchmark_compares_ffgrep_native_and_candidate_engine` | Compare search engines; also checks synthetic match, limit, context and case-sensitivity scenarios before timing. |
-| `test_support::profile_harness::find_benchmark_measures_cold_warm_filtered_and_baseline` | Measure cold/warm path searches, filters, file/directory kinds and baseline traversal. |
+| `test_support::profile_harness::content_search::content_search_benchmark_compares_ffgrep_native_and_candidate_engine` | Compare search engines; also checks synthetic match, limit, context and case-sensitivity scenarios before timing. |
+| `test_support::profile_harness::find::find_benchmark_measures_cold_warm_filtered_and_baseline` | Measure cold/warm path searches, filters, file/directory kinds and baseline traversal. |
 | `test_support::profile_harness::mixed::profile_mixed_massive_activity_render` | Measure 30,000 synthetic activity nodes; in-memory construction, not disk-history loading. |
-| `test_support::profile_harness::profile_cpu_discover_skills` | Measure synthetic skill discovery and first body read; checks discovery counts, diagnostics and successful read. |
-| `test_support::profile_harness::profile_cpu_rendering_heavy_transcript` | Profile rendering from local transcript fixtures. |
-| `test_support::profile_harness::profile_cpu_sse_parser` | Profile local Responses and Chat Completions SSE parsing. |
-| `test_support::profile_harness::profile_cpu_startup_discovery` | Profile local settings, instructions, skills, sessions and cached catalog discovery. |
-| `test_support::profile_harness::profile_cpu_tool_timeout_cleanup` | Profile child-process cleanup; launches a short-lived process, not a provider request. |
-| `test_support::profile_harness::profile_cpu_tui_streaming_simulation` | Profile synthetic assistant/activity updates and caches. |
-| `test_support::profile_harness::profile_tui_render_pipeline` | Run aggregate render scenarios; retain alongside individual runners for whole-pipeline comparison. |
-| `test_support::profile_harness::profile_tui_render_pipeline_heavy_transcript` | Isolate heavy transcript rendering. |
-| `test_support::profile_harness::profile_tui_render_pipeline_idle` | Isolate idle rendering. |
-| `test_support::profile_harness::profile_tui_render_pipeline_modal` | Isolate modal rendering. |
-| `test_support::profile_harness::profile_tui_render_pipeline_resize` | Isolate rendering across resized viewports. |
-| `test_support::profile_harness::profile_tui_render_pipeline_scroll` | Isolate transcript scrolling in the render pipeline. |
-| `test_support::profile_harness::profile_tui_render_pipeline_streaming` | Isolate rendering during synthetic streaming. |
+| `test_support::profile_harness::cpu::profile_cpu_discover_skills` | Measure synthetic skill discovery and first body read; checks discovery counts, diagnostics and successful read. |
+| `test_support::profile_harness::cpu::profile_cpu_rendering_heavy_transcript` | Profile rendering from local transcript fixtures. |
+| `test_support::profile_harness::cpu::profile_cpu_sse_parser` | Profile local Responses and Chat Completions SSE parsing. |
+| `test_support::profile_harness::cpu::profile_cpu_startup_discovery` | Profile local settings, instructions, skills, sessions and cached catalog discovery. |
+| `test_support::profile_harness::cpu::profile_cpu_tool_timeout_cleanup` | Profile child-process cleanup; launches a short-lived process, not a provider request. |
+| `test_support::profile_harness::cpu::profile_cpu_tui_streaming_simulation` | Profile synthetic assistant/activity updates and caches. |
+| `test_support::profile_harness::render::profile_tui_render_pipeline` | Run aggregate render scenarios; retain alongside individual runners for whole-pipeline comparison. |
+| `test_support::profile_harness::render::profile_tui_render_pipeline_heavy_transcript` | Isolate heavy transcript rendering. |
+| `test_support::profile_harness::render::profile_tui_render_pipeline_idle` | Isolate idle rendering. |
+| `test_support::profile_harness::render::profile_tui_render_pipeline_modal` | Isolate modal rendering. |
+| `test_support::profile_harness::render::profile_tui_render_pipeline_resize` | Isolate rendering across resized viewports. |
+| `test_support::profile_harness::render::profile_tui_render_pipeline_scroll` | Isolate transcript scrolling in the render pipeline. |
+| `test_support::profile_harness::render::profile_tui_render_pipeline_streaming` | Isolate rendering during synthetic streaming. |
 | `test_support::profile_harness::scroll::profile_scroll_popup_idle` | Measure scrolling an idle subagent timeline. |
 | `test_support::profile_harness::scroll::profile_scroll_popup_selected_streaming` | Measure timeline scrolling while selected child streams. |
 | `test_support::profile_harness::scroll::profile_scroll_popup_unrelated_streaming` | Measure timeline scrolling while another child streams. |
@@ -76,7 +76,7 @@ gh workflow run ignored-diagnostics.yml
 | `test_support::profile_harness::scroll::profile_scroll_transcript_selection` | Measure deep-history scrolling with active text selection. |
 | `test_support::repeated_setup_bench::profile_issue_379_repeated_setup_paths` | Compare startup, profile/config discovery, provider selection and request-schema reuse; provider stub never sends requests. |
 | `tools::fs_cache::tests::filesystem_cache_large_directory_measurement` | Measure cached listing of 10,000 temporary files. |
-| `tui::controller::app::tests::profile_typing_under_streaming_load` | Check draft edits reach rendered prompt while output remains queued; measure idle, streaming and 120-turn history cases. Scripts controller components, not complete event loop or physical display. |
+| `tui::controller::app::tests::prompt_input::profile_typing_under_streaming_load` | Check draft edits reach rendered prompt while output remains queued; measure idle, streaming and 120-turn history cases. Scripts controller components, not complete event loop or physical display. |
 | `tui::controller::pacing::tests::scroll_coalescing_burst_measurement` | Measure bursts of 8, 128 and 1,023 wheel events; checks bounded coalescing and event accounting. |
 | `tui::render::activity::tests::optimization_harness_measures_large_activity_detail_render` | Render 5,000 output lines; checks retained body length. |
 | `tui::render::tests::text_modal_viewport::text_modal_large_document_workload` | Compare visible-only and full-document rendering at multiple scroll offsets. |
