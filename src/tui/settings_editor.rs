@@ -526,12 +526,10 @@ impl SettingsEditor {
                             self.notice =
                                 "Save or discard changes before managing tool availability.".into();
                             EditorRequest::None
+                        } else if self.fields[index].path == "capabilities.tools.code_mode.manage" {
+                            EditorRequest::OpenCodeModeTools
                         } else {
-                            if self.fields[index].path == "capabilities.tools.code_mode.manage" {
-                                EditorRequest::OpenCodeModeTools
-                            } else {
-                                EditorRequest::OpenTools
-                            }
+                            EditorRequest::OpenTools
                         }
                     } else {
                         EditorRequest::ResetJevCache
