@@ -313,7 +313,7 @@ impl AgentOutputSink for TuiOutputSink {
     }
     fn request_bash_approval(
         &mut self,
-        request: crate::bash_protection::BashApprovalRequest,
+        request: crate::protection::bash::BashApprovalRequest,
         cancellation: &crate::cancellation::AgentCancellation,
     ) -> anyhow::Result<bool> {
         let (response_sender, response_receiver) = crossbeam_channel::bounded(1);

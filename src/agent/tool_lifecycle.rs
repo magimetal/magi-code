@@ -186,8 +186,8 @@ fn request_bash_approval_if_needed(
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
     call: &ToolCall,
     cancellation: &AgentCancellation,
-    combined_assessment: Option<crate::bash_protection::BashRiskAssessment>,
-) -> anyhow::Result<(bool, Option<crate::bash_protection::BashProtectionDisplay>)> {
+    combined_assessment: Option<crate::protection::bash::BashRiskAssessment>,
+) -> anyhow::Result<(bool, Option<crate::protection::bash::BashProtectionDisplay>)> {
     if call.name != tool_name::BASH {
         return Ok((true, None));
     }
@@ -225,7 +225,7 @@ fn request_bash_approval_if_needed(
             let allowed = failure_policy.allows_execution();
             return Ok((
                 allowed,
-                Some(crate::bash_protection::BashProtectionDisplay {
+                Some(crate::protection::bash::BashProtectionDisplay {
                     protection_level,
                     score: None,
                     confidence: None,
@@ -243,7 +243,7 @@ fn request_bash_approval_if_needed(
             ));
         }
     };
-    let mut display = crate::bash_protection::BashProtectionDisplay {
+    let mut display = crate::protection::bash::BashProtectionDisplay {
         protection_level,
         score: Some(assessment.answer.score),
         confidence: Some(assessment.answer.confidence),
@@ -266,7 +266,7 @@ fn request_bash_approval_if_needed(
         return Ok((false, Some(display)));
     };
     let allowed = sink.request_bash_approval(
-        crate::bash_protection::BashApprovalRequest::from_assessment(
+        crate::protection::bash::BashApprovalRequest::from_assessment(
             command.to_string(),
             assessment,
         ),
@@ -457,7 +457,7 @@ pub(crate) fn execute_tool_call(
         if let Some(activity_id) = context.parent_activity_id.clone() {
             emit_tool_finished(output_sink, activity_id, &call, &result)?;
         }
-        return Err(crate::bash_protection::BashProtectionDenied.into());
+        return Err(crate::protection::bash::BashProtectionDenied.into());
     }
 
     let AgentDispatchOutcome {
@@ -516,7 +516,7 @@ pub(crate) fn execute_tool_call(
     let assessment_content = tools
         .and_then(|_| failed_search_diagnostic_output(&call, &result))
         .unwrap_or_else(|| result.content.clone());
-    let mut provider_output = crate::prompt_injection_protection::replay_projection(
+    let mut provider_output = crate::protection::prompt_injection::replay_projection(
         &assessment_content,
         &result.metadata["prompt_injection_protection"],
     )
@@ -881,7 +881,7 @@ mod bash_approval_workflow_tests {
         }
         fn request_bash_approval(
             &mut self,
-            _request: crate::bash_protection::BashApprovalRequest,
+            _request: crate::protection::bash::BashApprovalRequest,
             _cancellation: &AgentCancellation,
         ) -> anyhow::Result<bool> {
             *self.requested.lock().unwrap() = true;
@@ -926,7 +926,7 @@ mod bash_approval_workflow_tests {
             enabled: true,
             ..Default::default()
         };
-        let protection = crate::bash_protection::BashProtection::for_test(settings, client);
+        let protection = crate::protection::bash::BashProtection::for_test(settings, client);
         let mut tools = ToolRuntime::new(temp.path())
             .unwrap()
             .with_bash_protection(protection);
@@ -992,7 +992,7 @@ mod bash_approval_workflow_tests {
             denied,
             Err(error)
                 if error
-                    .downcast_ref::<crate::bash_protection::BashProtectionDenied>()
+                    .downcast_ref::<crate::protection::bash::BashProtectionDenied>()
                     .is_some()
         ));
         assert!(requested);

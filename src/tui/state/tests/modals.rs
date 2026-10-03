@@ -122,7 +122,7 @@ fn bash_approval_resolves_worker_response_and_closes_modal() {
     let mut state = MissionControlState::default();
     let (sender, receiver) = crossbeam_channel::bounded(1);
     state.open_bash_approval(
-        crate::bash_protection::BashApprovalRequest {
+        crate::protection::bash::BashApprovalRequest {
             command: "rm -rf .".into(),
             score: 1.9,
             confidence: 0.95,

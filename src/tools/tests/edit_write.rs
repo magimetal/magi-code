@@ -11,7 +11,7 @@ fn prose_protection_judges_replacement_text_and_skips_deletion_only_edits() {
             "humanized": {"type": "noul", "noul": 0.01}
         }),
     );
-    runtime.humanize_protection = Some(crate::humanize_protection::HumanizeProtection::for_test(
+    runtime.humanize_protection = Some(crate::protection::humanize::HumanizeProtection::for_test(
         crate::config::HumanizeProtectionSettings::default(),
         client,
     ));
@@ -51,7 +51,7 @@ fn prose_protection_judges_replacement_text_and_skips_deletion_only_edits() {
 fn prose_service_failure_does_not_blame_writing_and_unused_quality_is_ignored() {
     let (temp, mut runtime) = runtime();
     let (client, server) = crate::typesafe::tests::serve_once(503, json!({}));
-    runtime.humanize_protection = Some(crate::humanize_protection::HumanizeProtection::for_test(
+    runtime.humanize_protection = Some(crate::protection::humanize::HumanizeProtection::for_test(
         crate::config::HumanizeProtectionSettings::default(),
         client,
     ));
@@ -68,7 +68,7 @@ fn prose_service_failure_does_not_blame_writing_and_unused_quality_is_ignored() 
         200,
         json!({"contains_prose": {"type": "noul", "noul": 0.01}}),
     );
-    runtime.humanize_protection = Some(crate::humanize_protection::HumanizeProtection::for_test(
+    runtime.humanize_protection = Some(crate::protection::humanize::HumanizeProtection::for_test(
         crate::config::HumanizeProtectionSettings::default(),
         client,
     ));

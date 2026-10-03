@@ -262,7 +262,7 @@ fn build_conversation_replay_from_events_with_diagnostics(
                 .push(ProviderConversationItem::Message(ChatMessage::user(note)));
         }
     }
-    let assessments = crate::prompt_injection_protection::RecordedAssessments::new(events);
+    let assessments = crate::protection::prompt_injection::RecordedAssessments::new(events);
     for (index, event) in events.iter().enumerate().skip(start_index) {
         if event.session_id == session_id {
             builder.push_event(event, assessments.for_result(index));

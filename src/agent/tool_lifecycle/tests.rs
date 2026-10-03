@@ -445,7 +445,7 @@ fn prompt_injection_decisions_survive_delivery_interruption_and_session_replay()
                 .unwrap();
             },
         );
-        let protection = crate::prompt_injection_protection::PromptInjectionProtection::for_test(
+        let protection = crate::protection::prompt_injection::PromptInjectionProtection::for_test(
             crate::config::PromptInjectionProtectionSettings {
                 enabled: true,
                 enforcement_enabled: enforced,

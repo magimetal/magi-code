@@ -564,7 +564,7 @@ impl ConversationReplayBuilder {
             }
         }
         let protected_output =
-            crate::prompt_injection_protection::replay_projection(output, assessment);
+            crate::protection::prompt_injection::replay_projection(output, assessment);
         let projection_changed_output = protected_output
             .as_deref()
             .is_some_and(|protected| protected != output);

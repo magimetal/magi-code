@@ -352,7 +352,7 @@ impl AgentOutputSink for NestedSink<'_, '_> {
     }
     fn request_bash_approval(
         &mut self,
-        request: crate::bash_protection::BashApprovalRequest,
+        request: crate::protection::bash::BashApprovalRequest,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<bool> {
         self.sink.as_deref_mut().map_or(Ok(false), |sink| {

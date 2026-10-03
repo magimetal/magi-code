@@ -672,7 +672,7 @@ fn code_mode_assesses_structured_inner_results_once_and_withholds_quarantined_co
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
     });
-    let protection = crate::prompt_injection_protection::PromptInjectionProtection::for_test(
+    let protection = crate::protection::prompt_injection::PromptInjectionProtection::for_test(
         crate::config::PromptInjectionProtectionSettings {
             enabled: true,
             enforcement_enabled: true,

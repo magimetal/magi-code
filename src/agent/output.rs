@@ -24,7 +24,7 @@ pub trait AgentOutputSink {
     }
     fn request_bash_approval(
         &mut self,
-        _request: crate::bash_protection::BashApprovalRequest,
+        _request: crate::protection::bash::BashApprovalRequest,
         _cancellation: &crate::cancellation::AgentCancellation,
     ) -> anyhow::Result<bool> {
         Ok(false)

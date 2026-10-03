@@ -45,7 +45,7 @@ pub(crate) fn hydrate_session_history(
         ui_state.session_files.session_id = Some(event.session_id.clone());
         ui_state.session_files.cwd = event.cwd.clone();
     }
-    let assessments = crate::prompt_injection_protection::RecordedAssessments::new(events);
+    let assessments = crate::protection::prompt_injection::RecordedAssessments::new(events);
     // Read accounting first so legacy tool-result projections cannot duplicate journals.
     let mut primary_usage_since_output = false;
     let mut recorded_primary_outputs = std::collections::HashSet::new();
