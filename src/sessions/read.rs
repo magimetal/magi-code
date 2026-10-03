@@ -161,6 +161,18 @@ impl Session {
         ))
     }
 
+    pub(crate) fn history_bytes(&self) -> anyhow::Result<u64> {
+        let root = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("session file has no parent"))?;
+        let Some(file) = super::store::open_existing_primary(root, &self.id)? else {
+            return Ok(0);
+        };
+        super::format::ensure_supported_session_format(&file, &self.id)?;
+        Ok(file.metadata()?.len())
+    }
+
     pub(crate) fn content_fingerprint_bounded(
         &self,
         max_bytes: usize,

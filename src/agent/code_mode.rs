@@ -52,7 +52,20 @@ pub(super) fn protected_result(
     let limit = tools.map_or(1024 * 1024, |tools| {
         tools.code_mode.limits.max_inner_result_bytes
     });
-    let size = crate::code_mode::engine::serialized_size(&structured, limit, cancellation)?;
+    let size = crate::code_mode::engine::serialized_size(&structured, limit, cancellation)
+        .map_err(|error| {
+            if error
+                .downcast_ref::<crate::code_mode::engine::ResourceLimitExceeded>()
+                .is_some()
+            {
+                anyhow::Error::from(crate::code_mode::engine::ResourceLimitExceeded(
+                    "inner result bytes",
+                ))
+                .context(format!("Protected SDK result exceeded {limit} bytes"))
+            } else {
+                error
+            }
+        })?;
     let _encoded = memory.reserve(size)?;
     let structured_assessment =
         match tools.filter(|_| assesses_structured_content(persistence, result)) {
@@ -147,6 +160,9 @@ pub(super) fn execute(
         let internal_tools = tools.for_code_mode();
         QuickJsEngine.execute(source, &tools.code_mode.limits, cancellation, &mut |request| {
             cancellation.check()?;
+            if request.operation == "budget" {
+                return nested.code_mode_budget();
+            }
             if request.operation != "call" {
                 return Ok(catalog.discover(&request.operation, &request.name));
             }
@@ -234,7 +250,9 @@ pub(super) fn execute(
     let content = match execution {
         Ok(value) => json!({"value":value,"status":"completed","execution":summary}),
         Err(error) => {
-            json!({"status":"terminated","error":crate::output::redact_sensitive_text(&error.to_string()),"execution":summary})
+            let recovery = error.downcast_ref::<crate::code_mode::engine::ResourceLimitExceeded>()
+                .map_or("Inspect error and execution evidence; re-read affected files before retrying. Completed effects remain applied; never replay the whole batch automatically.", |limit| limit.recovery());
+            json!({"status":"terminated","error":crate::output::redact_sensitive_text(&format!("{error:#}")),"recovery":recovery,"execution":summary})
         }
     };
     if context.cancellation.is_canceled() {

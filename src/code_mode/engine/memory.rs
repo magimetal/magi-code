@@ -19,6 +19,13 @@ impl MemoryBudget {
         })
     }
 
+    pub(super) fn snapshot(&self) -> serde_json::Value {
+        crate::code_mode::limits::budget_snapshot(
+            self.used.load(Ordering::SeqCst) as u64,
+            self.limit as u64,
+        )
+    }
+
     pub(super) fn charge(&self, bytes: usize) -> bool {
         if self.stopped.load(Ordering::SeqCst)
             || self
