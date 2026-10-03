@@ -47,6 +47,7 @@
 - Phases: `before_tool`, `after_tool`, `after_assistant`, `after_reasoning`. Failure policies ignore/warn/block/fail; block applies only before tools; preserve `target_ran` for post-target failures.
 - Inject stdout only as parsed `context_items` with user-role content under byte limits, never arbitrary stdout. Execute through tool cwd preflight and shared platform-shell spawning; hook runtime owns bounded pipes and cleanup.
 - Payload-ref files stay under the canonical session root with protected permissions. Affected paths keep separate count/length limits and write-symlink rejection. Redact lifecycle/context-injection records before persistence.
+- Hook tests under `hooks/runtime/tests/` separate payloads, provider-context injection, execution/cleanup and activity delivery.
 
 ## LSP
 
@@ -86,3 +87,7 @@
 - Discover active primary and direct subagent sessions only. Open relative to held directory handles without following symlinks; preserve open- and scan-time signature checks rather than reopening paths. Select by newest modification time, then path, within file/byte/line limits.
 - Tool results need valid identity/success fields and exactly one text field: `content` or legacy `output`. Compare candidates in the same Codex Responses-style item; estimates are local token counts, not billing.
 - JSON minification removes whitespace outside strings without reserializing. Select only a unique candidate strictly smaller than baseline. These helpers are neither public API nor a live compression path.
+
+## Profiling harness
+
+`test_support/profile_harness/` separates path search (`find.rs`), content search, CPU workloads and rendering; `mixed.rs` and `scroll.rs` reuse render helpers. Exact diagnostic names live in `../docs/features/ignored-tests.md` and `.github/workflows/ignored-diagnostics.yml` at repository root. No guides belong in test directories.

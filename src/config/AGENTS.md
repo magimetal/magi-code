@@ -41,4 +41,4 @@ Owns effective settings and storage paths. Provider credentials belong to `../au
 
 ## Verification landmarks
 
-`settings/tests/` separates merge, persistence, wire, model, agent and service contracts. Auth/path tests also live in implementation files.
+`settings/tests/` separates merge, persistence, wire, model, agent and service contracts. `tests/` separates settings values, custom providers, credential resolution and configuration precedence; auth/path tests also live in implementation files.

@@ -42,22 +42,22 @@ jobs:
           providers::openai::tests::optimization_harness_measures_large_chat_body_construction
           rendering::highlight::tests::profile_source_highlighting
           sessions::write::tests::session_snapshot_size_measurement
-          test_support::profile_harness::content_search_benchmark_compares_ffgrep_native_and_candidate_engine
-          test_support::profile_harness::find_benchmark_measures_cold_warm_filtered_and_baseline
+          test_support::profile_harness::content_search::content_search_benchmark_compares_ffgrep_native_and_candidate_engine
+          test_support::profile_harness::find::find_benchmark_measures_cold_warm_filtered_and_baseline
           test_support::profile_harness::mixed::profile_mixed_massive_activity_render
-          test_support::profile_harness::profile_cpu_discover_skills
-          test_support::profile_harness::profile_cpu_rendering_heavy_transcript
-          test_support::profile_harness::profile_cpu_sse_parser
-          test_support::profile_harness::profile_cpu_startup_discovery
-          test_support::profile_harness::profile_cpu_tool_timeout_cleanup
-          test_support::profile_harness::profile_cpu_tui_streaming_simulation
-          test_support::profile_harness::profile_tui_render_pipeline
-          test_support::profile_harness::profile_tui_render_pipeline_heavy_transcript
-          test_support::profile_harness::profile_tui_render_pipeline_idle
-          test_support::profile_harness::profile_tui_render_pipeline_modal
-          test_support::profile_harness::profile_tui_render_pipeline_resize
-          test_support::profile_harness::profile_tui_render_pipeline_scroll
-          test_support::profile_harness::profile_tui_render_pipeline_streaming
+          test_support::profile_harness::cpu::profile_cpu_discover_skills
+          test_support::profile_harness::cpu::profile_cpu_rendering_heavy_transcript
+          test_support::profile_harness::cpu::profile_cpu_sse_parser
+          test_support::profile_harness::cpu::profile_cpu_startup_discovery
+          test_support::profile_harness::cpu::profile_cpu_tool_timeout_cleanup
+          test_support::profile_harness::cpu::profile_cpu_tui_streaming_simulation
+          test_support::profile_harness::render::profile_tui_render_pipeline
+          test_support::profile_harness::render::profile_tui_render_pipeline_heavy_transcript
+          test_support::profile_harness::render::profile_tui_render_pipeline_idle
+          test_support::profile_harness::render::profile_tui_render_pipeline_modal
+          test_support::profile_harness::render::profile_tui_render_pipeline_resize
+          test_support::profile_harness::render::profile_tui_render_pipeline_scroll
+          test_support::profile_harness::render::profile_tui_render_pipeline_streaming
           test_support::profile_harness::scroll::profile_scroll_popup_idle
           test_support::profile_harness::scroll::profile_scroll_popup_selected_streaming
           test_support::profile_harness::scroll::profile_scroll_popup_unrelated_streaming
@@ -66,7 +66,7 @@ jobs:
           test_support::profile_harness::scroll::profile_scroll_transcript_selection
           test_support::repeated_setup_bench::profile_issue_379_repeated_setup_paths
           tools::fs_cache::tests::filesystem_cache_large_directory_measurement
-          tui::controller::app::tests::profile_typing_under_streaming_load
+          tui::controller::app::tests::prompt_input::profile_typing_under_streaming_load
           tui::controller::pacing::tests::scroll_coalescing_burst_measurement
           tui::render::activity::tests::optimization_harness_measures_large_activity_detail_render
           tui::render::tests::text_modal_viewport::text_modal_large_document_workload
