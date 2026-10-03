@@ -657,6 +657,10 @@
         "enabled": {
           "type": "boolean",
           "default": false
+        },
+        "ultrafast": {
+          "type": "boolean",
+          "default": false
         }
       }
     },

@@ -10,6 +10,7 @@ pub enum BuiltInCommand {
     Logout,
     Compact,
     Fast,
+    Ultrafast,
     SummarizeStart,
     SummarizeStop,
     Theme,
@@ -39,6 +40,8 @@ pub(crate) enum FastModeCommand {
 }
 
 pub(crate) const FAST_MODE_USAGE: &str = "usage: /fast [on|off|status] (bare /fast toggles)";
+pub(crate) const ULTRAFAST_MODE_USAGE: &str =
+    "usage: /ultrafast [on|off|status] (bare /ultrafast toggles)";
 
 pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeCommand, &'static str> {
     match arg.map(str::trim).filter(|arg| !arg.is_empty()) {
@@ -51,13 +54,14 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Help,
         Self::Update,
         Self::Login,
         Self::Logout,
         Self::Compact,
         Self::Fast,
+        Self::Ultrafast,
         Self::SummarizeStart,
         Self::SummarizeStop,
         Self::Theme,
@@ -86,6 +90,7 @@ impl BuiltInCommand {
             Self::Logout => "logout",
             Self::Compact => "compact",
             Self::Fast => "fast",
+            Self::Ultrafast => "ultrafast",
             Self::SummarizeStart => "summarize-start",
             Self::SummarizeStop => "summarize-stop",
             Self::Theme => "theme",
@@ -118,6 +123,7 @@ impl BuiltInCommand {
             Self::New => "start a new session",
             Self::Side => "open an isolated side conversation",
             Self::Fast => "toggle global Fast mode",
+            Self::Ultrafast => "toggle global Ultrafast mode (higher provider usage)",
             Self::SummarizeStart => "start the session summary",
             Self::SummarizeStop => "stop the session summary",
             Self::Theme => "preview and save the Mission Control theme",

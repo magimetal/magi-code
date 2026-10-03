@@ -9,17 +9,6 @@ pub(crate) struct StoredFastObservation {
     pub(crate) outcome: crate::fast::FastOutcome,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(crate) enum FastDisplayState {
-    #[default]
-    Off,
-    Unavailable,
-    WillRequest,
-    Confirmed,
-    Different(String),
-    Unconfirmed,
-}
-
 impl StoredFastObservation {
     pub(crate) fn to_fast_observation(&self) -> crate::fast::FastObservation {
         crate::fast::FastObservation {
@@ -27,35 +16,6 @@ impl StoredFastObservation {
             outcome: self.outcome.clone(),
             request_sequence: self.request_sequence,
             run_order: self.run_order,
-        }
-    }
-}
-
-impl FastDisplayState {
-    pub(crate) fn resolve(
-        enabled: bool,
-        capability: &crate::fast::FastRequestState,
-        observation: Option<&crate::fast::FastObservation>,
-    ) -> Self {
-        if !enabled {
-            return Self::Off;
-        }
-        if capability
-            .service_tier()
-            .is_none_or(|service_tier| service_tier.trim().is_empty())
-        {
-            return Self::Unavailable;
-        }
-        let observation = observation.filter(|observation| {
-            crate::fast::fast_observation_matches_request(observation, capability)
-        });
-        match observation.map(|observation| &observation.outcome) {
-            Some(crate::fast::FastOutcome::Confirmed) => Self::Confirmed,
-            Some(crate::fast::FastOutcome::Different(service_tier)) => {
-                Self::Different(crate::fast::display_service_tier(service_tier))
-            }
-            Some(crate::fast::FastOutcome::Unconfirmed) => Self::Unconfirmed,
-            Some(crate::fast::FastOutcome::NotRequested) | None => Self::WillRequest,
         }
     }
 }
@@ -83,17 +43,6 @@ impl MissionControlState {
     pub(crate) fn selected_fast_observation(&self) -> Option<&StoredFastObservation> {
         let key = crate::fast::canonical_fast_observation_key(&self.provider, &self.model);
         self.fast_observations.get(&key)
-    }
-
-    pub(crate) fn fast_display_state(
-        &self,
-        enabled: bool,
-        capability: &crate::fast::FastRequestState,
-    ) -> FastDisplayState {
-        let observation = self
-            .selected_fast_observation()
-            .map(StoredFastObservation::to_fast_observation);
-        FastDisplayState::resolve(enabled, capability, observation.as_ref())
     }
 
     pub(crate) fn accept_fast_observation(
@@ -183,7 +132,13 @@ impl MissionControlState {
         if palette_len == 0 {
             return false;
         }
-        self.fast_mode_rainbow_phase = self.fast_mode_rainbow_phase.wrapping_add(1) % palette_len;
+        let steps = if self.fast_mode_request_state.service_tier() == Some("ultrafast") {
+            2
+        } else {
+            1
+        };
+        self.fast_mode_rainbow_phase =
+            self.fast_mode_rainbow_phase.wrapping_add(steps) % palette_len;
         true
     }
 }

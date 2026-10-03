@@ -34,11 +34,20 @@ pub(crate) enum FastOutcome {
     Unconfirmed,
 }
 
-pub(crate) fn fast_outcome(requested: Option<&str>, returned: Option<&str>) -> FastOutcome {
+pub(crate) fn fast_outcome(
+    provider_id: &str,
+    requested: Option<&str>,
+    returned: Option<&str>,
+) -> FastOutcome {
     let Some(requested) = requested else {
         return FastOutcome::NotRequested;
     };
     match returned {
+        // ChatGPT-authenticated Codex routes Fast server-side; these generic
+        // response tiers neither confirm Fast nor establish a downgrade.
+        Some("default" | "auto") if provider_id == crate::providers::OPENAI_CODEX_PROVIDER => {
+            FastOutcome::Unconfirmed
+        }
         Some(returned) if returned == requested => FastOutcome::Confirmed,
         Some(returned) => FastOutcome::Different(returned.to_string()),
         None => FastOutcome::Unconfirmed,
@@ -225,28 +234,35 @@ pub(crate) enum FastProjection {
 }
 
 impl FastProjection {
-    pub(crate) fn status_message(&self, provider: &str, model: &str) -> String {
+    pub(crate) fn status_message(&self, provider: &str, model: &str, mode: &str) -> String {
         match self {
-            Self::Off => "Fast mode off. Magi-code will not request Fast processing.".to_string(),
+            Self::Off => format!("{mode} mode off. Magi-code will not request {mode} processing."),
             Self::Unavailable => {
-                format!("Fast remains on, but {provider}/{model} has no configured Fast support.")
+                format!(
+                    "{mode} remains on, but {provider}/{model} has no configured {mode} support."
+                )
             }
             Self::WillRequest { .. } => format!(
-                "Fast mode on. {provider}/{model} will request Fast processing.\nEligible requests may have higher provider pricing."
+                "{mode} mode on. {provider}/{model} will request {mode} processing.\nEligible requests may have higher provider pricing."
             ),
             Self::Confirmed { service_tier } => format!(
-                "Fast was confirmed for {provider}/{model} (tier \"{}\").",
+                "{mode} was confirmed for {provider}/{model} (tier \"{}\").",
                 display_service_tier(service_tier)
             ),
             Self::Different {
                 returned_service_tier,
                 ..
             } => format!(
-                "Fast requested, but {provider}/{model} reported tier \"{}\".",
+                "{mode} requested, but {provider}/{model} reported tier \"{}\".",
                 display_service_tier(returned_service_tier)
             ),
+            Self::Unconfirmed { .. } if provider == crate::providers::OPENAI_CODEX_PROVIDER => {
+                format!(
+                    "{mode} mode on. {provider}/{model} requested {mode} routing. Codex response tiers do not reliably confirm {mode} processing."
+                )
+            }
             Self::Unconfirmed { .. } => format!(
-                "Fast was requested, but {provider}/{model} did not report its processing tier."
+                "{mode} was requested, but {provider}/{model} did not report its processing tier."
             ),
         }
     }
@@ -295,10 +311,14 @@ pub(crate) fn resolve_fast_capability(
     workload: FastWorkload,
 ) -> FastRequestState {
     let capability = if provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
-        crate::model_catalog::cached_codex_fast_service_tier(paths, model)
-            .map(FastCapability::service_tier)
+        let tier = if settings.fast.ultrafast {
+            crate::model_catalog::cached_codex_ultrafast_service_tier(paths, model)
+        } else {
+            crate::model_catalog::cached_codex_fast_service_tier(paths, model)
+        };
+        tier.map(FastCapability::service_tier)
             .unwrap_or(FastCapability::Unsupported)
-    } else if let Some(custom) = custom {
+    } else if let Some(custom) = custom.filter(|_| !settings.fast.ultrafast) {
         custom
             .fast_mode
             .as_ref()
@@ -331,13 +351,37 @@ pub(crate) fn resolve_fast_request(
 }
 
 pub(crate) fn fast_status_message(
-    enabled: bool,
+    fast: &crate::config::FastSettings,
     provider: &str,
     model: &str,
     capability: &FastRequestState,
     observation: Option<&FastObservation>,
 ) -> String {
-    resolve_fast_projection(enabled, capability, observation).status_message(provider, model)
+    resolve_fast_projection(fast.enabled, capability, observation).status_message(
+        provider,
+        model,
+        fast.mode_name(),
+    )
+}
+
+pub(crate) fn speed_command_status(
+    fast: &crate::config::FastSettings,
+    ultrafast: bool,
+    provider: &str,
+    model: &str,
+    capability: &FastRequestState,
+    observation: Option<&FastObservation>,
+) -> String {
+    let command_mode = if ultrafast { "Ultrafast" } else { "Fast" };
+    if !fast.enabled {
+        return FastProjection::Off.status_message(provider, model, command_mode);
+    }
+    let status = fast_status_message(fast, provider, model, capability, observation);
+    if fast.ultrafast == ultrafast {
+        status
+    } else {
+        format!("{command_mode} mode off. {status}")
+    }
 }
 
 pub(crate) fn fast_observation_warning(
@@ -345,6 +389,11 @@ pub(crate) fn fast_observation_warning(
     model: &str,
     observation: &FastObservation,
 ) -> Option<String> {
+    if provider == crate::providers::OPENAI_CODEX_PROVIDER
+        && observation.outcome == FastOutcome::Unconfirmed
+    {
+        return None;
+    }
     if !matches!(
         observation.outcome,
         FastOutcome::Different(_) | FastOutcome::Unconfirmed
@@ -355,7 +404,10 @@ pub(crate) fn fast_observation_warning(
         service_tier: observation.requested_service_tier.clone(),
     };
     Some(fast_status_message(
-        true,
+        &crate::config::FastSettings {
+            enabled: true,
+            ultrafast: observation.requested_service_tier == "ultrafast",
+        },
         provider,
         model,
         &capability,

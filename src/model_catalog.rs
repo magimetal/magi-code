@@ -582,7 +582,7 @@ pub(crate) fn resolve_codex_fast_service_tier(
                 .then(|| tier.id.clone())
         });
     }
-    codex_model_supports_fast(model).then(|| "fast".to_string())
+    codex_model_supports_fast(model).then(|| "priority".to_string())
 }
 
 pub(crate) fn resolve_codex_fast_service_tier_from_entries(
@@ -594,7 +594,7 @@ pub(crate) fn resolve_codex_fast_service_tier_from_entries(
         return None;
     }
     let Some(entries) = entries else {
-        return codex_model_supports_fast(model).then(|| "fast".to_string());
+        return codex_model_supports_fast(model).then(|| "priority".to_string());
     };
     let normalized = providers::normalize_codex_model(model);
     let Some(entry) = entries.iter().find(|entry| {
@@ -603,7 +603,7 @@ pub(crate) fn resolve_codex_fast_service_tier_from_entries(
                 || entry.model == normalized
                 || providers::normalize_codex_model(&entry.model) == normalized)
     }) else {
-        return codex_model_supports_fast(model).then(|| "fast".to_string());
+        return codex_model_supports_fast(model).then(|| "priority".to_string());
     };
     resolve_codex_fast_service_tier(provider, model, entry)
 }
@@ -623,6 +623,20 @@ pub(crate) fn cached_codex_fast_service_tier(paths: &McPaths, model: &str) -> Op
         model,
         cached.as_deref(),
     )
+}
+
+pub(crate) fn cached_codex_ultrafast_service_tier(paths: &McPaths, model: &str) -> Option<String> {
+    let entries = metadata_entries_for_provider(paths, providers::OPENAI_CODEX_PROVIDER)?;
+    let normalized = providers::normalize_codex_model(model);
+    let entry = entries.iter().find(|entry| {
+        entry.provider == providers::OPENAI_CODEX_PROVIDER
+            && providers::normalize_codex_model(&entry.model) == normalized
+    })?;
+    entry
+        .service_tiers
+        .as_ref()?
+        .iter()
+        .find_map(|tier| (tier.id == "ultrafast").then(|| tier.id.clone()))
 }
 
 fn codex_model_supports_fast(model: &str) -> bool {

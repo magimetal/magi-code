@@ -68,9 +68,16 @@ pub struct FastSettings {
     #[serde(default, skip_serializing_if = "is_false")]
     #[schemars(!skip_serializing_if, default)]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[schemars(!skip_serializing_if, default)]
+    pub ultrafast: bool,
 }
 
 impl FastSettings {
+    pub(crate) fn mode_name(&self) -> &'static str {
+        if self.ultrafast { "Ultrafast" } else { "Fast" }
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         self == &Self::default()
     }

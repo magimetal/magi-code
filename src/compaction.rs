@@ -241,6 +241,7 @@ fn compact_session_with_provider_and_timeout(
             Err(error) => return Err(error.into()),
         };
     let fast_outcome = crate::fast::fast_outcome(
+        run.provider_id,
         requested_service_tier.as_deref(),
         returned_service_tier.as_deref(),
     );

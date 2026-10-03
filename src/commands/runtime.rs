@@ -55,24 +55,6 @@ pub(crate) fn refresh_runtime_provider_selection(
     Ok(())
 }
 
-pub(crate) fn fast_mode_status(
-    enabled: bool,
-    provider: &str,
-    model: &str,
-    effective: bool,
-) -> String {
-    if !enabled {
-        return "Fast mode off. Magi-code will not request Fast processing.".to_string();
-    }
-    if effective {
-        format!(
-            "Fast mode on. {provider}/{model} will request Fast processing.\nEligible requests may have higher provider pricing."
-        )
-    } else {
-        format!("Fast remains on, but {provider}/{model} has no configured Fast support.")
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LogoutRemoval {
     CustomRemoved { provider_id: String },

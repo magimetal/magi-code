@@ -31,9 +31,17 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     SystemPrompt,
     New,
     PruneSessions(Option<&'a str>),
-    Fast(FastModeCommand),
-    FastUsage,
-    Summarize { enabled: bool, arg: Option<&'a str> },
+    Fast {
+        command: FastModeCommand,
+        ultrafast: bool,
+    },
+    FastUsage {
+        ultrafast: bool,
+    },
+    Summarize {
+        enabled: bool,
+        arg: Option<&'a str>,
+    },
     Side(Option<&'a str>),
     Quit,
     Unsupported(&'a str),
@@ -60,7 +68,10 @@ impl TuiSubmitCommand<'_> {
                 | Self::Settings
                 | Self::PruneSessions(_)
                 | Self::New
-                | Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off)
+                | Self::Fast {
+                    command: FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off,
+                    ..
+                }
         )
     }
 
@@ -82,10 +93,15 @@ impl TuiSubmitCommand<'_> {
             Self::Settings => Some("cannot edit settings while a prompt is running"),
             Self::PruneSessions(_) => Some("cannot prune sessions while a prompt is running"),
             Self::New => Some("cannot start a new session while a prompt is running"),
-            Self::Fast(FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off) => {
-                Some("cannot change fast mode while a prompt is running")
+            Self::Fast {
+                command: FastModeCommand::Toggle | FastModeCommand::On | FastModeCommand::Off,
+                ..
+            } => Some("cannot change processing speed while a prompt is running"),
+            Self::Fast {
+                command: FastModeCommand::Status,
+                ..
             }
-            Self::Fast(FastModeCommand::Status) | Self::FastUsage => None,
+            | Self::FastUsage { .. } => None,
             Self::SystemPrompt
             | Self::Summarize { .. }
             | Self::Side(_)
@@ -117,9 +133,12 @@ pub(in crate::tui) fn tui_submit_command<'a>(
                 enabled: false,
                 arg,
             },
-            BuiltInCommand::Fast => parse_fast_mode_command(arg)
-                .map(TuiSubmitCommand::Fast)
-                .unwrap_or(TuiSubmitCommand::FastUsage),
+            BuiltInCommand::Fast | BuiltInCommand::Ultrafast => {
+                let ultrafast = command == BuiltInCommand::Ultrafast;
+                parse_fast_mode_command(arg)
+                    .map(|command| TuiSubmitCommand::Fast { command, ultrafast })
+                    .unwrap_or(TuiSubmitCommand::FastUsage { ultrafast })
+            }
             BuiltInCommand::Theme => TuiSubmitCommand::Theme(arg),
             BuiltInCommand::Settings => TuiSubmitCommand::Settings,
             BuiltInCommand::Changes => TuiSubmitCommand::Changes,

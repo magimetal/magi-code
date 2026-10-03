@@ -125,7 +125,8 @@ Startup does not create project settings. In Mission Control, `/skills` and `/su
 | Setting | Values and behavior |
 | --- | --- |
 | `agent.model.thinking_level` | JSON values: `default`, `low`, `medium`, `high`, `x_high`, `max`; available levels depend on the model. Unsupported selections clamp to `default`, which sends no explicit reasoning-effort parameter. |
-| `agent.fast.enabled` | Boolean, default `false`, global-only. `/fast` saves it while preserving unrelated/unknown fields. Applies to eligible primary turns, subagents, and blocking manual/automatic compaction; excludes session titles. |
+| `agent.fast.enabled` | Boolean, default `false`, global-only. `/fast` and `/ultrafast` save it while preserving unrelated/unknown fields. Applies to eligible primary turns, subagents, and blocking manual/automatic compaction; excludes session titles. |
+| `agent.fast.ultrafast` | Boolean, default `false`, global-only. When enabled with `agent.fast.enabled`, select catalog-advertised Codex `ultrafast` instead of Fast. `/ultrafast on` sets both; `/fast on` clears this flag. Unsupported models stay Standard, never silently fall back to Fast. Higher provider usage charges apply. |
 | `providers.openai_codex.experimental_reasoning_updates` | Boolean, default `false`. Opts primary `gpt-6-astra` conversations into experimental in-history reasoning updates. Codex support is unverified; disable if rejected. |
 | `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`. Custom Responses providers require this value plus Responses mode and explicit verbosity support; otherwise they omit the field. |
 | `providers.anthropic.cache_ttl` | Optional `"5m"` or `"1h"`; omission sends no cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |

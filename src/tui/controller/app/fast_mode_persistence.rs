@@ -5,6 +5,7 @@ use super::MissionControlApp;
 struct PendingFastModePersistence {
     request_id: u64,
     enabled: bool,
+    ultrafast: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,10 +256,10 @@ impl MissionControlApp {
     ) -> bool {
         let mut changed = false;
         for (request_id, enabled, result) in &drain_result.fast_mode_persisted {
-            let pending_matches = self
+            let pending = self
                 .fast_mode_persistence
                 .pending
-                .is_some_and(|p| p.request_id == *request_id && p.enabled == *enabled);
+                .filter(|p| p.request_id == *request_id && p.enabled == *enabled);
             let other = self
                 .fast_mode_persistence
                 .pending
@@ -272,19 +273,20 @@ impl MissionControlApp {
             {
                 self.fast_mode_persistence.retained_failure = None;
             }
-            if !pending_matches {
+            let Some(pending) = pending else {
                 continue;
-            }
+            };
             self.fast_mode_persistence.pending = None;
             match result {
                 Ok(()) => {
                     self.settings.fast.enabled = *enabled;
+                    self.settings.fast.ultrafast = *enabled && pending.ultrafast;
                     ui_state.set_fast_mode_enabled(*enabled);
                     if !*enabled {
                         ui_state.clear_fast_observations();
                     }
                     self.refresh_fast_mode_state(ui_state);
-                    ui_state.status = self.fast_mode_status(ui_state);
+                    ui_state.status = self.speed_command_status(ui_state, pending.ultrafast);
                 }
                 Err(error) => ui_state.status = format!("failed to save fast mode: {error}"),
             }
@@ -296,6 +298,7 @@ impl MissionControlApp {
     pub(super) fn handle_fast_mode_command(
         &mut self,
         command: crate::commands::FastModeCommand,
+        ultrafast: bool,
         ui_state: &mut state::MissionControlState,
     ) {
         self.reap_fast_mode_persistence_workers(ui_state);
@@ -304,11 +307,13 @@ impl MissionControlApp {
                 ui_state.status = if self.fast_mode_persistence.has_retained_failure() {
                     FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS.to_string()
                 } else {
-                    self.fast_mode_status(ui_state)
+                    self.speed_command_status(ui_state, ultrafast)
                 };
                 return;
             }
-            crate::commands::FastModeCommand::Toggle => !self.settings.fast.enabled,
+            crate::commands::FastModeCommand::Toggle => {
+                !(self.settings.fast.enabled && self.settings.fast.ultrafast == ultrafast)
+            }
             crate::commands::FastModeCommand::On => true,
             crate::commands::FastModeCommand::Off => false,
         };
@@ -326,8 +331,14 @@ impl MissionControlApp {
         runtime.pending = Some(PendingFastModePersistence {
             request_id,
             enabled: target,
+            ultrafast,
         });
-        ui_state.status = "saving fast mode setting…".to_string();
+        ui_state.status = if ultrafast {
+            "saving Ultrafast mode setting…"
+        } else {
+            "saving Fast mode setting…"
+        }
+        .to_string();
         let paths = self.config.paths.clone();
         let sender = self.events.clone();
         let shutdown = Arc::clone(&runtime.shutdown);
@@ -335,7 +346,7 @@ impl MissionControlApp {
             .name("magi-fast-mode-persistence".to_string())
             .spawn(move || {
                 let persistence_result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                    crate::config::set_fast_mode(&paths, target)
+                    crate::config::set_fast_mode(&paths, target, ultrafast)
                         .map(|_| ())
                         .map_err(|e| e.to_string())
                 }))

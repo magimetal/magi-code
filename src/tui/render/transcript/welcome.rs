@@ -18,7 +18,7 @@ const LOGO: [&str; 6] = [
 const LOGO_WIDTH: u16 = 75;
 const FULL_WELCOME_MIN_HEIGHT: u16 = 34;
 const SIDE_WELCOME: &str = "This session has no context from the main session. It keeps running in the background when closed. Use it for side tasks that don't need the main conversation.";
-const SHORTCUTS: [(&str, &str); 13] = [
+const SHORTCUTS: [(&str, &str); 14] = [
     ("[Tab]", "Next pane"),
     ("[Alt-P]", "Cycle primary agent"),
     ("[Shift-Tab]", "Transcript / Changes tab"),
@@ -33,6 +33,7 @@ const SHORTCUTS: [(&str, &str); 13] = [
         "Start / stop Summary agent",
     ),
     ("/fast", "Toggle Fast mode where supported"),
+    ("/ultrafast", "Toggle Ultrafast mode where supported"),
     ("/compact", "Compact current session"),
     ("/update", "Update Magi-Code"),
 ];

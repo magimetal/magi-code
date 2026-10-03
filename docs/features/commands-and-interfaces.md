@@ -71,7 +71,8 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/side` | Open or reopen the independent [side conversation](side-agent.md); no arguments, unavailable with `--no-session`. Only `/reset` is accepted inside it. |
 | `/compact [custom instructions]` | Summarize the active persisted session for future requests; retain raw history locally. |
 | `/summarize-start`, `/summarize-stop` | Start or stop the active session's [Summary pane observer](session-summarizer.md); preserves existing entries. |
-| `/fast [on|off|status]` | Toggle Fast with no argument, set it with `on`/`off`, or report without writing with `status`. |
+| `/fast [on\|off\|status]` | Toggle Fast with no argument, set it with `on`/`off`, or report without writing with `status`. |
+| `/ultrafast [on\|off\|status]` | Toggle Ultrafast with no argument, set it with `on`/`off`, or report without writing with `status`. Shares Fast persistence; higher provider usage charges apply. |
 | `/changes` | List sanitized file-tool snapshots by user turn, without file bytes or diffs. |
 | `/rewind [--to <turn>] [--mode conversation\|files\|both] [--dry-run]` | Rewind before a selected prompt: conversation only (default), files only, or both. |
 | `/export` | Write an unencrypted, private local session ZIP. It may contain sensitive data; do not assume it is safe to share. |
@@ -97,7 +98,7 @@ The system-prompt modal preserves prompt order and uses separate cards for syste
 
 ### Fast mode behavior
 
-`/fast` writes the non-secret global `agent.fast.enabled` setting. Invalid arguments print `usage: /fast [on|off|status]`. Each run keeps its starting settings snapshot. Mission Control writes only while idle and off the UI loop; memory changes only after disk success. A pending write blocks another mutation, prompt, or compaction and restores its input. Status, invalid usage, help, and quit remain available during active work.
+`/fast` and `/ultrafast` write the non-secret global `agent.fast.enabled` and `agent.fast.ultrafast` settings. Modes are mutually exclusive: enabling one selects it; toggling the active mode or using either command's `off` restores Standard. Toggling the other mode selects it. No command switches models. Invalid arguments print `usage: /fast [on|off|status]` or `usage: /ultrafast [on|off|status]`. Each run keeps its starting settings snapshot. Mission Control writes only while idle and off the UI loop; memory changes only after disk success. A pending write blocks another mutation, prompt, or compaction and restores its input. Both commands' status, invalid usage, help, and quit remain available during active work.
 
 Accepted writes settle during cleanup, with no fixed total wait if filesystem work stalls after lock acquisition. Successful writes update the snapshot for later work. See [Configuration](configuration.md) for eligibility and [Fast mode](mission-control-tui.md#fast-mode) for display and failure handling.
 

@@ -1,6 +1,5 @@
 mod fast_mode;
 mod transcript_cache;
-pub(crate) use fast_mode::FastDisplayState;
 pub(crate) use fast_mode::StoredFastObservation;
 mod activity_motion;
 pub(crate) use super::prompt_editor::{
