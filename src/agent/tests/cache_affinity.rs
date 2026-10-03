@@ -159,7 +159,7 @@ fn codex_affinity_survives_retry_and_tool_continuation_but_not_new_turns_or_chil
     );
     for (session, mode) in [
         (&session, InvocationMode::MissionControl),
-        (&session, InvocationMode::MissionControl),
+        (&session, InvocationMode::LocalAgent),
         (&child, InvocationMode::Subagent),
     ] {
         agent

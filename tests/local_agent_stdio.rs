@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 use std::{
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -19,10 +19,21 @@ fn request(id: &str, method: &str, params: Value) -> Vec<u8> {
 }
 
 fn launch(temp: &tempfile::TempDir) -> Child {
+    let home = temp.path().join("absent-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let settings = home.join("settings.json");
+    if !settings.exists() {
+        std::fs::write(settings, serde_json::to_vec(&json!({
+            "providers": {
+                "custom": {"fixture": {"label": "Synthetic provider", "base_url": "http://127.0.0.1:9/v1"}}},
+            "agent": {"model": {"provider": "fixture", "model": "fixture-model"}, "session_titles": {"enabled": false}},
+        })).unwrap()).unwrap();
+    }
     Command::new(env!("CARGO_BIN_EXE_magi-code"))
         .args(["serve", "--stdio"])
         .env_clear()
         .env("MC_HOME", temp.path().join("absent-home"))
+        .env("HOME", temp.path())
         .current_dir(temp.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -50,13 +61,32 @@ fn exchange(input: Vec<u8>) -> (std::process::ExitStatus, Vec<Value>, String) {
     let temp = tempfile::tempdir().unwrap();
     let mut child = launch(&temp);
     let mut stdin = child.stdin.take().unwrap();
+    let (sent, received) = std::sync::mpsc::sync_channel(1);
     let writer = thread::spawn(move || {
-        let _ = stdin.write_all(&input);
+        // Real consumer waits for initialization before later commands or EOF.
+        for frame in input.split_inclusive(|byte| *byte == b'\n') {
+            if stdin.write_all(frame).is_err() {
+                break;
+            }
+            if frame.last() == Some(&b'\n')
+                && received.recv_timeout(Duration::from_secs(7)).is_err()
+            {
+                break;
+            }
+        }
     });
-    let mut stdout = child.stdout.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
     let reader = thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
         let mut output = Vec::new();
-        stdout.read_to_end(&mut output).unwrap();
+        loop {
+            let mut line = Vec::new();
+            if reader.read_until(b'\n', &mut line).unwrap() == 0 {
+                break;
+            }
+            output.extend(line);
+            let _ = sent.try_send(());
+        }
         output
     });
     let status = wait_bounded(&mut child);
@@ -79,14 +109,21 @@ fn exchange(input: Vec<u8>) -> (std::process::ExitStatus, Vec<Value>, String) {
         .read_to_string(&mut stderr)
         .unwrap();
     assert!(
-        !temp.path().join("absent-home").exists(),
-        "B1 must not create state"
+        !std::fs::read_dir(temp.path().join("absent-home/sessions"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .any(|entry| entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "jsonl")),
+        "initialization must not create conversation history"
     );
     (status, frames, stderr)
 }
 
 #[test]
-fn handshake_preflights_capabilities_then_status_and_shutdown_without_runtime() {
+fn handshake_preflights_capabilities_then_shared_runtime_status_and_shutdown() {
     let mut input = request("early", "status", json!({}));
     input.extend(request(
         "unsupported",
@@ -117,8 +154,9 @@ fn handshake_preflights_capabilities_then_status_and_shutdown_without_runtime() 
         frames[2]["result"]["capabilities"],
         json!(["initialize", "status", "shutdown"])
     );
-    assert_eq!(frames[3]["result"]["readiness"], "runtime_unavailable");
-    assert!(frames[3]["result"]["provider"].is_null());
+    assert_eq!(frames[3]["result"]["readiness"], "ready");
+    assert_eq!(frames[3]["result"]["provider"], "fixture");
+    assert_eq!(frames[3]["result"]["model"], "fixture-model");
     assert_eq!(frames[4]["error"]["code"], "duplicate_id");
     assert_eq!(frames[5]["error"]["code"], "unsupported_method");
     assert_eq!(frames[6]["result"]["state"], "stopping");
@@ -334,5 +372,243 @@ fn serve_rejects_other_launch_modes_before_state_setup() {
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         assert!(!temp.path().join("absent-home").exists());
+    }
+}
+
+fn configure_mcp(temp: &tempfile::TempDir, mode: &str, approved: bool) -> std::path::PathBuf {
+    let home = temp.path().join("absent-home");
+    std::fs::create_dir_all(&home).unwrap();
+    let source = temp.path().join(".mcp.json");
+    let log = temp.path().join("mcp.log");
+    std::fs::write(&source, serde_json::to_vec(&json!({"mcpServers": {"fixture": {
+        "command": "/usr/bin/python3", "args": [concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/local_agent_mcp.py"), log, mode],
+        "timeout": 60, "enabled": true,
+    }}})).unwrap()).unwrap();
+    std::fs::write(home.join("settings.json"), serde_json::to_vec(&json!({
+        "agent": {"model": {"provider": if mode == "provider-fail" { "anthropic" } else { "fixture" }, "model": "fixture-model"}},
+        "providers": {"custom": {"fixture": {"label": "Synthetic", "base_url": "http://127.0.0.1:9/v1"}}},
+        "capabilities": {"mcp_approvals": {(source.canonicalize().unwrap().to_str().unwrap()): {"fixture": approved}}},
+    })).unwrap()).unwrap();
+    log
+}
+
+fn read_response(reader: &mut BufReader<std::process::ChildStdout>) -> Value {
+    let mut line = String::new();
+    assert!(reader.read_line(&mut line).unwrap() > 0);
+    serde_json::from_str(&line).unwrap()
+}
+
+fn assert_mcp_stopped(log: &std::path::Path) {
+    let records = std::fs::read_to_string(log).unwrap();
+    let pid = serde_json::from_str::<Value>(records.lines().next().unwrap()).unwrap()["pid"]
+        .as_i64()
+        .unwrap() as i32;
+    // SAFETY: signal 0 only inspects process existence; never signals a reused pid.
+    assert_eq!(
+        unsafe { libc::kill(pid, 0) },
+        -1,
+        "MCP child {pid} survived cleanup"
+    );
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ESRCH)
+    );
+}
+
+#[test]
+fn strict_mcp_startup_retains_one_manager_and_cleans_success_or_failure() {
+    for mode in ["ready", "fail", "unapproved", "provider-fail"] {
+        let temp = tempfile::tempdir().unwrap();
+        let log = configure_mcp(&temp, mode, mode != "unapproved");
+        let mut child = launch(&temp);
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let consumer = thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            stdin
+                .write_all(&request(
+                    "init",
+                    "initialize",
+                    json!({"required_capabilities": []}),
+                ))
+                .unwrap();
+            let initialized = read_response(&mut reader);
+            let startup_error = match mode {
+                "fail" => Some("mcp_unavailable"),
+                "provider-fail" => Some("provider_unavailable"),
+                _ => None,
+            };
+            if let Some(code) = startup_error {
+                assert_eq!(initialized["error"]["code"], code);
+            } else {
+                assert_eq!(initialized["result"]["status"]["readiness"], "ready");
+            }
+            stdin
+                .write_all(&request(
+                    "again",
+                    "initialize",
+                    json!({"required_capabilities": []}),
+                ))
+                .unwrap();
+            assert_eq!(
+                read_response(&mut reader)["error"]["code"],
+                "already_initialized"
+            );
+            for index in 0..3 {
+                stdin
+                    .write_all(&request(&format!("s{index}"), "status", json!({})))
+                    .unwrap();
+                let response = read_response(&mut reader);
+                assert_eq!(
+                    response["result"]["readiness"],
+                    startup_error.unwrap_or("ready")
+                );
+            }
+            stdin
+                .write_all(&request("bye", "shutdown", json!({})))
+                .unwrap();
+            assert_eq!(read_response(&mut reader)["result"]["state"], "stopping");
+            let mut remaining = Vec::new();
+            reader.read_to_end(&mut remaining).unwrap();
+        });
+        assert!(wait_bounded(&mut child).success());
+        consumer.join().unwrap();
+        if mode == "unapproved" {
+            assert!(!log.exists(), "definition cannot grant itself approval");
+        } else {
+            assert_mcp_stopped(&log);
+            let records = std::fs::read_to_string(&log).unwrap();
+            assert_eq!(records.matches("initialize\"").count(), 1);
+            assert_eq!(records.matches("tools/list").count(), 1);
+            assert!(!records.contains("tools/call"));
+        }
+    }
+}
+
+#[test]
+fn startup_shutdown_eof_and_output_loss_cancel_stalled_mcp_without_waiting_for_timeout() {
+    for ending in ["shutdown", "eof", "broken"] {
+        let temp = tempfile::tempdir().unwrap();
+        let log = configure_mcp(&temp, "stall", true);
+        let mut child = launch(&temp);
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(&request(
+                "init",
+                "initialize",
+                json!({"required_capabilities": []}),
+            ))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !log.exists() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(10));
+        }
+        let started = Instant::now();
+        if ending == "shutdown" {
+            stdin
+                .write_all(&request("state", "status", json!({})))
+                .unwrap();
+            stdin
+                .write_all(&request("bye", "shutdown", json!({})))
+                .unwrap();
+        } else if ending == "broken" {
+            drop(child.stdout.take());
+        }
+        drop(stdin);
+        let status = wait_bounded(&mut child);
+        assert_eq!(status.success(), ending != "broken");
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert_mcp_stopped(&log);
+        if ending == "shutdown" {
+            let mut output = String::new();
+            child
+                .stdout
+                .take()
+                .unwrap()
+                .read_to_string(&mut output)
+                .unwrap();
+            let frames = output
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .collect::<Vec<_>>();
+            assert!(
+                frames.iter().any(|frame| frame["id"] == "state"
+                    && frame["result"]["readiness"] == "initializing")
+            );
+            assert!(frames.iter().any(
+                |frame| frame["id"] == "init" && frame["error"]["code"] == "startup_cancelled"
+            ));
+            assert!(
+                frames
+                    .iter()
+                    .any(|frame| frame["id"] == "bye" && frame["result"]["state"] == "stopping")
+            );
+        }
+    }
+}
+
+#[test]
+fn startup_reports_missing_auth_and_invalid_selected_profile_without_raw_errors() {
+    for (settings, expected) in [
+        (
+            json!({"agent": {"model": {"provider": "anthropic", "model": "sk-synthetic-secret"}}}),
+            "provider_unavailable",
+        ),
+        (
+            json!({"agent": {"model": {"model": 3}}}),
+            "configuration_invalid",
+        ),
+        (
+            json!({"agent": {"primary_agent": "missing-profile"}}),
+            "profile_invalid",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("absent-home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(
+            home.join("settings.json"),
+            serde_json::to_vec(&settings).unwrap(),
+        )
+        .unwrap();
+        let mut child = launch(&temp);
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let consumer = thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            stdin
+                .write_all(&request(
+                    "init",
+                    "initialize",
+                    json!({"required_capabilities": []}),
+                ))
+                .unwrap();
+            let response = read_response(&mut reader);
+            assert_eq!(response["error"], json!({"code": expected}));
+            stdin
+                .write_all(&request("status", "status", json!({})))
+                .unwrap();
+            let response = read_response(&mut reader);
+            assert_eq!(response["result"]["readiness"], expected);
+            assert_eq!(response["result"]["state"], "failed");
+            assert!(!response.to_string().contains("sk-synthetic-secret"));
+            stdin
+                .write_all(&request("bye", "shutdown", json!({})))
+                .unwrap();
+            assert_eq!(read_response(&mut reader)["result"]["state"], "stopping");
+            let mut remaining = Vec::new();
+            reader.read_to_end(&mut remaining).unwrap();
+        });
+        assert!(wait_bounded(&mut child).success());
+        consumer.join().unwrap();
+        let mut stderr = String::new();
+        child
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut stderr)
+            .unwrap();
+        assert!(stderr.is_empty());
     }
 }

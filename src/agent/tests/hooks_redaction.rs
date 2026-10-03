@@ -5,6 +5,7 @@ fn agent_run_request_invocation_mode_reaches_hook_payload() {
     for (mode, expected) in [
         (InvocationMode::Print, "print"),
         (InvocationMode::MissionControl, "mission_control"),
+        (InvocationMode::LocalAgent, "local_agent"),
     ] {
         let temp = tempfile::TempDir::new().unwrap();
         let provider = ScriptedProvider::new(vec![

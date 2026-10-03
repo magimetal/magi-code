@@ -7,7 +7,8 @@
 | Change | Owner |
 | --- | --- |
 | Launch selection and validation | `cli.rs`, `cli/validation.rs`; session/MCP subcommands `cli/sessions.rs`, `cli/mcp.rs` |
-| Local-agent wire boundary and pipe lifecycle | `local_agent.rs`, `local_agent/transport.rs`; normative contract `../docs/features/local-agent-protocol.md` |
+| Shared launch discovery and startup execution policy | `runtime_context.rs`; private settings/instruction/skill/profile/MCP snapshot used by CLI and local agent |
+| Local-agent wire boundary, startup ownership and pipe lifecycle | `local_agent.rs`, `local_agent/startup.rs`, `local_agent/transport.rs`; normative contract `../docs/features/local-agent-protocol.md` |
 | Slash-command grammar and runtime selection | `commands.rs`, `commands/runtime.rs` |
 | Turn provider selection and construction | `agent/runner/preparation.rs`, `providers/factory.rs` |
 | Cargo updates, version checks, process bounds and restart | `updates.rs`, `updates/`; idle handoff: `tui/controller/app/updates.rs` |
@@ -34,7 +35,7 @@
 ## CLI and slash commands
 
 - Invalid usage is `AppError::Usage` (exit 2); runtime failure is `AppError::Runtime` (exit 1). Keep parsing in Clap types and cross-mode rules in `cli/validation.rs`; validate combinations before session/worker/provider side effects. Send overrides to configuration resolution rather than recreating provider/auth precedence.
-- `serve --stdio` routes before TTY/config/session setup. Only advertise implemented capabilities. Keep wire DTOs independent of internal events; one nonblocking ordered writer, bounded queue and absolute output deadlines. Transport failure skips stderr diagnostics so a stalled stderr cannot delay exit.
+- `serve --stdio` routes before TTY/config/session setup. Capability preflight precedes shared startup effects; retain one admitted context per child and require restart for settings changes. Only advertise implemented capabilities. Keep wire DTOs independent of internal events; one nonblocking ordered writer, bounded queue and absolute output deadlines. Startup stays cancellable off the protocol loop; cleanup wait is separate from output draining. Transport failure skips stderr diagnostics so a stalled stderr cannot delay exit.
 - `--update` runs standalone before TTY/config/provider/session initialization. TUI restart handoffs hold restart data only; update/restart follows terminal cleanup, app drop, writer-lease release and Herdr release.
 - `parse_slash_command` distinguishes empty input, ordinary prompts, built-ins and unknown slash commands. Keep names/descriptions with registry entries; no caller-specific grammars.
 - `/settings` is parsed here; drafts live in `tui/settings_editor.rs`, writes in `config/settings/editor.rs`. `/models` is retired (availability lives in Settings → Models) and stays out of registry/help/autocomplete. `/model` selects cached models only; never refresh catalogs during selection.

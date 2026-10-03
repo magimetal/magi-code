@@ -2,9 +2,7 @@ use crate::{
     commands::CommandRegistry,
     config::{CliConfigOverrides, McPaths},
     herdr::{HerdrOwner, HerdrSessionStartSource},
-    instructions::discover_agents_with_additional_markdown,
     sessions::SessionManager,
-    skills::{SkillRoots, discover_skills, filter_enabled_skills},
     tui::TuiSessionConfig,
 };
 
@@ -297,17 +295,25 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         );
     }
     let paths = runtime(McPaths::resolve())?;
-    runtime(paths.ensure_runtime_dirs())?;
-    let (config, settings, appearance_settings, session_settings) =
-        runtime(crate::config::load_startup_config_with_settings(
-            paths.clone(),
-            CliConfigOverrides {
-                provider: args.provider.clone(),
-                model: args.model.clone(),
-                api_key: args.api_key.clone(),
-                color: None,
-            },
-        ))?;
+    let crate::runtime_context::LaunchContext {
+        cwd,
+        config,
+        settings,
+        appearance_settings,
+        retention_days,
+        instructions,
+        discovered_skills,
+        skills,
+    } = runtime(crate::runtime_context::LaunchContext::load(
+        cwd,
+        paths.clone(),
+        CliConfigOverrides {
+            provider: args.provider.clone(),
+            model: args.model.clone(),
+            api_key: args.api_key.clone(),
+            color: None,
+        },
+    ))?;
     let appearance_resolution = crate::appearance::resolve_startup(
         &paths,
         &settings,
@@ -330,16 +336,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         eprintln!("warning: {diagnostic}");
     }
     let appearance = appearance_resolution.appearance;
-    let instructions = runtime(discover_agents_with_additional_markdown(
-        &paths.user_agents,
-        &cwd,
-        &settings.instructions.additional_markdown_paths,
-    ))?;
-    let mut skill_roots = SkillRoots::from_paths(&paths.root, &cwd);
-    skill_roots.additional_paths = settings.skills.additional_paths.clone();
-    let discovered_skills = discover_skills(&skill_roots);
-    let disabled_skills = crate::config::disabled_skill_names_from_settings(&settings);
-    let skills = filter_enabled_skills(&discovered_skills, &disabled_skills);
     let commands = CommandRegistry::mvp();
 
     let manager = SessionManager::new(paths.sessions.clone());
@@ -388,7 +384,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         )
     };
     manager.spawn_auto_prune(
-        session_settings.retention_days,
+        retention_days,
         active_session.as_ref().map(|session| session.id()),
     );
 

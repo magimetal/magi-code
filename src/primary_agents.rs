@@ -4,6 +4,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+mod selection;
+pub(crate) use selection::{
+    resolve_persisted_primary_agent_selection, sanitized_primary_agent_diagnostic_text,
+};
 
 pub(crate) const MAX_PRIMARY_AGENT_PROFILE_BYTES: u64 = 64 * 1024;
 const ID_RULES: &str = "primary agent id must use only ASCII letters, digits, '_' or '-'";
