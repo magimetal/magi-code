@@ -13,7 +13,7 @@
 <article class="docs-article"><p class="docs-breadcrumb"><a href="/docs/">Technical documentation</a> / Reference</p><h1 id="code-mode">Code Mode</h1>
 <p>Code Mode runs synchronous JavaScript that calls existing tools and returns selected results. Use it for repeated reads, filtering, comparisons, or edits with mechanical steps. Use direct tools for one-shot work or when model reasoning must happen between steps.</p>
 <h2 id="configuration"><a href="#configuration" aria-label="Link to this section">Configuration</a></h2>
-<p>Enabled by default. Configure through <code>/settings</code> under <strong>Tools &gt; Code Mode</strong>, or global/project <code>settings.json</code>:</p>
+<p>Code Mode is enabled by default when settings are absent or both global and project settings omit <code>capabilities.tools.code_mode.enabled</code>. An explicitly saved <code>enabled: false</code> keeps it disabled. Configure through <code>/settings</code> under <strong>Tools &gt; Code Mode</strong>, or global/project <code>settings.json</code>:</p>
 <pre tabindex="0"><code class="language-json">{
   &quot;schema_version&quot;: 2,
   &quot;capabilities&quot;: {
@@ -26,7 +26,7 @@
     }
   }
 }</code></pre>
-<p>Normal scoped merge and validation apply. Restart after changing settings. <code>compact_direct_tools: true</code> requires <code>enabled: true</code>.</p>
+<p>Set <code>capabilities.tools.code_mode.enabled</code> to <code>false</code> to disable Code Mode, or <code>true</code> to enable it. Normal scoped merge and validation apply: project settings override global settings. Save and restart after changes through either <code>/settings</code> or <code>settings.json</code>. <code>compact_direct_tools: true</code> requires <code>enabled: true</code>; when disabling Code Mode in JSON, also set <code>compact_direct_tools</code> to <code>false</code> if it was enabled.</p>
 <p><strong>Manage Code Mode tools</strong> opens a scoped enable/disable picker for built-in and approved MCP tools. Its <code>capabilities.tools.code_mode.disabled</code> list defaults to <code>[]</code> (all eligible tools enabled), independently of <code>capabilities.tools.disabled</code>, which controls direct calls. Disable direct tools while leaving Code Mode tools enabled to route work through Code Mode. Set a project list to <code>[]</code> to override global exclusions. Changes require restart.</p>
 <ul><li>Disabled: existing provider tool inventory.</li><li>Enabled, full: existing inventory plus <code>code_mode</code>.</li><li>Enabled, compact: enabled <code>read</code>, <code>hash_edit</code>, <code>bash</code>, <code>grep</code>, <code>view_image</code>, <code>subagents</code>, <code>web</code>, <code>magi_control</code>, plus <code>code_mode</code>.</li></ul>
 <p>Compact-hidden tools remain available inside Code Mode unless disabled in <code>code_mode.disabled</code>. Inspection restrictions, profile restrictions, capability ceilings, and MCP approvals still apply on both surfaces. Inspection-only agents never receive <code>code_mode</code>, even when inherited settings enable it. <code>magi_control</code> stays direct-only; recursive <code>code_mode</code> calls are unavailable. Claude CLI uses this same inventory through its inventory-only MCP relay. Execution happens in the Magi-Code host, never in that relay.</p>

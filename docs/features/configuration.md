@@ -294,7 +294,7 @@ See [Instructions, prompts, skills, and primary agents](instructions-prompts-ski
 
 ### Code Mode
 
-`capabilities.tools.code_mode` controls JavaScript tool batches. Defaults: `enabled: true`, `compact_direct_tools: false`, `nudges_enabled: true`. Compact mode requires Code Mode enabled; hiding tools from direct inventory does not disable them internally. Resource budgets live under `limits` and require positive finite values. All fields support global/project settings and the Tools editor tab; restart to apply runtime changes. See [Code Mode](code-mode.md) for defaults, SDK methods, cancellation behavior, and partial-effect recovery.
+`capabilities.tools.code_mode` controls JavaScript tool batches. Defaults: `enabled: true`, `compact_direct_tools: false`, `nudges_enabled: true`. No setup is required when settings are absent; an explicitly saved `enabled: false` keeps Code Mode disabled. Set `enabled` to `false` to disable it or `true` to enable it. Compact mode requires Code Mode enabled; hiding tools from direct inventory does not disable them internally. Resource budgets live under `limits` and require positive finite values. All fields support global/project settings and the Tools editor tab; save and restart to apply runtime changes. See [Code Mode](code-mode.md) for defaults, SDK methods, cancellation behavior, and partial-effect recovery.
 
 **Manage Code Mode tools** edits `capabilities.tools.code_mode.disabled` (default `[]`). Code Mode permissions are independent of direct-tool exclusions in `capabilities.tools.disabled`; tools can be enabled on either surface separately. Inspection, profile restrictions, saved delegation limits, and MCP approvals still apply.
 

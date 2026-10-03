@@ -14,7 +14,7 @@ Common capabilities include:
 - searching and opening public web pages
 - delegating independent work to subagents
 
-Use `/settings` → Tools to enable or disable tools for Global or Project scope (`Ctrl-G`). Successful saves apply to future actions in the current session; enabling Code Mode requires restart.
+Use `/settings` → Tools to enable or disable tools for Global or Project scope (`Ctrl-G`). Successful saves apply to future actions in the current session; Code Mode changes require restart.
 
 ## Review shell activity
 
