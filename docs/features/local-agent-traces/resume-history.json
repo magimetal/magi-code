@@ -1,0 +1,210 @@
+{
+  "fixture_version": 1,
+  "frames": [
+    {
+      "direction": "client",
+      "frame": {
+        "id": "r1",
+        "method": "initialize",
+        "params": {
+          "required_capabilities": []
+        },
+        "protocol": "magi-code.local-agent",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "id": "r1",
+        "instance_id": "dc07d657-1190-491e-a764-7cd935819839",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "capabilities": [
+            "initialize",
+            "status",
+            "shutdown",
+            "session.create",
+            "session.open",
+            "history.page",
+            "turn.start",
+            "turn.cancel",
+            "approval.answer"
+          ],
+          "limits": {
+            "content_chunk_bytes": 16384,
+            "frame_bytes": 65536,
+            "history_page_bytes": 32768,
+            "history_page_entries": 100,
+            "id_bytes": 64,
+            "json_depth": 32,
+            "output_deadline_ms": 2000,
+            "pending_responses": 32,
+            "prompt_bytes": 16384,
+            "requests_per_child": 4096
+          },
+          "status": {
+            "context_id": "cdf38b145825b77f6b9b8f43c4911841a03bbd86fa6b42d87a7d8ca52a212f72",
+            "model": "fixture-model",
+            "provider": "fixture",
+            "readiness": "ready",
+            "run_id": null,
+            "session_id": null,
+            "state": "idle"
+          }
+        },
+        "seq": 1,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "direction": "client",
+      "frame": {
+        "id": "r2",
+        "method": "session.open",
+        "params": {
+          "session_id": "8448499e-b6ee-48a7-b7ac-60893ddcfc42"
+        },
+        "protocol": "magi-code.local-agent",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "id": "r2",
+        "instance_id": "dc07d657-1190-491e-a764-7cd935819839",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "durable": true,
+          "notices": [],
+          "revision": "4db8fdc3-97a3-442e-adcb-bf048256a113",
+          "session_id": "8448499e-b6ee-48a7-b7ac-60893ddcfc42"
+        },
+        "seq": 2,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "direction": "client",
+      "frame": {
+        "id": "r3",
+        "method": "history.page",
+        "params": {
+          "revision": "4db8fdc3-97a3-442e-adcb-bf048256a113",
+          "session_id": "8448499e-b6ee-48a7-b7ac-60893ddcfc42"
+        },
+        "protocol": "magi-code.local-agent",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "id": "r3",
+        "instance_id": "dc07d657-1190-491e-a764-7cd935819839",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "complete": true,
+          "entries": [
+            {
+              "kind": "user",
+              "last_part": true,
+              "message_id": "1f13c547-77a4-4c6d-9d56-81e85c7a0b23",
+              "part": 0,
+              "partial": false,
+              "text": "Execute the fixture tool, then answer."
+            },
+            {
+              "kind": "assistant",
+              "last_part": true,
+              "message_id": "ac651bd9-0ac6-403d-b2d7-43d0fd2a47d0",
+              "part": 0,
+              "partial": false,
+              "text": "Before tool. "
+            },
+            {
+              "kind": "activity",
+              "last_part": true,
+              "message_id": "6780d0bf-4047-4625-aef5-9fd0d899835f",
+              "part": 0,
+              "partial": false,
+              "text": "code_mode: completed"
+            },
+            {
+              "kind": "activity",
+              "last_part": true,
+              "message_id": "562ea676-7771-4aa1-b53a-6f5767c166b4",
+              "part": 0,
+              "partial": false,
+              "text": "write effect.txt: completed"
+            },
+            {
+              "kind": "assistant",
+              "last_part": true,
+              "message_id": "e84fade0-3183-44d1-a2bf-fe109132c4fe",
+              "part": 0,
+              "partial": false,
+              "text": "After tool. <redacted> done."
+            },
+            {
+              "kind": "user",
+              "last_part": true,
+              "message_id": "5c52b814-29e2-4c73-a8c3-9a18c0d9a696",
+              "part": 0,
+              "partial": false,
+              "text": "Independent next prompt."
+            },
+            {
+              "kind": "assistant",
+              "last_part": true,
+              "message_id": "d294c57d-33ce-4e4b-9526-2fc392f010d9",
+              "part": 0,
+              "partial": false,
+              "text": "After tool. <redacted> done."
+            }
+          ],
+          "next_cursor": null,
+          "revision": "4db8fdc3-97a3-442e-adcb-bf048256a113",
+          "session_id": "8448499e-b6ee-48a7-b7ac-60893ddcfc42"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "direction": "client",
+      "frame": {
+        "id": "r4",
+        "method": "shutdown",
+        "params": {},
+        "protocol": "magi-code.local-agent",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "id": "r4",
+        "instance_id": "dc07d657-1190-491e-a764-7cd935819839",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "state": "stopping"
+        },
+        "seq": 4,
+        "type": "response",
+        "version": 1
+      }
+    }
+  ],
+  "package_version": "0.96.0",
+  "platform": "macos",
+  "protocol": "magi-code.local-agent",
+  "protocol_version": 1,
+  "scenario": "resume-history",
+  "synthetic": true,
+  "tested_revision": "490c366c35011ea5aa583eb8406a69ec7f869753"
+}

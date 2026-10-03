@@ -46,6 +46,7 @@ cargo test --locked --lib context::
 cargo test --locked --bin magi-code
 cargo test --locked --test foundation
 cargo test --locked --test cli_smoke
+cargo test --locked --test local_agent_stdio
 cargo test --locked --doc
 cargo test --locked --quiet
 ```
@@ -53,6 +54,8 @@ cargo test --locked --quiet
 CI checks public Rust API compatibility with `cargo semver-checks` against the pull request's base branch. New public exports need an intended external use, covered by `tests/foundation.rs` or equivalent evidence.
 
 Ignored tests have separate costs and prerequisites. See [ignored-test inventory and runners](ignored-tests.md) for each retained scenario, exact commands, live/private safeguards, and the known cursor regression.
+
+Local-agent process coverage and revision-pinned synthetic traces are documented in [Backend handoff](local-agent-handoff.md). Approval expiry uses the real 60-second deadline; the runtime cost protects absence-of-UI default deny without a test-only protocol switch.
 
 ## Test health and CI
 
