@@ -27,6 +27,9 @@ for line in sys.stdin:
                               "error": {"code": -32603, "message": "synthetic failure"}}), flush=True)
             continue
         result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
+    elif method == "tools/call" and mode == "call-stall":
+        time.sleep(60)
+        continue
     else:
         result = {"content": [{"type": "text", "text": "synthetic echo"}]}
     print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)

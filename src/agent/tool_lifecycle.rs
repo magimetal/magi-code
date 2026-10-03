@@ -272,6 +272,7 @@ fn request_bash_approval_if_needed(
         ),
         cancellation,
     )?;
+    cancellation.check()?;
     display.decision = if allowed {
         "allowed by user"
     } else {
