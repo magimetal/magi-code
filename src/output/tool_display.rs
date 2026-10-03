@@ -98,7 +98,7 @@ pub(crate) fn tool_activity_detail(
     if call.name == crate::code_mode::TOOL_NAME {
         // Count the outer provider projection before display sanitization. Nested
         // outputs are not model context unless the script returns them.
-        let mut response = crate::prompt_injection_protection::replay_projection(
+        let mut response = crate::protection::prompt_injection::replay_projection(
             &result.content,
             &result.metadata["prompt_injection_protection"],
         )

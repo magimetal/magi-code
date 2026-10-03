@@ -198,7 +198,7 @@ pub(crate) enum TuiEvent {
     Output(OutputEvent),
     Activity(ActivityEvent),
     BashApprovalRequested {
-        request: crate::bash_protection::BashApprovalRequest,
+        request: crate::protection::bash::BashApprovalRequest,
         response: crossbeam_channel::Sender<bool>,
     },
     Error(String),

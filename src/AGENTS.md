@@ -25,7 +25,7 @@
 | Shared active state and platform-shell spawning | `shell.rs`, `shell/runtime.rs`, `shell/child_pipe_writer.rs` |
 | Shared protected file access | `persistence.rs` |
 | Shared Jev requests, cache, and bounded evidence | `typesafe.rs`, `typesafe/evidence.rs`; feature policy stays in each protection/verifier module |
-| Optional shell, prose, and prompt-injection assessments | `bash_protection.rs`, `humanize_protection.rs`, `prompt_injection_protection.rs`; shared client: `typesafe.rs` |
+| Optional shell, prose, and prompt-injection assessments | `protection/{bash,humanize,prompt_injection}.rs`; shared client: `typesafe.rs` |
 | Neutral cancellation and lexical-path helpers | `cancellation.rs`, `path_utils.rs` |
 
 - Keep title-provider work outside session storage. Do not move durable or security-sensitive behavior into display modules.

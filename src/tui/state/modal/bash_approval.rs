@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(crate) struct BashApprovalState {
-    pub(crate) request: crate::bash_protection::BashApprovalRequest,
+    pub(crate) request: crate::protection::bash::BashApprovalRequest,
     pub(crate) response: crossbeam_channel::Sender<bool>,
 }
 
@@ -28,7 +28,7 @@ impl Eq for BashApprovalState {}
 impl MissionControlState {
     pub(crate) fn open_bash_approval(
         &mut self,
-        request: crate::bash_protection::BashApprovalRequest,
+        request: crate::protection::bash::BashApprovalRequest,
         response: crossbeam_channel::Sender<bool>,
     ) {
         self.modals.bash_approval = Some(BashApprovalState { request, response });

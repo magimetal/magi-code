@@ -555,7 +555,7 @@ fn render_bash_approval_shows_risk_command_and_controls() {
     let mut state = MissionControlState::default();
     let (sender, _receiver) = crossbeam_channel::bounded(1);
     state.open_bash_approval(
-        crate::bash_protection::BashApprovalRequest {
+        crate::protection::bash::BashApprovalRequest {
             command: "rm -rf .".into(),
             score: 1.9,
             confidence: 0.95,

@@ -689,7 +689,7 @@ impl MissionControlApp {
                 }
                 Err(error)
                     if error
-                        .downcast_ref::<crate::bash_protection::BashProtectionDenied>()
+                        .downcast_ref::<crate::protection::bash::BashProtectionDenied>()
                         .is_some() =>
                 {
                     send_completion(&sender, &worker_outcome, Some(WorkerFinalEvent::Done));

@@ -36,11 +36,11 @@ pub struct ToolRuntime {
     pub(super) ast_grep_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
-    pub(super) bash_protection: Option<crate::bash_protection::BashProtection>,
+    pub(super) bash_protection: Option<crate::protection::bash::BashProtection>,
     pub(super) bash_file_tracking: Option<crate::typesafe::TypeSafeClient>,
-    pub(super) humanize_protection: Option<crate::humanize_protection::HumanizeProtection>,
+    pub(super) humanize_protection: Option<crate::protection::humanize::HumanizeProtection>,
     pub(super) prompt_injection_protection:
-        Option<crate::prompt_injection_protection::PromptInjectionProtection>,
+        Option<crate::protection::prompt_injection::PromptInjectionProtection>,
     pub(super) subagents_absolute_paths: bool,
     pub(super) subagents_max_depth: usize,
     pub(super) magi_control_compact: bool,
@@ -195,20 +195,20 @@ impl ToolRuntime {
                 )?);
         }
         if settings.jev.enabled && settings.jev.bash_protection.enabled {
-            runtime.bash_protection = Some(crate::bash_protection::BashProtection::from_settings(
+            runtime.bash_protection = Some(crate::protection::bash::BashProtection::from_settings(
                 settings.jev.bash_protection.clone(),
             )?);
         }
         if settings.jev.enabled && settings.jev.humanize_protection.enabled {
             runtime.humanize_protection = Some(
-                crate::humanize_protection::HumanizeProtection::from_settings(
+                crate::protection::humanize::HumanizeProtection::from_settings(
                     settings.jev.humanize_protection.clone(),
                 )?,
             );
         }
         if settings.jev.enabled && settings.jev.prompt_injection_protection.enabled {
             runtime.prompt_injection_protection = Some(
-                crate::prompt_injection_protection::PromptInjectionProtection::from_settings(
+                crate::protection::prompt_injection::PromptInjectionProtection::from_settings(
                     settings.jev.prompt_injection_protection.clone(),
                 )?,
             );
@@ -332,7 +332,7 @@ impl ToolRuntime {
     pub(crate) fn assess_bash_command(
         &self,
         command: &str,
-    ) -> anyhow::Result<Option<crate::bash_protection::BashRiskAssessment>> {
+    ) -> anyhow::Result<Option<crate::protection::bash::BashRiskAssessment>> {
         self.bash_protection
             .as_ref()
             .map(|protection| protection.assess(command, &self.cwd, &self.cwd_canonical))
@@ -344,13 +344,13 @@ impl ToolRuntime {
     ) -> Option<crate::config::BashProtectionFailurePolicy> {
         self.bash_protection
             .as_ref()
-            .map(crate::bash_protection::BashProtection::failure_policy)
+            .map(crate::protection::bash::BashProtection::failure_policy)
     }
 
     pub(crate) fn bash_protection_level(&self) -> Option<crate::config::BashProtectionLevel> {
         self.bash_protection
             .as_ref()
-            .map(crate::bash_protection::BashProtection::protection_level)
+            .map(crate::protection::bash::BashProtection::protection_level)
     }
 
     pub(crate) fn prompt_injection_enforcement(&self, tool_name: &str) -> Option<bool> {
@@ -366,7 +366,7 @@ impl ToolRuntime {
         content: &str,
         context: &serde_json::Value,
     ) -> Option<(
-        crate::prompt_injection_protection::PromptInjectionAssessment,
+        crate::protection::prompt_injection::PromptInjectionAssessment,
         bool,
     )> {
         self.prompt_injection_protection
@@ -614,7 +614,7 @@ impl ToolRuntime {
 
     pub(crate) fn with_bash_protection(
         mut self,
-        protection: crate::bash_protection::BashProtection,
+        protection: crate::protection::bash::BashProtection,
     ) -> Self {
         self.bash_protection = Some(protection);
         self
@@ -622,7 +622,7 @@ impl ToolRuntime {
 
     pub(crate) fn with_prompt_injection_protection(
         mut self,
-        protection: crate::prompt_injection_protection::PromptInjectionProtection,
+        protection: crate::protection::prompt_injection::PromptInjectionProtection,
     ) -> Self {
         self.prompt_injection_protection = Some(protection);
         self
