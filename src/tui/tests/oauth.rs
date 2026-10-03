@@ -82,7 +82,7 @@ fn oauth_fallback_is_cleared_only_after_worker_acceptance_and_on_cancel() {
 fn oauth_instructions_debug_redacts_url_and_message_payload() {
     let event = TuiEvent::OAuthInstructions {
         worker_id: 42,
-        instructions: crate::login::LoginInstructions {
+        instructions: crate::auth::login::LoginInstructions {
             url: "https://auth.example/authorize?code=oauth-event-debug-secret".to_string(),
             message: "authorization_code=oauth-event-debug-secret".to_string(),
         },

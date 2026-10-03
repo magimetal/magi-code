@@ -8,7 +8,7 @@ fn bang_prompt_submit_starts_bash_worker_without_provider_auth() {
     let session = manager.create().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(32);
     let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
-    app.state.auth_state = crate::config::AuthState::Missing {
+    app.state.auth_state = crate::auth::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
     };
     let mut ui_state = state::MissionControlState::default();

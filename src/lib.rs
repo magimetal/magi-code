@@ -1,5 +1,6 @@
 mod agent;
 mod appearance;
+mod auth;
 mod bash_mode;
 mod cancellation;
 mod checkpoints;
@@ -18,7 +19,6 @@ mod hooks;
 mod http_body;
 mod instructions;
 mod local_agent;
-mod login;
 mod lsp;
 mod mcp;
 mod model_catalog;

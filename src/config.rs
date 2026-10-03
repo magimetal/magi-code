@@ -1,5 +1,3 @@
-mod auth;
-mod codex_auth;
 mod custom_provider_config;
 mod hooks;
 mod paths;
@@ -16,28 +14,12 @@ pub(crate) use settings::{HeaderPanel, PanelLayoutSettings, set_panel_layout};
 use std::path::PathBuf;
 use std::{collections::BTreeMap, env, fmt, io::IsTerminal};
 
-#[cfg(test)]
-pub(crate) use auth::Auth;
-#[cfg(test)]
-pub(crate) use auth::write_auth;
-pub(crate) use auth::{
-    AuthProviderRecord, AuthState, ProviderCredential, read_auth, read_auth_store,
-    remove_provider_auth, resolve_provider_credential,
-};
-pub(crate) use auth::{
-    CredentialReadiness, classify_provider_auth_record, extract_chatgpt_account_id_from_jwt,
+use crate::auth::{
+    AuthState, ProviderCredential, codex_credential_from_store, read_auth,
+    resolve_provider_credential,
 };
 #[cfg(test)]
-pub(crate) use auth::{
-    classify_codex_oauth_record, custom_provider_auth_readiness, extract_oauth_account_id_from_jwt,
-};
-pub(crate) use codex_auth::{
-    NormalizedToken, OPENAI_CODEX_CLIENT_ID, OPENAI_CODEX_REDIRECT_URI,
-    OPENAI_CODEX_RELOGIN_GUIDANCE, codex_credential_from_store,
-    codex_credential_from_store_with_exchange, exchange_codex_code,
-    force_refresh_codex_credential_from_store, persist_codex_token, refresh_codex_token,
-    refreshed_codex_auth_state,
-};
+use crate::auth::{NormalizedToken, codex_credential_from_store_with_exchange};
 pub use custom_provider_config::{
     CustomProviderConfig, CustomProviderFastMode, CustomProviderHeaderValue,
     CustomReasoningProtocol,

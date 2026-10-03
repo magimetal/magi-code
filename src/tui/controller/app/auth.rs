@@ -128,7 +128,7 @@ impl MissionControlApp {
             ui.status = "authentication operation already running".into();
             return;
         }
-        let entries = crate::login::providers()
+        let entries = crate::auth::login::providers()
             .into_iter()
             .map(|provider| state::LoginProviderEntry {
                 id: provider.id.into(),
@@ -139,15 +139,18 @@ impl MissionControlApp {
             .collect();
         ui.open_connect_provider(entries, None);
         self.start_auth_read(ui, |paths| {
-            let entries: anyhow::Result<Vec<_>> = crate::login::providers()
+            let entries: anyhow::Result<Vec<_>> = crate::auth::login::providers()
                 .into_iter()
                 .map(|provider| {
                     Ok(state::LoginProviderEntry {
                         id: provider.id.into(),
                         label: provider.label.into(),
                         description: provider.description.into(),
-                        status: crate::login::login_provider_status_label(&paths, provider.id)?
-                            .into(),
+                        status: crate::auth::login::login_provider_status_label(
+                            &paths,
+                            provider.id,
+                        )?
+                        .into(),
                     })
                 })
                 .collect();
@@ -170,13 +173,13 @@ impl MissionControlApp {
         }
         ui.open_logout_picker(Vec::new(), None, logout_picker_visible_rows(area, false));
         self.start_auth_read(ui, move |paths| {
-            let mut entries = crate::login::logout_providers()
+            let mut entries = crate::auth::login::logout_providers()
                 .map(|provider| {
                     Ok(state::LoginProviderEntry {
                         id: provider.id.into(),
                         label: provider.label.into(),
                         description: provider.description.into(),
-                        status: crate::login::logout_provider_status(&paths, provider.id)?
+                        status: crate::auth::login::logout_provider_status(&paths, provider.id)?
                             .label()
                             .into(),
                     })
@@ -215,9 +218,9 @@ impl MissionControlApp {
             let label = if let Some(provider) = settings.custom_providers.get(&id) {
                 provider.label.clone()
             } else {
-                let provider = crate::login::validate_logout_provider(&id)?;
-                if crate::login::logout_provider_status(&paths, &id)?
-                    == crate::login::LogoutProviderStatus::Missing
+                let provider = crate::auth::login::validate_logout_provider(&id)?;
+                if crate::auth::login::logout_provider_status(&paths, &id)?
+                    == crate::auth::login::LogoutProviderStatus::Missing
                 {
                     return Ok(Box::new(
                         move |_: &mut MissionControlApp, ui: &mut state::MissionControlState| {
@@ -295,11 +298,11 @@ impl MissionControlApp {
             }
         }
         match provider_id {
-            crate::login::CUSTOM_PROVIDER_LOGIN_ID | "custom" => {
+            crate::auth::login::CUSTOM_PROVIDER_LOGIN_ID | "custom" => {
                 ui_state.start_connect_custom_configuration();
                 ui_state.status = "custom provider setup: enter provider label".to_string();
             }
-            crate::login::OPENAI_PRESET_LOGIN_ID => {
+            crate::auth::login::OPENAI_PRESET_LOGIN_ID => {
                 ui_state.start_connect_custom_configuration();
                 if let Some(connect) = ui_state.modals.connect_provider.as_mut() {
                     connect.provider_id = Some(provider_id.to_string());
@@ -312,7 +315,8 @@ impl MissionControlApp {
             }
             crate::providers::ANTHROPIC_PROVIDER => {
                 ui_state.start_connect_anthropic_guidance();
-                ui_state.status = crate::login::anthropic_api_key_setup_guidance().to_string();
+                ui_state.status =
+                    crate::auth::login::anthropic_api_key_setup_guidance().to_string();
             }
             crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER => {
                 let message = "Claude subscription uses CLI sign-in, not magi-code login. Run `claude auth login` if needed, refresh catalog in /settings → Models, then select claude-subscription/<model-name> in /model. Model access depends on your subscription.";
@@ -326,7 +330,7 @@ impl MissionControlApp {
                 self.start_openai_codex_login_worker(ui_state);
             }
             _ => {
-                let message = crate::login::unsupported_login_provider_message(provider_id);
+                let message = crate::auth::login::unsupported_login_provider_message(provider_id);
                 let _ = ui_state.set_connect_provider_error(message.clone());
                 ui_state.status = message;
             }
@@ -352,7 +356,7 @@ impl MissionControlApp {
                 send_completion(&sender, &worker_outcome, None);
                 return;
             }
-            let result = crate::login::login_openai_codex_with_controls(
+            let result = crate::auth::login::login_openai_codex_with_controls(
                 &paths,
                 Arc::clone(&worker_cancel),
                 Some(manual_rx),
@@ -501,7 +505,7 @@ impl MissionControlApp {
                 Err("custom provider configuration cancelled; settings unchanged".to_string())
             } else {
                 panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                    crate::login::configure_custom_provider(
+                    crate::auth::login::configure_custom_provider(
                         &paths,
                         &worker_provider_id,
                         &label,
@@ -557,7 +561,8 @@ impl MissionControlApp {
             }
             state::ConnectProviderStage::AnthropicGuidance => {
                 ui_state.start_connect_anthropic_guidance();
-                ui_state.status = crate::login::anthropic_api_key_setup_guidance().to_string();
+                ui_state.status =
+                    crate::auth::login::anthropic_api_key_setup_guidance().to_string();
             }
             state::ConnectProviderStage::ConfigureCustom => {
                 ui_state.status =

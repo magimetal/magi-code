@@ -352,11 +352,8 @@ mod primary_agent_tests {
         provider_from_selection_with_settings_with_codex_exchange,
     };
     use crate::{
-        config::{McPaths, ProviderCredential},
-        context::ContextBudgetOverride,
-        instructions::InstructionFile,
-        model_catalog::ModelCatalogEntry,
-        skills::SkillDiscovery,
+        auth::ProviderCredential, config::McPaths, context::ContextBudgetOverride,
+        instructions::InstructionFile, model_catalog::ModelCatalogEntry, skills::SkillDiscovery,
     };
     use std::{collections::BTreeMap, path::PathBuf};
     #[derive(Debug, Clone)]
@@ -603,19 +600,19 @@ mod primary_agent_tests {
         }]);
         crate::model_catalog::write_catalog_cache(&paths, OPENAI_CODEX_PROVIDER, &[entry]).unwrap();
         crate::config::set_fast_mode(&paths, false).unwrap();
-        crate::config::write_auth(
+        crate::auth::write_auth(
             &paths,
-            &crate::config::Auth {
+            &crate::auth::Auth {
                 providers: BTreeMap::from([(
                     OPENAI_CODEX_PROVIDER.to_string(),
-                    crate::config::AuthProviderRecord::OAuth {
+                    crate::auth::AuthProviderRecord::OAuth {
                         access: "test-token".to_string(),
                         refresh: Some("test-refresh".to_string()),
                         expires: Some(4102444800),
                         account_id: Some("acct".to_string()),
                     },
                 )]),
-                ..crate::config::Auth::default()
+                ..crate::auth::Auth::default()
             },
         )
         .unwrap();
@@ -672,14 +669,14 @@ mod primary_agent_tests {
             }),
             paths: McPaths::from_root(temp.path().join("mc")),
         };
-        let mut auth = crate::config::Auth::default();
+        let mut auth = crate::auth::Auth::default();
         auth.providers.insert(
             crate::providers::ANTHROPIC_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::ApiKey {
+            crate::auth::AuthProviderRecord::ApiKey {
                 key: "anthropic-key".to_string(),
             },
         );
-        crate::config::write_auth(&config.paths, &auth).unwrap();
+        crate::auth::write_auth(&config.paths, &auth).unwrap();
         let selection = ProviderSelection::from_config(&config).unwrap();
 
         let _provider = provider_from_selection_with_settings(
@@ -695,17 +692,17 @@ mod primary_agent_tests {
     fn codex_runtime_refresh_completes_before_provider_construction() {
         let temp = tempfile::TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut auth = crate::config::Auth::default();
+        let mut auth = crate::auth::Auth::default();
         auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::OAuth {
+            crate::auth::AuthProviderRecord::OAuth {
                 access: "current-access".into(),
                 refresh: Some("stored-refresh".into()),
                 expires: Some(chrono::Utc::now().timestamp() + 3600),
                 account_id: None,
             },
         );
-        crate::config::write_auth(&paths, &auth).unwrap();
+        crate::auth::write_auth(&paths, &auth).unwrap();
 
         let mut config = base_config(paths, OPENAI_CODEX_PROVIDER, "gpt-5.5");
         config.auth = None;
@@ -724,7 +721,7 @@ mod primary_agent_tests {
             |refresh| {
                 calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 assert_eq!(refresh, "stored-refresh");
-                Ok(crate::config::NormalizedToken {
+                Ok(crate::auth::NormalizedToken {
                     access: "refreshed-access".into(),
                     refresh: None,
                     expires: Some(4102444800),
@@ -736,8 +733,8 @@ mod primary_agent_tests {
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(provider.requested_service_tier().is_none());
 
-        let stored = crate::config::read_auth(&config.paths).unwrap();
-        let Some(crate::config::AuthProviderRecord::OAuth {
+        let stored = crate::auth::read_auth(&config.paths).unwrap();
+        let Some(crate::auth::AuthProviderRecord::OAuth {
             access, account_id, ..
         }) = stored.providers.get(OPENAI_CODEX_PROVIDER)
         else {
@@ -794,17 +791,17 @@ mod primary_agent_tests {
     fn codex_runtime_refresh_does_not_trust_cached_config_auth() {
         let temp = tempfile::TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut auth = crate::config::Auth::default();
+        let mut auth = crate::auth::Auth::default();
         auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::OAuth {
+            crate::auth::AuthProviderRecord::OAuth {
                 access: "expired-stored-access".into(),
                 refresh: Some("stored-refresh".into()),
                 expires: Some(1),
                 account_id: Some("stored-account".into()),
             },
         );
-        crate::config::write_auth(&paths, &auth).unwrap();
+        crate::auth::write_auth(&paths, &auth).unwrap();
 
         let mut config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
         config.auth = Some(ProviderCredential::OAuth {
@@ -826,7 +823,7 @@ mod primary_agent_tests {
             |refresh| {
                 calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 assert_eq!(refresh, "stored-refresh");
-                Ok(crate::config::NormalizedToken {
+                Ok(crate::auth::NormalizedToken {
                     access: "refreshed-access".into(),
                     refresh: None,
                     expires: Some(4102444800),
@@ -838,8 +835,8 @@ mod primary_agent_tests {
 
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(provider.requested_service_tier().is_none());
-        let stored = crate::config::read_auth(&paths).unwrap();
-        let Some(crate::config::AuthProviderRecord::OAuth {
+        let stored = crate::auth::read_auth(&paths).unwrap();
+        let Some(crate::auth::AuthProviderRecord::OAuth {
             access, account_id, ..
         }) = stored.providers.get(OPENAI_CODEX_PROVIDER)
         else {
@@ -853,17 +850,17 @@ mod primary_agent_tests {
     fn preparation_reuses_refreshed_credential_when_expiry_is_unknown() {
         let temp = tempfile::TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut auth = crate::config::Auth::default();
+        let mut auth = crate::auth::Auth::default();
         auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::OAuth {
+            crate::auth::AuthProviderRecord::OAuth {
                 access: "expired-access".into(),
                 refresh: Some("stored-refresh".into()),
                 expires: Some(1),
                 account_id: Some("stored-account".into()),
             },
         );
-        crate::config::write_auth(&paths, &auth).unwrap();
+        crate::auth::write_auth(&paths, &auth).unwrap();
 
         let mut config = base_config(paths.clone(), OPENAI_CODEX_PROVIDER, "gpt-5.5");
         config.auth = None;
@@ -895,7 +892,7 @@ mod primary_agent_tests {
             |refresh| {
                 calls_for_exchange.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 assert_eq!(refresh, "stored-refresh");
-                Ok(crate::config::NormalizedToken {
+                Ok(crate::auth::NormalizedToken {
                     access: "refreshed-access".into(),
                     refresh: None,
                     expires: None,
@@ -914,8 +911,8 @@ mod primary_agent_tests {
             })
         );
         assert!(prepared.provider.requested_service_tier().is_none());
-        let stored = crate::config::read_auth(&paths).unwrap();
-        let Some(crate::config::AuthProviderRecord::OAuth {
+        let stored = crate::auth::read_auth(&paths).unwrap();
+        let Some(crate::auth::AuthProviderRecord::OAuth {
             access,
             refresh,
             expires,
@@ -947,17 +944,17 @@ mod primary_agent_tests {
 
         let temp = tempfile::TempDir::new().unwrap();
         let paths = McPaths::from_root(temp.path().join("mc"));
-        let mut auth = crate::config::Auth::default();
+        let mut auth = crate::auth::Auth::default();
         auth.providers.insert(
             OPENAI_CODEX_PROVIDER.to_string(),
-            crate::config::AuthProviderRecord::OAuth {
+            crate::auth::AuthProviderRecord::OAuth {
                 access: "test-access".into(),
                 refresh: None,
                 expires: Some(4102444800),
                 account_id: Some("test-account".into()),
             },
         );
-        crate::config::write_auth(&paths, &auth).unwrap();
+        crate::auth::write_auth(&paths, &auth).unwrap();
         std::fs::create_dir_all(&paths.cache).unwrap();
         let legacy_snapshot = paths.cache.join(format!("{}.json", "a".repeat(64)));
         let original = b"legacy diagnostic snapshot: leave unchanged";

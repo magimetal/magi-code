@@ -1,5 +1,5 @@
 use super::{MissionControlApp, state};
-use crate::config::ProviderCredential;
+use crate::auth::ProviderCredential;
 
 impl MissionControlApp {
     /// Called after terminal restoration and worker cleanup, while still owning

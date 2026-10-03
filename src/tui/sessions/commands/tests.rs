@@ -76,7 +76,7 @@ fn execute_new_session_command_switches_session_and_resets_ui() {
         None,
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );
@@ -502,7 +502,7 @@ fn busy_switch_preserves_active_session_draft_history_and_writer() {
         Some(active.clone()),
         temp.path().to_path_buf(),
         "test-model".into(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".into(),
         },
     );
@@ -563,7 +563,7 @@ fn selecting_session_tolerates_malformed_jsonl_lines() {
         Some(active.clone()),
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );
@@ -622,7 +622,7 @@ fn selecting_session_caps_malformed_jsonl_warnings() {
         Some(active.clone()),
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );
@@ -675,7 +675,7 @@ fn selecting_oversized_session_fails_before_hydration() {
         Some(active.clone()),
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );
@@ -760,7 +760,7 @@ fn round_five_session_switch_hydrates_completed_tool_row() {
         Some(active.clone()),
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );
@@ -823,7 +823,7 @@ fn selecting_deleted_session_reports_error_and_preserves_active_state() {
         Some(active.clone()),
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );
@@ -858,7 +858,7 @@ fn execute_prune_sessions_command_preserves_active_session() {
         Some(active.clone()),
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );
@@ -887,7 +887,7 @@ fn execute_prune_sessions_command_rejects_invalid_args_without_deleting() {
         None,
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );
@@ -932,7 +932,7 @@ fn selecting_active_session_closes_modal_without_mutating_history() {
         Some(active.clone()),
         temp.path().to_path_buf(),
         "test-model".to_string(),
-        crate::config::AuthState::Missing {
+        crate::auth::AuthState::Missing {
             provider: "openai".to_string(),
         },
     );

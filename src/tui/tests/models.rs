@@ -183,7 +183,7 @@ fn tui_direct_model_switch_preserves_provider_when_active_provider_is_codex() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
-    app.state.auth_state = crate::config::AuthState::Missing {
+    app.state.auth_state = crate::auth::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
     };
     crate::config::write_settings(
@@ -261,7 +261,7 @@ fn tui_direct_model_switch_ignores_success_after_runtime_state_changes() {
         )],
     )
     .unwrap();
-    app.state.auth_state = crate::config::AuthState::Missing {
+    app.state.auth_state = crate::auth::AuthState::Missing {
         provider: provider.to_string(),
     };
     app.state.model = "gpt-old".to_string();
@@ -304,7 +304,7 @@ fn tui_direct_model_rejects_disabled_model_without_changing_selection() {
         true,
     )
     .unwrap();
-    app.state.auth_state = crate::config::AuthState::Missing {
+    app.state.auth_state = crate::auth::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
     };
     app.state.model = "gpt-old".to_string();
@@ -398,9 +398,9 @@ fn tui_direct_model_switch_uses_cached_custom_reasoning_metadata() {
     .unwrap();
     app.config.custom_providers = custom_providers;
     app.config.thinking_level = crate::thinking::ThinkingLevel::High;
-    app.state.auth_state = crate::config::AuthState::Ready {
+    app.state.auth_state = crate::auth::AuthState::Ready {
         provider: "local-ai".to_string(),
-        credential: crate::config::ProviderCredential::NoAuth,
+        credential: crate::auth::ProviderCredential::NoAuth,
     };
     app.state.model = "old-model".to_string();
     let mut supported = crate::model_catalog::ModelCatalogEntry::new("local-ai", "gpt-next");
@@ -452,7 +452,7 @@ fn tui_direct_model_switch_resets_usage_and_shows_configured_context_total() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
-    app.state.auth_state = crate::config::AuthState::Missing {
+    app.state.auth_state = crate::auth::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
     };
     crate::config::write_settings(

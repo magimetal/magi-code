@@ -1,7 +1,9 @@
-use crate::config::{
-    self, AuthProviderRecord, CredentialReadiness, McPaths, OPENAI_CODEX_CLIENT_ID,
+use crate::auth;
+use crate::auth::{
+    AuthProviderRecord, CredentialReadiness, OPENAI_CODEX_CLIENT_ID,
     OPENAI_CODEX_REDIRECT_URI as REDIRECT_URI,
 };
+use crate::config::{self, McPaths};
 use crate::providers::{ANTHROPIC_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER, OPENAI_CODEX_PROVIDER};
 use anyhow::Context;
 use base64::Engine;
@@ -125,10 +127,10 @@ pub(crate) fn provider_status(
     {
         return Ok(LoginProviderStatus::Configured);
     }
-    let auth = config::read_auth(paths)
+    let auth = auth::read_auth(paths)
         .map_err(|error| anyhow::anyhow!("could not read auth store: {error}"))?;
     Ok(
-        match config::classify_provider_auth_record(
+        match auth::classify_provider_auth_record(
             provider_id,
             auth.providers.get(provider_id),
             Utc::now().timestamp(),
@@ -196,7 +198,7 @@ pub(crate) fn logout_provider_status(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LogoutProviderStatus> {
-    let auth = config::read_auth(paths)?;
+    let auth = auth::read_auth(paths)?;
     if provider_id == ANTHROPIC_PROVIDER {
         return Ok(match auth.providers.get(provider_id) {
             Some(AuthProviderRecord::ApiKey { key }) if !key.is_empty() => {
@@ -378,11 +380,11 @@ pub(crate) fn login_openai_codex_with_controls(
     if cancel.load(Ordering::Relaxed) {
         anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
     }
-    let token = config::exchange_codex_code(&attempt.verifier, &code)?;
+    let token = auth::exchange_codex_code(&attempt.verifier, &code)?;
     if cancel.load(Ordering::Relaxed) {
         anyhow::bail!("OpenAI Codex login cancelled; credentials unchanged")
     }
-    config::persist_codex_token(paths, token)?;
+    auth::persist_codex_token(paths, token)?;
     Ok(LoginResult {
         message: "OpenAI Codex configured".to_string(),
     })

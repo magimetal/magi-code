@@ -125,7 +125,7 @@ fn compact_command_uses_override_without_refreshing_missing_active_codex_auth() 
     app.config.auth = None;
     app.state.config = Some(app.config.clone());
     app.state.model = "active-model".to_string();
-    app.state.auth_state = crate::config::AuthState::Missing {
+    app.state.auth_state = crate::auth::AuthState::Missing {
         provider: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
     };
     let base_url = start_sse_server("tui override summary");
@@ -185,7 +185,7 @@ fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {
     let mut app = test_app_with_active_session(&temp, sender, Some(session.clone()));
     let provider = crate::providers::ANTHROPIC_PROVIDER.to_string();
     let model = "claude-test".to_string();
-    let old_credential = crate::config::ProviderCredential::ApiKey {
+    let old_credential = crate::auth::ProviderCredential::ApiKey {
         key: "old-key".to_string(),
     };
     app.config.provider = Some(provider.clone());
@@ -193,7 +193,7 @@ fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {
     app.config.auth = Some(old_credential.clone());
     app.state.config = Some(app.config.clone());
     app.state.model = model.clone();
-    app.state.auth_state = crate::config::AuthState::Ready {
+    app.state.auth_state = crate::auth::AuthState::Ready {
         provider: provider.clone(),
         credential: old_credential,
     };
@@ -204,7 +204,7 @@ fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {
         ..Default::default()
     };
 
-    let new_credential = crate::config::ProviderCredential::ApiKey {
+    let new_credential = crate::auth::ProviderCredential::ApiKey {
         key: "new-key".to_string(),
     };
     let mut refreshed_config = app.config.clone();
@@ -225,9 +225,9 @@ fn compaction_runtime_refresh_applies_refreshed_auth_to_active_runtime() {
     assert_eq!(app.state.config.as_ref(), Some(&refreshed_config));
     assert!(matches!(
         &app.state.auth_state,
-        crate::config::AuthState::Ready {
+        crate::auth::AuthState::Ready {
             provider: active_provider,
-            credential: crate::config::ProviderCredential::ApiKey { key },
+            credential: crate::auth::ProviderCredential::ApiKey { key },
         } if active_provider == &provider && key == "new-key"
     ));
 }

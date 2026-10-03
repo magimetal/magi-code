@@ -12,8 +12,9 @@ use super::{
     fs::ExistingPathPolicy,
 };
 use crate::{
+    auth::{OPENAI_CODEX_RELOGIN_GUIDANCE, ProviderCredential},
     cancellation::AgentCancellation,
-    config::{OPENAI_CODEX_RELOGIN_GUIDANCE, ProviderCredential, ViewImageVisionModelSettings},
+    config::ViewImageVisionModelSettings,
     output::redact_sensitive_text,
     providers::{
         ANTHROPIC_PROVIDER, CODEX_RESPONSES_URL, OPENAI_CODEX_PROVIDER, ProviderEvent,
@@ -216,8 +217,8 @@ impl ToolRuntime {
                 .view_image_paths
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
-            let auth = crate::config::read_auth(paths)?;
-            let credential = crate::config::resolve_provider_credential(
+            let auth = crate::auth::read_auth(paths)?;
+            let credential = crate::auth::resolve_provider_credential(
                 ANTHROPIC_PROVIDER,
                 &auth,
                 None,
@@ -330,9 +331,8 @@ impl ToolRuntime {
             .view_image_paths
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
-        let auth = crate::config::read_auth(paths)?;
-        if let Some(crate::config::AuthProviderRecord::ApiKey { key }) =
-            auth.providers.get("openai")
+        let auth = crate::auth::read_auth(paths)?;
+        if let Some(crate::auth::AuthProviderRecord::ApiKey { key }) = auth.providers.get("openai")
             && !key.is_empty()
         {
             return Ok(key.clone());
@@ -359,19 +359,19 @@ fn resolve_openai_codex_view_image_credential(
 ) -> anyhow::Result<ProviderCredential> {
     resolve_openai_codex_view_image_credential_with_exchange(
         paths,
-        crate::config::refresh_codex_token,
+        crate::auth::refresh_codex_token,
     )
 }
 
 fn resolve_openai_codex_view_image_credential_with_exchange(
     paths: &crate::config::McPaths,
-    exchange: impl FnOnce(&str) -> anyhow::Result<crate::config::NormalizedToken>,
+    exchange: impl FnOnce(&str) -> anyhow::Result<crate::auth::NormalizedToken>,
 ) -> anyhow::Result<ProviderCredential> {
-    let auth = crate::config::read_auth(paths)?;
+    let auth = crate::auth::read_auth(paths)?;
     let Some(record) = auth.providers.get(OPENAI_CODEX_PROVIDER).cloned() else {
         anyhow::bail!("missing OAuth auth for provider 'openai-codex'; run /login openai-codex")
     };
-    let crate::config::AuthProviderRecord::OAuth {
+    let crate::auth::AuthProviderRecord::OAuth {
         access,
         refresh: _,
         expires,
@@ -384,7 +384,7 @@ fn resolve_openai_codex_view_image_credential_with_exchange(
     if !near_expiry && !access.is_empty() {
         return Ok(ProviderCredential::OAuth { access, account_id });
     }
-    crate::config::codex_credential_from_store_with_exchange(paths, exchange).map_err(|error| {
+    crate::auth::codex_credential_from_store_with_exchange(paths, exchange).map_err(|error| {
         anyhow::anyhow!(
             "view_image provider 'openai-codex' OAuth refresh failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"
         )

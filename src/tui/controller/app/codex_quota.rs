@@ -1,8 +1,10 @@
+use crate::auth;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::MissionControlApp;
-use crate::config::{self, CredentialReadiness, McPaths};
+use crate::auth::CredentialReadiness;
+use crate::config::McPaths;
 use crate::providers::codex_usage::{
     AccountCodexUsage, CodexAccountIdentity, CodexUsage, load_codex_usage,
 };
@@ -185,9 +187,9 @@ impl MissionControlApp {
 }
 
 fn connected_account(paths: &McPaths) -> Option<CodexAccountIdentity> {
-    let store = config::read_auth_store(paths).ok()?;
+    let store = auth::read_auth_store(paths).ok()?;
     let provider = crate::providers::OPENAI_CODEX_PROVIDER;
-    let readiness = config::classify_provider_auth_record(
+    let readiness = auth::classify_provider_auth_record(
         provider,
         store.auth().providers.get(provider),
         chrono::Utc::now().timestamp(),
@@ -198,7 +200,7 @@ fn connected_account(paths: &McPaths) -> Option<CodexAccountIdentity> {
     ) {
         return None;
     }
-    let config::AuthProviderRecord::OAuth {
+    let auth::AuthProviderRecord::OAuth {
         access, account_id, ..
     } = store.auth().providers.get(provider)?
     else {
@@ -322,9 +324,9 @@ mod tests {
     }
 
     fn store_account(paths: &McPaths, account_id: &str, access: &str) {
-        config::persist_codex_token(
+        auth::persist_codex_token(
             paths,
-            config::NormalizedToken {
+            auth::NormalizedToken {
                 access: access.into(),
                 refresh: Some("test-refresh".into()),
                 expires: Some(chrono::Utc::now().timestamp() + 3600),
@@ -348,7 +350,7 @@ mod tests {
                     if let Some(connected) = connected {
                         store_account(paths, connected, "another-token");
                     } else {
-                        config::write_auth(paths, &config::Auth::default()).unwrap();
+                        auth::write_auth(paths, &auth::Auth::default()).unwrap();
                     }
                     Ok(AccountCodexUsage {
                         account,

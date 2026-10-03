@@ -4,7 +4,8 @@ use super::super::{
     switch_model, write_catalog_cache,
 };
 use super::custom_provider_config_with_models_dev_provider;
-use crate::config::{AuthState, CustomProviderConfig, ProviderCredential};
+use crate::auth::{AuthState, ProviderCredential};
+use crate::config::CustomProviderConfig;
 use crate::providers;
 use std::fs;
 use tempfile::TempDir;
@@ -415,14 +416,14 @@ fn switch_model_accepts_anthropic_catalog_model() {
     let mut entry = ModelCatalogEntry::new(providers::ANTHROPIC_PROVIDER, "claude-test");
     entry.context_window = Some(200_000);
     write_catalog_cache(&paths, providers::ANTHROPIC_PROVIDER, &[entry]).unwrap();
-    let mut stored_auth = crate::config::Auth::default();
+    let mut stored_auth = crate::auth::Auth::default();
     stored_auth.providers.insert(
         providers::ANTHROPIC_PROVIDER.to_string(),
-        crate::config::AuthProviderRecord::ApiKey {
+        crate::auth::AuthProviderRecord::ApiKey {
             key: "anthropic-key".to_string(),
         },
     );
-    crate::config::write_auth(&paths, &stored_auth).unwrap();
+    crate::auth::write_auth(&paths, &stored_auth).unwrap();
     let auth = AuthState::Ready {
         provider: providers::ANTHROPIC_PROVIDER.to_string(),
         credential: ProviderCredential::ApiKey {

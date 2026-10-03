@@ -1,9 +1,9 @@
 use crate::{
     agent::load_compact_prompt,
+    auth::AuthState,
     cancellation::AgentCancellation,
     config::{
-        AuthState, EffectiveConfig, McPaths, Settings, TextVerbosity,
-        load_effective_provider_selection,
+        EffectiveConfig, McPaths, Settings, TextVerbosity, load_effective_provider_selection,
     },
     context::{
         ContextBudget, ConversationReplayLimits, build_conversation_replay_from_events,
@@ -110,7 +110,7 @@ pub(crate) fn refresh_active_auth_for_compaction_if_inherited(
         return Ok(None);
     }
     let auth_state =
-        crate::config::refreshed_codex_auth_state(&active_config.paths, current_auth_state)?;
+        crate::auth::refreshed_codex_auth_state(&active_config.paths, current_auth_state)?;
     active_config.auth = auth_state.credential().cloned();
     Ok(Some(auth_state))
 }
@@ -354,7 +354,8 @@ fn ensure_compaction_request_fits(
 mod tests {
     use super::*;
     use crate::{
-        config::{McPaths, ProviderCredential},
+        auth::ProviderCredential,
+        config::McPaths,
         providers::ProviderToolResult,
         sessions::{SessionEvent, SessionManager},
     };

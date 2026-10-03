@@ -3,10 +3,8 @@ mod models_dev;
 pub(crate) mod types;
 
 use crate::{
-    config::{
-        AuthState, CustomProviderConfig, McPaths, ProviderCredential, read_settings,
-        set_selected_model,
-    },
+    auth::{AuthState, ProviderCredential},
+    config::{CustomProviderConfig, McPaths, read_settings, set_selected_model},
     providers::{self, AnthropicProvider, OpenAiCodexProvider, ReqwestHttpTransport},
 };
 use std::{sync::Arc, thread};
@@ -87,7 +85,7 @@ fn load_aggregated_catalog_with_models_dev(
             Default::default()
         }
     };
-    let auth = match crate::config::read_auth(paths) {
+    let auth = match crate::auth::read_auth(paths) {
         Ok(auth) => auth,
         Err(error) => {
             notices.push(format!(
@@ -96,7 +94,7 @@ fn load_aggregated_catalog_with_models_dev(
             Default::default()
         }
     };
-    let credential = crate::config::resolve_provider_credential(
+    let credential = crate::auth::resolve_provider_credential(
         providers::OPENAI_CODEX_PROVIDER,
         &auth,
         None,
@@ -106,7 +104,7 @@ fn load_aggregated_catalog_with_models_dev(
     .flatten();
     let openai_state =
         AuthState::for_provider(providers::OPENAI_CODEX_PROVIDER, credential.as_ref());
-    let anthropic_credential = crate::config::resolve_provider_credential(
+    let anthropic_credential = crate::auth::resolve_provider_credential(
         providers::ANTHROPIC_PROVIDER,
         &auth,
         None,
@@ -412,7 +410,7 @@ fn load_openai_codex_catalog_with_models_dev(
         )));
     }
 
-    let live_result = crate::config::refreshed_codex_auth_state(paths, auth_state)
+    let live_result = crate::auth::refreshed_codex_auth_state(paths, auth_state)
         .map_err(|error| format!("credential refresh failed: {error}"))
         .and_then(|refreshed_auth_state| {
             fetch_live_openai_codex_catalog_with_models_dev(&refreshed_auth_state, models_dev)
@@ -748,8 +746,8 @@ fn switch_model_internal(
             providers::CLAUDE_SUBSCRIPTION_PROVIDER,
         ))
     } else {
-        let auth = crate::config::read_auth(paths)?;
-        let target_credential = crate::config::resolve_provider_credential(
+        let auth = crate::auth::read_auth(paths)?;
+        let target_credential = crate::auth::resolve_provider_credential(
             model_id.provider(),
             &auth,
             None,

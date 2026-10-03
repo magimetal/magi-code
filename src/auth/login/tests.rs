@@ -290,7 +290,7 @@ fn manual_fallback_parses_redirect_url_and_validates_state() {
 fn provider_status_expired_without_refresh_needs_relogin() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
-    let mut auth = config::Auth::default();
+    let mut auth = auth::Auth::default();
     auth.providers.insert(
         OPENAI_CODEX_PROVIDER.to_string(),
         AuthProviderRecord::OAuth {
@@ -300,7 +300,7 @@ fn provider_status_expired_without_refresh_needs_relogin() {
             account_id: Some("acct".into()),
         },
     );
-    config::write_auth(&paths, &auth).unwrap();
+    auth::write_auth(&paths, &auth).unwrap();
 
     assert_eq!(
         provider_status(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
@@ -312,7 +312,7 @@ fn provider_status_expired_without_refresh_needs_relogin() {
 fn provider_status_reports_refreshable_codex_as_configured() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
-    let mut auth = config::Auth::default();
+    let mut auth = auth::Auth::default();
     auth.providers.insert(
         OPENAI_CODEX_PROVIDER.to_string(),
         AuthProviderRecord::OAuth {
@@ -322,7 +322,7 @@ fn provider_status_reports_refreshable_codex_as_configured() {
             account_id: Some("acct".into()),
         },
     );
-    config::write_auth(&paths, &auth).unwrap();
+    auth::write_auth(&paths, &auth).unwrap();
 
     assert_eq!(
         provider_status(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
@@ -365,7 +365,7 @@ fn provider_status_missing_and_needs_relogin_remain_distinct() {
         LoginProviderStatus::Missing
     );
 
-    let mut auth = config::Auth::default();
+    let mut auth = auth::Auth::default();
     auth.providers.insert(
         OPENAI_CODEX_PROVIDER.to_string(),
         AuthProviderRecord::OAuth {
@@ -375,7 +375,7 @@ fn provider_status_missing_and_needs_relogin_remain_distinct() {
             account_id: None,
         },
     );
-    config::write_auth(&paths, &auth).unwrap();
+    auth::write_auth(&paths, &auth).unwrap();
 
     assert_eq!(
         provider_status(&paths, OPENAI_CODEX_PROVIDER).unwrap(),
@@ -400,14 +400,14 @@ fn logout_list_excludes_unconfigured_setup_presets() {
 fn logout_anthropic_status_uses_api_key_semantics() {
     let temp = TempDir::new().unwrap();
     let paths = McPaths::from_root(temp.path().join("mc"));
-    let mut auth = config::Auth::default();
+    let mut auth = auth::Auth::default();
     auth.providers.insert(
         ANTHROPIC_PROVIDER.to_string(),
         AuthProviderRecord::ApiKey {
             key: "anthropic-key".to_string(),
         },
     );
-    config::write_auth(&paths, &auth).unwrap();
+    auth::write_auth(&paths, &auth).unwrap();
 
     assert_eq!(
         logout_provider_status(&paths, ANTHROPIC_PROVIDER).unwrap(),
@@ -418,7 +418,7 @@ fn logout_anthropic_status_uses_api_key_semantics() {
         ANTHROPIC_PROVIDER.to_string(),
         AuthProviderRecord::ApiKey { key: String::new() },
     );
-    config::write_auth(&paths, &auth).unwrap();
+    auth::write_auth(&paths, &auth).unwrap();
     assert_eq!(
         logout_provider_status(&paths, ANTHROPIC_PROVIDER).unwrap(),
         LogoutProviderStatus::NeedsApiKey
@@ -433,7 +433,7 @@ fn logout_anthropic_status_uses_api_key_semantics() {
             account_id: None,
         },
     );
-    config::write_auth(&paths, &auth).unwrap();
+    auth::write_auth(&paths, &auth).unwrap();
     assert_eq!(
         logout_provider_status(&paths, ANTHROPIC_PROVIDER).unwrap(),
         LogoutProviderStatus::NeedsApiKey

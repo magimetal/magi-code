@@ -1,5 +1,6 @@
 use crate::{
-    config::{AuthState, EffectiveConfig, McPaths, ProviderCredential},
+    auth::{AuthState, ProviderCredential},
+    config::{EffectiveConfig, McPaths},
     shell::ShellState,
 };
 
@@ -156,8 +157,8 @@ fn remove_provider_logout_target(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LogoutRemoval> {
-    let provider = crate::login::validate_logout_provider(provider_id)?;
-    let removal = crate::config::remove_provider_auth(paths, provider.id)?;
+    let provider = crate::auth::login::validate_logout_provider(provider_id)?;
+    let removal = crate::auth::remove_provider_auth(paths, provider.id)?;
     Ok(if removal.removed {
         LogoutRemoval::ProviderRemoved {
             label: provider.label.to_string(),

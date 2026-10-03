@@ -19,7 +19,8 @@ Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP 
 | Shared launch discovery/startup; local-agent protocol and lifecycle | `src/runtime_context.rs`, `src/local_agent.rs`, `src/local_agent/`; contract: `docs/features/local-agent-protocol.md` |
 | Agent turns and continuation | `src/agent/` |
 | Provider requests, authentication, streaming, retries | `src/providers/` |
-| Settings, credentials, durable writes | `src/config/`, `src/persistence.rs`, `src/login.rs` |
+| Settings and durable writes | `src/config/`, `src/persistence.rs` |
+| Provider credentials, readiness and login | `src/auth.rs`, `src/auth/` |
 | Session history, replay, compaction | `src/sessions/`, `src/context/`, `src/compaction.rs` |
 | Tools, MCP, subagents | `src/tools/`, `src/mcp/`, `src/subagents/` |
 | Code Mode sandbox and guarded host execution | `src/code_mode/AGENTS.md`, `src/agent/code_mode.rs` |

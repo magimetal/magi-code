@@ -1,4 +1,5 @@
 use super::*;
+use crate::auth::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,

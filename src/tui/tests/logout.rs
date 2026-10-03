@@ -6,7 +6,7 @@ fn logout_custom_provider_opens_confirmation_and_removes_metadata() {
     let temp = tempfile::TempDir::new().unwrap();
     let (sender, _receiver) = bounded::<TuiEvent>(4);
     let mut app = test_app(&temp, sender);
-    crate::login::configure_custom_provider(
+    crate::auth::login::configure_custom_provider(
         &app.config.paths,
         "local-ai",
         "Local AI",
@@ -46,17 +46,17 @@ fn logout_direct_provider_opens_confirmation_without_worker_or_prompt() {
     let mut app = test_app(&temp, sender);
     app.config.provider = Some(crate::providers::OPENAI_CODEX_PROVIDER.to_string());
     app.state.config = Some(app.config.clone());
-    let mut auth = crate::config::Auth::default();
+    let mut auth = crate::auth::Auth::default();
     auth.providers.insert(
         crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
-        crate::config::AuthProviderRecord::OAuth {
+        crate::auth::AuthProviderRecord::OAuth {
             access: "access".into(),
             refresh: Some("refresh".into()),
             expires: None,
             account_id: Some("acct".into()),
         },
     );
-    crate::config::write_auth(&app.config.paths, &auth).unwrap();
+    crate::auth::write_auth(&app.config.paths, &auth).unwrap();
     let mut ui_state = state::MissionControlState::default();
 
     app.submit(
@@ -76,7 +76,7 @@ fn logout_direct_provider_opens_confirmation_without_worker_or_prompt() {
             .all(|event| matches!(event, TuiEvent::WorkerOutcomeReady))
     );
     assert!(
-        crate::config::read_auth(&app.config.paths)
+        crate::auth::read_auth(&app.config.paths)
             .unwrap()
             .providers
             .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
@@ -97,7 +97,7 @@ fn logout_confirmation_removes_auth_and_clears_runtime_state() {
     reap_auth_workers(&mut app, &mut ui_state);
 
     assert!(
-        !crate::config::read_auth(&app.config.paths)
+        !crate::auth::read_auth(&app.config.paths)
             .unwrap()
             .providers
             .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
@@ -136,7 +136,7 @@ fn logout_picker_escape_preserves_auth_runtime_state_and_workers() {
     assert!(matches!(action, input::InputAction::None));
     assert!(ui_state.modals.logout_picker.is_none());
     assert!(
-        crate::config::read_auth(&app.config.paths)
+        crate::auth::read_auth(&app.config.paths)
             .unwrap()
             .providers
             .contains_key(crate::providers::OPENAI_CODEX_PROVIDER)
