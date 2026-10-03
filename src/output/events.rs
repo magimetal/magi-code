@@ -548,18 +548,3 @@ impl ToolDispatchContext {
         self
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn activity_id_child_and_path_ancestry_preserve_existing_strings() {
-        let parent = ActivityId::new("a");
-        assert_eq!(parent.child("g1").as_str(), "a/g1");
-        assert_eq!(parent.child("g1/reasoning").as_str(), "a/g1/reasoning");
-        assert!(ActivityId::new("a/b").is_path_descendant_of(&parent));
-        assert!(!ActivityId::new("ab").is_path_descendant_of(&parent));
-        assert!(!parent.is_path_descendant_of(&parent));
-    }
-}

@@ -220,7 +220,7 @@ def run_scenario(repo: Path, scenario: str, out_dir: Path, iterations: int, min_
         seed_mc_home(mc_home)
         env = safe_child_env(mc_home, iterations, min_seconds)
         env["PROFILE_TUI_RENDER_BACKEND"] = "test"
-        test_filter = f"test_support::profile_harness::render::{test_filter}" if scenario == "tui_render_pipeline" else test_filter
+        test_filter = f"profiling::profile_harness::render::{test_filter}" if scenario == "tui_render_pipeline" else test_filter
         command = ["cargo", "test", "--release", test_filter, "--", "--ignored", "--nocapture"]
         if scenario == "tui_render_pipeline":
             command.append("--exact")

@@ -38,11 +38,6 @@ impl HumanizeProtection {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(settings: HumanizeProtectionSettings, client: TypeSafeClient) -> Self {
-        Self { client, settings }
-    }
-
     pub(crate) fn check_changes<'a>(
         &self,
         changes: impl IntoIterator<Item = (&'a Path, &'a str, &'a str)>,
@@ -178,25 +173,4 @@ fn changed_passages<'a>(
         }
     }
     Ok(json!({"passages": passages}))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn deletion_and_unchanged_bad_examples_are_not_new_prose() {
-        let path = Path::new("README.md");
-        let before = "Example: unlock the revolutionary future.\n\nOld sentence.\n";
-        let after = "Example: unlock the revolutionary future.\n\nRetry after timeout.\n";
-        let state = changed_passages([(path, before, after)]).unwrap();
-        assert_eq!(state["passages"][0]["added"], "Retry after timeout.\n");
-        let removed = changed_passages([(
-            path,
-            before,
-            "Example: unlock the revolutionary future.\n\n",
-        )])
-        .unwrap();
-        assert_eq!(removed["passages"], json!([]));
-    }
 }

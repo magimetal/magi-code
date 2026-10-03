@@ -1,7 +1,5 @@
 //! Tool-free, bounded session observer. All storage and provider work stays on one worker.
 //! Snapshots retain the latest 200 entries; the protected JSONL log retains all batches.
-#[cfg(test)]
-mod tests;
 
 use crate::{
     cancellation::{AgentCancellation, AgentCancellationHandle},

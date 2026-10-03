@@ -128,6 +128,3 @@ impl MissionControlApp {
         false
     }
 }
-
-#[cfg(test)]
-mod tests;

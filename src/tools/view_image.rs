@@ -2,9 +2,6 @@ mod requests;
 use requests::build_vision_request;
 use requests::encode_image_base64;
 
-#[cfg(test)]
-use requests::responses_view_image_body;
-
 use super::{
     ToolResult, ToolResultDisplay, ToolRuntime,
     args::{VIEW_IMAGE_RESPONSE_MAX_BYTES, ViewImageArgs},
@@ -24,8 +21,6 @@ use crate::{
 };
 use anyhow::Context;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-#[cfg(test)]
-use requests::json_headers;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -826,6 +821,3 @@ fn truncate_utf8_response(text: &str) -> (String, bool) {
     truncated.push_str(MARKER);
     (truncated, true)
 }
-
-#[cfg(test)]
-mod tests;

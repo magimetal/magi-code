@@ -130,8 +130,6 @@ pub(crate) fn rendered_line_text(line: &Line<'static>) -> String {
 }
 
 pub(crate) fn visual_line_rows(line: &TranscriptVisualLine, width: u16) -> usize {
-    #[cfg(test)]
-    VISUAL_ROW_MEASUREMENTS.with(|count| count.set(count.get().saturating_add(1)));
     transcript::ratatui_wrapped_line_rows(vec![line.line.clone()], width)
 }
 

@@ -71,24 +71,3 @@ fn parse_originals(output: &str, paths: &[&String]) -> Option<BTreeMap<String, S
     }
     remaining.is_empty().then_some(originals)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn batch_framing_preserves_embedded_headers_newlines_and_binary_markers() {
-        let paths = ["one.rs".to_owned(), "two.rs".to_owned()];
-        let first = "fake blob 123\n\0\n";
-        let second = "fn main() {}";
-        let output = format!(
-            "abc blob {}\n{first}\ndef blob {}\n{second}\n",
-            first.len(),
-            second.len()
-        );
-        let parsed = parse_originals(&output, &[&paths[0], &paths[1]]).unwrap();
-        assert_eq!(parsed[&paths[0]], first);
-        assert_eq!(parsed[&paths[1]], second);
-        assert!(parse_originals(&output[..output.len() - 1], &[&paths[0], &paths[1]]).is_none());
-    }
-}

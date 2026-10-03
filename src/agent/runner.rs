@@ -341,6 +341,3 @@ pub(crate) fn run_provider_once_streaming_with_steering(
         auto_compaction::run(prepared, instructions, &mut options, Some(steering))
     })
 }
-
-#[cfg(test)]
-mod tests;

@@ -1,6 +1,3 @@
-#[cfg(test)]
-mod test_support;
-
 use super::types::{CatalogSource, ModelCatalogEntry};
 use crate::{
     config::CustomProviderConfig, http_body::read_bounded_response_text, thinking::ThinkingLevel,

@@ -126,11 +126,6 @@ impl BashProtection {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(settings: BashProtectionSettings, client: TypeSafeClient) -> Self {
-        Self { client, settings }
-    }
-
     pub(crate) fn failure_policy(&self) -> crate::config::BashProtectionFailurePolicy {
         self.settings.failure_policy
     }

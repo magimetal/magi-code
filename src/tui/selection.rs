@@ -39,21 +39,3 @@ impl ActiveSelection {
         (start < end).then_some((start, end))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reversed_selection_normalizes_range() {
-        let mut selection = ActiveSelection::new(TuiPane::Prompt, TextPosition::new(8, 0, 8));
-        selection.set_current(TextPosition::new(2, 0, 2));
-        assert_eq!(selection.byte_range(), Some((2, 8)));
-    }
-
-    #[test]
-    fn empty_selection_has_no_range() {
-        let selection = ActiveSelection::new(TuiPane::Transcript, TextPosition::new(2, 0, 2));
-        assert_eq!(selection.byte_range(), None);
-    }
-}

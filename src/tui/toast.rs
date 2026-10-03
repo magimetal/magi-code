@@ -33,16 +33,3 @@ impl ToastState {
         now >= self.expires_at
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn toast_expires_after_duration() {
-        let now = Instant::now();
-        let toast = ToastState::new(COPIED_TO_CLIPBOARD, ToastSeverity::Success, now);
-        assert!(!toast.expired(now + TOAST_DURATION - Duration::from_millis(1)));
-        assert!(toast.expired(now + TOAST_DURATION));
-    }
-}

@@ -147,9 +147,6 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
-#[cfg(test)]
-pub(crate) const SESSION_TITLE_EVENT: &str = SessionEventKind::SessionTitle.as_str();
-
 /// Append a session event, returning failures for the caller to handle.
 pub(crate) fn record_session_event(
     session: Option<&Session>,
@@ -235,38 +232,6 @@ pub(crate) fn sanitize_compaction_summary(raw: &str) -> Option<String> {
     } else {
         Some(redacted.trim().to_string())
     }
-}
-
-#[cfg(test)]
-pub(crate) fn record_session_compaction(
-    session: &Session,
-    cwd: &Path,
-    summary: &str,
-    provider: &str,
-    model: &str,
-    cutoff_event_count: usize,
-) -> anyhow::Result<()> {
-    let bytes = session
-        .path
-        .exists()
-        .then(|| fs::read(&session.path))
-        .transpose()?
-        .unwrap_or_default();
-    let offset = bytes
-        .split_inclusive(|byte| *byte == b'\n')
-        .take(cutoff_event_count)
-        .map(|line| line.len())
-        .sum::<usize>();
-    record_session_compaction_at_byte_offset_with_snapshot(
-        session,
-        cwd,
-        summary,
-        provider,
-        model,
-        offset as u64,
-        capture_session_snapshot(&session.path)?,
-    )?;
-    Ok(())
 }
 
 pub(crate) fn record_session_compaction_at_byte_offset_with_snapshot(
@@ -981,4 +946,4 @@ pub(crate) fn try_record_session_event_batch(
 }
 
 #[cfg(test)]
-mod tests;
+mod profiling;

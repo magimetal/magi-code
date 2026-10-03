@@ -1,5 +1,3 @@
-#[cfg(test)]
-use assistant::assistant_wide_copy_text;
 use assistant::wrap_assistant_spans_to_width;
 use copy_ranges::advance_copy_byte_range;
 #[cfg(test)]
@@ -44,12 +42,6 @@ use copy_ranges::append_copy_byte_boundaries;
 use copy_ranges::body_line_copy_offset;
 use copy_ranges::copy_byte_boundaries_for_span;
 
-#[cfg(test)]
-pub(crate) use scrollback::visible_visual_lines_windowed;
-
-#[cfg(test)]
-pub(crate) use scrollback::visual_lines;
-
 use subagent::ActivityCardSegment;
 use subagent::activity_card_content_width;
 use subagent::activity_card_status_glyph;
@@ -85,9 +77,9 @@ pub(super) use width::status_mark;
 use width::transcript_bottom_padding_visual_line;
 use width::transcript_gap_visual_line;
 use width::truncate_to_display_width;
-mod streaming;
 #[cfg(test)]
-mod tests;
+mod profiling;
+mod streaming;
 pub(crate) use streaming::StreamingBody;
 mod tables;
 
@@ -117,10 +109,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 #[cfg(test)]
-use test_support::{VISUAL_BLOCK_REBUILDS, VISUAL_ROW_MEASUREMENTS};
-
-#[cfg(test)]
-pub(super) mod test_support;
+pub(super) mod profiling_support;
 
 pub(super) use scrollback::visit_visual_lines;
 

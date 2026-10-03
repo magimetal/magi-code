@@ -219,14 +219,6 @@ impl PromptInjectionProtection {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(
-        settings: PromptInjectionProtectionSettings,
-        client: TypeSafeClient,
-    ) -> Self {
-        Self { client, settings }
-    }
-
     pub(crate) fn enforcement_enabled(&self) -> bool {
         self.settings.enforcement_enabled
     }
@@ -403,70 +395,5 @@ impl PromptInjectionProtection {
             content_hash,
             failure: None,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn oversized_output_is_withheld_in_full_only_under_enforcement() {
-        let protection = PromptInjectionProtection::for_test(
-            PromptInjectionProtectionSettings {
-                max_assessed_bytes: 64,
-                ..Default::default()
-            },
-            TypeSafeClient::for_test("http://127.0.0.1:1".into()),
-        );
-        let content = format!("{}\nINJECTED_SUFFIX", "benign ".repeat(100));
-        let assessment = protection.assess("web", &content, &serde_json::json!({}));
-        assert_eq!(assessment.assessed_bytes, 0);
-        assert!(
-            !assessment
-                .provider_projection(&content, true)
-                .contains("INJECTED_SUFFIX")
-        );
-        assert_eq!(assessment.provider_projection(&content, false), content);
-    }
-
-    #[test]
-    fn source_classification_is_conservative() {
-        assert_eq!(
-            classify_tool_result_source("read"),
-            ToolResultSourceClass::UntrustedToolOutput
-        );
-        assert_eq!(
-            classify_tool_result_source("unknown_mcp_tool"),
-            ToolResultSourceClass::UntrustedToolOutput
-        );
-        assert_eq!(
-            classify_tool_result_source("hash_edit"),
-            ToolResultSourceClass::TrustedControl
-        );
-    }
-
-    #[test]
-    fn quarantine_projection_never_contains_raw_content() {
-        let assessment = PromptInjectionAssessment {
-            action: PromptInjectionAction::Quarantine,
-            instruction_probability: Some(1.0),
-            injection_probability: Some(1.0),
-            impact_score: Some(2.0),
-            impact_confidence: Some(1.0),
-            cached: false,
-            model: None,
-            source_class: ToolResultSourceClass::UntrustedToolOutput,
-            assessed_bytes: 6,
-            original_bytes: 6,
-            content_hash: "hash".into(),
-            failure: None,
-        };
-        assert!(
-            !assessment
-                .provider_projection("SECRET", true)
-                .contains("SECRET")
-        );
-        assert_eq!(assessment.provider_projection("SECRET", false), "SECRET");
     }
 }

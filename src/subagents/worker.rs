@@ -12,9 +12,6 @@ use compaction::ChildCompactionFailure;
 use compaction::ChildTurnRun;
 use compaction::run_child_turn_with_auto_compaction;
 
-#[cfg(test)]
-pub(super) use compaction::subagent_compaction_instructions;
-
 pub(super) use child_agent::ChildAgentRun;
 pub(super) use child_agent::child_agent_for_task;
 
@@ -26,11 +23,7 @@ use schema::validate_schema_bound_output;
 
 pub(super) use results::FailedSubagentInput;
 use results::completed_subagent_result;
-#[cfg(test)]
-pub(super) use results::failed_result;
 pub(super) use results::failed_result_with_session;
-#[cfg(test)]
-pub(super) use results::failed_result_with_session_and_output;
 pub(super) use results::failed_result_with_session_and_usage;
 pub(super) use results::finish_failed_subagent;
 use results::subagent_failure_message;
@@ -60,8 +53,6 @@ use crate::{
     sessions::{Session, SessionEventKind, SessionManager},
     tools::ToolRuntime,
 };
-#[cfg(test)]
-pub(super) use results::failed_subagent_session_snapshot;
 pub(super) use results::format_duration;
 pub(super) use results::truncate_string_field;
 pub(super) use results::truncate_subagents_output;
@@ -73,10 +64,6 @@ use std::{
     sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
-
-#[cfg(test)]
-pub(super) const SUBAGENT_PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration =
-    Duration::from_millis(40);
 
 pub(super) const SUBAGENT_RESULT_OUTPUT_CHAR_LIMIT: usize = 24_000;
 pub(super) const SUBAGENT_PROVIDER_RETRY_MAX_ATTEMPTS: u64 = 1;

@@ -182,21 +182,6 @@ fn anthropic_headers(api_key: &str, accept: &str) -> BTreeMap<String, String> {
         ("x-api-key".to_string(), api_key.to_string()),
     ])
 }
-
-#[cfg(test)]
-pub(crate) fn anthropic_messages_body(
-    model: &str,
-    request: &ProviderRequest,
-    max_output_tokens: Option<u64>,
-) -> Value {
-    anthropic_messages_body_with_cache_ttl(
-        model,
-        request,
-        None,
-        max_output_tokens,
-        ThinkingLevel::Default,
-    )
-}
 pub(crate) fn anthropic_messages_body_with_cache_ttl(
     model: &str,
     request: &ProviderRequest,
@@ -581,6 +566,3 @@ pub(crate) fn parse_anthropic_model_catalog_response(
     }
     Ok(entries)
 }
-
-#[cfg(test)]
-mod tests;

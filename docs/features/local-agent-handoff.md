@@ -2,6 +2,8 @@
 
 Contract: [Local-agent stdio protocol](local-agent-protocol.md). Backend work does not depend on a frontend release. Ma-gi must independently validate its decoder, application state and native controls before closing its integration milestone.
 
+Historical validation record for pinned revision below. Current repository retains no process-test suite or trace recapture runner. These observations do not verify current backend behavior.
+
 ## Tested backend
 
 Synthetic process fixtures tested commit `490c366c35011ea5aa583eb8406a69ec7f869753`, package `0.96.0`, on macOS. Protocol name `magi-code.local-agent`, protocol version `1`; trace wrapper `fixture_version=1` is a separate format. Package version alone does not prove capability support. Require all nine advertised operations before enabling chat.
@@ -35,15 +37,7 @@ Repository artifacts under `docs/features/local-agent-traces/`:
 | [cancelled-turn.json](https://github.com/magimetal/magi-code/blob/main/docs/features/local-agent-traces/cancelled-turn.json) | Stop acknowledgement precedes cancelled/durable terminal; partial reply survives |
 | [degraded-turn.json](https://github.com/magimetal/magi-code/blob/main/docs/features/local-agent-traces/degraded-turn.json) | Required input persisted; later append fails; displayed reply reconciles; completed/degraded with null revision |
 
-These fixtures contain protocol data, not live credentials or private reasoning. Live/history/final projections suppress split-sensitive text; unverified reasoning is excluded. To recapture on another tested commit without changing production operations:
-
-```sh
-LOCAL_AGENT_TESTED_REVISION="$(git rev-parse HEAD)" \
-LOCAL_AGENT_TRACE_DIRECTORY="$PWD/target/local-agent-traces" \
-cargo test --locked --quiet --test local_agent_stdio
-```
-
-Use a clean checkout. Review captured data before publishing. The approval workflow intentionally waits for the production 60-second expiry; it does not shorten the deadline.
+Fixtures contain protocol data, not live credentials or private reasoning. Recapture requires independent client validation using isolated cwd/home and synthetic inputs. Review captures before publication; production approval expiry remains 60 seconds.
 
 ## Client obligations
 

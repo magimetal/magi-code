@@ -27,6 +27,6 @@ Owns the synchronous JavaScript sandbox, tool catalog, resource budgets, and hos
 - `CodeModeAudit` observes host records, not script assertions. Preserve successful, failed, and unknown action outcomes, bounded changed-path evidence, warnings, and context. Interrupted batches retain completed effects; missing results do not prove rollback. Shell and external effects may be untracked.
 - Output protection may replace script output but must retain host execution evidence. Keep script completion separate from inner-tool success and preserve partial-mutation evidence through replay and display.
 
-## Verification landmarks
+## Review boundaries
 
-`engine/tests.rs` covers sandbox limits, cancellation, and hostile scripts. `../agent/tests/code_mode/{inventory,lifecycle}.rs` covers catalog restrictions, guarded calls, persistence, and interrupted batches; transcript presentation lives outside this directory.
+Review sandbox limits, cancellation, catalog restrictions, guarded calls, persistence and interrupted batches when changing execution. Transcript presentation stays outside this directory.

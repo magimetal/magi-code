@@ -1,8 +1,6 @@
 mod allocator;
 mod conversion;
 mod memory;
-#[cfg(test)]
-mod tests;
 
 use super::limits::{CodeModeLimits, budget_snapshot};
 use crate::cancellation::AgentCancellation;

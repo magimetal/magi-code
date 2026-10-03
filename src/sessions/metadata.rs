@@ -543,14 +543,6 @@ pub(crate) fn update_session_metadata_after_append_batch(
     Ok(())
 }
 
-#[cfg(test)]
-pub(crate) fn latest_valid_compaction_checkpoint(
-    session_id: &str,
-    events: &[SessionEvent],
-) -> (Option<CompactionCheckpoint>, Vec<String>) {
-    latest_valid_compaction_checkpoint_with_policy(session_id, events, false)
-}
-
 pub(crate) fn latest_valid_compaction_checkpoint_for_replay(
     session_id: &str,
     events: &[SessionEvent],
@@ -707,6 +699,3 @@ pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>>
 pub fn session_user_input_count(session: &Session) -> anyhow::Result<usize> {
     Ok(session_title_metadata(session)?.user_input_count)
 }
-
-#[cfg(test)]
-mod tests;

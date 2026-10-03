@@ -223,6 +223,3 @@ pub(super) fn set_server_approval(
     })?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

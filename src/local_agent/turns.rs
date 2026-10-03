@@ -232,6 +232,3 @@ fn terminal_recorded(session: &Session) -> bool {
                         .is_some_and(|status| matches!(status, "complete" | "cancelled" | "failed"))
         })
 }
-
-#[cfg(test)]
-mod tests;

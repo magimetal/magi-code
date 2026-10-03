@@ -41,8 +41,6 @@ pub(crate) use event::{SessionEventKind, TurnStatus, TurnStatusPayload};
 pub(crate) use export::{
     SessionExportReport, export_destination, export_session, export_session_with_cancellation,
 };
-#[cfg(test)]
-pub(crate) use metadata::latest_valid_compaction_checkpoint;
 pub(crate) use metadata::{
     SessionDiagnosticOperation, SessionTitleMetadata,
     latest_valid_compaction_checkpoint_for_replay, report_session_diagnostic,
@@ -53,11 +51,7 @@ pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, Sessio
 pub(crate) use scope::resolve_session_scope_path;
 #[cfg(unix)]
 pub(crate) use store::SESSION_ROOT_MODE;
-#[cfg(test)]
-pub(crate) use store::secure_test_session_root;
 pub(crate) use store::{SESSION_FILE_MODE, prepare_session_root};
 #[cfg(unix)]
 pub(crate) use store::{apply_repair_plan, discover_repair_plan};
-#[cfg(test)]
-pub(crate) use write::record_session_compaction;
 pub(crate) use write::{CompactionRotationError, sanitize_compaction_summary};

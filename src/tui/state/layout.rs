@@ -19,11 +19,6 @@ impl MissionControlState {
         self.top_modal() == Some(ModalKind::ActivityDetail)
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_summary_focused(&self) -> bool {
-        self.header_modal_visible() && self.modals.focused_header_modal == Some(ModalKind::Summary)
-    }
-
     pub(crate) fn header_modals_allowed_on_tab(&self) -> bool {
         !self.transcript_only_layout
             && (!self.modals.header_modals_pinned

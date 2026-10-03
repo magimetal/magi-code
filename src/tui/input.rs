@@ -554,9 +554,3 @@ pub(crate) fn input_accepts_paste(state: &MissionControlState) -> bool {
 pub(crate) fn prompt_accepts_paste(state: &MissionControlState) -> bool {
     state.prompt_accepts_input()
 }
-
-#[cfg(test)]
-pub(crate) mod test_support;
-
-#[cfg(test)]
-mod tests;

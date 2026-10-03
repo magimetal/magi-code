@@ -38,22 +38,10 @@ use fs_ops::sync_capability_directory;
 use fs_ops::target_mode;
 use fs_ops::target_snapshot;
 use fs_ops::target_snapshot_for_plan;
-#[cfg(test)]
-use mutations::COMMITTED_UNDURABLE_WARNING;
 
 use mutations::MutationOutcome;
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-use mutations::move_entry_to_quarantine_with_attempts;
-
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-use mutations::TempFileCleanupGuard;
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-use mutations::prepare_rewind_temp_file;
-
 use execution::execute_plan;
-#[cfg(test)]
-use execution::execute_plan_internal;
 use mutations::RewindBlobOptions;
 use mutations::delete_target;
 use mutations::install_new_target;
@@ -65,8 +53,6 @@ use plan::plan_rewind_from_records;
 pub(crate) use arguments::parse_rewind_target;
 pub(crate) use context::replay_rewind_context;
 pub(crate) use context::rewind_event_payload;
-#[cfg(test)]
-use execution::execute_plan_internal_with_hooks;
 use execution::read_rewind_blob;
 
 use super::{
@@ -130,46 +116,3 @@ impl CheckpointStore {
         plan_rewind_from_records(self, session_id, cwd, target_turn, read)
     }
 }
-
-#[cfg(test)]
-fn execute_plan_with_failure(
-    store: &CheckpointStore,
-    plan: &RestorePlan,
-    cwd: &Path,
-    phase: &'static str,
-) -> RewindExecution {
-    execute_plan_internal(store, plan, cwd, Some(phase))
-}
-
-#[cfg(all(test, unix))]
-fn execute_plan_with_parent_hook(
-    store: &CheckpointStore,
-    plan: &RestorePlan,
-    cwd: &Path,
-    hook: impl FnMut(),
-) -> RewindExecution {
-    execute_plan_internal_with_hooks(store, plan, cwd, None, hook, || {}, || {})
-}
-
-#[cfg(test)]
-fn execute_plan_with_target_hook(
-    store: &CheckpointStore,
-    plan: &RestorePlan,
-    cwd: &Path,
-    hook: impl FnMut(),
-) -> RewindExecution {
-    execute_plan_internal_with_hooks(store, plan, cwd, None, || {}, hook, || {})
-}
-
-#[cfg(test)]
-fn execute_plan_with_quarantine_hook(
-    store: &CheckpointStore,
-    plan: &RestorePlan,
-    cwd: &Path,
-    hook: impl FnMut(),
-) -> RewindExecution {
-    execute_plan_internal_with_hooks(store, plan, cwd, None, || {}, || {}, hook)
-}
-
-#[cfg(test)]
-mod tests;

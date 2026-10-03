@@ -9,9 +9,9 @@ Projects session history into provider conversations and estimates request budge
 | Context types and event visibility | `../context.rs` |
 | Turn reconstruction and compaction cutoff | `replay.rs`; turn builder: `replay/builder.rs`; incomplete-stream recovery: `replay/recovery.rs` |
 | Session replay reuse | `replay_cache.rs` |
-| Test-only replay material | `cache.rs` |
+| Profiling-only replay material | `cache.rs` |
 | Token projection | `tokens.rs` |
-| Behavioral coverage | `tests/replay.rs`, `tests/replay_cache.rs`, `tests/cache.rs`, `tests/tokens.rs` |
+| Replay profiling | `profiling/cache.rs`, `profiling/replay_cache.rs` |
 
 ## Local rules
 
@@ -21,5 +21,5 @@ Projects session history into provider conversations and estimates request budge
 - User-input `reasoning_selection` replays immediately before its user message. Preserve it through partial-turn replay, and let compaction cutoffs reset its baseline with the retained prefix.
 - Replay a checkpoint's bounded `execution_effects` as separate recorded evidence after its model summary. Do not recompute or rewrite that prefix from later tool results, and do not infer no writes from a clean final diff.
 - `ConversationReplayCache` checks session identity, replay generation, file stamps and a content digest; file size alone is insufficient.
-- `cache.rs` is test-only. Normal runs do not read/write disk conversation snapshots; existing snapshots stay untouched.
-- Budget estimates are not observed provider usage. Check projection changes against agent request construction as well as local token tests.
+- `cache.rs` is profiling-only. Normal runs do not read/write disk conversation snapshots; existing snapshots stay untouched.
+- Budget estimates are not observed provider usage. Review projection changes against agent request construction and local token estimates.

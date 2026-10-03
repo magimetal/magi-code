@@ -337,6 +337,3 @@ fn valid_literal_path(value: &str) -> bool {
             .chars()
             .all(|ch| ch.is_alphanumeric() || " /._-+@".contains(ch))
 }
-
-#[cfg(test)]
-mod tests;

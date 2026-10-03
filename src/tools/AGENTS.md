@@ -18,7 +18,7 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 | Public research and page cache | `exa.rs`; URL open uses `url_fetch.rs` |
 | Discovered skill references | `skill.rs` |
 | Local image validation and vision providers | `view_image.rs`; provider request payloads: `view_image/requests.rs` |
-| Regression coverage | `tests/` and module-local tests |
+| Profiling | `fs_cache.rs` profiling module; shared workloads: `../profiling/profile_harness/` |
 
 ## Local contracts
 
@@ -46,4 +46,4 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 - Patterns use OR semantics. Preserve regex adjustment and literal-fallback counters; not every compile failure is fatal.
 - Ranked mode groups by file and caps primary matches per file; raw mode sorts path/line records and uses one extra primary match as pagination lookahead.
 - `limit`, `offset`, `next_offset`, and `has_more` count primary matching lines, not context rows. `scan_complete` can be true after lookahead while `matches_seen_exact` is false; neither claims the whole tree was searched when budgets capped the scan.
-- Keep per-file prefix truncation separate from invocation-wide byte exhaustion. Disappeared or unreadable files get a recoverable outcome, not an empty successful read. Preserve ignore/hidden/binary filtering, cancellation, and bounded context. Tool-level regressions: `tests/grep_search.rs`.
+- Keep per-file prefix truncation separate from invocation-wide byte exhaustion. Disappeared or unreadable files get a recoverable outcome, not an empty successful read. Preserve ignore/hidden/binary filtering, cancellation and bounded context.

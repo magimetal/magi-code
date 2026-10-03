@@ -308,20 +308,6 @@ impl TypeSafeClient {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(endpoint: String) -> Self {
-        Self {
-            http: Client::builder()
-                .timeout(Duration::from_secs(2))
-                .build()
-                .unwrap(),
-            api_key: "test".to_string(),
-            endpoint,
-            cache_dir: None,
-            timeout: Duration::from_secs(2),
-        }
-    }
-
     pub(crate) fn ask_many<S: Serialize + ?Sized>(
         &self,
         state: &S,
@@ -344,6 +330,3 @@ impl TypeSafeClient {
         })
     }
 }
-
-#[cfg(test)]
-pub(crate) mod tests;

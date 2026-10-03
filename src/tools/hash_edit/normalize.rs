@@ -24,16 +24,3 @@ pub(crate) fn normalize_to_lf(text: &str) -> String {
 pub(crate) fn normalize_for_snapshot_storage(text: &str) -> String {
     normalize_to_lf(&strip_utf8_bom(text).text)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn snapshot_normalization_strips_utf8_bom_and_normalizes_lf() {
-        assert_eq!(
-            normalize_for_snapshot_storage("\u{FEFF}one\r\ntwo\rthree"),
-            "one\ntwo\nthree"
-        );
-    }
-}

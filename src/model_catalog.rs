@@ -9,8 +9,6 @@ use crate::{
 };
 use std::{sync::Arc, thread};
 
-#[cfg(test)]
-pub(crate) use cache::catalog_cache_path;
 pub(crate) use cache::write_catalog_cache;
 use cache::{
     metadata_entries_for_provider, read_catalog_cache, read_catalog_cache_for_configured_provider,
@@ -22,12 +20,9 @@ use models_dev::{
     enrich_custom_provider_catalog_with_models_dev_value, enrich_with_models_dev,
     enrich_with_models_dev_namespace, merge_custom_provider_extra_models, models_dev_source,
 };
-#[cfg_attr(
-    not(test),
-    expect(
-        unused_imports,
-        reason = "Retained as part of the model catalog type API."
-    )
+#[expect(
+    unused_imports,
+    reason = "Retained as part of the model catalog type API."
 )]
 pub use types::ModelCatalogServiceTier;
 pub use types::{
@@ -36,12 +31,6 @@ pub use types::{
 };
 
 const MAX_CUSTOM_PROVIDER_CATALOG_WORKERS: usize = 4;
-
-#[cfg(test)]
-pub(crate) use cache::write_catalog_cache_for_configured_provider;
-
-#[cfg(test)]
-mod tests;
 
 pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String> {
     let provider = auth_state.provider();

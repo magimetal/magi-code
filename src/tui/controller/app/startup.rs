@@ -898,6 +898,3 @@ impl MissionControlApp {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

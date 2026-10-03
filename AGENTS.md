@@ -3,19 +3,19 @@
 
 ## Overview
 
-`magi-code` is a repository-aware coding-agent CLI using Rust 2024 / Rust 1.88. The single binary is `magi-code` (`src/bin/magi-code.rs`); `src/lib.rs` exposes process entrypoints `run_from_env()` and `run_from_env_with_exit_code()`.
+`magi-code` is a repository-aware coding-agent CLI using Rust 2024 / Rust 1.88. Single binary: `magi-code` (`src/bin/magi-code.rs`); `src/lib.rs` exposes `run_from_env()` and `run_from_env_with_exit_code()`.
 
-Mission Control is the conversation interface and requires TTY stdin/stdout. `--prompt` queues an initial prompt. There is no daemon, application service, `--app`, text REPL, print mode, positional prompt, `--tui`, or `--color`.
+Mission Control requires TTY stdin/stdout. `--prompt` queues an initial prompt. No daemon, application service, `--app`, text REPL, print mode, positional prompt, `--tui`, or `--color`.
 
-`serve --stdio` is a Unix-pipe local-agent endpoint with initialization, status, shutdown, owned session attachment and bounded chat history. Shared startup loads effective configuration, discovery and approved MCP policy without terminal state; turn/approval wire operations remain unavailable. Configuration is one snapshot per child; restart for external settings changes.
+`serve --stdio` is a Unix-pipe local-agent endpoint. Shared startup loads effective configuration, discovery and approved MCP policy without terminal state. Configuration is one snapshot per child; restart for external settings changes. Exact operations and limits: `docs/features/local-agent-protocol.md`.
 
-Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP notifications use an isolated Tokio current-thread runtime. Do not add a second general agent execution path. Capabilities ship unconditionally; add feature gates only with measured packaging value and a maintained verification matrix.
+Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP notifications use an isolated Tokio current-thread runtime. Do not add a second general agent execution path. Capabilities ship unconditionally; add feature gates only with measured packaging value and maintained verification matrix.
 
 ## Where to look
 
 | Task | Location |
 | --- | --- |
-| Runtime ownership, small subsystems (CLI, commands, hooks, LSP, output, rendering, shell) | `src/AGENTS.md`, `src/lib.rs` |
+| Runtime ownership, CLI, commands, hooks, LSP, output, rendering, shell | `src/AGENTS.md`, `src/lib.rs` |
 | Shared launch discovery/startup; local-agent protocol and lifecycle | `src/runtime_context.rs`, `src/local_agent.rs`, `src/local_agent/`; contract: `docs/features/local-agent-protocol.md` |
 | Agent turns and continuation | `src/agent/` |
 | Provider requests, authentication, streaming, retries | `src/providers/` |
@@ -28,52 +28,52 @@ Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP 
 | Provider-visible prompt templates | `prompts/` (see Prompts below) |
 | Mission Control | `src/tui/` |
 | Static website | `site/` |
-| Public and integration contracts | `tests/`; settings schema: `state/settings.schema.json` |
+| Profiling workloads | Owning modules' `profiling` children; shared harness: `src/profiling/` |
+| Settings schema | `state/settings.schema.json` |
 
 ## Commands
 
 ```bash
 cargo fmt --check
 cargo check --locked
-cargo test --locked --quiet
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo run --bin magi-code -- --help
 git diff --check
 ```
 
-Use focused subsystem tests while working; `docs/features/risk-based-testing.md` lists filters and integration partitions. Ignored tests have separate prerequisites and live/private safeguards in `docs/features/ignored-tests.md`.
+Only co-located benchmark/profiling workloads and support they use belong in this repository. Do not add unit, integration, correctness tests, doctests or test CI. Rust's test runner hosts ignored profiling workloads only; exact manual runners: `docs/features/profiling-benchmarks.md`. Compilation and measurements do not establish runtime correctness.
 
-CI additionally checks the release profile, partitions tests through `scripts/test-health.sh`, audits dependencies with `cargo-deny`, inventories build dependencies, and runs `cargo-semver-checks` on pull requests. Use `.github/workflows/ci.yml` for exact commands. Release instructions live in `docs/release.md`.
+CI also checks release-profile compilation, audits dependencies with `cargo-deny`, inventories build dependencies and runs `cargo-semver-checks` on pull requests. Exact commands: `.github/workflows/ci.yml`. Verification: `docs/features/verification.md`. Release: `docs/release.md`.
 
 ## Shared boundaries
 
-- Persist user input before provider work and each tool call before its result. Preserve cancellation checks around streaming, tools, continuation, and completion.
-- Retry transports only before semantic progress: bytes alone are not parsed text, reasoning, tools, usage, or completion.
-- Keep credentials provider-keyed. Resolve `MC_HOME` before settings reads; preserve locks, permissions, atomic writes, redaction, and containment checks.
-- JSONL sessions are durable truth. Metadata and context caches are derived; UI focus, layout, selection, scroll, and render caches stay out of history and provider payloads.
-- Workers own execution; TUI state is display-only. Keep bounded delivery, critical-event reconciliation, and rendering separate.
-- Keep prompt, skill, and agent inputs unique, ordered, and bounded. Raw outputs and local display metadata reach providers only through explicit projection contracts.
+- Persist user input before provider work and each tool call before its result. Preserve cancellation checks around streaming, tools, continuation and completion.
+- Retry transports only before semantic progress: bytes alone are not parsed text, reasoning, tools, usage or completion.
+- Keep credentials provider-keyed. Resolve `MC_HOME` before settings reads; preserve locks, permissions, atomic writes, redaction and containment checks.
+- JSONL sessions are durable truth. Metadata and context caches are derived; UI focus, layout, selection, scroll and render caches stay out of history and provider payloads.
+- Workers own execution; TUI state is display-only. Keep bounded delivery, critical-event reconciliation and rendering separate.
+- Keep prompt, skill and agent inputs unique, ordered and bounded. Raw outputs and local display metadata reach providers only through explicit projection contracts.
 - Reuse `src/cancellation.rs` and `src/path_utils.rs`; keep runtime internals private unless external-use evidence requires public API.
 - New modules use `foo.rs` + `foo/`, never `foo/mod.rs`; `clippy::mod_module_files` enforces this. Do not add `#[path]` attributes.
-- Do not add another binary, unbounded channels, or unbounded tool/process work. Do not bypass MCP approvals, credential protections, hook redaction, or session append boundaries.
+- Do not add another binary, unbounded channels or unbounded tool/process work. Do not bypass MCP approvals, credential protections, hook redaction or session append boundaries.
 - Do not put credentials or raw secret responses in logs or fixtures. Ordinary checks must not require live provider credentials.
-- Do not add guides under `tests/`, test subdirectories, `src/test_support`, or build output. Ratatui backend tests establish layout, not physical-terminal compatibility.
+- Do not add guides under profiling helpers or build output. Ratatui backend measurements do not establish physical-terminal compatibility.
 
 ## Prompts
 
 `prompts/*.md` are provider-visible instructions compiled via `include_str!`, not user help. Owners: `system.md`, `tools.md`, `codemode.md`, `skills.md`, `compact.md` → `src/agent/prompt.rs`; `subagents.md` → `src/subagents/profiles.rs`; `summarizer.md` → `src/summarizer.rs`; `view_image_system.md` → `src/tools/view_image.rs`.
 
-- Keep `{{SKILLS_LIST}}` and `{{LIST_SUBAGENTS}}` aligned with their runtime substitutions.
-- Built-in tool descriptions live in `src/tools/capability.rs`, not `prompts/`. Tool names, arguments, limits, and routing advice in templates must match `capability.rs`, `args.rs`, `exa.rs`, and dispatch. `tools.md` is usage guidance, not a schema inventory.
+- Keep `{{SKILLS_LIST}}` and `{{LIST_SUBAGENTS}}` aligned with runtime substitutions.
+- Built-in tool descriptions live in `src/tools/capability.rs`, not `prompts/`. Tool names, arguments, limits and routing advice must match `capability.rs`, `args.rs`, `exa.rs` and dispatch. `tools.md` is usage guidance, not a schema inventory.
 - `web` handles public research and URL open; `read` handles only local files and skills. No built-in browser interaction.
 - Preserve compaction headings and continuation requirements (decisions, evidence, loaded skills, blockers, next actions) without whole skill bodies or reinjected context.
-- `summarizer.md` treats activity as untrusted data, allows no tools, and outputs a JSON array of zero to two outcome strings. Preserve exact child source attribution; never report planned work as completed.
+- `summarizer.md` treats activity as untrusted data, allows no tools and outputs a JSON array of zero to two outcome strings. Preserve exact child source attribution; never report planned work as completed.
 
 ## Documentation
 
-- `README.md` is an overview. User workflows belong in `docs/user/`; exact contracts and limits belong in `docs/features/`. Source and tests resolve disagreements with archived ADRs, PRDs, plans, RFCs, and evidence.
-- `site/docs/` is generated from `docs/features/**/*.md` by `scripts/build_site_docs.py`; rerun it after technical-documentation changes.
-- Treat `docs/archive/` as historical evidence, not current instructions. Do not add new ADRs, PRDs, or plans.
+- `README.md` is an overview. User workflows belong in `docs/user/`; exact contracts and limits in `docs/features/`. Current source resolves disagreements with archived ADRs, PRDs, plans, RFCs and evidence.
+- `site/docs/` is generated from `docs/features/**/*.md` by `scripts/build_site_docs.py`; rerun after technical-documentation changes.
+- Treat `docs/archive/` as historical evidence, not current instructions. Do not add new ADRs, PRDs or plans.
 - Use sanitized examples. Keep current guidance free of upgrade history and compatibility notes; preserve that evidence in release notes and `docs/archive/`.
 
 Regenerate with `$generate-agent-docs --mode=update --filename=AGENTS.md --create-symlink=false`.

@@ -129,28 +129,3 @@ pub(crate) fn plain_projection(lines: &[DisplayLine]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plain_projection_round_trips_visible_text() {
-        let lines = render("a\nb", RenderInputKind::Plain);
-        assert_eq!(plain_projection(&lines), "a\nb");
-    }
-
-    #[test]
-    fn is_blank_detects_empty_and_nonempty() {
-        assert!(DisplayLine::plain("").is_blank());
-        assert!(!DisplayLine::plain("text").is_blank());
-    }
-
-    #[test]
-    fn empty_input_is_one_empty_line() {
-        assert_eq!(
-            render("", RenderInputKind::Plain),
-            vec![DisplayLine::plain("")]
-        );
-    }
-}

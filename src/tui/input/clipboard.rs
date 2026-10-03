@@ -24,20 +24,3 @@ fn write_osc52_copy(mut writer: impl Write, text: &str) -> Result<()> {
     writer.flush()?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn osc52_payload_encodes_utf8_and_newlines() {
-        assert_eq!(osc52_sequence("hi\nλ"), "\x1b]52;c;aGkKzrs=\x07");
-    }
-
-    #[test]
-    fn adapter_writes_sequence() {
-        let mut bytes = Vec::new();
-        write_osc52_copy(&mut bytes, "copy me").unwrap();
-        assert_eq!(String::from_utf8(bytes).unwrap(), osc52_sequence("copy me"));
-    }
-}

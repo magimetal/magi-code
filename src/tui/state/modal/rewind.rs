@@ -155,11 +155,6 @@ impl MissionControlState {
         self.modals.rewind_modal.take().is_some()
     }
 
-    #[cfg(test)]
-    pub(crate) fn rewind_modal_visible(&self) -> bool {
-        self.modals.rewind_modal.is_some()
-    }
-
     pub(crate) fn take_rewind_plan(
         &mut self,
     ) -> Option<(

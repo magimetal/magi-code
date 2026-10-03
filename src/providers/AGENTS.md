@@ -34,6 +34,6 @@ Owns provider construction, request formats, HTTP transport, catalogs, and strea
 - `codex_session.rs` owns turn-scoped routing and salted prefix diagnostics. Keep `session-id` stable per conversation, child identities distinct, and server turn state private, bounded, and unchanged across retries. Reset state across turns/account ownership changes; never persist routing values or salts. Diagnostics are local-only, not semantic progress.
 - Quota reads use stored Codex OAuth, bounded direct HTTP and one refresh on 401. Never substitute cached quota after failure.
 
-## Verification landmarks
+## Profiling
 
-Request/auth/replay tests live in `openai/tests.rs` and `tests.rs`; parser tests also live inline and in `anthropic/stream/tests.rs`.
+`openai/profiling.rs` measures request-body construction without provider traffic. Shared parser workload: `../profiling/profile_harness/cpu.rs`. Measurements do not establish auth or stream correctness.

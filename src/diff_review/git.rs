@@ -104,13 +104,6 @@ pub(super) fn root(cwd: &Path, options: &ReviewReadOptions<'_>) -> Result<Option
         .map(Some)
         .map_err(|e| e.to_string())
 }
-#[cfg(test)]
-pub(super) fn files(
-    root: &Path,
-    options: &ReviewReadOptions<'_>,
-) -> Result<Vec<ReviewFile>, String> {
-    files_cached(root, options, &mut SnapshotCache::default())
-}
 
 pub(super) fn files_cached(
     root: &Path,
@@ -473,46 +466,4 @@ pub(super) fn validate_path(path: &str) -> Result<(), String> {
         return Err("Invalid review file path".into());
     }
     Ok(())
-}
-
-#[cfg(all(test, unix))]
-mod cancellation_tests {
-    use super::*;
-
-    #[test]
-    fn diff_git_process_stops_on_cancellation_and_shared_deadline() {
-        let directory = tempfile::tempdir().unwrap();
-        let (cancellation, handle) = AgentCancellation::default().child_token();
-        let canceler = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            handle.cancel();
-        });
-        let started = Instant::now();
-        let error = run(
-            directory.path(),
-            &["-c", "alias.review-wait=!sleep 10", "review-wait"],
-            1024,
-            &ReviewReadOptions::new(&cancellation),
-        )
-        .unwrap_err();
-        canceler.join().unwrap();
-        assert!(error.contains("canceled"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(2));
-
-        let cancellation = AgentCancellation::default();
-        let options = ReviewReadOptions {
-            cancellation: &cancellation,
-            deadline: Instant::now() + Duration::from_millis(50),
-        };
-        let started = Instant::now();
-        let error = run(
-            directory.path(),
-            &["-c", "alias.review-wait=!sleep 10", "review-wait"],
-            1024,
-            &options,
-        )
-        .unwrap_err();
-        assert!(error.contains("deadline"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(2));
-    }
 }

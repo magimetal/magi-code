@@ -82,7 +82,7 @@ Runtime data defaults to `~/.magi-code`; set `MC_HOME` to use another location. 
 
 ## Development
 
-See [Contributing](CONTRIBUTING.md), the [testing guide](docs/features/risk-based-testing.md), and the [release checklist](docs/release.md). Historical ADRs, PRDs, and plans live in the [documentation archive](docs/archive/).
+See [Contributing](CONTRIBUTING.md), [verification](docs/features/verification.md), [profiling benchmarks](docs/features/profiling-benchmarks.md), and the [release checklist](docs/release.md). Historical ADRs, PRDs, and plans live in the [documentation archive](docs/archive/).
 
 ## License
 

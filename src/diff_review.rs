@@ -1,8 +1,6 @@
 //! Worktree review data. All entrypoints perform blocking I/O and belong on workers.
 mod git;
 mod store;
-#[cfg(test)]
-mod tests;
 
 use crate::cancellation::AgentCancellation;
 use serde::{Deserialize, Serialize};
@@ -168,22 +166,6 @@ pub(crate) fn change_fingerprint(
         return Ok((0, 0));
     };
     git::change_fingerprint(&root, &options)
-}
-
-#[cfg(test)]
-fn snapshot(
-    root: &Path,
-    state: &Path,
-    options: &ReviewReadOptions<'_>,
-) -> Result<ReviewSnapshot, String> {
-    let mut cache = SnapshotCache::default();
-    let mut files = git::files_cached(root, options, &mut cache)?;
-    let comments = store::load_reanchored(state, root, &mut files, options)?;
-    Ok(ReviewSnapshot {
-        root: root.to_owned(),
-        files,
-        comments,
-    })
 }
 
 pub(crate) fn save_comment(

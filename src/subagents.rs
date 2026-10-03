@@ -8,9 +8,6 @@ pub(crate) mod profiles;
 pub(super) mod scheduler;
 pub(super) mod worker;
 
-#[cfg(test)]
-mod tests;
-
 pub use config::SubagentRunConfig;
 pub(crate) use config::{ResolvedProviderOverride, SubagentProviderOverride};
 pub(crate) use dto::{

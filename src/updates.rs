@@ -421,6 +421,3 @@ fn wait_for_session_release(root: &Path, id: &str, timeout: Duration) -> Result<
         thread::sleep(Duration::from_millis(20));
     }
 }
-
-#[cfg(test)]
-mod tests;

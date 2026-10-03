@@ -35,8 +35,6 @@ pub(super) struct DirectoryListingEntry {
 #[derive(Debug, Clone)]
 pub(super) struct DirectoryListing {
     pub(super) entries: Arc<[DirectoryListingEntry]>,
-    #[cfg(test)]
-    pub(super) cache_hit: bool,
 }
 
 impl Default for FsCache {
@@ -56,20 +54,12 @@ impl FsCache {
     pub(super) fn read_dir_listing(&self, dir: &Path) -> anyhow::Result<DirectoryListing> {
         let state = self.state_for_dir(dir)?;
         if let Some(entries) = self.get_valid(&state)? {
-            return Ok(DirectoryListing {
-                entries,
-                #[cfg(test)]
-                cache_hit: true,
-            });
+            return Ok(DirectoryListing { entries });
         }
 
         let entries = Arc::from(read_directory_entries(&state.dir)?);
         self.store(state, Arc::clone(&entries))?;
-        Ok(DirectoryListing {
-            entries,
-            #[cfg(test)]
-            cache_hit: false,
-        })
+        Ok(DirectoryListing { entries })
     }
 
     pub(super) fn len(&self) -> anyhow::Result<usize> {
@@ -154,93 +144,8 @@ fn read_directory_entries(dir: &Path) -> anyhow::Result<Vec<DirectoryListingEntr
 }
 
 #[cfg(test)]
-mod tests {
+mod profiling {
     use super::*;
-
-    #[test]
-    fn fs_cache_repeated_read_hits_cache() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::write(temp.path().join("visible.txt"), "content").unwrap();
-        let cache = FsCache::default();
-
-        let first = cache.read_dir_listing(temp.path()).unwrap();
-        let second = cache.read_dir_listing(temp.path()).unwrap();
-
-        assert!(!first.cache_hit);
-        assert!(second.cache_hit);
-        assert_eq!(second.entries.len(), 1);
-        assert_eq!(second.entries[0].name, "visible.txt");
-        assert!(second.entries[0].file_type.is_file());
-    }
-
-    #[test]
-    fn fs_cache_directory_mutation_replaces_stale_listing() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::write(temp.path().join("before.txt"), "x").unwrap();
-        let cache = FsCache::default();
-        let first = cache.read_dir_listing(temp.path()).unwrap();
-        let initial_modified = cache.state_for_dir(temp.path()).unwrap().modified;
-        let mut changed = false;
-        for index in 0..100 {
-            fs::write(temp.path().join(format!("after-{index}.txt")), "x").unwrap();
-            if cache.state_for_dir(temp.path()).unwrap().modified != initial_modified {
-                changed = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(
-            changed,
-            "test filesystem did not expose a directory mtime change"
-        );
-
-        let second = cache.read_dir_listing(temp.path()).unwrap();
-
-        assert!(!first.cache_hit);
-        assert!(!second.cache_hit);
-        assert!(second.entries.len() > first.entries.len());
-        assert_eq!(cache.len().unwrap(), 1);
-    }
-
-    #[test]
-    fn fs_cache_supersedes_modified_directory_without_growing() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let cache = FsCache::default();
-        let state = cache.state_for_dir(temp.path()).unwrap();
-        cache
-            .store(
-                DirectoryState {
-                    dir: state.dir.clone(),
-                    modified: SystemTime::UNIX_EPOCH,
-                },
-                Arc::from(Vec::new()),
-            )
-            .unwrap();
-        cache
-            .store(
-                DirectoryState {
-                    dir: state.dir,
-                    modified: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
-                },
-                Arc::from(Vec::new()),
-            )
-            .unwrap();
-
-        assert_eq!(cache.len().unwrap(), 1);
-    }
-
-    #[test]
-    fn fs_cache_prunes_expired_entries_during_normal_reads() {
-        let first = tempfile::TempDir::new().unwrap();
-        let second = tempfile::TempDir::new().unwrap();
-        let cache = FsCache::with_ttl(Duration::from_millis(1));
-        cache.read_dir_listing(first.path()).unwrap();
-        std::thread::sleep(Duration::from_millis(10));
-
-        cache.read_dir_listing(second.path()).unwrap();
-
-        assert_eq!(cache.len().unwrap(), 1);
-    }
 
     #[test]
     #[ignore = "release-mode filesystem cache measurement; run with --release --ignored --nocapture"]

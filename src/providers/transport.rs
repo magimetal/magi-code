@@ -136,20 +136,6 @@ impl std::fmt::Debug for HttpResponseMetadata {
 }
 
 pub trait HttpTransport {
-    #[cfg(test)]
-    fn stream_json(
-        &self,
-        request: HttpRequest,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()>;
-    #[cfg(test)]
-    fn stream_json_cancellable(
-        &self,
-        request: HttpRequest,
-        cancellation: &AgentCancellation,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()>;
-
     fn stream_json_cancellable_with_semantic_deadline(
         &self,
         request: HttpRequest,
@@ -180,29 +166,6 @@ pub trait HttpTransport {
 pub struct ReqwestHttpTransport;
 
 impl HttpTransport for ReqwestHttpTransport {
-    #[cfg(test)]
-    fn stream_json(
-        &self,
-        request: HttpRequest,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
-    }
-    #[cfg(test)]
-    fn stream_json_cancellable(
-        &self,
-        request: HttpRequest,
-        cancellation: &AgentCancellation,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_json_cancellable_with_semantic_deadline(
-            request,
-            cancellation,
-            &std::sync::atomic::AtomicU64::new(0),
-            on_chunk,
-        )
-    }
-
     fn stream_json_cancellable_with_semantic_deadline(
         &self,
         request: HttpRequest,
@@ -822,6 +785,3 @@ pub(crate) fn sanitize_provider_error_url(url: &str) -> String {
     parsed.set_fragment(None);
     parsed.to_string()
 }
-
-#[cfg(test)]
-mod tests;

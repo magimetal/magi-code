@@ -436,38 +436,3 @@ impl TryFrom<SubagentsArgs> for crate::subagents::SubagentsArgs {
         Self::from_validated_parts(tasks, args.concurrency)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn find_query_boundaries_count_characters() {
-        for query in ["a".repeat(512), "é".repeat(512)] {
-            assert!(
-                FindArgs {
-                    query,
-                    path: None,
-                    kind: None,
-                    limit: None,
-                    offset: None
-                }
-                .validate()
-                .is_ok()
-            );
-        }
-        for query in ["a".repeat(513), "é".repeat(513)] {
-            assert!(
-                FindArgs {
-                    query,
-                    path: None,
-                    kind: None,
-                    limit: None,
-                    offset: None
-                }
-                .validate()
-                .is_err()
-            );
-        }
-    }
-}

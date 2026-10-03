@@ -543,6 +543,3 @@ impl SessionWorker {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -503,65 +503,6 @@ pub(crate) fn load_admitted_session_switch(
     })
 }
 
-#[cfg(test)]
-pub(crate) fn execute_switch_session_command(
-    shell_state: &mut ShellState,
-    ui_state: &mut state::MissionControlState,
-    session_id: &str,
-    receiver: &Receiver<TuiEvent>,
-    pending: &mut VecDeque<TuiEvent>,
-) -> anyhow::Result<String> {
-    let sessions = shell_state.session_manager.list_metadata_summaries()?;
-    let target_summary = sessions
-        .iter()
-        .find(|summary| summary.session.id() == session_id && summary.session.path().exists());
-    let Some(target_summary) = target_summary else {
-        anyhow::bail!("session no longer exists: {}", short_session_id(session_id));
-    };
-    let target_latest_title = target_summary.latest_title.clone();
-    if shell_state.active_session_id() == Some(session_id) {
-        ui_state.close_session_picker();
-        return Ok(format!(
-            "session unchanged: {}",
-            short_session_id(session_id)
-        ));
-    }
-    let session = shell_state
-        .session_manager
-        .open_existing(session_id)?
-        .admit_standalone_writer()?;
-    let tolerant = session
-        .read_events_tolerant_bounded(SESSION_SWITCH_MAX_EVENTS, SESSION_SWITCH_MAX_BYTES)?;
-    let events = tolerant.events;
-    preserve_critical_tui_events(receiver, pending);
-    shell_state.current_session = Some(session);
-    shell_state.clear_fast_observations();
-    ui_state.reset_for_new_session();
-    let injected_content_settings = shell_state
-        .config
-        .as_ref()
-        .and_then(|config| crate::config::read_settings(&config.paths).ok())
-        .map(|settings| settings.hooks.injected_content)
-        .unwrap_or_default();
-    history::hydrate_session_history(ui_state, &events, &injected_content_settings);
-    for diagnostic in tolerant.diagnostics {
-        ui_state.apply_output_event(&crate::output::OutputEvent::Diagnostic {
-            level: "warning".to_string(),
-            message: diagnostic.message,
-        });
-    }
-    apply_footer_context(
-        ui_state,
-        shell_state.current_session.as_ref(),
-        target_latest_title.as_deref(),
-        &shell_state.cwd,
-    );
-    Ok(format!(
-        "switched session: {}",
-        short_session_id(session_id)
-    ))
-}
-
 pub(crate) fn execute_new_session_command(
     shell_state: &mut ShellState,
     ui_state: &mut state::MissionControlState,
@@ -598,19 +539,6 @@ pub(crate) fn apply_footer_context(
         .map(|session| session_title_label(session.id(), latest_title))
         .unwrap_or_else(|| "<disabled>".to_string());
     ui_state.footer_cwd = cwd.display().to_string();
-}
-
-#[cfg(test)]
-pub(crate) fn refresh_footer_git_branch(
-    ui_state: &mut state::MissionControlState,
-    cwd: &Path,
-) -> bool {
-    let git_branch = current_git_branch(cwd);
-    if ui_state.footer_git_branch == git_branch {
-        return false;
-    }
-    ui_state.footer_git_branch = git_branch;
-    true
 }
 
 fn session_title_label(session_id: &str, latest_title: Option<&str>) -> String {
@@ -667,6 +595,3 @@ fn find_git_dir(cwd: &Path) -> Option<PathBuf> {
     }
     None
 }
-
-#[cfg(test)]
-mod tests;

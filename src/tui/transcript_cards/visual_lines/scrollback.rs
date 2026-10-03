@@ -156,8 +156,6 @@ pub(crate) fn visible_visual_lines_windowed(
         return VisibleTranscriptVisualLines {
             #[cfg(test)]
             has_overflow_above: visible_start > 0,
-            #[cfg(test)]
-            visual_start_row: visible_start,
             lines: visible_lines,
             scroll_offset,
             scrollbar: TranscriptScrollbarMetrics::new(
@@ -212,8 +210,6 @@ pub(crate) fn visible_visual_lines_windowed(
             visible_start,
             usize::from(visible_rows),
         ),
-        #[cfg(test)]
-        visual_start_row: visible_start,
     }
 }
 
@@ -518,8 +514,6 @@ fn visible_visual_lines_from_cached_blocks(
             position: visible_start,
             viewport_length: usize::from(visible_rows),
         },
-        #[cfg(test)]
-        visual_start_row: visible_start,
     }
 }
 
@@ -580,8 +574,6 @@ fn cached_card_visual_block(
         }
     };
 
-    #[cfg(test)]
-    VISUAL_BLOCK_REBUILDS.with(|count| count.set(count.get().saturating_add(1)));
     let lines = card_visual_lines_uncached(
         state,
         &span.card,

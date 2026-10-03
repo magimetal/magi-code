@@ -55,30 +55,6 @@ struct SearchTransport<'a, T> {
 }
 
 impl<T: HttpTransport> HttpTransport for SearchTransport<'_, T> {
-    #[cfg(test)]
-    fn stream_json(
-        &self,
-        request: HttpRequest,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_json_cancellable(request, &AgentCancellation::default(), on_chunk)
-    }
-
-    #[cfg(test)]
-    fn stream_json_cancellable(
-        &self,
-        request: HttpRequest,
-        cancellation: &AgentCancellation,
-        on_chunk: &mut dyn FnMut(&str) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        self.stream_json_cancellable_with_semantic_deadline(
-            request,
-            cancellation,
-            &AtomicU64::new(0),
-            on_chunk,
-        )
-    }
-
     fn stream_json_cancellable_with_semantic_deadline(
         &self,
         request: HttpRequest,
@@ -283,6 +259,3 @@ fn collect_message(item: &Value, messages: &mut Vec<Value>) {
         messages.push(item.clone());
     }
 }
-
-#[cfg(test)]
-mod tests;

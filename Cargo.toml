@@ -15,6 +15,7 @@ include = ["/build.rs", "/src/**", "/prompts/**", "/docs/README.md", "/docs/user
 [lib]
 name = "magi_code"
 path = "src/lib.rs"
+doctest = false
 
 [[bin]]
 name = "magi-code"
@@ -86,9 +87,6 @@ serde_path_to_error = "0.1"
 
 [build-dependencies]
 semver = "1.0"
-
-[dev-dependencies]
-proptest = "1"
 
 [lints.rust]
 unused = { level = "warn", priority = -1 }

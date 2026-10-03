@@ -729,25 +729,6 @@ impl SubagentScheduler {
             .map_err(|_| anyhow::anyhow!("subagent queue mutex poisoned"))
             .map(|mut queue| queue.next())
     }
-
-    #[cfg(test)]
-    pub(super) fn apply_worker_event_for_test(
-        &mut self,
-        event: WorkerEvent,
-        results: &mut [Option<SubagentTaskResult>],
-        remaining: &mut usize,
-    ) -> anyhow::Result<()> {
-        self.apply_worker_event(event, results, remaining)
-    }
-
-    #[cfg(test)]
-    pub(super) fn output_after_cancellation_for_test(
-        &mut self,
-        results: &mut [Option<SubagentTaskResult>],
-        cleanup_warning: Option<String>,
-    ) -> anyhow::Result<SubagentsOutput> {
-        self.output_after_cancellation(results, cleanup_warning)
-    }
 }
 
 fn start_task_activity(

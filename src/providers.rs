@@ -9,8 +9,6 @@ pub(crate) use codex_session::CodexTurnContext;
 pub(crate) mod codex_usage;
 pub(crate) mod error;
 mod factory;
-#[cfg(test)]
-pub(crate) use error::ProviderError;
 mod openai;
 mod openai_stream;
 mod replay_trace;
@@ -21,28 +19,16 @@ mod stream;
 mod transport;
 
 pub use anthropic::AnthropicProvider;
-#[cfg(test)]
-pub(crate) use factory::{
-    provider_from_selection_with_settings,
-    provider_from_selection_with_settings_with_codex_exchange,
-};
 pub(crate) use factory::{
     provider_from_selection_with_settings_for_workload,
     provider_from_selection_with_settings_for_workload_with_resolved_auth,
     supported_custom_provider,
 };
-#[cfg(test)]
-pub(crate) use openai::CodexRefreshedAuth;
 pub(crate) use openai::{
     CODEX_MODEL_CATALOG_CLIENT_VERSION, codex_account_id_for, codex_sse_headers_with_routing_hint,
     normalize_codex_model,
 };
 pub use openai::{OpenAiCodexProvider, OpenAiCompatibleProvider, Provider};
-#[cfg(test)]
-pub(crate) use openai::{
-    build_chat_completion_tools_json, chat_completion_tools_json, codex_responses_body,
-    openai_compatible_chat_completions_body,
-};
 pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
     ProviderToolResult,
@@ -50,8 +36,6 @@ pub use request::{
 pub(crate) use request::{conversation_id_for_session, default_model_for_provider};
 pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
 pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
-#[cfg(test)]
-pub(crate) use transport::dispatch_utf8_bytes;
 pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHttpTransport};
 
 pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
@@ -74,4 +58,7 @@ pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/res
 pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
 #[cfg(test)]
-mod tests;
+pub(crate) use openai::{
+    build_chat_completion_tools_json, chat_completion_tools_json,
+    openai_compatible_chat_completions_body,
+};

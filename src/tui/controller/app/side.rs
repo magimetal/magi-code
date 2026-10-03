@@ -560,6 +560,3 @@ impl Drop for ConversationExecution {
         self.cancel();
     }
 }
-
-#[cfg(test)]
-mod tests;

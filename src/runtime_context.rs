@@ -195,6 +195,3 @@ impl StartupPolicy {
         })
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -42,14 +42,13 @@
 - `--update` runs standalone before TTY/config/provider/session initialization. TUI restart handoffs hold restart data only; update/restart follows terminal cleanup, app drop, writer-lease release and Herdr release.
 - `parse_slash_command` distinguishes empty input, ordinary prompts, built-ins and unknown slash commands. Keep names/descriptions with registry entries; no caller-specific grammars.
 - `/settings` is parsed here; drafts live in `tui/settings_editor.rs`, writes in `config/settings/editor.rs`. `/models` is retired (availability lives in Settings → Models) and stays out of registry/help/autocomplete. `/model` selects cached models only; never refresh catalogs during selection.
-- Distinguish logout that removed credentials from missing entries. `commands/rewind.rs` only tests argument parsing. Command messages are local status, never provider conversation items.
+- Distinguish logout that removed credentials from missing entries. Command messages are local status, never provider conversation items.
 
 ## Hooks
 
 - Phases: `before_tool`, `after_tool`, `after_assistant`, `after_reasoning`. Failure policies ignore/warn/block/fail; block applies only before tools; preserve `target_ran` for post-target failures.
 - Inject stdout only as parsed `context_items` with user-role content under byte limits, never arbitrary stdout. Execute through tool cwd preflight and shared platform-shell spawning; hook runtime owns bounded pipes and cleanup.
 - Payload-ref files stay under the canonical session root with protected permissions. Affected paths keep separate count/length limits and write-symlink rejection. Redact lifecycle/context-injection records before persistence.
-- Hook tests under `hooks/runtime/tests/` separate payloads, provider-context injection, execution/cleanup and activity delivery.
 
 ## LSP
 
@@ -92,4 +91,4 @@
 
 ## Profiling harness
 
-`test_support/profile_harness/` separates path search (`find.rs`), content search, CPU workloads and rendering; `mixed.rs` and `scroll.rs` reuse render helpers. Exact diagnostic names live in `../docs/features/ignored-tests.md` and `.github/workflows/ignored-diagnostics.yml` at repository root. No guides belong in test directories.
+`profiling/profile_harness/` separates path search (`find.rs`), content search, CPU workloads and rendering; `mixed.rs` and `scroll.rs` reuse render helpers. Exact manual runners: `../docs/features/profiling-benchmarks.md`. No profiling CI or correctness-test suite.

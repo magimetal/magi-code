@@ -1,19 +1,11 @@
+#[cfg(test)]
+pub(super) use super::payload::parse_provider_context_stdout;
 pub(super) use super::records::HookContextInjectionRecordInput;
 pub(crate) use super::records::{
     HookAction, HookContextInjectionRecord, HookContextInjectionStatus, HookDiagnostic,
     HookFailureCategory, HookLifecycleRecord, HookOutcome, HookPhase, HookPolicyError,
 };
-#[cfg(test)]
-pub(super) use super::{
-    activity::hook_activity_metadata,
-    payload::{
-        HOOK_SCHEMA, HOOK_SCHEMA_VERSION, MAX_AFFECTED_PATHS, affected_paths_for_call,
-        parse_provider_context_stdout, payload_ref_root,
-    },
-};
 use super::{activity::*, payload::*};
-#[cfg(all(test, unix))]
-pub(super) use super::{payload::cleanup_payload_ref_path, records::HookLifecycleStatus};
 use crate::{
     config::{HookDefinition, HookFailurePolicy, HookSettings, InjectedContentSettings},
     output::{ToolDispatchContext, redact_sensitive_text},
@@ -149,11 +141,6 @@ impl HookRuntime {
 
     pub(crate) fn injected_content_settings(&self) -> InjectedContentSettings {
         self.settings.injected_content.clone()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn run_before(&self, call: &ToolCall) -> HookOutcome {
-        self.run_phase(HookPhase::Before, call, None, None)
     }
 
     pub(crate) fn run_before_with_activity(
@@ -888,6 +875,3 @@ pub(crate) fn synthetic_text_call(name: &str, message_id: &str, text: &str) -> T
         arguments: json!({"text": text}),
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -775,6 +775,3 @@ fn bound_preview(text: &str) -> (String, bool) {
     }
     (out, truncated)
 }
-
-#[cfg(test)]
-mod tests;

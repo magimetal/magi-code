@@ -101,16 +101,6 @@ fn disabled_names_from_settings(settings: &Settings, kind: SettingsListKind) -> 
     }
 }
 
-#[cfg(test)]
-pub(crate) fn disabled_skill_names(paths: &McPaths) -> anyhow::Result<BTreeSet<String>> {
-    Ok(disabled_skill_names_from_settings(&read_settings(paths)?))
-}
-
-#[cfg(test)]
-pub(crate) fn selected_primary_agent(paths: &McPaths) -> anyhow::Result<Option<String>> {
-    Ok(read_settings(paths)?.selected_primary_agent)
-}
-
 pub(crate) fn fast_mode_enabled(paths: &McPaths) -> anyhow::Result<bool> {
     Ok(read_settings_for_scope(paths, SettingsScope::Global)?
         .fast
@@ -174,15 +164,6 @@ pub(crate) fn set_selected_primary_agent(
         settings.selected_primary_agent = selected.clone();
     })?;
     Ok(selected)
-}
-
-#[cfg(test)]
-pub(crate) fn set_skill_disabled(
-    paths: &McPaths,
-    skill_name: &str,
-    disabled: bool,
-) -> anyhow::Result<BTreeSet<String>> {
-    set_skill_disabled_for_scope(paths, SettingsScope::Global, skill_name, disabled)
 }
 
 pub(crate) fn set_skill_disabled_for_scope(
