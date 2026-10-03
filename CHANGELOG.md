@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.96.0] - 2026-10-03
+
 ### Added
 
 - Add `tools.budget()` to Code Mode for remaining call, result-byte, runtime, memory, and history allowances. Execution budgets reset per call; durable session-history space remains shared.
