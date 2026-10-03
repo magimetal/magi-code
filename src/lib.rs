@@ -19,6 +19,7 @@ mod hooks;
 mod http_body;
 mod humanize_protection;
 mod instructions;
+mod local_agent;
 mod login;
 mod lsp;
 mod mcp;
@@ -79,7 +80,9 @@ pub fn run_from_env_with_exit_code() -> std::process::ExitCode {
     match run_from_env_inner() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Error: {:?}", error.as_error());
+            if !error.as_error().is::<local_agent::TransportStopped>() {
+                eprintln!("Error: {:?}", error.as_error());
+            }
             error.exit_code()
         }
     }

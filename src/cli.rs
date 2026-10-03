@@ -206,6 +206,15 @@ pub struct CliArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum CliCommand {
+    #[command(about = "Serve the bounded local-agent protocol over inherited pipes")]
+    Serve {
+        #[arg(
+            long,
+            required = true,
+            help = "Use newline-delimited JSON on stdin/stdout"
+        )]
+        stdio: bool,
+    },
     #[command(about = "Repair or inspect session storage")]
     Sessions {
         #[command(subcommand)]
@@ -414,6 +423,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {
     match command {
+        CliCommand::Serve { .. } => crate::local_agent::run(),
         CliCommand::Sessions { command } => match command {
             SessionsCommand::MeasureCompression {
                 model,
