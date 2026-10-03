@@ -67,6 +67,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Restore existing session history access for listing, preview, resume, export, append, compaction, permission repair, and pruning (#814).
 - Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.
 
+### Documentation
+
+- Refresh repository agent guides, add Code Mode sandbox and execution guidance, and correct settings paths and website-demo contracts.
+
 ## [0.95.3] - 2026-10-01
 
 ### Changed

@@ -7,7 +7,7 @@
 
 Mission Control is the conversation interface and requires TTY stdin/stdout. `--prompt` queues an initial prompt. There is no daemon, application service, `--app`, text REPL, print mode, positional prompt, `--tui`, or `--color`.
 
-Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP notifications use an isolated Tokio current-thread runtime. Do not add a second general agent execution path.
+Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP notifications use an isolated Tokio current-thread runtime. Do not add a second general agent execution path. Capabilities ship unconditionally; add feature gates only with measured packaging value and a maintained verification matrix.
 
 ## Where to look
 
@@ -19,7 +19,7 @@ Provider HTTP is blocking. Workers use threads and crossbeam channels; MCP HTTP 
 | Settings, credentials, durable writes | `src/config/`, `src/persistence.rs`, `src/login.rs` |
 | Session history, replay, compaction | `src/sessions/`, `src/context/`, `src/compaction.rs` |
 | Tools, MCP, subagents | `src/tools/`, `src/mcp/`, `src/subagents/` |
-| Code Mode sandbox | `src/code_mode.rs`, `src/code_mode/` |
+| Code Mode sandbox and guarded host execution | `src/code_mode/AGENTS.md`, `src/agent/code_mode.rs` |
 | Instructions and skill discovery | `src/instructions.rs`, `src/instructions/`, `src/skills.rs` |
 | Provider-visible prompt templates | `prompts/` (see Prompts below) |
 | Mission Control | `src/tui/` |
@@ -36,6 +36,8 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo run --bin magi-code -- --help
 git diff --check
 ```
+
+Use focused subsystem tests while working; `docs/features/risk-based-testing.md` lists filters and integration partitions. Ignored tests have separate prerequisites and live/private safeguards in `docs/features/ignored-tests.md`.
 
 CI additionally checks the release profile, partitions tests through `scripts/test-health.sh`, audits dependencies with `cargo-deny`, inventories build dependencies, and runs `cargo-semver-checks` on pull requests. Use `.github/workflows/ci.yml` for exact commands. Release instructions live in `docs/release.md`.
 

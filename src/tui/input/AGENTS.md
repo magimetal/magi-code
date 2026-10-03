@@ -16,7 +16,7 @@
 ## Local contracts
 
 - Production classifiers emit commands; controller reducers apply effects. Mutable key-handler wrappers in `../input.rs` are test adapters.
-- Other dialogs own input. Header modals share focus with Prompt: letters/numbers/slash autofocus it; unpinned Tab cycles only Prompt/Transcript; clicks focus without reordering. `Alt-A` pins all column modals, adding them after Transcript in the Tab cycle and allowing Transcript selection/scrolling. Pinned modals ignore Esc; autocomplete still dismisses with Esc. Editing, paste, submission, and autocomplete work while modals stay open. Rail clicks and `Shift-Tab` preserve the stack; pinned modals hide on Changes and must not capture its input. Close controls and scrolling target the hovered modal independently of keyboard focus; hit tests share rendering geometry, including always-visible Hide hints and header checkboxes in small viewports.
+- Follow parent header-modal geometry/focus contracts. Autocomplete owns Esc before modal dismissal and Tab before pane cycling; pinned modals ignore Esc. Hidden pinned panels on Changes cannot capture input. Mouse close/scroll commands target the painted modal under the pointer, independently of keyboard focus.
 - Derive help labels and behavior from `keybindings.rs`, not independent binding lists.
 - Preserve prompt selection, paste boundaries, multiline submission, and command ordering.
 - Reuse `../autocomplete.rs` for matching/replacement and `../selection.rs` for byte-range selection models.
