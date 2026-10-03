@@ -6,17 +6,21 @@ use std::{
     sync::mpsc,
 };
 
-struct Client {
+pub(super) struct Client {
     child: Child,
-    input: std::process::ChildStdin,
+    input: Option<std::process::ChildStdin>,
     frames: mpsc::Receiver<Value>,
     reader: Option<thread::JoinHandle<()>>,
     observed: Vec<Value>,
+    trace: Vec<Value>,
+    pub(super) trace_name: Option<&'static str>,
     sequence: usize,
 }
 impl Client {
-    fn new(temp: &tempfile::TempDir) -> Self {
-        let mut child = launch(temp);
+    pub(super) fn new(temp: &tempfile::TempDir) -> Self {
+        Self::from_child(launch(temp))
+    }
+    pub(super) fn from_child(mut child: Child) -> Self {
         let input = child.stdin.take().unwrap();
         let output = child.stdout.take().unwrap();
         let (sender, frames) = mpsc::sync_channel(64);
@@ -36,10 +40,12 @@ impl Client {
         });
         Self {
             child,
-            input,
+            input: Some(input),
             frames,
             reader: Some(reader),
             observed: Vec::new(),
+            trace: Vec::new(),
+            trace_name: None,
             sequence: 0,
         }
     }
@@ -58,12 +64,18 @@ impl Client {
             });
         assert_eq!(frame["seq"], self.observed.len() + 1);
         self.observed.push(frame.clone());
+        self.trace
+            .push(json!({"direction":"backend", "frame":frame}));
         frame
     }
-    fn send(&mut self, method: &str, params: Value) -> Value {
+    pub(super) fn send(&mut self, method: &str, params: Value) -> Value {
         self.sequence += 1;
         let id = format!("r{}", self.sequence);
-        self.input.write_all(&request(&id, method, params)).unwrap();
+        let bytes = request(&id, method, params);
+        self.input.as_mut().unwrap().write_all(&bytes).unwrap();
+        self.trace.push(
+            json!({"direction":"client", "frame":serde_json::from_slice::<Value>(&bytes).unwrap()}),
+        );
         loop {
             let frame = self.next();
             if frame["id"] == id {
@@ -71,7 +83,7 @@ impl Client {
             }
         }
     }
-    fn event(&mut self, name: &str) -> Value {
+    pub(super) fn event(&mut self, name: &str) -> Value {
         loop {
             let frame = self.next();
             if frame["event"] == name {
@@ -79,7 +91,7 @@ impl Client {
             }
         }
     }
-    fn initialize_create(&mut self) -> Value {
+    pub(super) fn initialize_create(&mut self) -> Value {
         assert!(
             self.send(
                 "initialize",
@@ -90,11 +102,21 @@ impl Client {
         );
         self.send("session.create", json!({}))["result"].clone()
     }
-    fn stop(mut self) -> Vec<Value> {
+    pub(super) fn stop(mut self) -> Vec<Value> {
         assert!(self.send("shutdown", json!({})).get("result").is_some());
+        self.finish()
+    }
+    pub(super) fn eof(mut self) -> Vec<Value> {
+        self.input.take();
+        self.finish()
+    }
+    fn finish(&mut self) -> Vec<Value> {
         assert!(wait_bounded(&mut self.child).success());
         self.reader.take().unwrap().join().unwrap();
         while let Ok(frame) = self.frames.try_recv() {
+            assert_eq!(frame["seq"], self.observed.len() + 1);
+            self.trace
+                .push(json!({"direction":"backend", "frame":frame}));
             self.observed.push(frame);
         }
         let mut stderr = String::new();
@@ -105,6 +127,9 @@ impl Client {
             .read_to_string(&mut stderr)
             .unwrap();
         assert!(stderr.is_empty(), "{stderr}");
+        if let Some(name) = self.trace_name {
+            super::traces::save(name, &self.trace);
+        }
         std::mem::take(&mut self.observed)
     }
 }
@@ -116,7 +141,7 @@ impl Drop for Client {
         }
     }
 }
-fn settings(temp: &tempfile::TempDir, listener: &TcpListener) {
+pub(super) fn settings(temp: &tempfile::TempDir, listener: &TcpListener) {
     let home = temp.path().join("absent-home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("settings.json"), serde_json::to_vec(&json!({
@@ -125,9 +150,15 @@ fn settings(temp: &tempfile::TempDir, listener: &TcpListener) {
         "capabilities":{"tools":{"code_mode":{"enabled":true}}},
     })).unwrap()).unwrap();
 }
-fn receive_request(listener: &TcpListener) -> (TcpStream, Value) {
+pub(super) fn receive_request(listener: &TcpListener) -> (TcpStream, Value) {
+    receive_request_with_timeout(listener, Duration::from_secs(10))
+}
+pub(super) fn receive_request_with_timeout(
+    listener: &TcpListener,
+    timeout: Duration,
+) -> (TcpStream, Value) {
     listener.set_nonblocking(true).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + timeout;
     let mut stream = loop {
         match listener.accept() {
             Ok((stream, _)) => break stream,
@@ -157,7 +188,7 @@ fn receive_request(listener: &TcpListener) -> (TcpStream, Value) {
     reader.read_exact(&mut bytes).unwrap();
     (stream, serde_json::from_slice(&bytes).unwrap())
 }
-fn sse(stream: &mut TcpStream, deltas: Vec<Value>) {
+pub(super) fn sse(stream: &mut TcpStream, deltas: Vec<Value>) {
     let body = deltas
         .into_iter()
         .map(|delta| format!("data: {delta}\n\n"))
@@ -165,7 +196,7 @@ fn sse(stream: &mut TcpStream, deltas: Vec<Value>) {
         + "data: [DONE]\n\n";
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
 }
-fn text_delta(text: &str, finish: Value) -> Value {
+pub(super) fn text_delta(text: &str, finish: Value) -> Value {
     json!({"choices":[{"index":0,"delta":{"content":text},"finish_reason":finish}]})
 }
 
@@ -210,6 +241,7 @@ fn streamed_code_mode_turn_durable_ack_reconciliation_history_and_independent_pr
         requests
     });
     let mut client = Client::new(&temp);
+    client.trace_name = Some("tool-turn");
     let session = client.initialize_create();
     let id = session["session_id"].clone();
     assert_eq!(session["durable"], false);
@@ -315,6 +347,7 @@ fn streamed_code_mode_turn_durable_ack_reconciliation_history_and_independent_pr
     .unwrap();
     assert!(stored.contains("session_usage"));
     let mut resumed = Client::new(&temp);
+    resumed.trace_name = Some("resume-history");
     assert!(
         resumed
             .send("initialize", json!({"required_capabilities":[]}))
@@ -356,6 +389,7 @@ fn stop_during_provider_preserves_partial_history_and_rejects_overlap() {
         wait.recv_timeout(Duration::from_secs(10)).unwrap();
     });
     let mut client = Client::new(&temp);
+    client.trace_name = Some("cancelled-turn");
     let session = client.initialize_create();
     let id = session["session_id"].clone();
     let started = client.send(
@@ -464,6 +498,7 @@ fn displayed_completion_with_later_append_failure_reports_degraded_not_durable()
         write!(stream, "{:x}\r\n{last}\r\n0\r\n\r\n", last.len()).unwrap();
     });
     let mut client = Client::new(&temp);
+    client.trace_name = Some("degraded-turn");
     let session = client.initialize_create();
     assert!(
         client

@@ -19,6 +19,10 @@ fn request(id: &str, method: &str, params: Value) -> Vec<u8> {
 }
 
 fn launch(temp: &tempfile::TempDir) -> Child {
+    launch_with_environment(temp, &[])
+}
+
+fn launch_with_environment(temp: &tempfile::TempDir, environment: &[(&str, &str)]) -> Child {
     let home = temp.path().join("absent-home");
     std::fs::create_dir_all(&home).unwrap();
     let settings = home.join("settings.json");
@@ -34,6 +38,7 @@ fn launch(temp: &tempfile::TempDir) -> Child {
         .env_clear()
         .env("MC_HOME", temp.path().join("absent-home"))
         .env("HOME", temp.path())
+        .envs(environment.iter().copied())
         .current_dir(temp.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -841,5 +846,8 @@ fn concurrent_session_commands_reject_busy_and_shutdown_resolves_pending_operati
 
 mod local_agent_stdio {
     use super::*;
+    mod conformance;
+    mod interruption;
+    mod traces;
     mod turns;
 }

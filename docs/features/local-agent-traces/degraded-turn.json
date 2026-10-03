@@ -1,0 +1,298 @@
+{
+  "fixture_version": 1,
+  "frames": [
+    {
+      "direction": "client",
+      "frame": {
+        "id": "r1",
+        "method": "initialize",
+        "params": {
+          "required_capabilities": [
+            "turn.start",
+            "turn.cancel",
+            "approval.answer"
+          ]
+        },
+        "protocol": "magi-code.local-agent",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "id": "r1",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "capabilities": [
+            "initialize",
+            "status",
+            "shutdown",
+            "session.create",
+            "session.open",
+            "history.page",
+            "turn.start",
+            "turn.cancel",
+            "approval.answer"
+          ],
+          "limits": {
+            "content_chunk_bytes": 16384,
+            "frame_bytes": 65536,
+            "history_page_bytes": 32768,
+            "history_page_entries": 100,
+            "id_bytes": 64,
+            "json_depth": 32,
+            "output_deadline_ms": 2000,
+            "pending_responses": 32,
+            "prompt_bytes": 16384,
+            "requests_per_child": 4096
+          },
+          "status": {
+            "context_id": "612ac1463127b2652b232b5a4ac507acb746462339c5e2f8b24c69ae6edacaae",
+            "model": "fixture-model",
+            "provider": "fixture",
+            "readiness": "ready",
+            "run_id": null,
+            "session_id": null,
+            "state": "idle"
+          }
+        },
+        "seq": 1,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "direction": "client",
+      "frame": {
+        "id": "r2",
+        "method": "session.create",
+        "params": {},
+        "protocol": "magi-code.local-agent",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "id": "r2",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "durable": false,
+          "notices": [],
+          "revision": "693b5c3b-5ddd-4a32-888a-d6b6ab28f12d",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5"
+        },
+        "seq": 2,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "direction": "client",
+      "frame": {
+        "id": "r3",
+        "method": "turn.start",
+        "params": {
+          "prompt": "Wait for filesystem failure.",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5"
+        },
+        "protocol": "magi-code.local-agent",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "id": "r3",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "accepted": true,
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "data": {
+          "durable": true,
+          "message_id": "5789f882-45cc-4b8a-9fb5-748c8b45e813",
+          "revision": "4e5a7ec0-ba97-430a-9dc8-9536c560ec02",
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5"
+        },
+        "event": "input.persisted",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "seq": 4,
+        "type": "event",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "data": {
+          "message_id": "b8c0ad25-8e73-4691-a6bf-260764b367af",
+          "part": 0,
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5",
+          "text": "visible reply "
+        },
+        "event": "message.delta",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "seq": 5,
+        "type": "event",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "data": {
+          "last_part": true,
+          "message_id": "b8c0ad25-8e73-4691-a6bf-260764b367af",
+          "part": 0,
+          "partial": true,
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5",
+          "text": "visible reply "
+        },
+        "event": "message.reconcile",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "seq": 6,
+        "type": "event",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "data": {
+          "code": "execution_notice",
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5",
+          "summary": "session persistence failed; future resume may be incomplete: session append not written: Is a directory (os error 21)"
+        },
+        "event": "diagnostic",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "seq": 7,
+        "type": "event",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "data": {
+          "last_part": true,
+          "message_id": "b8c0ad25-8e73-4691-a6bf-260764b367af",
+          "part": 0,
+          "partial": false,
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5",
+          "text": "visible reply "
+        },
+        "event": "message.reconcile",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "seq": 8,
+        "type": "event",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "data": {
+          "code": "persistence_failed",
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5",
+          "summary": "History incomplete; do not automatically resubmit this prompt."
+        },
+        "event": "diagnostic",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "seq": 9,
+        "type": "event",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "data": {
+          "code": "session_invalid",
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5",
+          "summary": "History unavailable; reopen explicitly."
+        },
+        "event": "diagnostic",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "seq": 10,
+        "type": "event",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "data": {
+          "error_code": null,
+          "outcome": "completed",
+          "persistence": "degraded",
+          "revision": null,
+          "run_id": "d17e781e-3c81-4c46-95d6-ef277290d9a0",
+          "session_id": "59cc5cb7-4b45-45ba-aef5-17007c4793e5"
+        },
+        "event": "run.finished",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "seq": 11,
+        "type": "event",
+        "version": 1
+      }
+    },
+    {
+      "direction": "client",
+      "frame": {
+        "id": "r4",
+        "method": "shutdown",
+        "params": {},
+        "protocol": "magi-code.local-agent",
+        "version": 1
+      }
+    },
+    {
+      "direction": "backend",
+      "frame": {
+        "id": "r4",
+        "instance_id": "2957caef-f951-449e-b0bc-8bd4b7f3d743",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "state": "stopping"
+        },
+        "seq": 12,
+        "type": "response",
+        "version": 1
+      }
+    }
+  ],
+  "package_version": "0.96.0",
+  "platform": "macos",
+  "protocol": "magi-code.local-agent",
+  "protocol_version": 1,
+  "scenario": "degraded-turn",
+  "synthetic": true,
+  "tested_revision": "490c366c35011ea5aa583eb8406a69ec7f869753"
+}
