@@ -4,8 +4,9 @@
 
 | Task | Location |
 | --- | --- |
-| Commands, action/display split, viewports | `../input.rs` |
+| Command facade and action/display split | `../input.rs`; viewport types: `viewports.rs` |
 | Binding truth and help labels | `keybindings.rs` |
+| Key classification and command mapping | `classify.rs`, `keys.rs`, `binding_commands.rs` |
 | Enter/send and multiline parsing | `submit_command.rs` |
 | Slash, skill, context, file candidates | `autocomplete_sources.rs` |
 | Modal ownership and settings scope | `modal.rs` |

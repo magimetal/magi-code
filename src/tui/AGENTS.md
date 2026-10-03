@@ -12,16 +12,17 @@ Mission Control connects terminal input, worker events, and display projections.
 | Terminal restoration and graphics | `terminal.rs`, `terminal/` |
 | Loop, input capture, pacing, worker reconciliation | `controller/`, `worker.rs` |
 | Semantic input, display state, drawing | `input/`, `state/`, `render/` |
-| Session picker, previews, prune command | `sessions/commands.rs`; recorded events → display state: `sessions/history.rs` |
-| Transcript storage, cards, selection projection | `transcript.rs`, `transcript_cards/`, `transcript_projection.rs` |
+| Session picker, previews, prune command | `sessions/commands.rs`; hydration: `sessions/history.rs`, `sessions/history/{context_injection,hooks,subagent_history}.rs` |
+| Transcript storage, cards, selection projection | `transcript.rs`, `transcript/{entry,cache,control_sequences,wrap}.rs`, `transcript_cards/`, `transcript_projection.rs` |
+| Activity details and read-tool summaries | `activity.rs`, `activity/read_metadata.rs` |
 | Diff page and refresh/save worker | `diff.rs`, `diff/render.rs`, `diff/worker.rs` |
-| Settings drafts and geometry | `settings_editor.rs`, `settings_editor/render.rs` |
+| Settings drafts, field definitions and geometry | `settings_editor.rs`, `settings_editor/fields.rs`, `settings_editor/render.rs` |
 | Shared modal shell, sizing and tabs | `modal_container.rs` |
 | Usage recording and quota | `session_usage.rs`, `usage.rs`, `controller/app/codex_quota.rs` |
 | Side conversation | `controller/app/side.rs`, `render/transcript_modal.rs` |
 | Child prompt editing and runtime controls | `controller/app/subagent_prompt.rs`, `../subagents/control.rs` |
 | Image previews | `images.rs`, `terminal/graphics.rs` |
-| Prompt editing, completion, selection | `prompt_editor.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
+| Prompt editing, completion, selection | `prompt_editor.rs`, `prompt_editor/{history,paste,deletion,cursor,normalize}.rs`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
 | Repository-shared prompt suggestions | `prompt_history.rs`; load: `controller/app/startup.rs`; durable submission: `events.rs` |
 | Initial agent screen | `screens/primary_agent_startup.rs` |
 | First-launch release notes and paging | `release_notes.rs`, `render/transcript/welcome.rs`, `../../docs/features/release-notes.md` |

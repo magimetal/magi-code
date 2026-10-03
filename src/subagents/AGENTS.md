@@ -10,7 +10,7 @@ Schedules child runs with separate cwd/session/activity state and bounded result
 | Inheritance and child paths | `config.rs`, `cwd.rs` |
 | Identity profiles | `profiles.rs` |
 | Worker scheduling and waiting | `scheduler.rs` |
-| Child runner and result truncation | `worker.rs` |
+| Child runner, setup and bounded results | `worker.rs`, `worker/{child_agent,setup,results}.rs`; compaction and schemas: `worker/{compaction,schema}.rs` |
 | Selected-child steering, cancellation, retained input | `control.rs`, `worker.rs`, `../agent/steering.rs` |
 | Activity tree and structured output | `activity.rs`, `output_schema.rs` |
 | Regressions | `tests/`, plus profile-local tests |

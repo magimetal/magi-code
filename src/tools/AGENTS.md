@@ -17,6 +17,7 @@ Built-in contracts, routing, filesystem access, and external bridges live here.
 | Opt-in inferred shell file activity | `bash_file_tracking.rs`; display: `../tui/state/session_files.rs` |
 | Public research and page cache | `exa.rs`; URL open uses `url_fetch.rs` |
 | Discovered skill references | `skill.rs` |
+| Local image validation and vision providers | `view_image.rs`; provider request payloads: `view_image/requests.rs` |
 | Regression coverage | `tests/` and module-local tests |
 
 ## Local contracts

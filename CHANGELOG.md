@@ -198,6 +198,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Documentation
 
+- Update agent navigation guides for extracted production modules while preserving existing ownership and security rules (#672).
 - Document Code Mode configuration, synchronous SDK, limits, partial-effect recovery, and batching guidance; regenerate the technical documentation site.
 - Move retired design RFCs from `docs/rfc/` to `docs/archive/rfc/`, rename `docs/documentation-audit.md` to `docs/documentation-guide.md`, and move the build-time dependency inventory to `docs/build-proc-macro-inventory.md`.
 - `AGENTS.md`: new modules use `foo.rs` + `foo/`, not `foo/mod.rs`; existing files migrate under #675.

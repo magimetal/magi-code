@@ -7,7 +7,7 @@ Projects session history into provider conversations and estimates request budge
 | Task | Path |
 | --- | --- |
 | Context types and event visibility | `../context.rs` |
-| Turn reconstruction and compaction cutoff | `replay.rs` |
+| Turn reconstruction and compaction cutoff | `replay.rs`; turn builder: `replay/builder.rs`; incomplete-stream recovery: `replay/recovery.rs` |
 | Session replay reuse | `replay_cache.rs` |
 | Test-only replay material | `cache.rs` |
 | Token projection | `tokens.rs` |

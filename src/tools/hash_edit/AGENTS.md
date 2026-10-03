@@ -11,6 +11,7 @@ Anchored patches are parsed, prepared against snapshots, then committed through 
 | Stale tags and retained snapshots | `recovery.rs`, `snapshots.rs` |
 | Preparation, locking, commit, metadata | `tool.rs` |
 | Diagnostic text | `format.rs` |
+| Success text, diffs and output bounds | `tool/output.rs` |
 
 ## Local contracts
 

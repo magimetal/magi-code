@@ -4,8 +4,10 @@
 
 | Task | Location |
 | --- | --- |
-| Main loop and app ownership | `app.rs` |
+| App ownership and main loop | `app.rs`, `app/run_loop.rs` |
 | Event application handoff | `drain.rs` (`DrainResult`, `DrainOutcome`) |
+| Post-drain processing and input-to-paint barriers | `app/drain_processing.rs` |
+| Frame rendering and prompt key bursts | `app/frame.rs`, `app/key_bursts.rs` |
 | Terminal capture and flush fence | `input_bridge.rs` |
 | Redraw, cursor timers, scroll coalescing | `pacing.rs` |
 | Actions and display effects | `app/actions.rs`, `app/reducer.rs`, `app/display_reducer.rs` |

@@ -6,11 +6,13 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 
 | Task | Path |
 | --- | --- |
-| Session and request orchestration | `../agent.rs`, `runner.rs` |
+| Session, output and request types | `session.rs`, `output.rs`, `run_request.rs`; facade: `../agent.rs` |
+| Run orchestration and continuation | `turn_run.rs`, `continuation.rs`, `runner.rs` |
+| Tool advertising, prompt cache keys and titles | `tool_advertising.rs`, `prompt_cache_key.rs`, `titles.rs` |
 | Selection, auth, tools, hooks, title setup | `runner/preparation.rs` |
 | Preflight and continuation compaction | `runner/auto_compaction.rs` |
 | Stream acceptance and turn state | `provider_stream.rs`, `turn_state.rs` |
-| Tool records and continuation | `tool_lifecycle.rs`, `tool_continuation.rs`, `session_persistence.rs` |
+| Tool records and continuation | `tool_lifecycle.rs`, `tool_continuation.rs`, `session_persistence.rs`; hook records and directory context: `tool_lifecycle/{hook_records,subdir_context}.rs` |
 | Prompt additions and directory instructions | `prompt.rs`, `prompt_injections.rs`, `subdir_instructions.rs` |
 | Opt-in review context | `prompt_injections.rs`, `../agent.rs`; backend: `../diff_review.rs`, `../diff_review/` |
 | Steering, recovery, response rules | `steering.rs`, `recovery.rs` |
