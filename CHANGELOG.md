@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Split activity parent-graph operations and subagent transcript updates into focused modules (#672).
+
 - Split Mission Control fast-mode display state and transcript-cache lifecycle into focused modules (#672).
 
 - Split session-history context injections, subagent hydration and hook event projection into focused modules (#672).
