@@ -8,10 +8,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add `tools.budget()` to Code Mode for remaining call, result-byte, runtime, memory, and history allowances. Execution budgets reset per call; durable session-history space remains shared.
 - Add **Manage Code Mode tools** under `/settings` → Tools → Code Mode, with independent global/project exclusions at `capabilities.tools.code_mode.disabled`. Project lists can override global exclusions with `[]`; changes require restart.
 
 ### Changed
 
+- Raise Code Mode defaults to 200 inner calls and 8 MiB batch history; increase nested session-history allowance to 32 MiB and replay ceiling to 64 MiB.
 - Extract hash-edit success text, diff rendering and output bounds into a focused module (#672).
 
 - Extract read activity summaries, path labels and URL sanitization into a focused module (#672).
@@ -60,6 +62,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Preserve specific Code Mode termination causes and provide recovery guidance. Distinguish batch-history exhaustion from session-history exhaustion, report call limits, and guide scripts to check read completeness fields instead of source text.
 - Resume automatically after agent-requested `magi_control` compaction even when the turn previously recovered from an incomplete or reasoning-only response. Persistence and cancellation checks remain enforced.
 - Restore existing session history access for listing, preview, resume, export, append, compaction, permission repair, and pruning (#814).
 - Restore release-note mouse-wheel scrolling and seen tracking while header panels are pinned beside the transcript. Unpinned panels and overlays still block reading progress; partially read notes remain unread.

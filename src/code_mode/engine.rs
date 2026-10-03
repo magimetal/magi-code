@@ -4,7 +4,7 @@ mod memory;
 #[cfg(test)]
 mod tests;
 
-use super::limits::CodeModeLimits;
+use super::limits::{CodeModeLimits, budget_snapshot};
 use crate::cancellation::AgentCancellation;
 pub(crate) use conversion::{serialized_size, value_reservation};
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -12,7 +12,7 @@ pub(crate) use memory::MemoryBudget;
 use rquickjs::{Context, Ctx, Exception, Function, Runtime, Value as JsValue, function::MutFn};
 use serde_json::Value;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{
         Arc,
@@ -24,6 +24,29 @@ use std::{
 #[derive(Debug, thiserror::Error)]
 #[error("Code Mode {0} limit exceeded")]
 pub(crate) struct ResourceLimitExceeded(pub(crate) &'static str);
+
+impl ResourceLimitExceeded {
+    pub(crate) fn recovery(&self) -> &'static str {
+        match self.0 {
+            "session persisted history bytes" => {
+                "Compact the session before another Code Mode call. A smaller batch cannot restore session history space. Inspect execution evidence and re-read affected files; completed effects remain applied."
+            }
+            "batch persisted history bytes" | "inner calls" => {
+                "Continue remaining work in a new, smaller Code Mode call. Use tools.budget() to stop at a safe boundary and return progress before exhaustion. Inspect execution evidence and re-read affected files; do not replay completed actions."
+            }
+            "source" => "Shorten the script or split it into separate Code Mode calls.",
+            "return bytes" => {
+                "Return a smaller summary instead of full tool outputs. Inspect execution evidence before retrying; completed effects remain applied."
+            }
+            "JavaScript execution time" => {
+                "Split computation into smaller Code Mode calls. Host-tool waiting does not spend JavaScript time. Inspect execution evidence before continuing; completed effects remain applied."
+            }
+            _ => {
+                "Read narrower file ranges, retain less intermediate data, or split work into smaller Code Mode calls. Use tools.budget() before exhaustion. Inspect execution evidence and re-read affected files; completed effects remain applied."
+            }
+        }
+    }
+}
 
 pub(crate) struct SdkRequest {
     pub(crate) operation: String,
@@ -53,10 +76,15 @@ impl CodeModeEngine for QuickJsEngine {
         host: &mut dyn FnMut(SdkRequest) -> anyhow::Result<Value>,
     ) -> anyhow::Result<Value> {
         limits.validate()?;
-        anyhow::ensure!(
-            source.len() <= limits.max_source_bytes,
-            "Code Mode source limit exceeded"
-        );
+        if source.len() > limits.max_source_bytes {
+            return Err(
+                anyhow::Error::from(ResourceLimitExceeded("source")).context(format!(
+                    "Script has {} bytes; maximum {}",
+                    source.len(),
+                    limits.max_source_bytes
+                )),
+            );
+        }
         cancellation.check()?;
         // The JS runtime stays on one joined worker. Host execution stays on the caller,
         // reusing its guarded lifecycle and borrowed sink/session. No detached tool work.
@@ -107,6 +135,7 @@ fn run_javascript(
         Instant::now() + Duration::from_millis(limits.max_runtime_ms),
     ));
     let stopped = Arc::new(AtomicBool::new(false));
+    let termination_error = Rc::new(RefCell::new(None));
     let memory = memory::MemoryBudget::new(limits.max_memory_bytes, stopped.clone());
     let _source_buffer = memory.reserve(source.len().saturating_mul(2).saturating_add(4096))?;
     let runtime = Runtime::new_with_alloc(allocator::BoundedAllocator(memory.clone()))?;
@@ -135,6 +164,7 @@ fn run_javascript(
             let callback_cancellation = cancellation.clone();
             let callback_limits = limits.clone();
             let callback_deadline = execution_deadline.clone();
+            let callback_error = termination_error.clone();
             let bridge = Function::new(
                 ctx.clone(),
                 MutFn::new(
@@ -144,12 +174,18 @@ fn run_javascript(
                           args: rquickjs::String<'_>|
                           -> rquickjs::Result<String> {
                         let execute = || -> anyhow::Result<String> {
-                            anyhow::ensure!(
-                                !callback_stopped.load(Ordering::SeqCst),
-                                "Code Mode terminated"
-                            );
                             let cancellation = &callback_cancellation;
                             cancellation.check()?;
+                            if callback_stopped.load(Ordering::SeqCst) {
+                                return Err(ResourceLimitExceeded(
+                                    if Instant::now() >= callback_deadline.get() {
+                                        "JavaScript execution time"
+                                    } else {
+                                        "memory"
+                                    },
+                                )
+                                .into());
+                            }
                             response_reservation.take();
                             let operation = operation.to_cstring()?;
                             let name = name.to_cstring()?;
@@ -163,11 +199,16 @@ fn run_javascript(
                                     .saturating_add(operation.len());
                             let _arguments = callback_memory.reserve(argument_charge)?;
                             if operation == "call" {
+                                if count >= callback_limits.max_inner_calls {
+                                    return Err(anyhow::Error::from(ResourceLimitExceeded(
+                                        "inner calls",
+                                    ))
+                                    .context(format!(
+                                        "Rejected tool call: {count} calls used; maximum {}",
+                                        callback_limits.max_inner_calls
+                                    )));
+                                }
                                 count += 1;
-                                anyhow::ensure!(
-                                    count <= callback_limits.max_inner_calls,
-                                    "Code Mode inner call limit exceeded"
-                                );
                             }
                             let request = SdkRequest {
                                 operation: operation.to_owned(),
@@ -185,28 +226,77 @@ fn run_javascript(
                             requests.send(request)?;
                             let response = responses.recv();
                             callback_deadline.set(callback_deadline.get() + waiting.elapsed());
-                            let value = response?.map_err(anyhow::Error::msg)?;
+                            let mut value = response?.map_err(anyhow::Error::msg)?;
                             cancellation.check()?;
+                            if operation == "budget" {
+                                let remaining_ms = callback_deadline
+                                    .get()
+                                    .saturating_duration_since(Instant::now())
+                                    .as_millis()
+                                    as u64;
+                                value["inner_calls"] = budget_snapshot(
+                                    count as u64,
+                                    callback_limits.max_inner_calls as u64,
+                                );
+                                value["result_bytes"] = budget_snapshot(
+                                    total_bytes as u64,
+                                    callback_limits.max_total_result_bytes as u64,
+                                );
+                                value["runtime_ms"] = budget_snapshot(
+                                    callback_limits.max_runtime_ms.saturating_sub(remaining_ms),
+                                    callback_limits.max_runtime_ms,
+                                );
+                                value["memory_bytes"] = callback_memory.snapshot();
+                                value["inner_result_bytes_limit"] =
+                                    (callback_limits.max_inner_result_bytes as u64).into();
+                                value["return_bytes_limit"] =
+                                    (callback_limits.max_return_bytes as u64).into();
+                            }
                             let _native_result = callback_memory
                                 .reserve(conversion::value_reservation(&value, cancellation)?)?;
-                            let limit = callback_limits.max_inner_result_bytes.min(
-                                callback_limits
-                                    .max_total_result_bytes
-                                    .saturating_sub(total_bytes),
-                            );
-                            let size = conversion::serialized_size(&value, limit, cancellation)?;
+                            let remaining_bytes = callback_limits
+                                .max_total_result_bytes
+                                .saturating_sub(total_bytes);
+                            let limit = if operation == "budget" {
+                                4096
+                            } else {
+                                callback_limits.max_inner_result_bytes.min(remaining_bytes)
+                            };
+                            let size = conversion::serialized_size(&value, limit, cancellation)
+                                .map_err(|error| {
+                                    if error.downcast_ref::<ResourceLimitExceeded>().is_some() {
+                                        anyhow::Error::from(ResourceLimitExceeded(
+                                            if remaining_bytes
+                                                < callback_limits.max_inner_result_bytes
+                                            {
+                                                "total result bytes"
+                                            } else {
+                                                "inner result bytes"
+                                            },
+                                        ))
+                                        .context(format!("SDK result exceeded {limit} bytes"))
+                                    } else {
+                                        error
+                                    }
+                                })?;
                             response_reservation = Some(callback_memory.reserve(size)?);
                             let mut bytes = Vec::with_capacity(size);
                             serde_json::to_writer(&mut bytes, &value)?;
                             let text = String::from_utf8(bytes)?;
-                            total_bytes = total_bytes.saturating_add(size);
+                            if operation != "budget" {
+                                total_bytes = total_bytes.saturating_add(size);
+                            }
                             Ok(text)
                         };
                         match execute() {
                             Ok(text) => Ok(text),
                             Err(error) => {
+                                let message = format!("{error:#}");
+                                if callback_error.borrow().is_none() {
+                                    *callback_error.borrow_mut() = Some(error);
+                                }
                                 callback_stopped.store(true, Ordering::SeqCst);
-                                Err(Exception::throw_message(&ctx, &error.to_string()))
+                                Err(Exception::throw_message(&ctx, &message))
                             }
                         }
                     },
@@ -226,6 +316,7 @@ fn run_javascript(
                     list: () => bridge('list', '', '{}'),
                     search: query => bridge('search', String(query), '{}'),
                     describe: name => bridge('describe', String(name), '{}'),
+                    budget: () => bridge('budget', '', '{}'),
                     call: (name, args) => bridge('call', String(name), stringify(args))
                 }), writable: false, configurable: false});
             })();
@@ -247,6 +338,17 @@ fn run_javascript(
                 return Ok(Value::Null);
             };
             if text.len() > limits.max_return_bytes {
+                if termination_error.borrow().is_none() {
+                    *termination_error.borrow_mut() = Some(
+                        anyhow::Error::from(ResourceLimitExceeded("return bytes")).context(
+                            format!(
+                                "Return has {} bytes; maximum {}",
+                                text.len(),
+                                limits.max_return_bytes
+                            ),
+                        ),
+                    );
+                }
                 stopped.store(true, Ordering::SeqCst);
                 return Err(Exception::throw_message(
                     &ctx,
@@ -277,13 +379,15 @@ fn run_javascript(
         })
     });
     cancellation.check()?;
+    if let Some(error) = termination_error.borrow_mut().take() {
+        return Err(error);
+    }
     if Instant::now() >= execution_deadline.get() {
         return Err(ResourceLimitExceeded("JavaScript execution time").into());
     }
-    anyhow::ensure!(
-        !stopped.load(Ordering::SeqCst),
-        "Code Mode terminated: resource limit, cancellation, or fatal host failure; completed effects remain applied"
-    );
+    if stopped.load(Ordering::SeqCst) {
+        return Err(ResourceLimitExceeded("memory").into());
+    }
     result
 }
 

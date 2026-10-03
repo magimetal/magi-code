@@ -21,7 +21,8 @@ pub(crate) enum SessionAppendOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SessionAppendError {
     NotWritten(String),
-    ByteLimitExceeded,
+    BatchByteLimitExceeded { requested: usize, remaining: usize },
+    SessionByteLimitExceeded { requested: usize, remaining: u64 },
     RolledBack(String),
     Uncertain(String),
 }
@@ -109,12 +110,20 @@ impl std::fmt::Display for SessionAppendError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::NotWritten(message) => write!(formatter, "session append not written: {message}"),
-            Self::ByteLimitExceeded => {
-                write!(
-                    formatter,
-                    "session append not written: history byte limit exceeded"
-                )
-            }
+            Self::BatchByteLimitExceeded {
+                requested,
+                remaining,
+            } => write!(
+                formatter,
+                "session append not written: batch history byte limit exceeded (requested {requested}, remaining {remaining})"
+            ),
+            Self::SessionByteLimitExceeded {
+                requested,
+                remaining,
+            } => write!(
+                formatter,
+                "session append not written: session history byte limit exceeded (requested {requested}, remaining {remaining})"
+            ),
             Self::RolledBack(message) => write!(formatter, "session append rolled back: {message}"),
             Self::Uncertain(message) => {
                 write!(
@@ -875,12 +884,22 @@ impl Session {
         let pre_append_metadata = file.metadata().map_err(|error| not_written(&error))?;
         // Check serialized, redacted bytes while holding the append locks. Refusal
         // never writes a partial record or races another session writer.
-        if budget.as_ref().is_some_and(|budget| {
-            line.len() > budget.remaining_bytes
-                || pre_append_metadata.len().saturating_add(line.len() as u64)
-                    > budget.max_session_bytes
-        }) {
-            return Err(SessionAppendError::ByteLimitExceeded);
+        if let Some(budget) = budget.as_ref() {
+            let remaining = budget
+                .max_session_bytes
+                .saturating_sub(pre_append_metadata.len());
+            if line.len() as u64 > remaining {
+                return Err(SessionAppendError::SessionByteLimitExceeded {
+                    requested: line.len(),
+                    remaining,
+                });
+            }
+            if line.len() > budget.remaining_bytes {
+                return Err(SessionAppendError::BatchByteLimitExceeded {
+                    requested: line.len(),
+                    remaining: budget.remaining_bytes,
+                });
+            }
         }
         let mut metadata_rebuild_error = None;
         let previous_metadata = if is_new_session_file {

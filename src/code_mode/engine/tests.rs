@@ -106,7 +106,11 @@ fn sandbox_limits_cannot_be_caught_to_allow_more_dispatch() {
     ] {
         let start = Instant::now();
         let mut calls = 0;
-        assert!(execute(source, &limits, &mut calls).is_err(), "{source}");
+        let error = execute(source, &limits, &mut calls).unwrap_err();
+        assert!(
+            error.downcast_ref::<ResourceLimitExceeded>().is_some(),
+            "{source}: {error:#}"
+        );
         assert!(start.elapsed() < Duration::from_secs(3), "{source}");
         assert!(calls <= 1, "{source}: {calls}");
     }
@@ -150,7 +154,7 @@ fn sandbox_accounts_for_native_sdk_results_before_javascript_conversion() {
             Ok(serde_json::json!({"items": vec![0; 10_000]}))
         },
     );
-    assert!(result.is_err());
+    assert!(format!("{:#}", result.unwrap_err()).contains("memory limit exceeded"));
     assert_eq!(calls, 1, "Memory exhaustion must block subsequent effects");
 }
 

@@ -500,6 +500,20 @@ fn code_mode_history_budget_stops_large_writes_and_keeps_sessions_resumable() {
                 .unwrap()
                 .contains("persisted history bytes limit exceeded")
         );
+        let failure: serde_json::Value =
+            serde_json::from_str(outer.payload["result"]["content"].as_str().unwrap()).unwrap();
+        let expected = if existing_history > 0 {
+            "session persisted history"
+        } else {
+            "batch persisted history"
+        };
+        assert!(failure["error"].as_str().unwrap().contains(expected));
+        let recovery = failure["recovery"].as_str().unwrap();
+        assert!(recovery.contains(if existing_history > 0 {
+            "Compact the session"
+        } else {
+            "new, smaller Code Mode call"
+        }));
         let completed = outer.payload["result"]["metadata"]["code_mode_execution"]["successful"]
             .as_u64()
             .unwrap();
