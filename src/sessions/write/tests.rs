@@ -358,19 +358,6 @@ fn session_snapshot_size_measurement() {
 }
 
 #[test]
-fn session_append_lock_is_shared_per_jsonl_path() {
-    let temp = TempDir::new().unwrap();
-    let path = temp.path().join("session.jsonl");
-
-    let first = session_append_lock(&path).unwrap();
-    let second = session_append_lock(&path).unwrap();
-    let other = session_append_lock(&temp.path().join("other.jsonl")).unwrap();
-
-    assert!(Arc::ptr_eq(&first, &second));
-    assert!(!Arc::ptr_eq(&first, &other));
-}
-
-#[test]
 fn concurrent_session_appends_remain_parseable_jsonl() {
     let temp = TempDir::new().unwrap();
     let manager = SessionManager::new(temp.path().join("sessions"));

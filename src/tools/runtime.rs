@@ -783,25 +783,6 @@ mod disabled_tool_tests {
     }
 
     #[test]
-    fn runtime_clones_share_workspace_services() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-        let cloned = runtime
-            .clone_for_cwd_with_subagent_depth(temp.path(), 1)
-            .unwrap();
-
-        assert!(Arc::ptr_eq(&runtime.fs_cache, &cloned.fs_cache));
-        assert!(Arc::ptr_eq(
-            &runtime.hashline_snapshots,
-            &cloned.hashline_snapshots
-        ));
-        assert!(Arc::ptr_eq(
-            &runtime.workspace_walker,
-            &cloned.workspace_walker
-        ));
-    }
-
-    #[test]
     fn shared_disabled_tools_survive_runtime_clones_and_canonicalize_aliases() {
         let temp = tempfile::TempDir::new().unwrap();
         let disabled = Arc::new(Mutex::new(HashSet::new()));

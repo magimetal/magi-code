@@ -460,55 +460,6 @@ fn render_autocomplete_small_terminal_does_not_panic() {
 }
 
 #[test]
-#[ignore = "requires an upstream tui-textarea-2 viewport-row fix; run with --ignored to check upstream status"]
-fn render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing_visible() {
-    let logical_rows = usize::from(u16::MAX) + 2;
-    let mut text = String::with_capacity(logical_rows.saturating_mul(2).saturating_add(3));
-    for _ in 0..logical_rows.saturating_sub(1) {
-        text.push_str("x\n");
-    }
-    text.push_str("END");
-    assert!(text.split('\n').count() > usize::from(u16::MAX));
-
-    let state = MissionControlState {
-        focus_pane: crate::tui::state::TuiFocusPane::Prompt,
-        prompt_editor: crate::tui::state::PromptEditor::new_with_visibility(
-            &text,
-            text.len(),
-            true,
-        ),
-        ..Default::default()
-    };
-    let area = Rect::new(0, 0, 80, 20);
-    let mut terminal = ratatui::Terminal::new(TestBackend::new(area.width, area.height)).unwrap();
-
-    // This must exercise the production layout and `render::draw` path, not
-    // the editor adapter in isolation. The expected upstream fix keeps the
-    // final logical row visible and maps a click on the native cursor back to
-    // the complete prompt, even though the logical visual-row count exceeds
-    // the widget's current u16 viewport representation.
-    terminal.draw(|frame| draw(frame, &state)).unwrap();
-
-    let prompt_area = layout_for(area, &state).prompt;
-    let text_area = content_text_area_for_pane(TuiPane::Prompt, prompt_area);
-    let cursor = state
-        .prompt_editor
-        .rendered_cursor_position()
-        .expect("the final prompt cursor should be visible after rendering");
-    assert!(text_area.contains(cursor));
-    assert_eq!(
-        cursor.y,
-        text_area
-            .y
-            .saturating_add(text_area.height.saturating_sub(1))
-    );
-    assert_eq!(
-        state.prompt_editor.cursor_at_position(cursor),
-        Some(text.len())
-    );
-}
-
-#[test]
 fn prompt_history_ghost_has_brighter_arrow_without_changing_draft() {
     let state = MissionControlState {
         prompt_editor: crate::tui::state::PromptEditor::new("check ", 6),

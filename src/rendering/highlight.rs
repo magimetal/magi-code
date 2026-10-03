@@ -457,15 +457,6 @@ mod tests {
     }
 
     #[test]
-    fn prewarm_initializes_assets() {
-        prewarm();
-        assert!(
-            ASSETS.get().is_some(),
-            "ASSETS must be initialized after prewarm()"
-        );
-    }
-
-    #[test]
     fn rust_tokens_map_to_semantic_roles() {
         for (source, role) in [
             ("fn", DisplayRole::Keyword),

@@ -668,11 +668,6 @@ pub(crate) fn provider_client() -> anyhow::Result<reqwest::blocking::Client> {
     Ok(PROVIDER_CLIENT.get_or_init(|| new_client).clone())
 }
 
-#[cfg(test)]
-fn provider_client_is_cached() -> bool {
-    PROVIDER_CLIENT.get().is_some()
-}
-
 pub(crate) fn provider_client_builder() -> reqwest::blocking::ClientBuilder {
     reqwest::blocking::Client::builder()
         .connect_timeout(PROVIDER_CONNECT_TIMEOUT)

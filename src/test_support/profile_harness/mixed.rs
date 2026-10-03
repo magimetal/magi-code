@@ -1,16 +1,12 @@
 //! Opt-in, bounded TestBackend profiles; never emit session text or identifiers.
 //! Synthetic nodes bypass the session loader: this is not disk-history hydration.
 use super::*;
-use crate::sessions::SessionEvent;
-use std::io::{BufRead, Read};
 
 const AREA: Rect = Rect::new(0, 0, 120, 36);
 const FRAMES: usize = 30;
 const TOTAL_NODES: usize = 30_000;
 const BATCHES: usize = 120;
 const TASKS_PER_BATCH: usize = 10;
-const MAX_SESSION_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_SESSION_EVENTS: usize = 20_000;
 const PREVIEWS: [&str; 4] = [
     "# Inspection\n\n- checked **synthetic** input\n- no external work\n",
     "```rust\nfn example() -> usize {\n    42\n}\n```\n",
@@ -26,7 +22,7 @@ fn require_test_backend() {
         backend
             .as_deref()
             .is_none_or(|value| value == "test" || value.is_empty()),
-        "mixed/private profiles require the test backend"
+        "mixed profiles require the test backend"
     );
 }
 
@@ -268,62 +264,4 @@ fn profile_mixed_massive_activity_render() {
         "synthetic_in_memory_bypasses_session_loader",
         synthetic_massive_state,
     );
-}
-
-fn read_private_events(path: &std::ffi::OsStr) -> Vec<SessionEvent> {
-    let file = fs::File::open(path)
-        .unwrap_or_else(|_| panic!("private profile input could not be opened"));
-    let metadata = file
-        .metadata()
-        .unwrap_or_else(|_| panic!("private profile metadata unavailable"));
-    assert!(
-        metadata.is_file(),
-        "private profile input must be a regular file"
-    );
-    assert!(
-        metadata.len() <= MAX_SESSION_BYTES,
-        "private profile exceeds byte limit"
-    );
-    let mut bytes = Vec::new();
-    file.take(MAX_SESSION_BYTES)
-        .read_to_end(&mut bytes)
-        .unwrap_or_else(|_| panic!("private profile read failed"));
-    assert_eq!(
-        bytes.len() as u64,
-        metadata.len(),
-        "private profile input changed during read"
-    );
-    let mut events = Vec::new();
-    for line in bytes.as_slice().lines() {
-        let line = line.unwrap_or_else(|_| panic!("private profile line decoding failed"));
-        if line.trim().is_empty() {
-            continue;
-        }
-        assert!(
-            events.len() < MAX_SESSION_EVENTS,
-            "private profile exceeds event limit"
-        );
-        let event = serde_json::from_str::<SessionEvent>(&line)
-            .unwrap_or_else(|_| panic!("private profile contains an invalid session event"));
-        events.push(event);
-    }
-    println!(
-        "mixed_render source=private_session input_events={}",
-        events.len()
-    );
-    events
-}
-
-#[test]
-#[ignore = "private render profile; requires explicit PROFILE_PRIVATE_SESSION_PATH"]
-fn profile_private_session_render() {
-    let Some(path) = std::env::var_os("PROFILE_PRIVATE_SESSION_PATH") else {
-        println!("mixed_render source=private_session skipped=explicit_path_required");
-        return;
-    };
-    require_test_backend();
-    let events = read_private_events(&path);
-    run_mixed_profiles("private_session", || {
-        crate::tui::hydrate_profile_session_events(&events)
-    });
 }

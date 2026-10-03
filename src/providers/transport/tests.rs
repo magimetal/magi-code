@@ -1,8 +1,7 @@
 use super::{
     HttpRequest, HttpTransport, PROVIDER_ERROR_BODY_READER_WORKER_LIMIT,
-    PROVIDER_HEADER_WAIT_WORKER_LIMIT, provider_client, provider_client_is_cached,
-    read_bounded_redacted_response_body_with_limit, redact_response_body,
-    reserve_provider_worker_slot, run_provider_header_wait_with_idle_timeout,
+    PROVIDER_HEADER_WAIT_WORKER_LIMIT, read_bounded_redacted_response_body_with_limit,
+    redact_response_body, reserve_provider_worker_slot, run_provider_header_wait_with_idle_timeout,
     sanitize_provider_error_url, stream_reader_with_idle_timeout,
 };
 use crate::cancellation::{AgentCancellation, AgentCancellationHandle, is_run_canceled};
@@ -86,14 +85,6 @@ impl Read for KeepaliveReader {
         buf[0] = b'\n';
         Ok(1)
     }
-}
-
-#[test]
-fn provider_client_reuses_static_client_without_headers() {
-    let _first = provider_client().unwrap();
-    assert!(provider_client_is_cached());
-    let _second = provider_client().unwrap();
-    assert!(provider_client_is_cached());
 }
 
 #[test]

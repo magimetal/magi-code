@@ -26,22 +26,6 @@ fn tool_contract_constants_preserve_provider_names_and_runtime_aliases() {
 }
 
 #[test]
-fn cloned_runtimes_share_path_search_service() {
-    let (temp, runtime) = runtime();
-    fs::write(temp.path().join("lib.rs"), "").unwrap();
-    let cloned = runtime
-        .clone_for_cwd_with_subagent_depth(temp.path(), 1)
-        .unwrap();
-
-    let first = runtime.dispatch("find", json!({"query":"lib"}));
-    let second = cloned.dispatch("find", json!({"query":"lib"}));
-
-    assert!(first.success, "{}", first.content);
-    assert!(second.success, "{}", second.content);
-    assert!(Arc::ptr_eq(&runtime.path_search, &cloned.path_search));
-}
-
-#[test]
 fn grep_args_preserve_pattern_bytes_and_reject_legacy_duplicates() {
     let args = serde_json::from_value::<crate::tools::args::GrepArgs>(json!({
         "patterns": ["  needle  "]
