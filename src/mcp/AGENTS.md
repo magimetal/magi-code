@@ -1,28 +1,24 @@
 # MCP guide
 
-Connects configured servers, discovers tools, and routes cancellable calls.
+Connects approved servers, discovers schemas and routes cancellable tool requests.
 
 ## Where to look
 
-| Task | Path |
+| Change | Owner |
 | --- | --- |
-| Initialize and request lifecycle | `client.rs`, `protocol.rs`, `jsonrpc.rs` |
-| Server isolation and registry | `manager.rs` |
+| Initialization and request lifecycle | `client.rs`, `protocol.rs`, `jsonrpc.rs` |
+| Bad-server isolation and routing | `manager.rs` |
 | Qualified names and schema conversion | `names.rs`, `tool_schema.rs` |
-| Child transport | `stdio.rs` |
-| HTTP requests and notification streams | `http.rs`, `sse.rs` |
-| Literal header validation and redaction | `headers.rs` |
-| OAuth facade and helpers | `oauth.rs`, `oauth/discovery.rs`, `oauth/login.rs`, `oauth/storage.rs`, `oauth/tokens.rs` |
+| Child/HTTP/notification transport | `stdio.rs`, `http.rs`, `sse.rs` |
+| Literal header validation/redaction | `headers.rs` |
+| OAuth discovery/login/storage/refresh | `oauth.rs`, `oauth/{discovery,login,storage,tokens}.rs` |
 
-## Local rules
+## Local contracts
 
-- Initialization uses protocol `2025-03-26`; validation belongs at the protocol/client boundary.
-- Use `QualifiedMcpToolName` for `mcp__server__tool`: at most 64 bytes, nonempty ASCII components without `__`. Server names cannot end in `_`, which makes routing ambiguous.
-- Manager owns bad-server isolation and duplicate-route detection; never advertise ambiguous names.
-- Stdio is newline JSON-RPC, not LSP Content-Length framing. Preserve the 1 MiB frame cap and fail pending requests on EOF.
-- POST accepts JSON/SSE and carries the HTTP session id. GET notification SSE is best effort; unsupported GET cannot break POST calls.
-- GET-SSE owns isolated runtime shutdown/cancellation; preserve HTTP-session DELETE teardown.
-- A request timeout terminates the connection; do not leave it usable for later calls.
-- Shared `Arc<McpClient>` requests may overlap. Keep remote calls outside teardown locks; close admission and fail pending siblings before cleanup. Serialize shared OAuth refreshes, not tool requests, to protect rotating tokens.
-- Settings own structural parsing, one-time expansion and approval (see `../config/AGENTS.md`). Runtime accepts resulting literal headers, including sensitive ones, without expanding again. Redact every header value in all output paths.
-- OAuth storage stays behind its private facade with token locks and protected files under configured home.
+- Protocol version is `2025-03-26`; validate at protocol/client boundary. `QualifiedMcpToolName` encodes `mcp__server__tool` within 64 bytes using nonempty ASCII components without `__`; server names cannot end in `_`.
+- Manager isolates bad servers and detects duplicate routes. Never advertise ambiguous names.
+- Stdio uses newline JSON-RPC, not LSP Content-Length. Preserve 1 MiB frame cap and fail pending requests on EOF.
+- POST accepts JSON/SSE and carries HTTP session ID. GET-SSE notifications are best effort: unsupported GET cannot break POST. Preserve isolated runtime cancellation/shutdown and HTTP-session DELETE teardown.
+- Request timeout terminates connection rather than leaving it reusable. Shared `Arc<McpClient>` requests may overlap: remote calls stay outside teardown locks, close admission and fail siblings before cleanup. Serialize shared OAuth refreshes, not tool calls.
+- Settings own structural parsing, one-time environment expansion and approval; see `../config/AGENTS.md`. Runtime validates resulting literal headers without re-expansion and redacts every header value in every output path.
+- OAuth storage stays behind private facade, with token locks and protected files under configured home.

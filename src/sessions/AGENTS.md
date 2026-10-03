@@ -1,37 +1,29 @@
 # Session storage guide
 
-Owns JSONL events, reads, metadata, retention, scope, and export.
+Durable JSONL events, bounded reads, metadata, scope, retention and export.
 
 ## Where to look
 
-| Task | Path |
+| Change | Owner |
 | --- | --- |
 | Event kinds and local-only classification | `event.rs` |
-| Session creation/open/list | `manager.rs` |
-| Exclusive writer admission | `writer.rs` |
-| Id validation and bounded reads | `read.rs` |
-| Append outcomes and record helpers | `write.rs` |
-| Usage totals and rotation checkpoints | `usage.rs` |
-| Session model and requested thinking choices | `preferences.rs` |
-| Neutral bounded chat projection and shared hydration helpers | `chat.rs`; wire snapshots/pages: `../local_agent/sessions.rs` |
-| Sidecar validation and compaction lookup | `metadata.rs` |
-| Retention and worktree scope | `prune.rs`, `scope.rs` |
-| Storage preparation | `store.rs` |
-| Export destinations, discovery and archive writing | `export.rs`, `export/discovery.rs`, `export/archive.rs` |
-| Prompt targets and recoverable rewind forks | `rewind.rs` |
+| Create/open/list and writer admission | `manager.rs`, `writer.rs` |
+| IDs, tolerant reads, append outcomes | `read.rs`, `write.rs` |
+| Usage and preferences | `usage.rs`, `usage_recorder.rs`, `preferences.rs` |
+| Neutral presentation/history hydration helpers | `chat.rs`; wire pages: `../local_agent/sessions.rs` |
+| Sidecars, retention and worktree scope | `metadata.rs`, `prune.rs`, `scope.rs` |
+| Preparation/export | `store.rs`, `export.rs`, `export/{discovery,archive}.rs` |
+| Rewind forks and retained-prefix checkpoints | `rewind.rs`, `effects.rs`, `task_scope.rs` |
 
-## Local rules
+## Local contracts
 
-- Validate session ids before constructing paths. A new session may have no JSONL file until its first append.
-- Use `Session::append_with_outcome`; `append_owned_batch` owns validation, redaction, locking, writes, rollback and metadata updates. Distinguish rolled-back from uncertain outcomes.
-- Metadata markers include session id, schema, file length and modification time. Rebuild stale sidecars from JSONL.
-- Read limits count original line bytes. Tolerant diagnostics report line numbers and safe errors, never malformed line contents. Unknown event kinds stay readable; provider replay selection belongs to `../context/replay.rs`.
-- Chat projection reconciles chunks/final output before redaction/chunking, excludes internal prompts and private provider records, and summarizes tools without raw bodies. Snapshot IDs are revision-scoped; file mutation invalidates wire pages. Keep TUI state and provider replay separate.
-- Writer leases are separate from retention protection. Admission retains them in `Session` clones through worker cleanup. Lock order is writer, activation, append; nested work reuses admission. Pruning removes metadata sidecars only after successful session deletion.
-- Keep linked-worktree normalization in `scope.rs` and deletion in `prune.rs`.
-- Title recording belongs here, provider/background work in `../session_titles.rs`. Best-effort title/cache failures cannot replace required append outcomes.
-- Export owns cancellation and destination checks; do not bypass them with direct archive writes.
-- Usage checkpoints cover only removed JSONL prefixes. Retain active-run records so suffix snapshots replace partial usage without double counting. Missing/unfinished request usage stays incomplete.
-- `effects.rs` folds structured mutation evidence only from the removed prefix into `execution_effects` checkpoints. Preserve observations after restores; clean diffs and model summaries cannot erase them. Keep samples bounded and missing legacy evidence explicitly incomplete. Shell calls do not prove their filesystem effects.
-- `task_scope.rs` preserves original delegated input and acknowledged steering outside summaries. Fold only the removed prefix into versioned checkpoints; missing/invalid required policy blocks execution. Runtime scope caches are derived, and steering must validate before required append and update only after success.
-- Rewind forks copy the ordered prefix before a retained prompt, remap top-level session ids and use normal durable batches. Preserve event-count compaction cutoffs; prompt numbering follows compaction aggregate counts. Never truncate source JSONL. Unsent rewind prompts are local diagnostic metadata, not provider replay.
+- Validate IDs before constructing paths; new sessions may lack JSONL until first append. Use `Session::append_with_outcome`; `append_owned_batch` owns validation, redaction, locking, writes, rollback and metadata. Distinguish rolled-back from uncertain outcomes.
+- Metadata validates session ID/schema/file length/modification time; stale sidecars rebuild from JSONL. Read limits count original line bytes, tolerant errors expose line numbers/safe errors rather than malformed content, unknown kinds remain readable. Provider replay belongs to context.
+- Chat projection reconciles final/chunk output before redaction/chunking, excludes internal prompts/private provider records and summarizes tools without raw bodies. Snapshot IDs are revision-scoped; mutation invalidates wire pages. This is separate from TUI state and provider replay.
+- Writer leases differ from retention protection and stay in `Session` clones through cleanup. Lock order: writer → activation → append; nested work reuses admission. Delete sidecars only after successful session deletion.
+- Worktree normalization belongs in `scope.rs`, deletion in `prune.rs`. Title records belong here, provider/background work in `../session_titles.rs`; best-effort title/cache failures cannot replace required append outcomes.
+- Export owns cancellation and destination validation; no direct archive-write bypass.
+- Usage checkpoints cover only removed prefixes. Retain active-run records so suffix snapshots replace partial usage without double counting; missing/unfinished request usage remains incomplete.
+- `effects.rs` folds removed-prefix structured mutation evidence into bounded `execution_effects`. Restores/clean diffs/model summaries cannot erase observations; legacy missing evidence is incomplete and shell calls do not prove writes.
+- `task_scope.rs` retains original delegated input and acknowledged steering outside summaries. Fold only removed prefixes into versioned checkpoints; missing/invalid required policy blocks execution. Scope caches are derived; validate steering before required append and update only after success.
+- Rewind copies ordered prefix before retained prompt into a new fork, remaps top-level session IDs and uses durable batches; never truncates source JSONL. Preserve event-count cutoffs and aggregate prompt numbering. Unsent rewind prompts remain local diagnostic metadata.

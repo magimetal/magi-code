@@ -1,39 +1,32 @@
 # Provider guide
 
-Owns provider construction, request formats, HTTP transport, catalogs, and stream parsing.
+Provider construction, request serialization, HTTP transport, catalogs and stream assembly.
 
 ## Where to look
 
-| Task | Path |
+| Change | Owner |
 | --- | --- |
-| Validate selection and construct providers | `factory.rs` |
-| Conversation and request types | `request.rs` |
-| Codex and compatible endpoints | `openai/codex.rs`, `openai/compatible.rs` |
-| Live Codex quota for `/usage` | `codex_usage.rs` |
-| Bodies, headers, model discovery | `openai/bodies.rs`, `openai/headers.rs`, `openai/catalog.rs` |
-| Anthropic Messages and parser | `anthropic.rs`, `anthropic/stream.rs` |
-| Claude subscription subprocess, loopback admission, inert MCP inventory, replay | `claude_subscription.rs`, `claude_admission.rs`, `claude_inert.rs`, `claude_projection.rs` |
-| Attempts, cancellation, semantic timeout | `openai_stream.rs` |
-| Blocking HTTP and byte-idle watchdog | `transport.rs` |
-| SSE framing and diagnostics | `sse.rs` |
-| Chat/Responses event assembly | `stream.rs`, `stream/chat_completions.rs`, `stream/openai_responses.rs` |
-| Inline calls and reasoning summaries | `stream/inline_tools.rs`, `stream/reasoning.rs` |
+| Selection validation and construction | `factory.rs` |
+| Request/conversation types | `request.rs`; shared `Provider` trait: `openai.rs` |
+| Codex/compatible endpoints | `openai/codex.rs`, `openai/compatible.rs` |
+| Bodies/headers/catalogs | `openai/{bodies,headers,catalog}.rs` |
+| Anthropic Messages | `anthropic.rs`, `anthropic/stream.rs` |
+| Claude CLI relay/admission/inert MCP/replay | `claude_subscription.rs`, `claude_admission.rs`, `claude_inert.rs`, `claude_projection.rs` |
+| Attempts/semantic timeout vs byte-idle transport | `openai_stream.rs` / `transport.rs` |
+| SSE and Chat/Responses assembly | `sse.rs`, `stream.rs`, `stream/` |
+| Duplicate-skill overlay / turn routing / live quota | `skill_projection.rs` / `codex_session.rs` / `codex_usage.rs` |
 
-## Local rules
+## Local contracts
 
-- Preparation selects the provider; the factory validates/builds it. The shared `Provider` trait lives in `openai.rs` despite the family-specific location.
-- Keep provider-family auth headers separate, and Chat Completions/Responses body builders distinct.
-- Claude subscription auth comes only from installed `claude` CLI. Keep `anthropic` API-key auth separate. Relay accepts one official Messages request, forwards native headers only in memory, and closes sockets and process tree on cancellation; never run tools in native MCP server. Preserve ordered host replay and validate complete upstream stop/usage before emitting events.
-- `openai/codex/web_search.rs` uses the existing Codex transport/auth-refresh path. Bound raw SSE, require `response.completed`, preserve citations and label synthesis separately from page content. Do not add an experimental search endpoint or Exa fallback.
-- Codex replay sanitization in `openai/bodies.rs` replaces null role-item content with a space, removes role-item `tool_calls`, and strips `id`/`status` from reasoning/function-call items. Retain function calls and outputs, including call identity.
-- Preparation gates primary reasoning updates. `ProviderConversationItem::ReasoningSelection` is local durable metadata; projection emits eligible ordered `configuration_update` items and preserves original effort. Body builders omit unprojected selections.
-- `skill_projection.rs` replaces only validated duplicate skill bodies in a request-owned overlay. Retain raw conversation storage, validate earlier witnesses against serializer call-ID filtering, and rebuild after conversation changes. No disk reads or cross-request availability state belong here.
-- Fast service-tier metadata alone is not semantic progress. Preserve call ids, partial arguments, response-item order and terminal events; bound SSE-event and argument buffers. Retry decisions belong above parsers.
-- Distinguish byte-idle transport failures from semantic-progress failures; use configured request timeouts rather than one assumed timeout for all workloads.
-- Redact catalog/wire diagnostics. Terminal streaming-redaction boundaries belong to output renderers, not parsers.
-- `codex_session.rs` owns turn-scoped routing and salted prefix diagnostics. Keep `session-id` stable per conversation, child identities distinct, and server turn state private, bounded, and unchanged across retries. Reset state across turns/account ownership changes; never persist routing values or salts. Diagnostics are local-only, not semantic progress.
-- Quota reads use stored Codex OAuth, bounded direct HTTP and one refresh on 401. Never substitute cached quota after failure.
+- Preparation selects provider; factory validates/builds it. Keep provider-family auth headers separate and Chat Completions/Responses body builders distinct.
+- Claude subscription authenticates only through installed `claude` CLI, separate from Anthropic API keys. Relay admits one official Messages request; native headers stay memory-only. Cancellation closes sockets/process tree; inert native MCP never executes tools. Validate complete upstream stop/usage before events and preserve ordered host replay.
+- Codex web search uses `openai/codex/web_search.rs` and existing transport/auth refresh. Bound raw SSE, require `response.completed`, retain citations and distinguish synthesis from page content. No experimental endpoint or Exa fallback.
+- Codex replay replaces null role content with space, removes role `tool_calls` and reasoning/function-call `id`/`status` while retaining calls/outputs and identity.
+- Preparation gates primary reasoning updates. Durable `ProviderConversationItem::ReasoningSelection` projects eligible ordered `configuration_update` items with original effort; body builders omit unprojected selections.
+- Duplicate-skill replacement is request-owned overlay with validated earlier witnesses and serializer call-ID filtering. Retain raw storage, rebuild after conversation changes; no disk reads or cross-request availability state.
+- Fast tier/routing diagnostics alone are not semantic progress. Preserve partial arguments, call IDs, response order and terminal events; bound event/argument buffers. Retry policy belongs above parsers.
+- Distinguish byte-idle from semantic-progress failure; honor workload-specific configured timeouts. Redact catalog/wire diagnostics; terminal streaming boundaries belong to output owners.
+- Codex routing is turn-scoped: conversation session ID stays stable, children distinct, server turn state private/bounded and unchanged across retries. Reset on turn/account changes; never persist state or salts. Prefix diagnostics are local-only.
+- Quota uses stored Codex OAuth, bounded direct HTTP and one refresh on 401; never substitute cached quota after failure.
 
-## Profiling
-
-`openai/profiling.rs` measures request-body construction without provider traffic. Shared parser workload: `../profiling/profile_harness/cpu.rs`. Measurements do not establish auth or stream correctness.
+Request-body profiling: `openai/profiling.rs`; shared parser workload: `../profiling/profile_harness/cpu.rs`. Neither establishes live auth/stream behavior.

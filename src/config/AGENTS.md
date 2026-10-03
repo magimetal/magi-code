@@ -1,44 +1,32 @@
 # Configuration guide
 
-Owns effective settings and storage paths. Provider credentials belong to `../auth/`.
+Effective settings and storage paths; provider credentials belong to `../auth/`.
 
 ## Where to look
 
-| Task | Path |
+| Change | Owner |
 | --- | --- |
-| Effective configuration and selection | `../config.rs` |
-| Home/project paths and storage | `paths.rs`, `settings_storage.rs` |
-| Settings facade | `settings.rs` |
-| Models and defaults | `settings/core.rs`, `settings/agent.rs`, `settings/providers.rs`, `settings/services.rs`, `settings/tools.rs` |
-| Side provider/model pair | `settings/agent.rs`, `../../docs/features/side-agent.md` |
-| Mutations and scoped writes | `settings/mutations.rs`, `settings/persistence.rs`, `settings/json.rs` |
-| Editor allowed fields and validated batch saves | `settings/editor.rs` |
-| Validation and wire representation | `settings/validation.rs`, `settings/wire.rs` |
-| Checked-in settings schema | `../../state/settings.schema.json` |
-| MCP definitions, expansion and approvals | `settings/mcp.rs` |
-| Credential storage and Codex refresh | `../auth/readiness.rs`, `../auth/codex_oauth.rs` |
-| Hooks and custom endpoints | `hooks.rs`, `custom_provider_config.rs` |
-| Global release-note seen versions | `release_notes.rs` (`welcome_release_notes_seen` in global settings) |
+| Effective resolution and selection | `../config.rs` |
+| Home/project paths and scoped JSON | `paths.rs`, `settings_storage.rs` |
+| Private settings modules/public reexports | `settings.rs` |
+| Models/defaults/validation/wire shape | `settings/{core,agent,providers,services,tools,validation,wire}.rs` |
+| Unknown-field-preserving writes and editor batches | `settings/{mutations,persistence,json,editor}.rs` |
+| MCP definitions and approvals | `settings/mcp.rs` |
+| Hooks/custom endpoints/release-note seen state | `hooks.rs`, `custom_provider_config.rs`, `release_notes.rs` |
+| Credential readiness/refresh | `../auth/readiness.rs`, `../auth/codex_oauth.rs` |
+| Checked-in schema | `../../state/settings.schema.json` |
 
-## Local rules
+## Local contracts
 
-- Keep settings implementations private behind `settings.rs` and its intentional re-exports.
-- Settings schema changes must keep `../../state/settings.schema.json` equal to `schemars::schema_for!(Settings)`; `checked_in_settings_schema_matches_generated_settings_schema` verifies parity.
-- `settings.json` is non-secret. Readiness inspection must not unexpectedly refresh credentials.
-- Mutation helpers preserve unknown fields rather than overwrite files with freshly serialized typed settings.
-- `/settings` accepts allowed paths only and patches changed fields into the latest scoped JSON under storage locks. Validate the complete merged result; image provider/model edits save together. Global editing excludes project overrides; project editing includes inherited values.
-- `agent.side.provider` and `agent.side.model` must both be set or both unset; validate/save them together. Unset inherits at side-session creation, not per turn. Settings edits require restart; side reset does not reload settings.
-- `agent.compaction.claude_subscription` owns independent CLI compaction thresholds and reserve. Claude input capacity is 202,000, independent of published windows; conversation capacity subtracts reserve when Claude subscription also compacts. Keep runner budgets, prompt border, and `magi_control.context_usage` consistent. Disallowing Claude compaction requires an explicit other-provider compaction model. See `../context/tokens.rs`, `settings/agent.rs`, and `../../docs/features/sessions-context-cache.md`.
-- Models saves `providers.catalog.disabled` as a scoped draft list. Preserve explicit empty project lists (overriding global exclusions), unknown catalog fields, and exclusions absent from the current catalog.
-- Code Mode tool exclusions live at `capabilities.tools.code_mode.disabled`, independent of direct exclusions. The nested Settings → Tools → Code Mode picker reuses the tool modal with a separate target; preserve scope and explicit empty project overrides.
-- `agent.fast`, `interface.appearance`, and `interface.tui.panel_layout` are global-only. Panel preferences have no Settings-modal controls; save only open order and pin flags, preserving unknown nested fields. Other editor Appearance fields under `interface.tui` support project overrides; consult `settings/persistence.rs`.
-- MCP definitions load from `root/.mcp.json` then exact-cwd `.mcp.json`; project entries replace whole same-name servers. Parse structural fields for all definitions; only enabled entries expand `${VAR}` / `${VAR:-default}` once and validate runtime fields. Disabled missing variables do not block loading; structural errors can. Ignore old settings definitions; do not migrate them automatically.
-- MCP defaults disabled. Only global `capabilities.mcp_approvals[canonical_source_path][name]` booleans approve servers, never project settings or definition `enabled`. Enabling validates the expanded winning definition before saving. Toggles apply next launch. Approval binds path/name, not fingerprints; edits at the same path/name retain it.
-- Keep refresh coordination in `../auth/codex_oauth.rs`; distinguish built-in credentials, custom environment references and explicit no-auth readiness.
-- Fresh login cannot inherit another account's refresh token.
-- Local login cancellation takes the commit's in-process auth lock before setting its flag; an unlocked store can race credential writes.
-- Long-lived preparation rereads Anthropic credentials so logout cannot leave a startup key usable. Environment-backed credentials remain process-owned.
-
-## Review boundaries
-
-Review merge precedence, unknown-field preservation, locks and credential resolution when changing configuration. Schema and runtime settings must stay aligned.
+- Settings implementations stay private behind `settings.rs`. Keep checked-in schema aligned with `schemars::schema_for!(Settings)` in `settings/persistence.rs`.
+- `settings.json` is non-secret. Readiness inspection must not unexpectedly refresh credentials. Mutation helpers preserve unknown JSON fields rather than reserialize typed settings over files.
+- `/settings` patches allowed changed paths into latest scoped JSON under locks, validating complete merged result. Image provider/model edits save together. Global editing excludes project overrides; project editing includes inherited values.
+- `agent.side.provider` and `agent.side.model` are both set or both unset and saved together. Unset inherits at side creation, not each turn; edits require restart and side reset does not reload settings.
+- Claude subscription has independent compaction thresholds/reserve under `agent.compaction.claude_subscription` and 202,000 input ceiling, independent of published windows. Reserve reduces conversation capacity when it also compacts; keep runner, prompt border and context-usage accounting consistent. Disabling its compaction requires explicit alternative provider/model. Contract: `../../docs/features/sessions-context-cache.md`.
+- Model exclusions use scoped `providers.catalog.disabled` drafts; preserve explicit empty project lists, unknown catalog fields and exclusions missing from current catalog.
+- `capabilities.tools.code_mode.disabled` is independent of direct exclusions. Nested Code Mode picker reuses tool modal with separate target; preserve scope and explicit empty project overrides.
+- `agent.fast`, `interface.appearance` and `interface.tui.panel_layout` are global-only. Panel layout has no Settings controls; save only open order/pin flags without discarding nested unknowns. Other `interface.tui` Appearance edits may be project-scoped; consult `settings/persistence.rs`.
+- Load MCP definitions from root `.mcp.json` then exact-cwd `.mcp.json`; same-name project entries replace whole servers. Parse all structural fields; expand enabled entries' environment variables/defaults once before runtime validation. Disabled missing variables cannot block loading, structural errors can. Do not migrate old settings definitions automatically.
+- MCP defaults disabled. Approval comes only from global `capabilities.mcp_approvals[canonical_source_path][name]` booleans, never project settings/definition `enabled`. Validate expanded winning definition before enabling; changes apply next launch. Approval binds path/name, not fingerprint.
+- Auth owns coordinated refresh; distinguish built-in credentials, custom environment references and explicit no-auth readiness. Fresh login cannot inherit another account's refresh token. Local login cancellation takes commit's in-process auth lock before setting flag.
+- Long-lived preparation rereads Anthropic credentials after logout; environment-backed credentials stay process-owned.

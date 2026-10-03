@@ -1,25 +1,25 @@
-# State agent guide
+# State guide
+
+Display reducers, activity relationships, pane focus and derived render caches.
 
 ## Where to look
 
-| Task | Location |
+| Change | Owner |
 | --- | --- |
-| `MissionControlState`, shared models, cache access | `../state.rs`, `transcript_cache.rs` |
-| Output events and streaming reconciliation | `output_events.rs` |
-| Activity graph and tool/subagent links | `activity_state.rs`; parent graph: `activity_state/parent_graph.rs`; child transcript ingestion: `activity_state/subagent_transcript.rs` |
-| Transcript navigation and selection | `transcript_state.rs` |
-| Prompt lifecycle and display commands | `prompt_state.rs`, `prompt_actions.rs` |
-| Modal selection/input models | `modal.rs`, `modal/` (provider login, pickers, previews, rewind and usage) |
-| Pane layout and focus | `layout.rs` |
-| Agent and provider-context views | `primary_agent_state.rs`, `subagent_viewer.rs`, `provider_context.rs` |
+| State facade/models/cache access | `../state.rs`, `transcript_cache.rs` |
+| Output application/stream reconciliation | `output_events.rs` |
+| Activity graph/tool/child links | `activity_state.rs`, `activity_state/{parent_graph,subagent_transcript}.rs` |
+| Transcript navigation/selection | `transcript_state.rs` |
+| Prompt lifecycle/display commands | `prompt_state.rs`, `prompt_actions.rs` |
+| Modal input/selection affordances | `modal.rs`, `modal/` |
+| Pane visibility/focus/pinning | `layout.rs` |
+| Primary/child/provider-context views | `primary_agent_state.rs`, `subagent_viewer.rs`, `provider_context.rs` |
 
 ## Local contracts
 
-- `apply_output_event` lives in `output_events.rs`, not the facade. Final assistant/thinking events reconcile text after dropped preview deltas.
-- Finish live redaction and control-sanitizer state at hard stream boundaries before appending unrelated rows; fragments must not cross messages.
-- Preserve activity ids used by tree selection, transcript links, and active-tool replacement. Explicit parents take precedence over inferred ancestry; reject cycles.
-- Invalidate affected transcript/activity caches when source rows change. Normalize tool indices, selected rows, and scroll offsets after removals or replacements.
-- `TranscriptEntries` owns row metadata and prunes it during append/removal. State handles selection and targeted render-cache eviction; activity ingestion refreshes typed tool/subagent cards.
-- The subagent viewer caches tabs, subtree cards, and row offsets. Reparenting invalidates old and new ancestry; keep visible-row rendering and bounded card projections.
-- Modal previews are navigation summaries; modal structs hold selection/input affordances, not ownership of their durable workflows.
-- Review reducer/transition ordering when changing these rules. Profiling helpers in `profiling_support.rs` stay outside production builds.
+- `apply_output_event` lives in `output_events.rs`, not facade. Final assistant/thinking events reconcile dropped previews. Finish redaction/control-sanitizer state at hard boundaries before unrelated rows; fragments cannot cross messages.
+- Preserve activity IDs for selection/transcript links/active-tool replacement. Explicit parent wins over inferred ancestry; reject cycles.
+- Source edits invalidate affected transcript/activity caches; normalize tool indices/selection/scroll after removals/replacements. `TranscriptEntries` owns and prunes row metadata; state owns selection/targeted cache eviction, activity ingestion refreshes typed cards.
+- Child viewer caches tabs/subtree cards/offsets. Reparenting invalidates old/new ancestry; retain visible-row rendering and bounded projection.
+- Modal previews summarize navigation; modal models hold input/selection affordances, not durable workflow ownership. Review reducer ordering when changing transitions.
+- `profiling_support.rs` stays outside production builds.

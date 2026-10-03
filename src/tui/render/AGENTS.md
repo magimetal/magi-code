@@ -1,27 +1,24 @@
-# Render agent guide
+# Render guide
+
+Draws supplied display state without applying workflow changes.
 
 ## Where to look
 
-| Task | Location |
+| Change | Owner |
 | --- | --- |
-| Frame drawing and shared pane helpers | `../render.rs` |
-| Transcript pane and scroll labels | `transcript.rs` |
-| Activity tree/detail projection | `activity.rs` |
-| Prompt, cursor, selection, completion overlay | `prompt.rs` |
-| Header and prompt footer | `header.rs`, `prompt/footer.rs` |
-| Shared modal shell, sizing and tabs | `../modal_container.rs` |
-| Top-modal dispatch and content geometry | `modals.rs` |
-| Subagent timeline and theme picker | `modals/subagent_viewer.rs`, `modals/theme.rs` |
-| Side-conversation renderer | `transcript_modal.rs` |
+| Frame/shared scroll/pane helpers | `../render.rs` |
+| Transcript and scroll labels | `transcript.rs` |
+| Activity tree/details | `activity.rs` |
+| Prompt/cursor/selection/completion | `prompt.rs` |
+| Header/footer | `header.rs`, `prompt/footer.rs` |
+| Top-modal dispatch/content geometry | `modals.rs`; shell: `../modal_container.rs` |
+| Subagent/theme/side views | `modals/subagent_viewer.rs`, `modals/theme.rs`, `transcript_modal.rs` |
 
 ## Local contracts
 
-- Keep layout deterministic for the supplied state and rectangle. Guard empty areas and use saturating coordinate/scroll arithmetic.
-- `render_scroll_view_persistent_impl` copies scroll state locally. Do not write widget-adjusted offsets back into application state while drawing.
-- The shared scroll renderer reserves its own gutter and disables native scrollbars so they cannot appear beneath the theme.
-- System-prompt source cards render only their visible viewport; loading/error messages and session previews use `render_text_scroll_view_with_theme`. Never allocate document-sized cell buffers for these views. Keep Ratatui wrapping, shared card heights, and existing plain-text trailing-line semantics; height and wrapped-prefix scans remain intentional.
-- Preserve windowed transcript projection. Card formatting belongs in `../transcript_cards/`; selection overlays belong in `../transcript_projection.rs`.
-- Reuse shared display roles for Markdown, code, diffs, and activity rather than parsing the same content per pane.
-- Modal geometry helpers also serve input hit testing. Update drawing and hit targets together, including tiny areas and list windows.
-- `draw_top_modal` follows `state.top_modal()`; modal renderers show workflow state rather than applying workflow changes.
-- Keep modal text bounded/redacted and help labels aligned with the input binding definitions.
+- Layout depends deterministically on supplied state/rectangle. Guard empty/tiny areas and saturate coordinate/scroll arithmetic; geometry helpers also serve input hit testing.
+- `render_scroll_view_persistent_impl` copies scroll state locally; widget-adjusted offsets never write back during draw. Shared renderer reserves gutter and disables native scrollbars beneath theme.
+- System-prompt source cards paint visible viewport only. Loading/errors/previews use `render_text_scroll_view_with_theme`, not document-sized cell buffers. Retain Ratatui wrapping, shared card heights and plain-text trailing-line semantics; height/wrapped-prefix scans remain intentional.
+- Keep windowed transcript projection; formatting belongs in `../transcript_cards/`, selection overlays in `../transcript_projection.rs`. Reuse semantic roles for Markdown/code/diffs/activity instead of repeated parsing per pane.
+- Drawing/hit targets/list windows share modal geometry, including tiny areas. `draw_top_modal` follows `state.top_modal()`; modal rendering displays workflow state rather than changing it.
+- Modal text remains bounded/redacted and help labels derive from input bindings.

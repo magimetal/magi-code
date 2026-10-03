@@ -1,39 +1,30 @@
-# Controller agent guide
+# Controller guide
+
+Owns UI loop, worker lifetimes, input-to-paint sequencing and workflow admission.
 
 ## Where to look
 
-| Task | Location |
+| Change | Owner |
 | --- | --- |
-| App ownership and main loop | `app.rs`, `app/run_loop.rs` |
-| Event application handoff | `drain.rs` (`DrainResult`, `DrainOutcome`) |
-| Post-drain processing and input-to-paint barriers | `app/drain_processing.rs` |
-| Frame rendering and prompt key bursts | `app/frame.rs`, `app/key_bursts.rs` |
-| Terminal capture and flush fence | `input_bridge.rs` |
-| Redraw, cursor timers, scroll coalescing | `pacing.rs` |
-| Actions and display effects | `app/actions.rs`, `app/reducer.rs`, `app/display_reducer.rs` |
-| Readiness and initial prompt | `app/startup.rs` |
-| Submission and run lifecycle | `app/submit.rs`, `app/workers.rs` |
-| Auth, theme, model catalog | `app/auth.rs`, `app/theme.rs`, `app/catalog.rs` |
-| Compaction, rewind, export | `app/compaction.rs`, `app/rewind.rs`, `app/export.rs` |
-| Scoped settings and global fast mode | `app/settings_persistence.rs`, `app/fast_mode_persistence.rs` |
-| Global header panel preferences | `app/panel_layout_persistence.rs` |
-| Session listing/pruning | `app/session_maintenance.rs` |
-| Idle restart and quota refresh | `app/updates.rs`, `app/codex_quota.rs` |
+| App/loop/frame/key bursts | `app.rs`, `app/{run_loop,frame,key_bursts}.rs` |
+| Event drain/post-drain barriers | `drain.rs`, `app/drain_processing.rs` |
+| Terminal capture/flush fence/pacing | `input_bridge.rs`, `pacing.rs` |
+| Actions/state/display effect split | `app/{actions,reducer,display_reducer}.rs` |
+| Readiness/submission/run lifecycle | `app/{startup,submit,workers}.rs` |
+| Auth/theme/catalog/compaction/rewind/export | Matching modules under `app/` |
+| Scoped settings/global fast/panel saves | `app/{settings_persistence,fast_mode_persistence,panel_layout_persistence}.rs` |
+| Session maintenance/update/quota | `app/{session_maintenance,updates,codex_quota}.rs` |
 
 ## Local contracts
 
-- Drain at most 128 events or 2ms per pass. Preserve `DrainResult`, input-to-paint barriers, and redraw decisions; input feedback must not wait behind unbounded backlog.
-- Normal-loop joins check `is_finished()` first. Match completion identities before replacing workers; queued completion markers can outlive their worker.
-- Session switching retains one finite event snapshot and drains it before live events under the same budget, never back into the channel. Switch results must match the pending request and session generation; rewind, export, and model selection also validate captured session context.
-- A queued initial prompt requires critical readiness, a painted frame, and the input flush fence. Decorative loads must not delay readiness.
-- Keep action/context values data-only; display commands belong in the display reducer.
-- Settings and session-maintenance workers retain join results independently of wake delivery. Footer branch refresh also retains a completion mailbox and the worker until finished.
-- Auth reads/removal share one worker. Apply reads only to matching modal state; removal blocks prompt admission. Shutdown may detach reads but must join removal.
-- Theme picker reopen reuses its in-flight catalog worker; allow one save worker. Match request ids and theme revisions, retain failed deliveries, bound shutdown catalog waits to 100ms each, and join persistence.
-- Fast-mode saves are global. Update memory only after persistence confirmation; retain delivery/join failures and block retries after restart-required failure.
-- Settings saves retain prior selections until success. Preserve scope checks and model-selection exclusion; refresh can fail after disk persistence succeeds, requiring restart.
-- Header panel changes save asynchronously after primary input reduction. Keep one save worker and one replaceable latest layout; shutdown joins the older write before saving the queued layout. Side input, focus, and scroll must not change preferences. Report save failures without reverting visible panels.
-- Session maintenance checks captured generation and never reopens a closed picker. Separate pruning from prompts/switches; retain the prune report if subsequent listing fails.
-- Modal scope changes preserve global/project separation and refresh disabled settings; bound and sanitize status text.
-- Update checks retain one timeout-bounded worker result outside the event queue. `/update` returns an idle restart request, not Cargo execution in the loop; restart data must not retain a session lease.
-- Codex quota refresh owns one join-result worker, including stored-auth checks. HTTP is activity-gated at five minutes and `/usage` shares pending work. Match the final request's account, not token revisions; account changes, logout, invalidation, and failure must clear stale indicators.
+- Drain at most 128 events or 2ms/pass. Preserve `DrainResult`/`DrainOutcome`, input-to-paint barriers and redraw decisions; backlog cannot indefinitely delay input feedback.
+- Normal-loop joins first check `is_finished()`. Match completion identity before replacing workers; wake markers can outlive workers. Retain join results independently of wake delivery, including settings/maintenance/footer-branch work.
+- Session switch drains retained finite snapshot before live events under same budget, never requeues. Match pending request/session generation; rewind/export/model actions also validate captured context.
+- Initial queued prompt requires critical readiness, painted frame and input flush fence; decoration cannot block readiness. Action/context values are data-only; display effects belong in display reducer.
+- Auth read/remove shares one worker; reads apply only to matching modal, removal blocks prompts. Shutdown can detach reads but must join removal.
+- Reopened theme picker reuses catalog work, with one save worker. Match request IDs/theme revisions, retain failed deliveries, cap shutdown catalog waits at 100ms each and join persistence.
+- Fast saves are global and update memory after confirmation; preserve delivery/join failures and block retries after restart-required failure. Settings retains prior selection until success; scope/model exclusion remains enforced. Disk save may succeed before refresh fails → restart required.
+- Panel saves occur asynchronously after primary input reduction: one worker plus one replaceable latest layout. Shutdown joins old write before queued save; side input/focus/scroll cannot alter preferences. Report errors without reverting visible panels.
+- Session maintenance validates captured generation and cannot reopen closed picker. Prune separates from prompt/switch admission; retain report if subsequent list fails. Scope switches preserve global/project separation and bounded/sanitized status.
+- Update keeps one timeout-bounded result outside queue; `/update` requests idle restart, never Cargo work in loop or a restart-held session lease.
+- Quota uses one join-result worker including stored-auth checks, activity-gated HTTP at five minutes; `/usage` shares pending work. Match final request account, not token revision; clear stale indicators on account change/logout/invalidation/failure.

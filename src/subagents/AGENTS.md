@@ -1,29 +1,26 @@
-# Subagents agent guide
+# Subagent guide
 
-Schedules child runs with separate cwd/session/activity state and bounded results.
+Bounded child runs with separate cwd/session/activity state and bounded results.
 
 ## Where to look
 
-| Change | Files |
+| Change | Owner |
 | --- | --- |
-| Dispatch, task/result shape, limits | `../subagents.rs`, `dto.rs` |
-| Inheritance and child paths | `config.rs`, `cwd.rs` |
-| Identity profiles | `profiles.rs` |
-| Worker scheduling and waiting | `scheduler.rs` |
-| Child runner, setup and bounded results | `worker.rs`, `worker/{child_agent,setup,results}.rs`; compaction and schemas: `worker/{compaction,schema}.rs` |
-| Selected-child steering, cancellation, retained input | `control.rs`, `worker.rs`, `../agent/steering.rs` |
-| Activity tree and structured output | `activity.rs`, `output_schema.rs` |
+| Dispatch/task/result shape and limits | `../subagents.rs`, `dto.rs` |
+| Inheritance and canonical child cwd | `config.rs`, `cwd.rs` |
+| Identity profile discovery | `profiles.rs` |
+| Scheduling/waiting | `scheduler.rs` |
+| Child runner/setup/results/compaction/schema | `worker.rs`, `worker/{child_agent,setup,results,compaction,schema}.rs` |
+| Selected-child steering/cancellation/recall | `control.rs`, `worker.rs`, `../agent/steering.rs` |
+| Activity tree and structured serialization | `activity.rs`, `output_schema.rs` |
 
 ## Local contracts
 
-- `dto.rs` caps tasks at 10 and concurrent workers at 4. Default depth is 2; maximum configurable depth is 4. Check depth before scheduling, including nested tool availability.
-- `resolve_child_cwd` canonicalizes before applying inherited absolute-path policy.
-- `SubagentTask.identity` selects a profile; `agent` is only a label/persona, never an inferred identity.
-- Profiles load from `$MC_HOME/subagents/*.md`; validate identity ids and reject symlinked profile files before prompt reads.
-- Inherit settings, hooks and tool restrictions; identity filtering must also affect the child provider schema.
-- `mode: inspect` is independent of identity and label. Persist the fixed task/tool ceiling before execution; see `../sessions/task_scope.rs` and `../tools/ceiling.rs`. Summaries and steering cannot upgrade it; use a separately authorized task.
-- Preserve stable `gN` result ids and the parent batch/task activity tree despite out-of-order completion.
-- `control.rs` keys controls by full runtime activity id, including ancestry. Its 64-entry registry refuses new controls rather than evicting unacknowledged input; completed controls with pending input remain recallable. Child cancellation must not cancel parent or siblings.
-- Child steering reuses agent continuation and durable append/acknowledgement boundaries. After compaction, pending steering precedes automatic `continue`; failed preparation releases unpersisted input for recall.
-- Preserve bounded output, truncation markers, session references and structured serialization. Child failures remain visible in batch summaries.
-- Never widen inherited cwd, tool, time, output, task or depth limits to make a child succeed.
+- `dto.rs` caps batches at 10 tasks and concurrency at 4; depth defaults to 2, configurable maximum 4. Check depth before scheduling and nested tool advertisement.
+- Canonicalize child cwd before inherited absolute-path policy. Inherit settings/hooks/tool restrictions; identity filtering must affect provider schemas too.
+- `SubagentTask.identity` selects profile; `agent` is label/persona, never inferred identity. Profiles come from `$MC_HOME/subagents/*.md`; validate IDs and reject symlinked profile files before reads.
+- `mode: inspect` is independent of identity/label. Persist fixed task/tool ceiling before execution through `../sessions/task_scope.rs` and `../tools/ceiling.rs`. Summaries/steering cannot upgrade it; require a separately authorized task.
+- Keep stable `gN` IDs and parent batch/task tree despite out-of-order completion. Bounded/truncated output, session references and child failures remain explicit in results.
+- Controls use full activity identity including ancestry. The 64-entry registry refuses new controls instead of evicting unacknowledged input; completed controls with pending input remain recallable. Child cancellation cannot cancel parent/siblings.
+- Steering uses agent continuation and durable append/acknowledgement. Pending steering precedes automatic `continue` after compaction; failed preparation releases unpersisted input for recall.
+- Never widen inherited cwd/tool/time/output/task/depth bounds to make child succeed.
