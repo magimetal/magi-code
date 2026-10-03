@@ -32,7 +32,6 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --locked --release --lib -- --ignored --list > "$RUNNER_TEMP/ignored-tests.txt"
-          # Exact selection excludes live/private tests and the known cursor failure.
           # Keep this list aligned with docs/features/ignored-tests.md.
           while IFS= read -r test_name; do
             grep -Fqx "$test_name: test" "$RUNNER_TEMP/ignored-tests.txt"

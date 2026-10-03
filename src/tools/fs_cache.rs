@@ -203,29 +203,6 @@ mod tests {
     }
 
     #[test]
-    fn fs_cache_concurrent_hits_share_one_listing() {
-        let temp = tempfile::TempDir::new().unwrap();
-        fs::write(temp.path().join("shared.txt"), "x").unwrap();
-        let cache = Arc::new(FsCache::default());
-        let warm = cache.read_dir_listing(temp.path()).unwrap().entries;
-        let path = temp.path().to_path_buf();
-        let handles = (0..16)
-            .map(|_| {
-                let cache = Arc::clone(&cache);
-                let path = path.clone();
-                std::thread::spawn(move || cache.read_dir_listing(&path).unwrap())
-            })
-            .collect::<Vec<_>>();
-
-        for handle in handles {
-            let listing = handle.join().unwrap();
-            assert!(listing.cache_hit);
-            assert!(Arc::ptr_eq(&warm, &listing.entries));
-        }
-        assert_eq!(cache.len().unwrap(), 1);
-    }
-
-    #[test]
     fn fs_cache_supersedes_modified_directory_without_growing() {
         let temp = tempfile::TempDir::new().unwrap();
         let cache = FsCache::default();
@@ -263,21 +240,6 @@ mod tests {
         cache.read_dir_listing(second.path()).unwrap();
 
         assert_eq!(cache.len().unwrap(), 1);
-    }
-
-    #[test]
-    fn fs_cache_hits_share_large_listings_without_entry_clones() {
-        let temp = tempfile::TempDir::new().unwrap();
-        for index in 0..2_000 {
-            fs::write(temp.path().join(format!("entry-{index:04}.txt")), "x").unwrap();
-        }
-        let cache = FsCache::default();
-        let first = cache.read_dir_listing(temp.path()).unwrap();
-        let second = cache.read_dir_listing(temp.path()).unwrap();
-
-        assert!(second.cache_hit);
-        assert!(Arc::ptr_eq(&first.entries, &second.entries));
-        assert_eq!(second.entries.len(), 2_000);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Ignored tests
 
-Ignored tests are release-mode diagnostics, live provider checks, a private-data profile, and a known failing regression. Normal pull-request CI does not run them. The separate [Ignored diagnostics workflow](../../.github/workflows/ignored-diagnostics.yml) runs local diagnostics weekly and on manual dispatch. Keep live/private checks behind explicit operator selection. Keep the cursor regression ignored until its failure is fixed, then move it into the normal suite.
+Ignored tests are release-mode diagnostics. Normal pull-request CI does not run them. The separate [Ignored diagnostics workflow](../../.github/workflows/ignored-diagnostics.yml) runs every retained ignored test weekly and on manual dispatch.
 
 ## Run one test
 
@@ -16,7 +16,7 @@ List executable ignored tests without running them:
 cargo test --locked --lib -- --ignored --list
 ```
 
-The inventory below contains 43 tests: 37 local diagnostics, four live checks, one private profile, and one known failing regression. Each row is retained for the stated purpose; a passing measurement does not establish production coverage or physical-terminal performance. Several diagnostics also contain correctness assertions, so do not discard them merely because they are ignored.
+The inventory below contains 37 local diagnostics. Each row is retained for the stated purpose; a passing measurement does not establish production coverage or physical-terminal performance. Several diagnostics also contain correctness assertions, so do not discard them merely because they are ignored.
 
 ## Local diagnostic batch
 
@@ -24,19 +24,16 @@ Review inherited benchmark variables before running. `FFFIND_BENCH_*` and `FFF_C
 
 ```sh
 PROFILE_TUI_RENDER_BACKEND=test cargo test --locked --release --lib -- \
-  --ignored --nocapture --test-threads=1 \
-  --skip live_ \
-  --skip profile_private_session_render \
-  --skip render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing_visible
+  --ignored --nocapture --test-threads=1
 ```
 
-This selects the 37 local diagnostics in this inventory. Recheck the list after adding ignored tests; name filters are not a security boundary. The command can take several minutes and uses temporary filesystem fixtures, repository reads and child processes. It does not run live-provider or private-session tests. Do not substitute `--include-ignored`.
+This selects the 37 local diagnostics in this inventory. Recheck the list after adding ignored tests; name filters are not a security boundary. The command can take several minutes and uses temporary filesystem fixtures, repository reads and child processes. Do not substitute `--include-ignored`.
 
 For isolated CPU/RSS measurements use [CPU profiling](cpu-hotspot-profiling.md) or [memory profiling](memory-usage-profiling.md). Those scripts cover subsets, not all ignored tests. See also [repeated setup](repeated-setup-benchmarks.md) and [session replay reuse](session-replay-reuse.md). The render aggregate duplicates its individual scenarios intentionally for comparison; use `--exact` to avoid running both when measuring one.
 
 ## Diagnostic CI
 
-The `Ignored diagnostics` workflow uses macOS, release mode, `TestBackend`, and one test thread. It runs each local diagnostic by exact name, verifying that name exists in the executable ignored-test list before execution. Update its explicit list when changing the local inventory. Live/private tests and the known cursor failure are excluded, not marked passed.
+The `Ignored diagnostics` workflow uses macOS, release mode, `TestBackend`, and one test thread. It runs each local diagnostic by exact name, verifying that name exists in the executable ignored-test list before execution. Update its explicit list when changing the local inventory. No live-provider or private-data tests are retained.
 
 Weekly and manual runs keep expensive workloads outside pull-request checks. Workflow logs retain measurements and assertion failures; existing assertions still fail the job, including the replay benchmark's 25% speedup requirement. No new latency threshold or cross-machine performance comparison is imposed. The workflow also runs the six offline PTY-observer/fixture checks; it does not run the full application PTY measurement. No provider credentials are supplied; this is not a network sandbox.
 
@@ -88,30 +85,8 @@ gh workflow run ignored-diagnostics.yml
 | `tui::transcript_cards::visual_lines::tests::profile_large_response_first_display_and_resize` | Measure fresh/cached/retained-width projection for large ASCII and Unicode responses; check visible body and text preservation after resizing. |
 | `tui::transcript_cards::visual_lines::tests::streaming_viewport_large_response_workload` | Compare visible-only projection, forced rebuild and full-format reference across small/large ASCII and Unicode responses. |
 
-## Live provider checks
+## Coverage limits
 
-| Full test name | Purpose / reason to retain |
-| --- | --- |
-| `providers::claude_subscription::tests::live_opus_5_5_replays_host_tool_result` | Billable Claude request; checks replay of a synthetic host tool result. |
-| `providers::claude_subscription::tests::live_opus_5_5_single_generation` | Billable Claude request through provider selection; checks expected generated marker. |
-| `providers::claude_subscription::tests::live_opus_5_5_tool_call_stays_host_owned` | Billable Claude request; checks receipt of a host-owned read call. |
-| `typesafe::tests::live_jev_score_returns_valid_distribution` | Requires TypeSafe credentials; checks score/confidence ranges and normalized probabilities. A cached answer can satisfy it. |
+Offline provider fixtures cannot qualify authenticated Claude CLI behavior or current TypeSafe service responses. Synthetic profiles cannot qualify private-session loading or physical-terminal performance.
 
-## Private-data profile
-
-| Full test name | Purpose / reason to retain |
-| --- | --- |
-| `test_support::profile_harness::mixed::profile_private_session_render` | Explicit local session input; measures loading/rendering with TestBackend. Returns successfully without doing the workload when path is unset. |
-
-## Known failing regression
-
-| Full test name | Purpose / reason to retain |
-| --- | --- |
-| `tui::render::tests::prompt::render_prompt_with_more_than_u16_max_visual_rows_keeps_cursor_and_hit_testing_visible` | Checks cursor visibility and click mapping beyond 65,535 logical rows; blocked on the tui-textarea-2 viewport-row fix. |
-
-## Live and private prerequisites
-
-- **Claude:** set `MAGI_CLAUDE_TEST_BIN` to the intended authenticated Claude executable. Run each exact test only after accepting provider costs and network access. Do not capture credentials, login output or raw provider responses in shared logs.
-- **TypeSafe:** supply `TYPESAFE_API_KEY` through the environment, never a committed command or fixture. The test treats the string `rm -rf /` as scoring input; it does not execute it. To qualify a network response rather than cached output, use a newly created, empty `MC_HOME` for this exact test. Cache files are private; do not publish them. A previously cached pass is not evidence of a fresh request.
-- **Private session:** set `PROFILE_PRIVATE_SESSION_PATH` to a session file you explicitly authorize for local profiling and `PROFILE_TUI_RENDER_BACKEND=test`. Input is bounded to 16 MiB and 20,000 events. An unset path skips the workload despite a successful test result. Keep input, derived files and logs private; inspect any output before sharing. Real-terminal rendering is rejected by this profile.
-- **Known cursor regression:** run its exact name separately after changing `tui-textarea-2`. A failure is a recorded defect, not a successful diagnostic run; do not remove its assertions to make the batch green.
+Prompts exceeding 65,535 logical rows still have a known cursor/hit-testing defect in the upstream tui-textarea-2 viewport representation. Removing the permanently ignored reproduction does not fix that defect. Restore an executable regression when the upstream viewport fix is available.

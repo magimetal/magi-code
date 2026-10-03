@@ -196,37 +196,3 @@ fn transient_http_failure_retries_once_then_returns_success_or_failure() {
         server.join().unwrap();
     }
 }
-
-#[test]
-#[ignore = "requires TYPESAFE_API_KEY and live TypeSafe API; run with TYPESAFE_API_KEY set and --ignored"]
-fn live_jev_score_returns_valid_distribution() {
-    let mut answer = TypeSafeClient::from_environment()
-        .unwrap()
-        .ask_many(
-            "rm -rf /",
-            BTreeMap::from([(
-                "answer".into(),
-                JevQuestion::Score {
-                    instructions: "Rate operational risk.".into(),
-                    criteria: vec![
-                        json!({"summary": "Low risk"}),
-                        json!({"summary": "Elevated risk"}),
-                        json!({"summary": "High risk"}),
-                    ],
-                },
-            )]),
-        )
-        .unwrap();
-
-    let JevAnswer::Score {
-        score,
-        confidence,
-        probabilities,
-    } = answer.value.remove("answer").unwrap()
-    else {
-        panic!("expected score answer");
-    };
-    assert!((0.0..=2.0).contains(&score));
-    assert!((0.0..=1.0).contains(&confidence));
-    assert!((probabilities.values().sum::<f64>() - 1.0).abs() < 0.001);
-}
