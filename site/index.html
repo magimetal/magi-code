@@ -168,7 +168,7 @@
       </section>
 
       <section class="section container" id="code-mode" aria-labelledby="code-mode-title">
-        <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">01 /</span> Code Mode</p><h2 id="code-mode-title">Batch tool calls <span class="accent-text">in one script.</span></h2></div><p>Opt in, and the agent can run a short JavaScript function that calls existing tools, then return only the results it needs.</p></div>
+        <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">01 /</span> Code Mode</p><h2 id="code-mode-title">Batch tool calls <span class="accent-text">in one script.</span></h2></div><p>Enabled by default, Code Mode lets the agent run a short JavaScript function that calls existing tools, then return only the results it needs.</p></div>
         <div class="code-mode-grid">
           <article class="showcase-card" data-reveal>
             <div class="card-copy"><span class="card-kicker">LIVE PROGRESS</span><h3>Follow each nested call.</h3><p>The card shows the script's intent and each tool call as it runs. Nested calls also appear in Activity Tree for closer inspection.</p></div>
@@ -215,7 +215,7 @@ grep ×1 · hash_edit ×3 · read ×3
             </figure>
           </article>
           <article class="showcase-card code-mode-notes" data-reveal>
-            <div class="card-copy"><span class="card-kicker">SAME GUARDRAILS</span><h3>No shortcut around approvals.</h3><p>Every nested call uses the normal tool path: approvals, hooks, cancellation, and session records. Execution time, memory, and output have configurable limits; waiting on tools does not use the script's time budget.</p><p class="fine-print">Not a transaction. Completed edits and commands stay applied after a later failure or cancellation, and the card says so. Off by default: enable under <code>/settings</code> → Tools → Code Mode, then restart.</p><a class="text-link" href="/docs/code-mode/">Read the Code Mode reference <span aria-hidden="true">→</span></a></div>
+            <div class="card-copy"><span class="card-kicker">SAME GUARDRAILS</span><h3>No shortcut around approvals.</h3><p>Every nested call uses the normal tool path: approvals, hooks, cancellation, and session records. Execution time, memory, and output have configurable limits; waiting on tools does not use the script's time budget.</p><p class="fine-print">Not a transaction. Completed edits and commands stay applied after a later failure or cancellation, and the card says so. Enabled by default unless explicitly disabled in settings. Change it under <code>/settings</code> → Tools → Code Mode, save, then restart.</p><a class="text-link" href="/docs/code-mode/">Read the Code Mode reference <span aria-hidden="true">→</span></a></div>
           </article>
         </div>
       </section>

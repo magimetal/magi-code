@@ -110,7 +110,7 @@ magi-code --provider claude-subscription --model claude-opus-5-5</code></pre><p>
         <div class="feature-guide-body">
           <div><h3>Control tools</h3><p>Use <code>/settings</code> → Tools to enable or disable tools at Global or Project scope. Path settings can permit or deny absolute paths for individual tools.</p></div>
           <div><h3>Inspect activity</h3><p>Tool cards appear in the transcript. Activity Detail shows status, submitted parameters, and bounded captured output. Start a prompt with <code>!</code> to run a shell command directly.</p></div>
-          <div><h3>Batch with Code Mode</h3><p>Opt in under <code>/settings</code> → Tools → Code Mode, then restart. The agent can run short JavaScript batches of tool calls with the same approvals, hooks, and records. Completed actions stay applied after a later failure.</p></div>
+          <div><h3>Batch with Code Mode</h3><p>Enabled by default unless explicitly disabled in settings. Enable or disable it under <code>/settings</code> → Tools → Code Mode, save, then restart. The agent can run short JavaScript batches of tool calls with the same approvals, hooks, and records. Completed actions stay applied after a later failure.</p></div>
           <div><h3>Set a safety boundary</h3><p>Shell guardrails are not an operating-system sandbox. Commands run with your account permissions. Use a container or virtual machine for repositories you do not trust.</p></div>
         </div>
         <div class="feature-playbook">

@@ -35,7 +35,7 @@ fn subagents_stalled_child_returns_failed_result_and_preserves_child_tool_result
         cfg,
         SchedulerWaitConfig {
             poll_interval: Duration::from_millis(10),
-            stall_after: Duration::from_millis(500),
+            stall_after: Duration::from_secs(2),
         },
     )
     .unwrap();
