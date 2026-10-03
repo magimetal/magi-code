@@ -6,10 +6,11 @@
 | --- | --- |
 | Shared facade and display limits | `../transcript_cards.rs` |
 | Card types and transcript/activity conversion | `projection.rs` |
-| Span cache, subagent grouping, tool adapters | `projection/` |
+| Span cache, subagent grouping, tool adapters | `projection/`; per-tool builders: `projection/tool_adapters/` |
 | Code Mode batch summaries and bounded nested-call progress | `projection/code_mode.rs` |
-| Wrapped visual lines and visible windows | `visual_lines.rs`, `visual_lines/` |
+| Wrapped visual lines and visible windows | `visual_lines.rs`; history: `visual_lines/scrollback.rs`; cards/body: `visual_lines/{card,body}.rs`; text spans: `visual_lines/{user_prompt,assistant,subagent,width}.rs` |
 | Display cells to source-text copy positions | `copy_mapping.rs` |
+| Visual-line types and copy byte ranges | `visual_lines/types.rs`, `visual_lines/copy_ranges.rs` |
 | Selection-aware orchestration | `../transcript_projection.rs` |
 
 ## Local contracts

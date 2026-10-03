@@ -16,7 +16,7 @@ Owns JSONL events, reads, metadata, retention, scope, and export.
 | Sidecar validation and compaction lookup | `metadata.rs` |
 | Retention and worktree scope | `prune.rs`, `scope.rs` |
 | Storage preparation | `store.rs` |
-| Export archive and destination checks | `export.rs` |
+| Export destinations, discovery and archive writing | `export.rs`, `export/discovery.rs`, `export/archive.rs` |
 | Prompt targets and recoverable rewind forks | `rewind.rs` |
 
 ## Local rules

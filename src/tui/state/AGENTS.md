@@ -4,12 +4,12 @@
 
 | Task | Location |
 | --- | --- |
-| `MissionControlState`, shared models, cache access | `../state.rs` |
+| `MissionControlState`, shared models, cache access | `../state.rs`, `transcript_cache.rs` |
 | Output events and streaming reconciliation | `output_events.rs` |
-| Activity graph and tool/subagent links | `activity_state.rs` |
+| Activity graph and tool/subagent links | `activity_state.rs`; parent graph: `activity_state/parent_graph.rs`; child transcript ingestion: `activity_state/subagent_transcript.rs` |
 | Transcript navigation and selection | `transcript_state.rs` |
 | Prompt lifecycle and display commands | `prompt_state.rs`, `prompt_actions.rs` |
-| Modal selection/input models | `modal.rs` |
+| Modal selection/input models | `modal.rs`, `modal/` (provider login, pickers, previews, rewind and usage) |
 | Pane layout and focus | `layout.rs` |
 | Agent and provider-context views | `primary_agent_state.rs`, `subagent_viewer.rs`, `provider_context.rs` |
 
