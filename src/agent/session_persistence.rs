@@ -171,6 +171,23 @@ impl<'a> SessionPersistence<'a> {
         self.try_record(SessionEventKind::ProviderStreamTrace, payload, output_sink)
     }
 
+    pub(super) fn code_mode_budget(&self) -> anyhow::Result<Value> {
+        let Some(session) = self.session else {
+            return Ok(
+                serde_json::json!({"batch_history_bytes": null, "session_history_bytes": null}),
+            );
+        };
+        let bytes = session.history_bytes()?;
+        let budget = self.code_mode_history_budget.borrow();
+        Ok(serde_json::json!({
+            "batch_history_bytes": crate::code_mode::limits::budget_snapshot(
+                (crate::code_mode::limits::MAX_BATCH_HISTORY_BYTES - budget.remaining_bytes) as u64,
+                crate::code_mode::limits::MAX_BATCH_HISTORY_BYTES as u64,
+            ),
+            "session_history_bytes": crate::code_mode::limits::budget_snapshot(bytes, budget.max_session_bytes),
+        }))
+    }
+
     pub(super) fn record_required(
         &self,
         kind: SessionEventKind,
@@ -203,16 +220,25 @@ impl<'a> SessionPersistence<'a> {
                 session
                     .append_with_budget(event, &mut self.code_mode_history_budget.borrow_mut())
                     .map_err(|error| {
-                        if matches!(
-                            error.downcast_ref::<crate::sessions::SessionAppendError>(),
-                            Some(crate::sessions::SessionAppendError::ByteLimitExceeded)
-                        ) {
-                            crate::code_mode::engine::ResourceLimitExceeded(
-                                "persisted history bytes",
+                        let limit = match error
+                            .downcast_ref::<crate::sessions::SessionAppendError>()
+                        {
+                            Some(crate::sessions::SessionAppendError::BatchByteLimitExceeded {
+                                ..
+                            }) => Some("batch persisted history bytes"),
+                            Some(
+                                crate::sessions::SessionAppendError::SessionByteLimitExceeded {
+                                    ..
+                                },
+                            ) => Some("session persisted history bytes"),
+                            _ => None,
+                        };
+                        match limit {
+                            Some(limit) => anyhow::Error::from(
+                                crate::code_mode::engine::ResourceLimitExceeded(limit),
                             )
-                            .into()
-                        } else {
-                            error
+                            .context(error.to_string()),
+                            None => error,
                         }
                     })?;
             }

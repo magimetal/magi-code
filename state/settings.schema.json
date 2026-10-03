@@ -321,7 +321,7 @@
       "description": "QuickJS heap and bridge budgets. Zero never means unlimited.",
       "type": "object",
       "properties": {
-        "max_inner_calls": { "type": "integer", "format": "uint", "default": 100, "minimum": 0 },
+        "max_inner_calls": { "type": "integer", "format": "uint", "default": 200, "minimum": 0 },
         "max_inner_result_bytes": { "type": "integer", "format": "uint", "default": 1048576, "minimum": 0 },
         "max_memory_bytes": { "type": "integer", "format": "uint", "default": 33554432, "minimum": 0 },
         "max_return_bytes": { "type": "integer", "format": "uint", "default": 262144, "minimum": 0 },
@@ -345,7 +345,7 @@
         "limits": {
           "$ref": "#/$defs/CodeModeLimits",
           "default": {
-            "max_inner_calls": 100,
+            "max_inner_calls": 200,
             "max_inner_result_bytes": 1048576,
             "max_memory_bytes": 33554432,
             "max_return_bytes": 262144,
@@ -1590,7 +1590,7 @@
             "disabled": [],
             "enabled": true,
             "limits": {
-              "max_inner_calls": 100,
+              "max_inner_calls": 200,
               "max_inner_result_bytes": 1048576,
               "max_memory_bytes": 33554432,
               "max_return_bytes": 262144,

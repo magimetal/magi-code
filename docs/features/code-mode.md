@@ -54,16 +54,41 @@ The SDK exposes:
 | `tools.search(query)` | Inventory entries matching all search words |
 | `tools.describe(name)` | Canonical definition, input parameters, available output schema; `null` when unavailable |
 | `tools.call(name, arguments)` | Protected structured result from normal guarded execution |
+| `tools.budget()` | Host-owned snapshot of remaining execution and history budgets |
 
 Built-in dispatch aliases also work with `describe` and `call`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. Calls execute sequentially; promises and `await` are unsupported. No convenience methods such as `tools.read`.
 
 QuickJS has no host filesystem, process, environment, network, Node module, or timer APIs. Host access requires SDK calls. Each call retains hooks, bash approvals, cancellation, path policy, LSP diagnostics, and session recording.
+
+### Remaining budgets
+
+`tools.budget()` returns `inner_calls`, `result_bytes`, `runtime_ms`, `memory_bytes`, `batch_history_bytes`, and `session_history_bytes`. Each contains `{used, limit, remaining}`. It also returns `inner_result_bytes_limit` and `return_bytes_limit`. History fields are `null` without session recording.
+
+Call, result-byte, runtime, memory, and batch-history budgets start fresh for every Code Mode call, including after a failed call. Session history is shared durable storage; earlier calls consume its space until compaction. History headroom is advisory: the next result's size and concurrent appends may change what fits. Memory is a point-in-time snapshot, not a reservation.
+
+Budget inspection consumes no tool-call allowance, aggregate result-byte allowance, or history records. Its computation, temporary allocations, and any snapshots retained by the script still consume time and memory.
+
+Check before starting another work unit and reserve calls for saving progress:
+
+```javascript
+let next = 0;
+while (next < paths.length && tools.budget().inner_calls.remaining > 1) {
+  const result = tools.call("read", {paths: [paths[next]]});
+  if (!result.success) return {next, error: result.error};
+  // Process result before advancing progress.
+  next++;
+}
+return {next, remaining: paths.length - next};
+```
+
+For editing workflows, checkpoint at a safe boundary and re-read affected files after interruption. More than one tool call may be needed per file. A remaining-call count does not guarantee enough time, memory, result space, or history space for that work unit.
 
 ## Results and completeness
 
 Successful calls return `{success: true, content: ...}`. Recoverable errors return `{success: false, error: {code, message}}`, sometimes with partial `content`. Check success before using fields.
 
 - `read`: `content.files` entries contain `path`, `text`, and `complete`. Text retains read anchors. Selectors that omit a prefix or suffix, byte limits, and aggregate omissions report incomplete coverage. Failed entries can include `error`.
+  Check `content.complete` or each entry's `complete`; never search file contents for truncation markers.
 - `find`: `content.files`, `complete`, `next_offset`, and `has_more`. Incomplete scans can have no next page; no next offset does not prove completeness.
 - Other built-ins: `content.text` contains their provider-safe text.
 - MCP: `content.content` holds protected blocks, `structuredContent` holds available protected JSON, and `complete` reports omissions. Image, audio, and resource bodies withheld by direct projection stay withheld; only block type and MIME information survive.
@@ -79,7 +104,7 @@ Configure under `capabilities.tools.code_mode.limits`. All values must be positi
 | Setting | Default | Allowed range |
 | --- | --- | --- |
 | `max_source_bytes` | 65,536 | 1 to 1,048,576 |
-| `max_inner_calls` | 100 | 1 to 1,000 |
+| `max_inner_calls` | 200 | 1 to 1,000 |
 | `max_runtime_ms` | 60,000 | 1 to 3,600,000 |
 | `max_memory_bytes` | 33,554,432 | 1,048,576 to 268,435,456 |
 | `max_inner_result_bytes` | 1,048,576 | 1 to 16,777,216 |
@@ -88,7 +113,7 @@ Configure under `capabilities.tools.code_mode.limits`. All values must be positi
 
 Memory accounting covers QuickJS parsing/execution, encoded bridge buffers, protected-result projections, and conservative reservations for JSON conversion storage. Many small JSON objects can exhaust memory before reaching byte limits. Native stack limit: 512 KiB. Host tools retain their existing limits; this is not a process-wide memory cap. Discovery responses count toward both single-result and aggregate SDK byte limits.
 
-Persisted nested records have a separate, fixed 4 MiB budget per batch. Nested appends also stop before session JSONL exceeds 16 MiB, leaving space below replay's 32 MiB ceiling for pending context, the outer result, and turn completion. Checks count serialized, redacted records, including call arguments, results, hooks, and context. A rejected call record prevents execution; a rejected result record leaves the recorded call's outcome unknown. The batch stops in either case; completed effects remain applied. Compact the session before continuing when its history limit is reached.
+Persisted nested records have a separate, fixed 8 MiB budget per batch. Nested appends also stop before session JSONL exceeds 32 MiB, leaving space below replay's 64 MiB ceiling for pending context, the outer result, and turn completion. Checks count serialized, redacted records, including call arguments, results, hooks, and context. A rejected call record prevents execution; a rejected result record leaves the recorded call's outcome unknown. The batch stops in either case; completed effects remain applied. Split remaining work into another call after batch-history exhaustion. Compact before continuing after session-history exhaustion; a smaller batch cannot restore session space.
 
 `max_runtime_ms` limits cumulative JavaScript execution and bridge conversion time, excluding time waiting for host tools. Its default is 60 seconds of computation, not a deadline for the whole batch. Each host tool keeps its own timeout; `bash` defaults to 600 seconds per command, also its maximum. Exhausting the JavaScript budget terminates the batch with a failed tool result so the agent can continue. User cancellation stops both the batch and the turn.
 
@@ -99,6 +124,8 @@ QuickJS checks computation and JavaScript serialization for interruption. Host c
 Code Mode is not a transaction. Completed edits, shell commands, and external actions remain applied after a later error, cancellation, limit, or failed return conversion. JavaScript `try/catch` cannot clear exhausted limits, cancellation, fatal hooks, or required session-write failures.
 
 Syntax and runtime errors include a redacted message, limited to 2,048 characters. Error getters are not evaluated. Non-string throws and unavailable messages receive a generic diagnostic.
+
+Terminated results include `error` and `recovery`. Call-limit errors report consumed calls and configured maximum; history-limit errors distinguish batch and session limits and report requested and remaining bytes. Recovery explains whether to split work, return less data, or compact. Inspect `execution` evidence and re-read affected files before continuing. Never replay the whole script automatically.
 
 The outer result contains `value`, `status`, and host-owned `execution` evidence. Missing return values become `null`. Script completion does not imply every inner call succeeded. Evidence includes successes, recoverable failures, unknown outcomes, changed-path samples, elapsed time, and required warnings. Action samples stop at 100 and changed-path samples at 50. Path counting retains up to 1,000 unique paths; `changed_paths_incomplete` indicates a lower-bound count. Shell and external effects may be untracked.
 
