@@ -245,6 +245,7 @@ pub(crate) struct SessionEvent {
     pub(crate) event_type: String,
     pub(crate) timestamp: DateTime<Utc>,
     pub(crate) session_id: String,
+    #[serde(default)]
     pub(crate) cwd: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) session_path: Option<PathBuf>,

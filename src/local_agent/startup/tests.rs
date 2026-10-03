@@ -87,7 +87,11 @@ fn admitted_headless_snapshot_runs_existing_provider_tool_continuation_and_histo
         &AgentCancellation::default(),
     )
     .unwrap();
-    let context = RuntimeContext { launch, policy };
+    let context = RuntimeContext {
+        launch,
+        policy,
+        attachment: None,
+    };
     let session = crate::sessions::SessionManager::new(paths.sessions)
         .create()
         .unwrap();

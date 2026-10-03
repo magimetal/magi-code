@@ -10,6 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Add explicit `serve --stdio` local-agent handshake/status/shutdown with bounded JSON framing and a new versioned protocol contract (#820).
 - Share configuration, instructions, skills, profile selection and approved strict MCP startup between Mission Control and local-agent children; add asynchronous readiness, safe startup errors and bounded cancellation/cleanup (#821). Session/history and turn/approval wire operations remain unavailable pending #822/#823.
+- Expose owned lazy session creation, exact-ID attachment and bounded revision-scoped chat-history pages for local clients. Preserve writer/active leases, recorded workspace identity, delegated scope and saved preferences; reject unsafe or over-budget history without fallback (#822).
 
 ## [0.96.0] - 2026-10-03
 

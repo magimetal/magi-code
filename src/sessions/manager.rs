@@ -131,6 +131,14 @@ impl PartialEq for Session {
 
 impl Eq for Session {}
 
+#[derive(Debug)]
+pub(crate) struct SessionWriterBusy;
+impl std::fmt::Display for SessionWriterBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("session is busy: another process owns the writer")
+    }
+}
+impl std::error::Error for SessionWriterBusy {}
 impl Session {
     pub(in crate::sessions) fn new(id: String, path: PathBuf) -> Self {
         let replay_state = replay_state_for_path(&path);
@@ -146,9 +154,9 @@ impl Session {
 
     pub(crate) fn admit_standalone_writer(mut self) -> anyhow::Result<Self> {
         if self.standalone_writer.is_none() {
-            let writer = self.try_frontend_writer()?.ok_or_else(|| {
-                anyhow::anyhow!("session is busy: another process owns the writer")
-            })?;
+            let writer = self
+                .try_frontend_writer()?
+                .ok_or_else(|| anyhow::Error::new(SessionWriterBusy))?;
             self.standalone_writer = Some(Arc::new(writer));
         }
         self.activate()
@@ -179,9 +187,8 @@ impl Session {
         if lease.is_none() {
             let target = active_lease_target(&self.path);
             *lease = Some(Arc::new(
-                CrossProcessFileLock::try_acquire(&target)?.ok_or_else(|| {
-                    anyhow::anyhow!("session is active in another process: {}", self.id)
-                })?,
+                CrossProcessFileLock::try_acquire(&target)?
+                    .ok_or_else(|| anyhow::Error::new(SessionWriterBusy))?,
             ));
         }
         Ok(())

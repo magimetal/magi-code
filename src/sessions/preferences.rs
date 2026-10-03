@@ -30,22 +30,40 @@ pub(crate) struct RestoredSessionPreferences {
     pub(crate) saved: SessionPreferences,
     pub(crate) config: EffectiveConfig,
     pub(crate) notice: Option<String>,
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "local-agent safe selection notice")
+    )]
+    pub(crate) selection_restored: bool,
 }
 
 pub(crate) fn restore(
     destination: &EffectiveConfig,
     saved: SessionPreferences,
 ) -> RestoredSessionPreferences {
-    let selection = crate::model_catalog::resolve_model_with_fast_service_tier(
+    match crate::config::read_settings(&destination.paths) {
+        Ok(settings) => restore_with_settings(destination, saved, &settings),
+        Err(error) => finish_restoration(destination, saved, Err(error)),
+    }
+}
+
+pub(crate) fn restore_with_settings(
+    destination: &EffectiveConfig,
+    saved: SessionPreferences,
+    settings: &crate::config::Settings,
+) -> RestoredSessionPreferences {
+    let selection = crate::model_catalog::resolve_model_with_settings(
         &destination.paths,
         &destination.auth_state(),
         &format!("{}/{}", saved.provider, saved.model),
+        settings,
     )
     .and_then(|(provider, model, notice, _)| {
-        let config = crate::config::load_effective_provider_selection(
+        let config = crate::config::load_effective_provider_selection_with_settings(
             &destination.paths,
             &provider,
             &model,
+            settings,
         )?;
         anyhow::ensure!(
             config.auth_state().is_ready(),
@@ -53,6 +71,15 @@ pub(crate) fn restore(
         );
         Ok((config, notice))
     });
+    finish_restoration(destination, saved, selection)
+}
+
+fn finish_restoration(
+    destination: &EffectiveConfig,
+    saved: SessionPreferences,
+    selection: anyhow::Result<(EffectiveConfig, Option<String>)>,
+) -> RestoredSessionPreferences {
+    let selection_restored = selection.is_ok();
     let (mut config, notice) = match selection {
         Ok(selection) => selection,
         Err(error) => (
@@ -71,5 +98,6 @@ pub(crate) fn restore(
         saved,
         config,
         notice,
+        selection_restored,
     }
 }

@@ -716,7 +716,16 @@ pub(crate) fn resolve_model_with_fast_service_tier(
     auth_state: &AuthState,
     model_id: &str,
 ) -> anyhow::Result<(String, String, Option<String>, Option<String>)> {
-    let (model_id, catalog) = switch_model_internal(paths, auth_state, model_id)?;
+    resolve_model_with_settings(paths, auth_state, model_id, &read_settings(paths)?)
+}
+
+pub(crate) fn resolve_model_with_settings(
+    paths: &McPaths,
+    _auth_state: &AuthState,
+    model_id: &str,
+    settings: &crate::config::Settings,
+) -> anyhow::Result<(String, String, Option<String>, Option<String>)> {
+    let (model_id, catalog) = switch_model_with_settings(paths, model_id, settings)?;
     let service_tier = resolve_codex_fast_service_tier_from_catalog_entries(
         model_id.provider(),
         model_id.model(),
@@ -735,11 +744,18 @@ fn switch_model_internal(
     _auth_state: &AuthState,
     model_id: &str,
 ) -> anyhow::Result<(ModelId, CatalogLoadResult)> {
+    switch_model_with_settings(paths, model_id, &read_settings(paths)?)
+}
+
+fn switch_model_with_settings(
+    paths: &McPaths,
+    model_id: &str,
+    settings: &crate::config::Settings,
+) -> anyhow::Result<(ModelId, CatalogLoadResult)> {
     let model_id = normalize_switch_model_id(ModelId::parse(model_id)?)?;
     crate::config::reject_retired_provider_selection(model_id.provider(), model_id.model())?;
     let normalized_model_id = model_id.to_string();
-    let settings = read_settings(paths)?;
-    if crate::config::disabled_model_ids_from_settings(&settings).contains(&normalized_model_id) {
+    if crate::config::disabled_model_ids_from_settings(settings).contains(&normalized_model_id) {
         anyhow::bail!("cannot select disabled model: {normalized_model_id}");
     }
     let catalog = if model_id.provider() == providers::CLAUDE_SUBSCRIPTION_PROVIDER {

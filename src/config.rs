@@ -280,17 +280,25 @@ pub(crate) fn load_effective_provider_selection(
     provider: &str,
     model: &str,
 ) -> anyhow::Result<EffectiveConfig> {
+    load_effective_provider_selection_with_settings(paths, provider, model, &read_settings(paths)?)
+}
+
+pub(crate) fn load_effective_provider_selection_with_settings(
+    paths: &McPaths,
+    provider: &str,
+    model: &str,
+    settings: &Settings,
+) -> anyhow::Result<EffectiveConfig> {
     reject_retired_provider_selection(provider, model)?;
-    let settings = read_settings(paths)?;
     let auth_file = read_auth(paths)?;
     let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
-    let (color_enabled, _) = resolve_output_style(&settings, None);
+    let (color_enabled, _) = resolve_output_style(settings, None);
     Ok(EffectiveConfig {
         provider: Some(provider.to_string()),
         model: Some(model.to_string()),
         no_color: !color_enabled,
         file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
-        custom_providers: settings.custom_providers,
+        custom_providers: settings.custom_providers.clone(),
         thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
         auth,
         paths: paths.clone(),

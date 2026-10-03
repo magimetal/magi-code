@@ -218,15 +218,11 @@ pub(crate) fn hydrate_session_history(
                 let assistant_timestamp = pending_assistant_timestamp
                     .take()
                     .unwrap_or(event.timestamp);
-                let cumulative_suffix = output_text.strip_prefix(&prior_assistant_chunk_text);
-                let text = if !prior_assistant_chunk_text.is_empty()
-                    && cumulative_suffix
-                        .is_some_and(|suffix| suffix.starts_with(&projected_assistant_chunk_text))
-                {
-                    cumulative_suffix.unwrap_or_default().to_string()
-                } else {
-                    output_text
-                };
+                let text = crate::sessions::chat::reconciled_assistant_output(
+                    &output_text,
+                    &prior_assistant_chunk_text,
+                    &projected_assistant_chunk_text,
+                );
                 projected_assistant_chunk_text.clear();
                 prior_assistant_chunk_text.clear();
                 if !text.is_empty() {
@@ -556,43 +552,9 @@ fn flush_pending_assistant_history(
     }
 }
 
-fn session_event_tool_call(event: &SessionEvent) -> Option<ToolCall> {
-    Some(ToolCall {
-        id: event.payload.get("id")?.as_str()?.to_string(),
-        name: event.payload.get("name")?.as_str()?.to_string(),
-        arguments: event
-            .payload
-            .get("arguments")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({})),
-    })
-}
-
-fn session_event_tool_result(
-    event: &SessionEvent,
-    tool_calls: &std::collections::HashMap<String, ToolCall>,
-) -> Result<(ToolCall, ToolResult), String> {
-    let result_value = event.payload.get("result").ok_or_else(|| {
-        "session replay warning: tool_result event missing result payload".to_string()
-    })?;
-    let result: ToolResult = serde_json::from_value(result_value.clone()).map_err(|_| {
-        "session replay warning: tool_result event has malformed result payload".to_string()
-    })?;
-    let call_id = event
-        .payload
-        .get("call_id")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
-    let call = tool_calls
-        .get(call_id)
-        .cloned()
-        .unwrap_or_else(|| ToolCall {
-            id: call_id.to_string(),
-            name: result.tool_name.clone(),
-            arguments: serde_json::json!({}),
-        });
-    Ok((call, result))
-}
+use crate::sessions::chat::{
+    tool_call as session_event_tool_call, tool_result as session_event_tool_result,
+};
 
 fn sanitized_payload_str(payload: &serde_json::Value, key: &str) -> Option<String> {
     payload
