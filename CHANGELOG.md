@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Extract view_image provider request builders and image encoding into a focused module (#672).
+
 - Extract appearance theme roles, styles and gradients into a focused module (#672).
 
 - Split Mission Control drain processing, prompt key bursts and frame rendering into focused modules (#672).
