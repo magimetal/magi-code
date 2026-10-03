@@ -67,12 +67,6 @@ use crate::{
 };
 use anyhow::Result;
 use crossbeam_channel::{Receiver, Sender, bounded};
-#[cfg(test)]
-pub(crate) use events::TuiOutputSink as PromptHistoryTestSink;
-#[cfg(test)]
-pub(crate) use prompt_history::{PromptHistory, PromptHistoryRecorder};
-#[cfg(test)]
-use std::fs;
 use std::{
     collections::VecDeque,
     panic,
@@ -510,11 +504,6 @@ pub(crate) fn rsplit_once_inline_separator(text: &str) -> Option<(&str, &str)> {
 pub(crate) fn normalize_inline_separators(text: &str) -> String {
     text.replace(LEGACY_PADDED_INLINE_SEPARATOR, PADDED_INLINE_SEPARATOR)
 }
-#[cfg(test)]
-const CANCEL_JOIN_GRACE_PERIOD: Duration = Duration::from_millis(50);
-#[cfg(test)]
-const WORKER_EXIT_JOIN_TIMEOUT: Duration = CANCEL_JOIN_GRACE_PERIOD;
-#[cfg(not(test))]
 const WORKER_EXIT_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 static NEXT_TUI_RUN_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -578,6 +567,3 @@ pub(crate) fn run_with_cleanup(
 
 mod controller;
 use controller::*;
-
-#[cfg(test)]
-mod tests;

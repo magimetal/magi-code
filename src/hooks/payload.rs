@@ -478,17 +478,6 @@ impl HookRuntime {
     }
 }
 
-#[cfg(all(test, unix))]
-impl HookRuntime {
-    pub(super) fn write_payload_ref_for_test(
-        &self,
-        body_text: &str,
-        root: PathBuf,
-    ) -> anyhow::Result<PathBuf> {
-        self.write_payload_ref_in_root(body_text, root)
-    }
-}
-
 fn hardened_payload_ref_dir(path: &Path, label: &str) -> anyhow::Result<PathBuf> {
     if fs::symlink_metadata(path)?.file_type().is_symlink() {
         anyhow::bail!("hook payload ref {label} is a symlink");

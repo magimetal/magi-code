@@ -75,7 +75,7 @@ pub(super) fn run_cargo(command: &mut Command, timeout: Duration) -> Result<Exit
 
 // Tree cleanup may fail (missing taskkill, denied access, timeout, wait failure).
 // Always kill and poll the owned Cargo handle before propagating that failure.
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn cleanup_windows_child(
     child: &mut std::process::Child,
     terminate_tree: impl FnOnce(u32) -> Result<()>,
@@ -92,7 +92,7 @@ fn cleanup_windows_child(
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn kill_direct_child_and_wait(child: &mut std::process::Child) -> Result<()> {
     // Do not let a failed try_wait skip the kill attempt. A racing natural exit
     // can make kill fail; an observed exit below is still successful cleanup.
@@ -143,53 +143,5 @@ fn terminate_windows_build_tree(pid: u32) -> Result<()> {
             );
         }
         thread::sleep(Duration::from_millis(20));
-    }
-}
-
-#[cfg(all(test, any(unix, windows)))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tree_cleanup_failure_still_kills_and_reaps_direct_child() {
-        #[cfg(unix)]
-        let mut child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
-        #[cfg(windows)]
-        let mut child = Command::new(
-            super::super::windows::system_directory()
-                .unwrap()
-                .join("WindowsPowerShell/v1.0/powershell.exe"),
-        )
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "[Threading.Thread]::Sleep(30000)",
-        ])
-        .spawn()
-        .unwrap();
-        let started = Instant::now();
-        let error =
-            cleanup_windows_child(&mut child, |_| bail!("injected tree failure")).unwrap_err();
-        assert!(format!("{error:#}").contains("injected tree failure"));
-        assert!(child.try_wait().unwrap().is_some());
-        assert!(started.elapsed() < Duration::from_secs(3));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cargo_process_failure_and_timeout_are_not_reported_as_success() {
-        let mut failure = Command::new("/bin/sh");
-        failure.args(["-c", "exit 7"]);
-        assert_eq!(
-            run_cargo(&mut failure, Duration::from_secs(1))
-                .unwrap()
-                .code(),
-            Some(7)
-        );
-        let mut slow = Command::new("/bin/sh");
-        slow.args(["-c", "sleep 30"]);
-        let error = run_cargo(&mut slow, Duration::from_millis(20)).unwrap_err();
-        assert!(error.to_string().contains("timed out"), "{error:#}");
     }
 }

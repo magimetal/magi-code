@@ -34,6 +34,3 @@ impl super::state::MissionControlState {
 }
 
 pub(crate) use crate::sessions::usage_recorder::SessionUsageRecorder;
-
-#[cfg(test)]
-mod tests;

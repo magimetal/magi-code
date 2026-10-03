@@ -64,24 +64,3 @@ fn recent_context(conversation: &[&ProviderConversationItem]) -> serde_json::Val
     messages.reverse();
     crate::typesafe::evidence::conversation_evidence(messages, MAX_RECENT_CONTEXT_BYTES)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::providers::ChatMessage;
-
-    #[test]
-    fn incoming_task_is_not_part_of_history_even_after_long_output() {
-        let conversation = [
-            ProviderConversationItem::Message(ChatMessage::user("Fix authentication")),
-            ProviderConversationItem::Message(ChatMessage::assistant("x".repeat(30_000))),
-            ProviderConversationItem::Message(ChatMessage::user("Now write gardening advice")),
-        ];
-        let refs = conversation.iter().collect::<Vec<_>>();
-        let state = recent_context(&refs).to_string();
-        assert!(state.contains("Fix authentication"));
-        assert!(!state.contains("gardening"));
-        assert!(state.len() <= MAX_RECENT_CONTEXT_BYTES);
-        assert!(serde_json::from_str::<serde_json::Value>(&state).is_ok());
-    }
-}

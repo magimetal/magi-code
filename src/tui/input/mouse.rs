@@ -905,6 +905,3 @@ fn transcript_text_cell(
     }
     Some((row - text_area.y, column - text_area.x, text_area))
 }
-
-#[cfg(test)]
-mod tests;

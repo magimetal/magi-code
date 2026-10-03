@@ -227,8 +227,6 @@ pub(crate) struct MissionControlApp {
     pub(crate) last_steering_pending_count: usize,
     pub(in crate::tui) worker: Option<WorkerState>,
     startup_cancel: Arc<AtomicBool>,
-    #[cfg(test)]
-    pub(crate) worker_start_gate: Option<Arc<std::sync::Barrier>>,
     startup_critical_event_sent: Arc<AtomicBool>,
     pub(crate) model_catalog_loading: bool,
     pub(crate) next_model_catalog_request_id: u64,
@@ -390,8 +388,6 @@ impl MissionControlApp {
             active_run: false,
             last_steering_pending_count: 0,
             worker: None,
-            #[cfg(test)]
-            worker_start_gate: None,
             model_catalog_loading: false,
             next_model_catalog_request_id: 0,
             next_usage_request_id: 0,
@@ -729,9 +725,4 @@ impl MissionControlApp {
 }
 
 #[cfg(test)]
-pub(super) mod tests;
-
-#[cfg(test)]
-mod test_support;
-#[cfg(test)]
-pub(crate) use test_support::*;
+pub(super) mod profiling;

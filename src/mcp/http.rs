@@ -31,10 +31,7 @@ use std::{
 use tokio::sync::watch;
 
 pub(crate) const MAX_MCP_HTTP_ERROR_BODY_BYTES: usize = 1024;
-#[cfg(not(test))]
 pub(crate) const MAX_MCP_HTTP_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
-#[cfg(test)]
-pub(crate) const MAX_MCP_HTTP_RESPONSE_BYTES: usize = 1024;
 const HEADER_MCP_SESSION_ID: &str = "Mcp-Session-Id";
 const HEADER_MCP_PROTOCOL_VERSION: &str = "MCP-Protocol-Version";
 const ACCEPT_POST: &str = "application/json, text/event-stream";
@@ -77,11 +74,6 @@ impl std::fmt::Debug for HttpConnection {
 }
 
 impl HttpConnection {
-    #[cfg(test)]
-    pub(crate) fn connect(config: &McpHttpServerConfig) -> McpResult<Self> {
-        Self::connect_named(None, config, None)
-    }
-
     pub(crate) fn connect_named(
         server_name: Option<&str>,
         config: &McpHttpServerConfig,
@@ -964,6 +956,3 @@ fn bound_text(text: &str, max: usize) -> String {
     bounded.push_str("...");
     bounded
 }
-
-#[cfg(test)]
-mod tests;

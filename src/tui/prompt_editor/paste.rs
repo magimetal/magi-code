@@ -199,18 +199,6 @@ impl PromptEditor {
         clamp_char_boundary(&visible, visible_cursor + (offset - expanded_cursor))
     }
 
-    #[cfg(test)]
-    pub(super) fn visible_bounds_for_expanded_range(
-        &self,
-        start: usize,
-        end: usize,
-    ) -> (usize, usize) {
-        (
-            self.visible_offset_for_expanded_offset(start, BoundaryBias::Backward),
-            self.visible_offset_for_expanded_offset(end, BoundaryBias::Forward),
-        )
-    }
-
     pub(super) fn update_atoms_for_visible_replacement(
         &mut self,
         old_start: usize,

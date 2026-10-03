@@ -101,16 +101,6 @@ pub(in crate::subagents) fn finish_failed_subagent(
     result
 }
 
-#[cfg(test)]
-pub(in crate::subagents) fn failed_result(
-    id: String,
-    task: SubagentTask,
-    cwd: PathBuf,
-    error: String,
-) -> SubagentTaskResult {
-    failed_result_with_session(id, task, cwd, None, None, error)
-}
-
 pub(in crate::subagents) fn failed_result_with_session(
     id: String,
     task: SubagentTask,

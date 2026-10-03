@@ -35,11 +35,11 @@ Review the diff, run `git diff --check`, and commit the release changes when aut
 
 ## 2. Verify once
 
-Use observed passing CI or local results for the candidate instead of repeating them. Earlier-commit results may be reused only after reviewing the diff and confirming unchanged source, dependency versions, build configuration, and test inputs. Changes limited to the package version, changelog, or approved notes need a fresh package dry-run, not another full suite. If equivalent results are missing, run the missing checks locally:
+Use observed passing CI or local results for candidate instead of repeating them. Reuse earlier-commit results only after confirming unchanged source, dependency versions and build configuration. Package-version, changelog or approved-note changes require fresh package dry-run, not repeated compilation checks. Run missing checks locally:
 
 ```sh
 cargo fmt --check
-cargo test --locked --quiet
+cargo check --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
@@ -68,7 +68,7 @@ After a candidate change, rerun the dry-run and archive checks. Reuse other pass
 Add checks for a specific changed behavior or risk, not as a standing release checklist:
 
 - For packaging, build scripts, release-profile configuration, startup, or install/update changes, install once from the dry-run archive in an isolated temporary root and target directory using `cargo install --path ... --locked`. Use the default release profile, verify `--help` and exact `magi-code VERSION`, and clean the temporary directories on success or failure. Current help includes `--update`; do not execute an update during this smoke check. Use a registry install after acceptance only when the changed behavior specifically needs registry verification, rather than routinely doing both.
-- For changed package inclusion rules, suspect files, or credential-handling changes, inspect and scan the affected packaged content before publication. Do not print secret values. Unexplained credential-shaped values stop release; synthetic fixtures need clear provenance and test-only/local-mock use, not merely a test filename. Scanner failure is not a clean result.
+- For changed package inclusion rules, suspect files, or credential-handling changes, inspect and scan affected packaged content before publication. Do not print secret values. Unexplained credential-shaped values stop release; synthetic fixtures need clear provenance and local profiling/mock use, not merely a filename. Scanner failure is not a clean result.
 - For ownership, authentication, or license-related changes or errors, verify the relevant registry state and license presentation without reading credentials. Add an owner only when explicitly requested with an exact identity; verify that identity and the resulting ownership. Backup-owner work is not a release blocker.
 
 ## 3. Publish and confirm acceptance

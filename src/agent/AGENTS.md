@@ -33,6 +33,6 @@ Owns run preparation, prompt/replay projection, provider turns, tools, and conti
 - Preserve raw tool content in local output and redact it through session storage. Provider-only exceptions include validated skill references (`../providers/skill_projection.rs`), prompt-injection projection, and empty failed grep/ffgrep diagnostics from stderr then stdout. Never rewrite stored results. Persist protected results as pending before network assessment, then append `ToolResultAssessment` with the same unique result id before delivery. Background session events may appear between those records.
 - Requests carrying skill-read provenance rebuild whole projected-request counts before budget checks. Anthropic-family usage calibration compares those projections, never raw suffixes. Claude subscription also enforces the uncalibrated local estimate before dispatch so transport overflow reaches automatic compaction.
 
-## Verification landmarks
+## Review boundaries
 
-`tests/session_replay/`, `tests/cancellation.rs`, and `tests/tools_continuation/` cover ordering and interruption. `runner/tests/` separates provider preparation, primary-agent prompts, compaction policy, preflight and continuation.
+Review persistence ordering, cancellation and continuation when changing runner behavior. Inherited compilation checks do not establish runtime correctness.

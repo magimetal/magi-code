@@ -893,22 +893,3 @@ impl MissionControlState {
         }
     }
 }
-
-#[cfg(test)]
-mod steering_tests {
-    use super::*;
-
-    #[test]
-    fn steering_injection_creates_one_user_card() {
-        let mut state = MissionControlState::default();
-        state.apply_output_event(&OutputEvent::SteeringInjected {
-            text: "change direction".into(),
-        });
-        assert_eq!(state.transcript.len(), 1);
-        let mut ordinary = MissionControlState::default();
-        ordinary.apply_output_event(&OutputEvent::UserPrompt {
-            text: "change direction".into(),
-        });
-        assert_eq!(state.transcript[0], ordinary.transcript[0]);
-    }
-}

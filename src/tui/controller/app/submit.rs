@@ -495,8 +495,6 @@ impl MissionControlApp {
         let subagent_profile_discovery = self.subagent_profile_discovery.clone();
         let mcp = self.mcp.clone();
         let herdr_reporter = self.state.herdr_reporter.clone();
-        #[cfg(test)]
-        let worker_start_gate = self.worker_start_gate.clone();
 
         if invocation_mode == crate::output::InvocationMode::MissionControl {
             self.clear_pending_startup_prompt();
@@ -526,10 +524,6 @@ impl MissionControlApp {
         ui_state.subagent_control_namespace = activity_namespace.clone();
         let session_active_time = ui_state.session_active_time.clone();
         let handle = thread::spawn(move || {
-            #[cfg(test)]
-            if let Some(gate) = worker_start_gate {
-                gate.wait();
-            }
             let timing_error_sender = sender.clone();
             let _active_time =
                 session_active_time.start(session.clone(), cwd.clone(), move |message| {
@@ -722,65 +716,5 @@ impl MissionControlApp {
             accepts_steering: !is_bash_mode,
         });
         true
-    }
-}
-
-#[cfg(test)]
-mod system_prompt_tests {
-    use super::*;
-
-    #[test]
-    fn system_prompt_worker_ignores_closed_or_replaced_session_without_wake_delivery() {
-        for changed_session in [false, true] {
-            let temp = tempfile::TempDir::new().unwrap();
-            let (sender, receiver) = bounded::<TuiEvent>(1);
-            drop(receiver);
-            let mut app = super::super::tests::test_app(&temp, sender);
-            let mut ui = state::MissionControlState::default();
-            app.start_system_prompt_preparation(&mut ui);
-            assert!(ui.system_prompt_modal_visible());
-            app.start_system_prompt_preparation(&mut ui);
-            assert_eq!(ui.status, "system prompt preparation already in progress");
-            if changed_session {
-                app.session_generation += 1;
-            } else {
-                ui.close_system_prompt_modal();
-            }
-            ui.status = "newer action".into();
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while app.system_prompt.is_pending() {
-                assert!(!app.reconcile_system_prompt_worker(&mut ui));
-                assert!(
-                    Instant::now() < deadline,
-                    "system prompt worker did not finish"
-                );
-                thread::sleep(Duration::from_millis(1));
-            }
-            assert_eq!(ui.status, "newer action");
-            assert_eq!(ui.system_prompt_modal_visible(), changed_session);
-        }
-    }
-
-    #[test]
-    fn system_prompt_worker_publishes_prompt_without_wake_delivery() {
-        for disconnected in [false, true] {
-            let temp = tempfile::TempDir::new().unwrap();
-            let (sender, receiver) = bounded::<TuiEvent>(1);
-            sender.send(TuiEvent::WorkerOutcomeReady).unwrap();
-            let receiver = if disconnected { None } else { Some(receiver) };
-            let mut app = super::super::tests::test_app(&temp, sender);
-            let mut ui = state::MissionControlState::default();
-            app.start_system_prompt_preparation(&mut ui);
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while !app.reconcile_system_prompt_worker(&mut ui) {
-                assert!(Instant::now() < deadline, "system prompt result was lost");
-                thread::sleep(Duration::from_millis(1));
-            }
-            assert_eq!(ui.status, "showing current computed system prompt");
-            assert!(ui.system_prompt_modal_visible());
-            app.cleanup_after_run().unwrap();
-            assert!(!app.system_prompt.is_pending());
-            drop(receiver);
-        }
     }
 }

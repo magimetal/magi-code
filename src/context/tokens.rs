@@ -115,11 +115,6 @@ pub(crate) struct ContextTokenCount {
     pub(crate) source: ContextUsageSource,
 }
 
-#[cfg(test)]
-pub(crate) fn estimate_provider_request_input_tokens(request: &ProviderRequest) -> usize {
-    project_provider_request_input_tokens("local-ai", request).tokens
-}
-
 pub(crate) fn project_provider_request_input_tokens(
     provider_id: &str,
     request: &ProviderRequest,

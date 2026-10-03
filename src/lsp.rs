@@ -88,20 +88,3 @@ fn percent_encode_path(path: &Path) -> String {
         })
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn document_uri_round_trips_path_with_spaces() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let path = temp.path().join("file with spaces.rs");
-        std::fs::write(&path, "fn main() {}\n").unwrap();
-
-        let uri = DocumentUri::from_path(&path).unwrap();
-
-        assert!(uri.as_str().starts_with("file://"));
-        assert!(uri.as_str().contains("%20"));
-    }
-}

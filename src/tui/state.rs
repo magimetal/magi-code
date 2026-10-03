@@ -772,7 +772,4 @@ fn short_session_id(session_id: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod test_support;
+mod profiling_support;

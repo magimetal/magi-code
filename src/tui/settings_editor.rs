@@ -12,9 +12,6 @@ mod render;
 use model_picker::{ModelChoice, ModelPicker};
 pub(crate) use render::{close_control_area, draw};
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) const TABS: &[&str] = &[
     "Context",
     "Agent settings",

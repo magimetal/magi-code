@@ -569,6 +569,3 @@ fn history_tool_activity_id(call: &ToolCall) -> String {
         call.id.clone()
     }
 }
-
-#[cfg(test)]
-mod tests;

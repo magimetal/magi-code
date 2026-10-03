@@ -1,13 +1,5 @@
 use super::*;
 
-#[cfg(test)]
-thread_local! {
-    static PROJECT_SPAN_VISITS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[cfg(test)]
-pub(super) mod test_support;
-
 pub(crate) struct ProjectedTranscriptCard {
     pub(crate) card: Arc<TranscriptCard>,
     pub(crate) first_entry_index: usize,
@@ -19,8 +11,6 @@ fn project_card_span(
     first: usize,
     end: usize,
 ) -> ProjectedTranscriptCard {
-    #[cfg(test)]
-    PROJECT_SPAN_VISITS.with(|count| count.set(count.get() + 1));
     let first_entry = state.transcript.get(first).expect("transcript entry");
     let mut content_marker = transcript_card_content_marker(state, first, first_entry);
     if first_entry.kind().is_thinking() && end > first + 1 {

@@ -155,22 +155,6 @@ pub(crate) fn write_catalog_cache(
     )
 }
 
-#[cfg(test)]
-pub(crate) fn write_catalog_cache_for_configured_provider(
-    paths: &McPaths,
-    provider: &str,
-    entries: &[ModelCatalogEntry],
-) -> anyhow::Result<()> {
-    if provider == "openai-codex" {
-        return write_catalog_cache(paths, provider, entries);
-    }
-    let settings = read_settings(paths)?;
-    let Some(custom) = settings.custom_providers.get(provider) else {
-        return write_catalog_cache(paths, provider, entries);
-    };
-    write_custom_provider_catalog_cache(paths, provider, custom, entries)
-}
-
 pub(super) fn write_custom_provider_catalog_cache(
     paths: &McPaths,
     provider: &str,

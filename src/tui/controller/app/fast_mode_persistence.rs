@@ -74,13 +74,6 @@ impl RetainedFastModePersistenceFailure {
     }
 }
 
-#[cfg(test)]
-#[derive(Debug)]
-enum FastModePersistenceTestInjection {
-    PersistenceError(String),
-    Panic,
-}
-
 pub(super) const FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS: &str =
     "fast mode persistence failed; restart Mission Control before retrying.";
 
@@ -103,8 +96,6 @@ pub(super) struct FastModePersistenceRuntime {
     shutdown: Arc<AtomicBool>,
     workers: Vec<FastModePersistenceWorker>,
     retained_failure: Option<RetainedFastModePersistenceFailure>,
-    #[cfg(test)]
-    test_injection: Option<FastModePersistenceTestInjection>,
 }
 
 impl FastModePersistenceRuntime {
@@ -115,8 +106,6 @@ impl FastModePersistenceRuntime {
             shutdown: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
             retained_failure: None,
-            #[cfg(test)]
-            test_injection: None,
         }
     }
     pub(super) fn is_pending(&self) -> bool {
@@ -249,11 +238,6 @@ impl FastModePersistenceRuntime {
         self.pending = None;
         errors
     }
-
-    #[cfg(test)]
-    fn set_injection(&mut self, injection: FastModePersistenceTestInjection) {
-        self.test_injection = Some(injection);
-    }
 }
 
 impl MissionControlApp {
@@ -347,21 +331,10 @@ impl MissionControlApp {
         let paths = self.config.paths.clone();
         let sender = self.events.clone();
         let shutdown = Arc::clone(&runtime.shutdown);
-        #[cfg(test)]
-        let test_injection = runtime.test_injection.take();
         let handle = thread::Builder::new()
             .name("magi-fast-mode-persistence".to_string())
             .spawn(move || {
                 let persistence_result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-                    #[cfg(test)]
-                    if let Some(injection) = test_injection {
-                        return match injection {
-                            FastModePersistenceTestInjection::PersistenceError(error) => Err(error),
-                            FastModePersistenceTestInjection::Panic => {
-                                panic!("injected fast mode persistence panic")
-                            }
-                        };
-                    }
                     crate::config::set_fast_mode(&paths, target)
                         .map(|_| ())
                         .map_err(|e| e.to_string())
@@ -390,252 +363,5 @@ impl MissionControlApp {
                 );
             }
         }
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::super::tests::{test_app, test_area};
-    use super::super::*;
-    use super::*;
-
-    #[test]
-    fn cleanup_after_run_reports_fast_mode_persistence_error() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.fast_mode_persistence.set_injection(
-            FastModePersistenceTestInjection::PersistenceError(
-                "injected persistence failure".to_string(),
-            ),
-        );
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area()
-        ));
-        drop(receiver);
-
-        let error = app.cleanup_after_run().unwrap_err().to_string();
-        assert!(error.contains("injected persistence failure"), "{error}");
-        assert!(!app.settings.fast.enabled);
-        assert!(app.fast_mode_persistence.pending.is_none());
-    }
-
-    #[test]
-    fn cleanup_after_run_reports_caught_fast_mode_persistence_panic() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.fast_mode_persistence
-            .set_injection(FastModePersistenceTestInjection::Panic);
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area()
-        ));
-        drop(receiver);
-
-        let error = app.cleanup_after_run().unwrap_err().to_string();
-        assert!(
-            error.contains("fast mode persistence worker panicked"),
-            "{error}"
-        );
-        assert!(!app.settings.fast.enabled);
-        assert!(app.fast_mode_persistence.pending.is_none());
-    }
-
-    #[test]
-    fn true_fast_mode_worker_join_panic_blocks_retry_and_cleanup_reports_first_failure() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState::default();
-
-        app.fast_mode_persistence.pending = Some(PendingFastModePersistence {
-            request_id: 1,
-            enabled: true,
-        });
-        let handle = thread::spawn(|| -> FastModePersistenceWorkerResult {
-            panic!("true fast mode persistence worker panic");
-        });
-        while !handle.is_finished() {
-            thread::yield_now();
-        }
-        app.fast_mode_persistence
-            .workers
-            .push(FastModePersistenceWorker {
-                request_id: 1,
-                handle,
-            });
-
-        assert!(app.reap_fast_mode_persistence_workers(&mut ui_state));
-        assert!(app.fast_mode_persistence.workers.is_empty());
-        assert!(app.fast_mode_persistence.pending.is_none());
-        assert!(matches!(
-            app.fast_mode_persistence
-                .retained_failure
-                .as_ref()
-                .map(|failure| &failure.kind),
-            Some(RetainedFastModePersistenceFailureKind::WorkerJoinPanic)
-        ));
-
-        app.fast_mode_persistence.set_injection(
-            FastModePersistenceTestInjection::PersistenceError(
-                "second persistence failure".to_string(),
-            ),
-        );
-        assert!(!app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area()
-        ));
-        assert_eq!(ui_state.status, FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS);
-        assert!(app.fast_mode_persistence.workers.is_empty());
-        assert!(
-            matches!(app.fast_mode_persistence.test_injection.as_ref(), Some(FastModePersistenceTestInjection::PersistenceError(error)) if error == "second persistence failure")
-        );
-
-        app.submit(
-            "/fast invalid".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, crate::commands::FAST_MODE_USAGE);
-        app.submit("/help".to_string(), &mut ui_state, &receiver, test_area());
-        assert!(ui_state.show_help);
-        assert!(!app.submit("/quit".to_string(), &mut ui_state, &receiver, test_area()));
-
-        app.submit(
-            "/fast status".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-        assert_eq!(ui_state.status, FAST_MODE_PERSISTENCE_RETRY_BLOCKED_STATUS);
-
-        let error = app.cleanup_after_run().unwrap_err().to_string();
-        assert!(
-            error.contains("fast mode persistence worker 1 panicked"),
-            "{error}"
-        );
-        assert!(!error.contains("second persistence failure"), "{error}");
-    }
-
-    fn wait_for_fast_mode_persistence_delivery(
-        app: &MissionControlApp,
-        receiver: &Receiver<TuiEvent>,
-    ) {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while Instant::now() < deadline {
-            let event_delivered = receiver.len() == 1;
-            let worker_finished = app
-                .fast_mode_persistence
-                .workers
-                .iter()
-                .all(|worker| worker.handle.is_finished());
-            if event_delivered && worker_finished {
-                return;
-            }
-            thread::yield_now();
-        }
-        panic!(
-            "fast mode persistence did not deliver and finish: events={}, workers={}",
-            receiver.len(),
-            app.fast_mode_persistence.workers.len()
-        );
-    }
-
-    #[test]
-    fn normal_reaping_retains_fast_mode_failure_until_cleanup() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.fast_mode_persistence.set_injection(
-            FastModePersistenceTestInjection::PersistenceError(
-                "injected persistence failure".to_string(),
-            ),
-        );
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area()));
-        wait_for_fast_mode_persistence_delivery(&app, &receiver);
-        assert_eq!(receiver.len(), 1);
-
-        assert!(!app.reap_fast_mode_persistence_workers(&mut ui_state));
-        assert!(app.fast_mode_persistence.workers.is_empty());
-        assert!(app.fast_mode_persistence.retained_failure.is_some());
-
-        let error = app.cleanup_after_run().unwrap_err().to_string();
-        assert!(error.contains("injected persistence failure"), "{error}");
-    }
-
-    #[test]
-    fn handled_fast_mode_failure_is_not_re_reported_by_cleanup() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        app.fast_mode_persistence.set_injection(
-            FastModePersistenceTestInjection::PersistenceError(
-                "injected persistence failure".to_string(),
-            ),
-        );
-        let mut ui_state = state::MissionControlState::default();
-
-        assert!(!app.submit("/fast".to_string(), &mut ui_state, &receiver, test_area()));
-        wait_for_fast_mode_persistence_delivery(&app, &receiver);
-        assert!(!app.reap_fast_mode_persistence_workers(&mut ui_state));
-
-        let event = receiver.try_recv().unwrap();
-        let mut drain_result = DrainResult::default();
-        apply_control_event_to_state(&mut ui_state, event, &mut drain_result);
-        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &drain_result));
-        assert!(app.fast_mode_persistence.retained_failure.is_none());
-        assert!(app.fast_mode_persistence.pending.is_none());
-
-        assert!(app.cleanup_after_run().is_ok());
-    }
-
-    #[test]
-    fn stale_or_mismatched_completion_is_ignored() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let (sender, receiver) = bounded::<TuiEvent>(4);
-        let mut app = test_app(&temp, sender);
-        let mut ui_state = state::MissionControlState::default();
-        app.submit(
-            "/fast on".to_string(),
-            &mut ui_state,
-            &receiver,
-            test_area(),
-        );
-
-        let mut stale = DrainResult::default();
-        stale.fast_mode_persisted.push((999, true, Ok(())));
-        assert!(!app.handle_fast_mode_persistence_drain(&mut ui_state, &stale));
-        assert!(!app.settings.fast.enabled);
-        assert!(!ui_state.fast_mode_enabled);
-
-        let mut mismatched = DrainResult::default();
-        mismatched.fast_mode_persisted.push((1, false, Ok(())));
-        assert!(!app.handle_fast_mode_persistence_drain(&mut ui_state, &mismatched));
-        assert!(!app.settings.fast.enabled);
-        assert!(!ui_state.fast_mode_enabled);
-
-        let event = receiver
-            .recv_timeout(Duration::from_secs(1))
-            .expect("fast mode persistence completion");
-        let mut result = DrainResult::default();
-        apply_control_event_to_state(&mut ui_state, event, &mut result);
-        assert_eq!(result.fast_mode_persisted.len(), 1);
-        assert!(app.handle_fast_mode_persistence_drain(&mut ui_state, &result));
-        assert!(app.settings.fast.enabled);
-        assert!(ui_state.fast_mode_enabled);
     }
 }

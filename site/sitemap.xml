@@ -28,7 +28,8 @@
   <url><loc>https://magi-code.app/docs/tool-output-measurement/</loc></url>
   <url><loc>https://magi-code.app/docs/prompt-construction/</loc></url>
   <url><loc>https://magi-code.app/docs/session-replay-reuse/</loc></url>
-  <url><loc>https://magi-code.app/docs/risk-based-testing/</loc></url>
+  <url><loc>https://magi-code.app/docs/verification/</loc></url>
+  <url><loc>https://magi-code.app/docs/profiling-benchmarks/</loc></url>
   <url><loc>https://magi-code.app/docs/duplicate-detection/</loc></url>
   <url><loc>https://magi-code.app/docs/prompt-cache-audit-scripts/</loc></url>
   <url><loc>https://magi-code.app/docs/cpu-hotspot-profiling/</loc></url>
@@ -64,6 +65,5 @@
   <url><loc>https://magi-code.app/docs/release-notes/0.95.3/</loc></url>
   <url><loc>https://magi-code.app/docs/release-notes/0.96.0/</loc></url>
   <url><loc>https://magi-code.app/docs/code-mode/</loc></url>
-  <url><loc>https://magi-code.app/docs/ignored-tests/</loc></url>
   <url><loc>https://magi-code.app/docs/local-agent-handoff/</loc></url>
 </urlset>

@@ -460,6 +460,3 @@ fn discover_token_endpoint(
         select_authorization_server(oauth.authorization_server.as_deref(), protected.as_ref())?;
     Ok(discover_authorization_server(&auth_server, client)?.token_endpoint)
 }
-
-#[cfg(test)]
-mod tests;

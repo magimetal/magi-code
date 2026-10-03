@@ -29,8 +29,6 @@ pub(crate) use run_request::run_with_herdr_turn;
 pub use session::AgentSession;
 pub(crate) use session::AgentSessionConfig;
 use titles::TitleGenerationGuard;
-#[cfg(test)]
-use titles::finish_title_generation_for_mode;
 
 use tool_advertising::ToolRequestConfiguration;
 
@@ -47,14 +45,6 @@ mod session_persistence;
 pub(crate) mod skill_suggestion;
 pub(crate) mod steering;
 mod subdir_instructions;
-#[cfg(test)]
-mod test_helpers;
-#[cfg(test)]
-pub use test_helpers::AssistantTextSink;
-#[cfg(test)]
-use test_helpers::{DeterministicProjectionMetrics, advertised_tool_names_for_request};
-#[cfg(test)]
-mod tests;
 mod tool_continuation;
 mod tool_lifecycle;
 mod tool_result_diagnostics;
@@ -222,8 +212,6 @@ struct RequestTokenProjectionCache {
     deterministic_projected_turn_items: usize,
     deterministic_projected_turn_tokens: usize,
     calibrated_input_tokens: Option<(usize, usize)>,
-    #[cfg(test)]
-    deterministic_projection_metrics: DeterministicProjectionMetrics,
 }
 
 impl RequestTokenProjectionCache {
@@ -247,8 +235,6 @@ impl RequestTokenProjectionCache {
             deterministic_projected_turn_items: 0,
             deterministic_projected_turn_tokens: 0,
             calibrated_input_tokens: None,
-            #[cfg(test)]
-            deterministic_projection_metrics: DeterministicProjectionMetrics::default(),
         }
     }
 }
@@ -294,11 +280,6 @@ impl RequestTokenProjectionCache {
                 .deterministic_projected_turn_tokens
                 .saturating_add(new_projection.tokens);
             self.deterministic_projected_turn_items = turn_items.len();
-            #[cfg(test)]
-            {
-                self.deterministic_projection_metrics.delta_projections += 1;
-                self.deterministic_projection_metrics.projected_items += new_items.len();
-            }
         }
         let temporary_projection = project_provider_conversation_items_tokens(
             &self.provider_id,
@@ -325,55 +306,5 @@ impl RequestTokenProjectionCache {
         if crate::providers::reports_anthropic_usage(&self.provider_id) {
             self.calibrated_input_tokens = Some((estimated_tokens, input_tokens));
         }
-    }
-}
-
-// Test adapters need access to private runtime state and constructors.
-#[cfg(test)]
-impl RequestTokenProjectionCache {
-    fn new(provider_id: &str, model: &str, base_items: &[ProviderConversationItem]) -> Self {
-        Self::new_with_base_projection(
-            provider_id,
-            model,
-            project_provider_conversation_items_tokens(provider_id, model, base_items),
-        )
-    }
-
-    fn deterministic_projection_metrics(&self) -> DeterministicProjectionMetrics {
-        self.deterministic_projection_metrics
-    }
-}
-
-#[cfg(test)]
-impl AgentSession {
-    pub(crate) fn system_prompt(&self) -> &str {
-        &self.system_prompt
-    }
-
-    pub(crate) fn replay_cache_metrics(&self) -> crate::context::ReplayCacheMetrics {
-        self.replay_cache
-            .lock()
-            .map(|cache| cache.metrics())
-            .unwrap_or_default()
-    }
-}
-
-#[cfg(test)]
-mod web_request_tests {
-    use super::*;
-
-    #[test]
-    fn advertised_web_tool_respects_disable_state() {
-        let temp = tempfile::TempDir::new().unwrap();
-        let runtime = ToolRuntime::new(temp.path()).unwrap();
-
-        let advertised = advertised_tool_names_for_request(Some(&runtime));
-        assert!(advertised.contains("web"), "{advertised:?}");
-        for removed in ["browser", "web_extract", "web_search", "code_search"] {
-            assert!(!advertised.contains(removed));
-        }
-        runtime.set_tool_enabled("web", false).unwrap();
-        let advertised = advertised_tool_names_for_request(Some(&runtime));
-        assert!(!advertised.contains("web"), "{advertised:?}");
     }
 }

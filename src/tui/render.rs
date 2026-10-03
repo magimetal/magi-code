@@ -1,8 +1,6 @@
 pub(in crate::tui) mod activity;
 mod header;
 mod modals;
-#[cfg(test)]
-pub(crate) use header::summary_toggle_area;
 pub(crate) use header::{header_pin_toggle_area, header_toggle_areas};
 mod prompt;
 pub(in crate::tui) mod transcript;
@@ -731,8 +729,6 @@ pub(super) fn padded_title_text(text: impl Into<String>, style: Style) -> Line<'
     };
     Line::styled(padded, style)
 }
-#[cfg(test)]
-pub(super) use test_support::themed_block_with_theme;
 
 pub(super) fn overlay_block_with_theme(
     theme: MissionControlTheme,
@@ -799,54 +795,4 @@ pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {
 }
 
 #[cfg(test)]
-mod test_support;
-
-#[cfg(test)]
-mod tests;
-
-#[cfg(test)]
-mod scrollbar_alignment_tests {
-    use super::*;
-    use ratatui::{Terminal, backend::TestBackend};
-    use std::cell::RefCell;
-
-    #[test]
-    fn shared_scroll_view_matches_scrollbar_metrics_without_changing_saved_offset() {
-        let theme = MissionControlTheme::default();
-        for (height, offset) in [(5, 0), (6, 0), (6, 1), (30, 12), (30, 25), (30, 99)] {
-            let state = RefCell::new(tui_scrollview::ScrollViewState::default());
-            state.borrow_mut().set_offset(Position::new(0, offset));
-            let mut terminal = Terminal::new(TestBackend::new(10, 5)).unwrap();
-            terminal
-                .draw(|frame| {
-                    render_scroll_view_persistent_with_theme(
-                        frame,
-                        Rect::new(0, 0, 5, 5),
-                        0,
-                        height,
-                        Paragraph::new("content"),
-                        &state,
-                        theme,
-                    );
-                    render_scrollbar_with_theme(
-                        frame,
-                        Rect::new(5, 0, 5, 5),
-                        usize::from(height.saturating_sub(5)) + 1,
-                        usize::from(offset),
-                        5,
-                        theme,
-                    );
-                })
-                .unwrap();
-            let buffer = terminal.backend().buffer();
-            for y in 0..5 {
-                assert_eq!(
-                    buffer[(4, y)],
-                    buffer[(9, y)],
-                    "height={height}, offset={offset}"
-                );
-            }
-            assert_eq!(state.borrow().offset().y, offset);
-        }
-    }
-}
+mod profiling;

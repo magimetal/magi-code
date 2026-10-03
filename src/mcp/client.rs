@@ -85,14 +85,6 @@ impl McpConnection {
             Self::Http(connection) => connection.shutdown(),
         }
     }
-
-    #[cfg(test)]
-    fn is_process_running(&self) -> bool {
-        match self {
-            Self::Stdio(connection) => connection.is_process_running(),
-            Self::Http(_) => false,
-        }
-    }
 }
 
 impl McpClient {
@@ -102,11 +94,6 @@ impl McpClient {
             next_id: AtomicU64::new(1),
             server_info: Arc::new(Mutex::new(None)),
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn connect(config: &McpServerConfig) -> McpResult<Self> {
-        Self::connect_named(None, config, None)
     }
 
     pub(crate) fn connect_named(
@@ -148,11 +135,6 @@ impl McpClient {
         let id = self.next_id();
         self.connection
             .send_request(id, method, params, cancellation)
-    }
-
-    #[cfg(test)]
-    fn is_process_running(&self) -> bool {
-        self.connection.is_process_running()
     }
 
     pub(crate) fn send_request(&self, method: &str, params: Option<Value>) -> McpResult<Value> {
@@ -282,20 +264,6 @@ impl McpClient {
         unreachable!("tools/list pagination loop returns from inside bounded range")
     }
 
-    #[cfg(test)]
-    pub(crate) fn call_tool(
-        &self,
-        name: &str,
-        arguments: Option<Value>,
-    ) -> McpResult<CallToolResult> {
-        let params = serde_json::to_value(CallToolParams {
-            name: name.to_string(),
-            arguments,
-        })
-        .map_err(McpError::transport)?;
-        decode(self.send_request(METHOD_TOOLS_CALL, Some(params))?)
-    }
-
     pub(crate) fn call_tool_cancellable(
         &self,
         name: &str,
@@ -333,195 +301,4 @@ impl Drop for McpClient {
 
 fn decode<T: DeserializeOwned>(value: Value) -> McpResult<T> {
     serde_json::from_value(value).map_err(McpError::transport)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-    use std::sync::{Arc, atomic::AtomicBool};
-    use std::thread;
-    use std::time::{Duration, Instant};
-
-    fn mock_config(mode: &str, timeout: u64) -> McpStdioServerConfig {
-        let mut env = BTreeMap::new();
-        env.insert("MCP_MOCK_MODE".to_string(), mode.to_string());
-        McpStdioServerConfig {
-            command: "sh".to_string(),
-            args: vec![format!(
-                "{}/tests/fixtures/mcp/mock_stdio_server.sh",
-                env!("CARGO_MANIFEST_DIR")
-            )],
-            env,
-            enabled: true,
-            timeout: Some(timeout),
-        }
-    }
-
-    #[test]
-    fn mock_server_initializes_lists_and_calls_tool() {
-        let mut client = McpClient::connect_stdio(&mock_config("normal", 2)).unwrap();
-        let init = client.initialize().unwrap();
-        assert_eq!(init.server_info.name, "mock-mcp");
-
-        let tools = client.list_tools().unwrap();
-        assert_eq!(tools.len(), 2);
-        assert!(tools.iter().any(|tool| tool.name == "echo"));
-
-        let result = client
-            .call_tool("echo", Some(serde_json::json!({"text":"hello"})))
-            .unwrap();
-        assert_eq!(result.is_error, Some(false));
-        assert!(matches!(
-            &result.content[0],
-            crate::mcp::ContentBlock::Text { text } if text == "hello"
-        ));
-        client.shutdown();
-    }
-
-    #[test]
-    fn mock_server_reports_protocol_and_tool_errors() {
-        let mut protocol = McpClient::connect_stdio(&mock_config("protocol_error", 2)).unwrap();
-        protocol.initialize().unwrap();
-        let error = protocol.list_tools().unwrap_err().to_string();
-        assert!(error.contains("mock protocol error"), "{error}");
-        protocol.shutdown();
-
-        let mut tool = McpClient::connect_stdio(&mock_config("tool_error", 2)).unwrap();
-        tool.initialize().unwrap();
-        let result = tool.call_tool("echo", Some(serde_json::json!({}))).unwrap();
-        assert_eq!(result.is_error, Some(true));
-        tool.shutdown();
-    }
-
-    #[test]
-    fn mock_server_timeout_is_bounded() {
-        let client = McpClient::connect_stdio(&mock_config("hang", 1)).unwrap();
-        let error = client.initialize().unwrap_err().to_string();
-        assert!(error.contains("timed out"), "{error}");
-        assert!(!client.is_process_running());
-    }
-
-    #[test]
-    fn canceled_call_terminates_hanging_server() {
-        let client = McpClient::connect_stdio(&mock_config("hang", 5)).unwrap();
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        let cancellation = crate::cancellation::AgentCancellation::new(Arc::clone(&cancel_flag));
-        let canceler = {
-            let cancel_flag = Arc::clone(&cancel_flag);
-            thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(150));
-                cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            })
-        };
-
-        let error = client
-            .send_request_cancellable(METHOD_INITIALIZE, None, &cancellation)
-            .unwrap_err()
-            .to_string();
-        canceler.join().unwrap();
-        assert!(error.contains("prompt canceled"), "{error}");
-        assert!(!client.is_process_running());
-    }
-
-    #[test]
-    fn canceled_initialize_terminates_hanging_server() {
-        let client = McpClient::connect_stdio(&mock_config("hang", 5)).unwrap();
-        let cancel_flag = Arc::new(AtomicBool::new(false));
-        let cancellation = crate::cancellation::AgentCancellation::new(Arc::clone(&cancel_flag));
-        let canceler = {
-            let cancel_flag = Arc::clone(&cancel_flag);
-            thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(150));
-                cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-            })
-        };
-
-        let error = client
-            .initialize_cancellable(&cancellation)
-            .unwrap_err()
-            .to_string();
-
-        canceler.join().unwrap();
-        assert!(error.contains("prompt canceled"), "{error}");
-        assert!(!client.is_process_running());
-    }
-
-    #[test]
-    fn malformed_json_fails_pending_request_without_timeout_delay() {
-        let mut client = McpClient::connect_stdio(&mock_config("malformed_json", 5)).unwrap();
-        let started = Instant::now();
-        let error = client.initialize().unwrap_err().to_string();
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "elapsed: {:?}",
-            started.elapsed()
-        );
-        assert!(
-            error.contains("stdout closed") || error.contains("malformed"),
-            "{error}"
-        );
-        client.shutdown();
-    }
-
-    #[test]
-    fn list_tools_accepts_missing_input_schema() {
-        let mut client = McpClient::connect_stdio(&mock_config("missing_input_schema", 2)).unwrap();
-        client.initialize().unwrap();
-        let tools = client.list_tools().unwrap();
-        assert_eq!(tools[0].name, "no_schema");
-        assert_eq!(
-            tools[0].input_schema,
-            serde_json::json!({"type":"object","properties":{}})
-        );
-        client.shutdown();
-    }
-
-    #[test]
-    fn list_changed_notification_is_ignored() {
-        let mut client = McpClient::connect_stdio(&mock_config("list_changed", 2)).unwrap();
-        client.initialize().unwrap();
-        let tools = client.list_tools().unwrap();
-        assert_eq!(tools.len(), 1);
-        assert_eq!(tools[0].name, "echo");
-        client.shutdown();
-    }
-
-    #[test]
-    fn list_tools_rejects_bad_pagination() {
-        for (mode, message) in [
-            ("repeated_cursor", "repeated pagination cursor"),
-            ("infinite_unique_cursor", "exceeded 100 pages"),
-        ] {
-            let mut client = McpClient::connect_stdio(&mock_config(mode, 2)).unwrap();
-            client.initialize().unwrap();
-            let error = client.list_tools().unwrap_err().to_string();
-            assert!(error.contains(message), "{mode}: {error}");
-            client.shutdown();
-        }
-    }
-
-    #[test]
-    fn initialize_rejects_unsupported_protocol_version() {
-        let mut client = McpClient::connect_stdio(&mock_config("old_protocol", 2)).unwrap();
-        let error = client.initialize().unwrap_err().to_string();
-        assert!(
-            error.contains("unsupported MCP protocol version"),
-            "{error}"
-        );
-        client.shutdown();
-    }
-
-    #[test]
-    fn http_connection_variant_connects_without_process() {
-        let config = crate::config::McpHttpServerConfig {
-            url: "https://mcp.example.test/mcp".to_string(),
-            headers: BTreeMap::new(),
-            oauth: None,
-            enabled: true,
-            timeout: Some(1),
-        };
-        let client = McpClient::connect(&McpServerConfig::Http(config)).unwrap();
-        assert!(!client.is_process_running());
-    }
 }

@@ -64,6 +64,4 @@ pub(crate) struct VisibleTranscriptVisualLines {
     pub(crate) scrollbar: TranscriptScrollbarMetrics,
     #[cfg(test)]
     pub(crate) has_overflow_above: bool,
-    #[cfg(test)]
-    pub(crate) visual_start_row: usize,
 }

@@ -48,11 +48,6 @@ impl ChildPipeWriter {
         // ChildStdin is unbuffered; there is nothing to flush on drop.
         check_deadline(deadline, cancellation)
     }
-
-    #[cfg(test)]
-    pub(crate) fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, ChildStdin>> {
-        self.0.lock()
-    }
 }
 
 fn check_deadline(

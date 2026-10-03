@@ -1,5 +1,3 @@
-#[cfg(test)]
-mod test_helpers;
 use crate::config::HerdrSettings;
 use serde::Serialize;
 #[cfg(unix)]
@@ -15,8 +13,6 @@ use std::{
     },
     time::{SystemTime, UNIX_EPOCH},
 };
-#[cfg(test)]
-use test_helpers::RecordingHerdrTransport;
 
 const SOURCE: &str = "custom:magi-code";
 const METADATA_SOURCE: &str = "custom:magi-code:metadata";
@@ -853,38 +849,5 @@ struct RealEnv;
 impl HerdrEnv for RealEnv {
     fn get_os(&self, key: &str) -> Option<OsString> {
         std::env::var_os(key)
-    }
-}
-
-#[cfg(test)]
-mod tests;
-
-// Test adapters need access to private runtime state and constructors.
-#[cfg(test)]
-impl HerdrOwner {
-    /// Test-only construction still returns the non-cloneable owner; tests must obtain a
-    /// reporting handle through [`Self::reporter`].
-    pub(crate) fn new_for_test() -> (Self, Arc<Mutex<Vec<String>>>) {
-        let lines = Arc::new(Mutex::new(Vec::new()));
-        let transport = Arc::new(RecordingHerdrTransport {
-            lines: Arc::clone(&lines),
-        });
-        (
-            Self::new_with_transport(
-                "pane-test".to_string(),
-                PathBuf::from("/tmp/herdr-test.sock"),
-                transport,
-            ),
-            lines,
-        )
-    }
-}
-
-#[cfg(test)]
-impl HerdrReporter {
-    /// Report the independent native session identity. Only the session ID is accepted and sent;
-    /// filesystem session paths are intentionally not part of this integration.
-    pub(crate) fn report_agent_session(&self, session_id: &str) {
-        self.report_agent_session_with_optional_source(session_id, None);
     }
 }

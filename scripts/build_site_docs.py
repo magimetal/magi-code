@@ -39,7 +39,7 @@ CATEGORIES: list[tuple[str, list[str]]] = [
         "tool-call-hooks", "jev-and-internal-tooling", "tool-output-measurement",
     ]),
     ("Maintainer references", [
-        "prompt-construction", "session-replay-reuse", "risk-based-testing",
+        "prompt-construction", "session-replay-reuse", "verification", "profiling-benchmarks",
         "duplicate-detection", "prompt-cache-audit-scripts", "cpu-hotspot-profiling",
         "memory-usage-profiling", "repeated-setup-benchmarks", "release-notes",
     ]),

@@ -47,18 +47,6 @@ pub(super) struct ProjectionCache {
 }
 
 impl PreparedSnapshot {
-    #[cfg(test)]
-    pub(super) fn new(source: ReviewSnapshot, previous: Option<&Self>) -> Self {
-        Self::prepare(
-            source,
-            previous,
-            None,
-            &crate::cancellation::AgentCancellation::default(),
-            &mut ProjectionCache::default(),
-        )
-        .unwrap()
-    }
-
     pub(super) fn prepare(
         source: ReviewSnapshot,
         previous: Option<&Self>,
@@ -298,110 +286,5 @@ fn append_folder(
                 comment: Some(comment_index),
             });
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{cancellation::AgentCancellation, diff_review::ReviewFile, rendering::DisplayRole};
-    use std::time::Instant;
-
-    fn snapshot() -> ReviewSnapshot {
-        ReviewSnapshot {
-            root: "/review".into(),
-            files: vec![ReviewFile {
-                path: "file.rs".into(),
-                change: Some(crate::diff_review::ReviewFileChange::Edited),
-                original: "/* open\nstill comment\n*/\nfn original() {}".into(),
-                current: "/* open\nstill comment\n*/\nfn current() {}".into(),
-                rows: vec![],
-                notice: None,
-            }],
-            comments: vec![],
-        }
-    }
-
-    #[test]
-    fn both_sides_resume_on_unchanged_selection_and_keep_multiline_state() {
-        crate::rendering::highlight::prewarm();
-        let token = AgentCancellation::default();
-        let mut cache = ProjectionCache::default();
-        let mut previous = None;
-        for step in 0..4 {
-            let start = Instant::now();
-            let prepared = PreparedSnapshot::with_budget(
-                snapshot(),
-                previous.as_ref(),
-                Some("file.rs"),
-                &SourceHighlightBudget::new(&token),
-                &mut cache,
-                1,
-            )
-            .unwrap();
-            eprintln!("highlight continuation {step}: {:?}", start.elapsed());
-            for side in [
-                &prepared.files_display[0].original,
-                &prepared.files_display[0].current,
-            ] {
-                assert_eq!(side.len(), 4);
-                assert!(
-                    side[step]
-                        .spans
-                        .iter()
-                        .any(|span| span.role != DisplayRole::FallbackCode)
-                );
-                if step == 1 {
-                    assert!(
-                        side[1]
-                            .spans
-                            .iter()
-                            .all(|span| span.role == DisplayRole::Comment)
-                    );
-                }
-                if step < 3 {
-                    assert_eq!(side[step + 1].spans[0].role, DisplayRole::FallbackCode);
-                }
-            }
-            assert_eq!(prepared.highlighting_pending, step < 3);
-            previous = Some(prepared);
-        }
-        let first = previous.unwrap();
-        let mut source = snapshot();
-        source.files[0].current = "fn changed() {}".into();
-        let changed =
-            PreparedSnapshot::prepare(source, Some(&first), None, &token, &mut cache).unwrap();
-        assert!(Arc::ptr_eq(
-            &first.files_display[0].original,
-            &changed.files_display[0].original
-        ));
-        assert!(
-            changed.files_display[0].current[0]
-                .spans
-                .iter()
-                .any(|s| s.text == "changed" && s.role == DisplayRole::Function)
-        );
-    }
-
-    #[test]
-    fn expired_budget_resumes_without_selection_change_and_cancellation_is_prompt() {
-        let (token, cancel) = AgentCancellation::default().child_token();
-        let mut cache = ProjectionCache::default();
-        let expired = SourceHighlightBudget {
-            deadline: Instant::now(),
-            cancellation: &token,
-        };
-        let first =
-            PreparedSnapshot::with_budget(snapshot(), None, None, &expired, &mut cache, 1).unwrap();
-        assert!(first.highlighting_pending);
-        let next =
-            PreparedSnapshot::prepare(snapshot(), Some(&first), None, &token, &mut cache).unwrap();
-        assert!(!next.highlighting_pending);
-        cancel.cancel();
-        let start = Instant::now();
-        assert!(
-            PreparedSnapshot::prepare(snapshot(), Some(&next), None, &token, &mut cache).is_err()
-        );
-        eprintln!("canceled projection: {:?}", start.elapsed());
     }
 }

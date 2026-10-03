@@ -892,5 +892,3 @@ fn all_line_numbers(text: &str) -> Vec<usize> {
     };
     (1..=count).collect()
 }
-#[cfg(test)]
-mod tests;

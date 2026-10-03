@@ -380,6 +380,3 @@ pub(crate) fn compact_historical_tool_output(
         "[historical replay compacted tool result: tool={tool_name} success={success} original_chars={original_chars} limit={REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT}]\n{prefix}\n[... historical replay output omitted ...]\n{suffix}"
     )
 }
-
-#[cfg(test)]
-mod tests;

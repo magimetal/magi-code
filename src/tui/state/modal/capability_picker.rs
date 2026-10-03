@@ -167,10 +167,6 @@ impl MissionControlState {
     pub(crate) fn close_skills_modal(&mut self) -> bool {
         self.modals.skills_modal.take().is_some()
     }
-    #[cfg(test)]
-    pub(crate) fn skills_modal_visible(&self) -> bool {
-        self.modals.skills_modal.is_some()
-    }
     pub(crate) fn skills_modal_up(&mut self, visible_rows: usize) -> bool {
         self.move_skill_selection(false, visible_rows)
     }
@@ -228,10 +224,6 @@ impl MissionControlState {
     pub(crate) fn close_mcp_modal(&mut self) -> bool {
         self.modals.mcp_modal.take().is_some()
     }
-    #[cfg(test)]
-    pub(crate) fn mcp_modal_visible(&self) -> bool {
-        self.modals.mcp_modal.is_some()
-    }
     pub(crate) fn mcp_modal_up(&mut self, visible_rows: usize) -> bool {
         self.move_mcp_selection(false, visible_rows)
     }
@@ -288,10 +280,6 @@ impl MissionControlState {
     }
     pub(crate) fn close_tools_modal(&mut self) -> bool {
         self.modals.tools_modal.take().is_some()
-    }
-    #[cfg(test)]
-    pub(crate) fn tools_modal_visible(&self) -> bool {
-        self.modals.tools_modal.is_some()
     }
     pub(crate) fn tools_modal_up(&mut self, visible_rows: usize) -> bool {
         self.move_tools_selection(false, visible_rows)
@@ -352,10 +340,6 @@ impl MissionControlState {
     }
     pub(crate) fn close_subagents_modal(&mut self) -> bool {
         self.modals.subagents_modal.take().is_some()
-    }
-    #[cfg(test)]
-    pub(crate) fn subagents_modal_visible(&self) -> bool {
-        self.modals.subagents_modal.is_some()
     }
     pub(crate) fn subagents_modal_up(&mut self, visible_rows: usize) -> bool {
         self.move_subagents_selection(false, visible_rows)

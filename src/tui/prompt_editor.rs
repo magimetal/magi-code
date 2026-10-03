@@ -11,8 +11,6 @@ use paste::PasteAtom;
 use paste::expand_visible_range_with_atoms;
 
 use cursor::byte_offset_for_char_column;
-#[cfg(test)]
-use cursor::move_textarea_cursor_to;
 
 use cursor::byte_offset_for_cursor;
 
@@ -164,13 +162,6 @@ impl PromptEditor {
         self.semantic_history.reset(self.semantic_snapshot());
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_with_visibility(text: &str, cursor: usize, visible: bool) -> Self {
-        let mut editor = Self::new(text, cursor);
-        editor.set_cursor_visible(visible);
-        editor
-    }
-
     /// Return the safe text currently displayed by the textarea. This is used
     /// for cursor and autocomplete offsets; it never contains a hidden paste
     /// payload.
@@ -199,11 +190,6 @@ impl PromptEditor {
 
     pub(crate) fn set_cursor_visible(&mut self, visible: bool) {
         self.cursor_visible = visible;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn cursor_visible(&self) -> bool {
-        self.cursor_visible
     }
 
     pub(crate) fn toggle_cursor(&mut self) {
@@ -384,29 +370,6 @@ impl PromptEditor {
         let result = self.move_to_byte_inner(byte, false);
         self.cursor_visible = true;
         movement_outcome(result)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn replace_byte_range(
-        &mut self,
-        start: usize,
-        end: usize,
-        replacement: &str,
-        _visible_rows: u16,
-        _wrap_width: u16,
-    ) -> PromptEditResult {
-        let replacement = match normalize_prompt_text_bounded(replacement) {
-            Ok(replacement) => replacement,
-            Err(result) => return result,
-        };
-        let text = self.text();
-        let start = clamp_char_boundary(&text, start);
-        let end = clamp_char_boundary(&text, end);
-        if start > end || (start == end && replacement.is_empty()) {
-            return PromptEditResult::Unchanged;
-        }
-        let (visible_start, visible_end) = self.visible_bounds_for_expanded_range(start, end);
-        self.replace_visible_byte_range_normalized(visible_start, visible_end, &replacement)
     }
 
     pub(crate) fn replace_visible_byte_range(
@@ -671,6 +634,3 @@ fn replacement_fits(current_len: usize, removed_len: usize, replacement_len: usi
 fn textarea_width_for_wrap(wrap_width: u16) -> u16 {
     wrap_width.saturating_add(1).max(1)
 }
-
-#[cfg(test)]
-mod tests;

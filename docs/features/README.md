@@ -54,8 +54,8 @@ This reference defines exact settings, limits, storage behavior, integration con
 
 - [Prompt construction](prompt-construction.md): how instructions and context become provider requests.
 - [Session replay reuse](session-replay-reuse.md): reuse replay data across requests.
-- [Risk-based testing](risk-based-testing.md): test commands, coverage priorities, and CI checks.
-- [Ignored tests](ignored-tests.md): per-test reasons, manual runners, and live/private prerequisites.
+- [Verification](verification.md): local compilation checks and CI policy.
+- [Profiling benchmarks](profiling-benchmarks.md): retained workloads, manual runners and measurement limits.
 - [Duplicate detection](duplicate-detection.md): find repeated code and documentation.
 - [Prompt-cache audit scripts](prompt-cache-audit-scripts.md): static checks and optional live cache checks.
 - [CPU hotspot profiling](cpu-hotspot-profiling.md): collect and compare CPU measurements.

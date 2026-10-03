@@ -786,6 +786,3 @@ fn truncate_chars(mut value: String, max_chars: usize) -> String {
     value.push('…');
     value
 }
-
-#[cfg(test)]
-mod tests;

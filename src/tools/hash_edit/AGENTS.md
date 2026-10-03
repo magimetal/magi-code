@@ -24,4 +24,4 @@ Anchored patches are parsed, prepared against snapshots, then committed through 
 - Preserve path checks, final-symlink rejection, locks, and atomic-write error handling on write/move/remove routes.
 - Keep recovery snapshots and diagnostics bounded. Syntax or recovery-marker changes require matching schema/prompt coverage in the parent layer.
 
-Use module tests and `../tests/edit_write.rs` for original-line addressing, stale recovery, and write-failure regressions.
+Review original-line addressing, stale recovery, and partial write-failure reporting when changing patch execution; inherited verification commands do not prove runtime correctness.

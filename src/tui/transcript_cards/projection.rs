@@ -28,7 +28,7 @@ pub(crate) use span_cache::{
 };
 
 #[cfg(test)]
-pub(crate) mod test_support;
+pub(crate) mod profiling_support;
 
 #[cfg(test)]
 thread_local! {

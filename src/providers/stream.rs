@@ -174,12 +174,6 @@ impl StreamParser {
     }
 
     #[cfg(test)]
-    pub(crate) fn with_gemma_inline_tool_calls_enabled(mut self) -> Self {
-        self.gemma_inline_tool_calls_enabled = true;
-        self
-    }
-
-    #[cfg(test)]
     pub(crate) fn push_chunk(&mut self, chunk: &str) -> anyhow::Result<Vec<ProviderEvent>> {
         Ok(self.push_chunk_outcome(chunk)?.events)
     }
@@ -743,6 +737,3 @@ fn parse_usage(value: &Value) -> Option<ParsedUsage> {
         },
     })
 }
-
-#[cfg(test)]
-mod tests;

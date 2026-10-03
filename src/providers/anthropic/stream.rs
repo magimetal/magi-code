@@ -535,6 +535,3 @@ fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
         )
     })
 }
-
-#[cfg(test)]
-mod tests;

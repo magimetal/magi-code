@@ -22,4 +22,4 @@
 - `TranscriptEntries` owns row metadata and prunes it during append/removal. State handles selection and targeted render-cache eviction; activity ingestion refreshes typed tool/subagent cards.
 - The subagent viewer caches tabs, subtree cards, and row offsets. Reparenting invalidates old and new ancestry; keep visible-row rendering and bounded card projections.
 - Modal previews are navigation summaries; modal structs hold selection/input affordances, not ownership of their durable workflows.
-- Extend the existing reducer/transition tests in `tests/` or the owning module when changing these rules.
+- Review reducer/transition ordering when changing these rules. Profiling helpers in `profiling_support.rs` stay outside production builds.

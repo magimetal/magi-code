@@ -5,64 +5,6 @@ use crate::tui::{
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
-#[cfg(test)]
-pub(in crate::tui) fn uncached_transcript_visual_lines(
-    state: &MissionControlState,
-    width: u16,
-) -> Vec<crate::tui::transcript_cards::TranscriptVisualLine> {
-    if let Some(selection) = state
-        .selection
-        .as_ref()
-        .filter(|selection| selection.pane == TuiPane::Transcript)
-        .and_then(|selection| selection.byte_range())
-    {
-        return selected_transcript_visual_lines(state, width, selection);
-    }
-
-    crate::tui::transcript_cards::visual_lines(state, width)
-}
-
-#[cfg(test)]
-pub(in crate::tui) fn uncached_transcript_lines(
-    state: &MissionControlState,
-    width: u16,
-) -> Vec<Line<'static>> {
-    uncached_transcript_visual_lines(state, width)
-        .into_iter()
-        .map(|line| line.line)
-        .collect()
-}
-
-#[cfg(test)]
-fn selected_transcript_visual_lines(
-    state: &MissionControlState,
-    width: u16,
-    selection: (usize, usize),
-) -> Vec<crate::tui::transcript_cards::TranscriptVisualLine> {
-    crate::tui::transcript_cards::visual_lines(state, width)
-        .into_iter()
-        .map(|visual_line| {
-            let Some((line_start, line_end)) = visual_line.copy_byte_range else {
-                return visual_line;
-            };
-            let start = selection.0.max(line_start);
-            let end = selection.1.min(line_end);
-            if start >= end {
-                visual_line
-            } else {
-                let mut visual_line = visual_line;
-                visual_line.line = visual_line_with_selection(
-                    &visual_line,
-                    start - line_start,
-                    end - line_start,
-                    state.theme,
-                );
-                visual_line
-            }
-        })
-        .collect()
-}
-
 pub(in crate::tui) fn visible_transcript_lines(
     state: &MissionControlState,
     width: u16,
@@ -245,16 +187,6 @@ fn visual_line_with_selection(
     let rendered_start = byte_index_for_display_column(&rendered_text, rendered_start_column);
     let rendered_end = byte_index_for_display_column(&rendered_text, rendered_end_column);
     line_with_rendered_selection(&visual_line.line, rendered_start, rendered_end, theme)
-}
-
-#[cfg(test)]
-pub(in crate::tui) fn visual_line_with_selection_for_test(
-    visual_line: &crate::tui::transcript_cards::TranscriptVisualLine,
-    copy_start: usize,
-    copy_end: usize,
-    theme: MissionControlTheme,
-) -> Line<'static> {
-    visual_line_with_selection(visual_line, copy_start, copy_end, theme)
 }
 
 fn display_width_for_prefix(text: &str, byte_end: usize) -> usize {

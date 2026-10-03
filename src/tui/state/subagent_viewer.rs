@@ -918,5 +918,3 @@ fn bound_line(value: &str) -> String {
     out.push_str(marker);
     out
 }
-#[cfg(test)]
-mod tests;

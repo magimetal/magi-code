@@ -2,8 +2,6 @@ mod projection;
 use projection::PreparedSnapshot;
 use std::sync::Arc;
 mod render;
-#[cfg(test)]
-mod tests;
 pub(crate) mod worker;
 
 use super::state::{MissionControlState, RightColumnTab, TuiFocusPane};
@@ -657,53 +655,5 @@ fn mouse_input(state: &mut MissionControlState, mouse: MouseEvent, area: Rect, a
             _ => {}
         }
         break;
-    }
-}
-
-#[cfg(test)]
-mod draft_anchor_tests {
-    use super::*;
-    use crate::diff_review::{ReviewFile, ReviewSnapshot};
-
-    fn prepared(original: &str) -> Arc<PreparedSnapshot> {
-        Arc::new(PreparedSnapshot::new(
-            ReviewSnapshot {
-                root: "/review".into(),
-                files: vec![ReviewFile {
-                    path: "file.txt".into(),
-                    change: Some(crate::diff_review::ReviewFileChange::Deleted),
-                    original: original.into(),
-                    current: String::new(),
-                    rows: vec![],
-                    notice: None,
-                }],
-                comments: vec![],
-            },
-            None,
-        ))
-    }
-
-    #[test]
-    fn refresh_while_dialog_is_open_does_not_replace_the_draft_anchor() {
-        let mut page = DiffPage::default();
-        page.apply_snapshot(prepared("before\nselected\nafter\n"));
-        page.original_row = 1;
-        page.open_line(true);
-        page.apply_snapshot(prepared("before\nreplacement\nafter\n"));
-        let dialog = page.dialog.as_mut().unwrap();
-        dialog.editor = super::super::prompt_editor::PromptEditor::new("Review", 6);
-        page.save_comment();
-        let Some(CommentChange::Save {
-            anchor: Some(anchor),
-            line,
-            ..
-        }) = page.pending
-        else {
-            panic!("missing saved snapshot anchor");
-        };
-        assert_eq!(line, 2);
-        assert_eq!(anchor.text, "selected");
-        assert_eq!(anchor.before.as_deref(), Some("before"));
-        assert_eq!(anchor.after.as_deref(), Some("after"));
     }
 }

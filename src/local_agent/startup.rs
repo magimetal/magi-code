@@ -200,6 +200,3 @@ impl StartupWorker {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

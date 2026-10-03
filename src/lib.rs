@@ -27,6 +27,8 @@ mod path_utils;
 mod persistence;
 mod primary_agents;
 mod process_environment;
+#[cfg(test)]
+mod profiling;
 mod prompt_file;
 mod protection;
 mod providers;
@@ -39,8 +41,6 @@ mod shell;
 mod skills;
 mod subagents;
 mod summarizer;
-#[cfg(test)]
-mod test_support;
 mod thinking;
 mod thread_join;
 mod tool_output_measurement;

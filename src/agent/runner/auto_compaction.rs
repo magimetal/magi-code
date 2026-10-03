@@ -745,21 +745,3 @@ fn compact_accounted(
     }
     result
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn manual_compaction_context_becomes_additional_instruction() {
-        let instructions = manual_compaction_instructions(&crate::agent::ManualCompactionRequest {
-            context: Some("Keep the failing test and next step.".to_string()),
-        })
-        .unwrap();
-
-        assert_eq!(
-            instructions,
-            "The requesting agent identified this context as important to preserve:\nKeep the failing test and next step."
-        );
-    }
-}

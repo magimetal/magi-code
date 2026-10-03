@@ -4,22 +4,16 @@ mod paths;
 pub(crate) mod release_notes;
 mod settings;
 mod settings_storage;
-#[cfg(test)]
-mod test_helpers;
 
 use crate::thinking::ThinkingLevel;
 pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
 pub(crate) use settings::{HeaderPanel, PanelLayoutSettings, set_panel_layout};
-#[cfg(test)]
-use std::path::PathBuf;
 use std::{collections::BTreeMap, env, fmt, io::IsTerminal};
 
 use crate::auth::{
     AuthState, ProviderCredential, codex_credential_from_store, read_auth,
     resolve_provider_credential,
 };
-#[cfg(test)]
-use crate::auth::{NormalizedToken, codex_credential_from_store_with_exchange};
 pub use custom_provider_config::{
     CustomProviderConfig, CustomProviderFastMode, CustomProviderHeaderValue,
     CustomReasoningProtocol,
@@ -35,13 +29,9 @@ pub use hooks::{
 };
 pub use paths::McPaths;
 #[cfg(test)]
-pub(crate) use settings::EDITABLE_SETTINGS_PATHS;
-#[cfg(test)]
 pub(crate) use settings::ensure_settings_schema_files;
 #[cfg(test)]
 pub(crate) use settings::load_config_with_settings;
-#[cfg(test)]
-pub(crate) use settings::selected_primary_agent;
 pub(crate) use settings::set_selected_model;
 pub use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashProtectionFailurePolicy,
@@ -78,11 +68,6 @@ pub(crate) use settings::{
     set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
     set_selected_primary_agent, set_skill_disabled_for_scope, set_subagent_profile_disabled,
     set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
-};
-#[cfg(test)]
-pub(crate) use settings::{
-    disabled_skill_names, set_skill_disabled, update_settings_preserving_unknown_top_level_fields,
-    write_settings,
 };
 pub(crate) use settings::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
 
@@ -353,17 +338,8 @@ pub(crate) fn resolve_output_style_for_stdout(
     );
     (policy.color_enabled, policy.unicode_enabled)
 }
-#[cfg_attr(test, expect(clippy::enum_variant_names))]
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub(crate) enum ConfigError {
-    #[cfg(test)]
-    #[error(
-        "missing provider; set --provider, MC_PROVIDER, or selected_model.provider in {settings_path}"
-    )]
-    MissingProvider { settings_path: PathBuf },
-    #[cfg(test)]
-    #[error("missing model; set --model, MC_MODEL, or selected_model.model in {settings_path}")]
-    MissingModel { settings_path: PathBuf },
     #[error("{message}")]
     MissingAuth { provider: String, message: String },
 }
@@ -389,26 +365,5 @@ pub(crate) fn load_context_budget(
         .apply_conversation_limit(&mut budget, provider);
     Ok(budget)
 }
-
 #[cfg(test)]
-mod tests;
-
-// Test adapters need access to private runtime state and constructors.
-#[cfg(test)]
-impl EffectiveConfig {
-    pub(crate) fn resolve_provider_auth_for_runtime_with_exchange(
-        &self,
-        exchange: impl FnOnce(&str) -> anyhow::Result<NormalizedToken>,
-    ) -> anyhow::Result<ProviderCredential> {
-        self.resolve_provider_auth_for_runtime_with(|paths| {
-            codex_credential_from_store_with_exchange(paths, exchange)
-        })
-    }
-}
-
-#[cfg(test)]
-impl ConfigError {
-    pub(crate) fn missing_auth(provider: &str) -> Self {
-        missing_auth_error(provider, None, &PathBuf::from("~/.magi-code/auth.json"))
-    }
-}
+pub(crate) use settings::write_settings;

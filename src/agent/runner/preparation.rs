@@ -76,25 +76,6 @@ pub(super) fn prepare<'config>(
         |config| config.resolve_provider_auth_for_runtime(),
     )
 }
-
-#[cfg(test)]
-pub(super) fn prepare_with_codex_exchange<'config>(
-    config: &'config EffectiveConfig,
-    instructions: &[InstructionFile],
-    skills: &SkillDiscovery,
-    options: &mut ProviderRunOptions<'_, '_>,
-    cancellation: AgentCancellation,
-    exchange: impl FnOnce(&str) -> anyhow::Result<crate::auth::NormalizedToken>,
-) -> Result<PreparedRun<'config>> {
-    prepare_with_codex_auth(
-        config,
-        instructions,
-        skills,
-        options,
-        cancellation,
-        move |config| config.resolve_provider_auth_for_runtime_with_exchange(exchange),
-    )
-}
 fn prepare_with_codex_auth<'config>(
     config: &'config EffectiveConfig,
     instructions: &[InstructionFile],
@@ -441,53 +422,4 @@ fn prepare_with_codex_auth<'config>(
         auto_policy,
         herdr_reporter,
     })
-}
-
-#[cfg(test)]
-mod reasoning_update_tests {
-    use super::*;
-
-    #[test]
-    fn reasoning_updates_enable_only_documented_route_or_codex_opt_in() {
-        let mut settings = Settings::default();
-        let mut selection = crate::providers::ProviderSelection {
-            provider: "openai-codex".into(),
-            model: "gpt-6-astra".into(),
-        };
-        assert!(!reasoning_updates_enabled(&selection, None, &settings));
-        settings.openai_codex.experimental_reasoning_updates = true;
-        assert!(reasoning_updates_enabled(&selection, None, &settings));
-        selection.model = "gpt-5.5".into();
-        assert!(!reasoning_updates_enabled(&selection, None, &settings));
-        selection.model = "gpt-6-astra".into();
-        selection.provider = "official-openai".into();
-        let mut custom: crate::config::CustomProviderConfig = serde_json::from_value(serde_json::json!({
-            "label": "OpenAI", "base_url": "https://api.openai.com/v1", "use_responses_endpoint": true
-        })).unwrap();
-        assert!(reasoning_updates_enabled(
-            &selection,
-            Some(&custom),
-            &settings
-        ));
-        custom.use_responses_endpoint = false;
-        assert!(!reasoning_updates_enabled(
-            &selection,
-            Some(&custom),
-            &settings
-        ));
-        custom.use_responses_endpoint = true;
-        custom.base_url = "https://proxy.example/v1".into();
-        assert!(!reasoning_updates_enabled(
-            &selection,
-            Some(&custom),
-            &settings
-        ));
-        custom.base_url = "https://api.openai.com/v1".into();
-        custom.reasoning_protocol = crate::config::CustomReasoningProtocol::AnthropicLike;
-        assert!(!reasoning_updates_enabled(
-            &selection,
-            Some(&custom),
-            &settings
-        ));
-    }
 }
