@@ -4,7 +4,6 @@ use super::format;
 mod archive;
 #[cfg(unix)]
 mod discovery;
-#[cfg(unix)]
 use super::manager::{Session, SessionManager};
 #[cfg(unix)]
 use super::{
@@ -22,20 +21,9 @@ use crate::subagents::SubagentsOutput;
 #[cfg(unix)]
 use crate::{hex::lower_hex, output::sanitize_display_text};
 #[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
 use archive::validate_destination;
 #[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
 use archive::write_archive;
-#[cfg(unix)]
 #[cfg(unix)]
 use discovery::add_member;
 #[cfg(unix)]
@@ -43,12 +31,9 @@ use discovery::add_optional_member;
 #[cfg(unix)]
 use discovery::checked_source_length;
 #[cfg(unix)]
-#[cfg(unix)]
-#[cfg(unix)]
 use discovery::collect_child;
 #[cfg(unix)]
 use discovery::collect_history;
-#[cfg(unix)]
 #[cfg(unix)]
 use discovery::discover_children;
 #[cfg(unix)]
