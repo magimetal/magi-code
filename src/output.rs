@@ -1,9 +1,9 @@
 mod events;
 mod redaction;
 mod terminal_warnings;
+pub(crate) mod tool_display;
 mod tool_summary;
 
-pub(crate) use crate::tool_display::tool_display_label;
 pub(crate) use events::*;
 pub(crate) use redaction::{
     StreamingRedactor, is_credential_like_key, redact_sensitive_text, sanitize_display_controls,
@@ -12,6 +12,7 @@ pub(crate) use redaction::{
 pub(crate) use terminal_warnings::{
     emit_terminal_warning, hold_terminal_warnings, release_terminal_warnings,
 };
+pub(crate) use tool_display::tool_display_label;
 pub(crate) use tool_summary::{
     pending_activity_status, pending_tool_display_summary, tool_display_summary, tool_status_label,
 };

@@ -199,7 +199,7 @@ fn hash_edit_activity_tree_summary_uses_metadata_input_bytes_after_param_redacti
         metadata: serde_json::json!({"input_bytes": input.len()}),
         display: crate::tools::ToolResultDisplay::default(),
     };
-    let detail = crate::tool_display::tool_activity_detail(
+    let detail = crate::output::tool_display::tool_activity_detail(
         &call,
         &result,
         "hash_edit",

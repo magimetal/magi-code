@@ -313,7 +313,7 @@ impl AgentOutputSink for NestedSink<'_, '_> {
             OutputEvent::ToolStarted { call, label } => {
                 self.activity_event(ActivityEvent::ToolStartedDetail {
                     id: ActivityId::new(call.id.clone()),
-                    detail: crate::tool_display::tool_activity_detail_pending(
+                    detail: crate::output::tool_display::tool_activity_detail_pending(
                         &call,
                         label,
                         crate::output::pending_activity_status(&call),
@@ -329,7 +329,7 @@ impl AgentOutputSink for NestedSink<'_, '_> {
                 self.changed_paths.extend(changed_paths);
                 self.activity_event(ActivityEvent::ToolResultDetail {
                     id: ActivityId::new(call.id.clone()),
-                    detail: crate::tool_display::tool_activity_detail(
+                    detail: crate::output::tool_display::tool_activity_detail(
                         &call,
                         &result,
                         summary.label.clone(),

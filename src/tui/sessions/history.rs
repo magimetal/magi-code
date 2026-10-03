@@ -329,7 +329,7 @@ pub(crate) fn hydrate_session_history(
                 if nested {
                     ui_state.apply_historical_activity_event(ActivityEvent::ToolStartedDetail {
                         id: activity_id.clone(),
-                        detail: crate::tool_display::tool_activity_detail_pending(
+                        detail: crate::output::tool_display::tool_activity_detail_pending(
                             &display_call,
                             crate::output::tool_display_label(&call),
                             crate::output::pending_activity_status(&call),
@@ -390,7 +390,7 @@ pub(crate) fn hydrate_session_history(
                             ui_state.apply_historical_activity_event(
                                 ActivityEvent::ToolResultDetail {
                                     id: activity_id.clone(),
-                                    detail: crate::tool_display::tool_activity_detail(
+                                    detail: crate::output::tool_display::tool_activity_detail(
                                         &display_call,
                                         &result,
                                         crate::output::tool_display_label(&call),

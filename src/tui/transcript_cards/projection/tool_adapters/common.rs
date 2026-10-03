@@ -4,7 +4,9 @@ pub(super) fn humanize_protection_metadata(
     detail: Option<&crate::output::ToolActivityDetail>,
 ) -> Vec<String> {
     detail
-        .and_then(|detail| crate::tool_display::humanize_protection_summary(&detail.metadata))
+        .and_then(|detail| {
+            crate::output::tool_display::humanize_protection_summary(&detail.metadata)
+        })
         .map(|summary| vec![format!("Jev: {summary}")])
         .unwrap_or_default()
 }
@@ -13,7 +15,7 @@ pub(super) fn prompt_injection_protection_metadata(
 ) -> Option<String> {
     detail
         .and_then(|detail| {
-            crate::tool_display::prompt_injection_protection_summary(&detail.metadata)
+            crate::output::tool_display::prompt_injection_protection_summary(&detail.metadata)
         })
         .map(|summary| format!("Jev: {summary}"))
 }
@@ -23,9 +25,9 @@ pub(super) fn bash_jev_metadata(detail: Option<&crate::output::ToolActivityDetai
         return Vec::new();
     };
     [
-        crate::tool_display::humanize_protection_summary(&detail.metadata),
-        crate::tool_display::bash_protection_summary(&detail.metadata),
-        crate::tool_display::bash_file_tracking_summary(&detail.metadata),
+        crate::output::tool_display::humanize_protection_summary(&detail.metadata),
+        crate::output::tool_display::bash_protection_summary(&detail.metadata),
+        crate::output::tool_display::bash_file_tracking_summary(&detail.metadata),
     ]
     .into_iter()
     .flatten()
