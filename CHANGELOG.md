@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Enable local transcript image previews in Herdr through its Kitty graphics passthrough, while retaining TTY, pixel-dimension and unsupported-multiplexer checks.
+- Recognize Claude CLI masked-thinking deltas with positive token estimates as generation progress, preventing startup timeouts during active thinking without extending timeout limits.
 
 ### Documentation
 
