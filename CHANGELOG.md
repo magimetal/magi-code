@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.96.2] - 2026-10-04
+
 ### Added
 
 - Add `/ultrafast [on|off|status]` for catalog-advertised Codex Ultrafast support, including GPT-6 Astra. Share global Fast persistence with mutually exclusive modes and animate the model-label rainbow at twice the movement speed without extra redraws.
