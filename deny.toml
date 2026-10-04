@@ -58,8 +58,10 @@ skip = [
   { name = "cssparser-macros", version = "=0.6.1" }, # cssparser 0.36 carries macros 0.6 alongside cssparser 0.37's macros 0.7.
   { name = "fancy-regex", version = "=0.16.2" }, # syntect 5.3.0 trails; tiktoken-rs 0.12 carries 0.17, jsonschema 0.46 carries 0.18.
   { name = "fancy-regex", version = "=0.17.0" }, # tiktoken-rs 0.12.0 trails jsonschema 0.46's fancy-regex 0.18 line.
+  { name = "foldhash", version = "=0.1.5" }, # arboard's native Wayland backend -> wl-clipboard-rs -> tree_magic_mini -> petgraph 0.8 uses hashbrown 0.15; ratatui uses foldhash 0.2.
   { name = "getrandom", version = "=0.2.17" }, # redox_users (dirs) still requires getrandom 0.2 while uuid/tempfile use 0.4 and ahash/jsonschema use 0.3.
   { name = "getrandom", version = "=0.3.4" }, # ahash (jsonschema/referencing) carries getrandom 0.3 alongside uuid/tempfile 0.4.
+  { name = "hashbrown", version = "=0.15.5" }, # arboard's native Wayland backend carries petgraph 0.8 alongside ratatui's hashbrown 0.16/0.17 lines.
   { name = "hashbrown", version = "=0.16.1" }, # kasuari (ratatui-core) trails lru/ratatui-core's hashbrown 0.17 line.
   { name = "phf", version = "=0.11.3" }, # auto_encoder carries phf 0.11 alongside dom_smoothie/web_atoms 0.13 line.
   { name = "phf_generator", version = "=0.11.3" }, # phf 0.11 generator trails phf 0.13 line.

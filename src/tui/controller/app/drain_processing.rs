@@ -113,6 +113,10 @@ impl MissionControlApp {
         context: PostDrainContext<'_>,
     ) -> Result<PostDrainProcessing> {
         let mut redraw_requested = false;
+        if self.poll_clipboard_paste(ui_state) {
+            ui_state.recompute_autocomplete(autocomplete_candidates);
+            redraw_requested = true;
+        }
         redraw_requested |= self.reap_session_maintenance(ui_state);
         redraw_requested |= self.reap_auth_worker(ui_state);
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);

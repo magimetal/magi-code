@@ -62,6 +62,12 @@ The expanded normalized prompt, including hidden paste payloads, is capped at 1 
 
 Collapsed pastes act as one unit during cursor movement, deletion, selection, mouse hit-testing, and undo/redo. Submission, selected copy, restored history, and provider input use the full normalized payload. Rejected submissions restore label and payload together. Autocomplete sees only visible text and offsets. Labels contain only local IDs and line counts, while debug output excludes payloads. Typed text resembling a paste label remains ordinary text.
 
+`Alt-V` reads the local desktop clipboard while primary or side Prompt is focused: supported image first, otherwise text. Subagent steering editors do not handle this shortcut. Clipboard access and PNG encoding run in one owned background worker per conversation. Ordinary terminal paste stays unchanged. macOS terminals must send Option as Alt/Meta; otherwise Option-V types `√`. Native Linux Wayland requires compositor data-control support; X11/XWayland is also supported. SSH does not forward the client clipboard; WSL needs access to a supported desktop clipboard.
+
+Images are saved under resolved `$MC_HOME/tmp` (default `~/.magi-code/tmp`) as unique `clipboard-image-N-UUID.png` files. Unix directory/file permissions are `0700`/`0600`; symlinked `tmp` directories are rejected. Images must contain valid RGBA data, fit 16 megapixels, and encode within `capabilities.tools.view_image.max_image_bytes`. Labels use the editor's shared paste numbering: `[Pasted Image #N]` expands to `[View the image here: /absolute/path.png]`. Submitted chat and replay project these references back to labels without changing stored/provider text. The model can inspect the file with `view_image`; outside-project access settings still apply.
+
+Submission waits for pending paste, for up to five seconds. Timeout leaves the draft unchanged and allows submission, but another clipboard request must wait for the old worker to finish; side reset also waits for that worker. If the draft, cursor, selection, or session changes before completion, paste is discarded; press `Alt-V` again. Saved files remain after exit, including discarded pastes, so resumed sessions retain their image references. No automatic cleanup runs; remove files manually only when their session references are no longer needed.
+
 #### Editor implementation limits
 
 One `PromptEditor` wraps the canonical `TextArea`, which owns visible text, cursor, selection, viewport mapping, and native edit state. Paste payloads live in a private sidecar. The dependency is pinned:
@@ -187,6 +193,7 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Shift-Arrow` | Extend prompt selection. |
 | `Ctrl-A` | Select all prompt text. |
 | `Ctrl-C` | Copy non-empty selection through OSC52; otherwise clear input, or exit if empty. |
+| `Alt-V` | Paste local clipboard image, otherwise text, into focused Prompt. |
 | `Ctrl-D` | Exit. |
 | `Alt-P` | Cycle primary agent selection. |
 | `Esc` | Focus Prompt, close help/unpinned modal, or cancel a modal action; pinned column modals and provider Saving cannot be closed with Esc. |

@@ -381,7 +381,7 @@ impl MissionControlApp {
         ) {
             run_loop.redraw_intent.request_immediate();
         }
-        if self.poll_side(state) {
+        if self.poll_side(state, &run_loop.autocomplete_candidates) {
             run_loop.redraw_intent.request_immediate();
         }
         let now = Instant::now();

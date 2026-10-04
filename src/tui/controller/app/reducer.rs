@@ -135,6 +135,10 @@ impl MissionControlApp {
         action: &input::InputAction,
         ui_state: &mut state::MissionControlState,
     ) -> bool {
+        if self.clipboard_paste.is_pending() && matches!(action, input::InputAction::Submit(_)) {
+            ui_state.status = "clipboard paste is in progress; please wait".into();
+            return true;
+        }
         let reason = if self.pending_export.is_some() {
             "session export is in progress; please wait"
         } else if self
@@ -187,6 +191,9 @@ impl MissionControlApp {
             return AppControlFlow::Continue;
         }
         match action {
+            input::InputAction::PasteClipboard(viewport) => {
+                self.start_clipboard_paste(ui_state, viewport);
+            }
             input::InputAction::SettingsEditorKey(key) => {
                 self.handle_settings_editor_key(key, ui_state)
             }

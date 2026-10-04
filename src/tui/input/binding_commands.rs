@@ -17,6 +17,9 @@ pub(super) fn classify_keybinding_action(
     };
     let has_activity = state.visible_node_count() != 0;
     match action {
+        KeyCommand::PasteClipboard => {
+            InputCommand::action(InputAction::PasteClipboard(prompt_viewport))
+        }
         KeyCommand::ToggleHeaderModalsPinned => {
             InputCommand::display(DisplayCommand::ToggleHeaderModalsPinned)
         }
