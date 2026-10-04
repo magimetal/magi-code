@@ -11,9 +11,12 @@ impl SessionManager {
     ) -> Result<(Vec<Session>, [u8; 32]), &'static str> {
         super::store::validate_session_root(&self.root).map_err(|_| "discovery_unavailable")?;
         let mut files = BTreeMap::new();
-        for entry in std::fs::read_dir(&self.root).map_err(|_| "discovery_unavailable")? {
+        for (index, entry) in std::fs::read_dir(&self.root)
+            .map_err(|_| "discovery_unavailable")?
+            .enumerate()
+        {
             cancellation.check().map_err(|_| "operation_cancelled")?;
-            if files.len() == 4096 {
+            if index == 4096 {
                 return Err("discovery_limit");
             }
             let entry = entry.map_err(|_| "discovery_unavailable")?;

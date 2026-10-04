@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Reject session-store FIFOs through nonblocking held-file opens instead of waiting for a writer.
+- Count discovery directory iterations rather than unique names, and charge failed-read budgets conservatively so concurrent mutation/I/O faults cannot bypass scan limits.
 
 ## [0.96.3] - 2026-10-04
 
