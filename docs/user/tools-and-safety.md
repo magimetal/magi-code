@@ -60,7 +60,7 @@ The `view_image` tool sends a local image to the vision model configured in sett
 }
 ```
 
-Kitty and Ghostty can also show local image previews in the transcript. Displaying a preview does not call a provider. Unsupported terminals keep text-only cards.
+Kitty, Ghostty, and Herdr can also show local image previews in the transcript. Displaying a preview does not call a provider. Unsupported terminals keep text-only cards.
 
 ## Web research
 
