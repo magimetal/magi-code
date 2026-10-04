@@ -81,13 +81,13 @@ Claude subscription uses a 202,000-token input ceiling instead of published mode
 
 Each request starts a fresh, unmodified Claude CLI process and a temporary local relay. The relay lets exactly one request through to `https://api.anthropic.com/v1/messages` and refuses any further generations. It forwards the CLI's own authorization headers and keeps them in memory only. When you cancel, magi-code stops the whole CLI process group. That cleanup is why this provider requires Unix.
 
-Magi-code still runs tools, handles approvals, and owns session history and compaction. Claude sees the tool definitions and can request tool calls, but the CLI cannot execute them; magi-code does. Magi-code holds back CLI output until the full response and its token usage have arrived.
+Magi-code still runs tools, handles approvals, and owns session history and compaction. Claude sees the tool definitions and can request tool calls, but the CLI cannot execute them; magi-code does. Text, reasoning blocks and partial usage stream from the upstream response in order. Tool calls and the remaining response wait until the complete response, stop reason, token usage and CLI result have been validated. Signed thinking and redacted reasoning blocks remain intact during history replay.
 
 Reasoning levels other than default map to the CLI's `--effort` flag. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The relay respects your proxy environment settings.
 
-Requests allow five minutes for startup and the first generated content, then five minutes without further progress. Text, reasoning (including signatures and redacted reasoning), and tool-call output reset the progress timer; keepalives and metadata do not. An internal per-request progress timeout can override the five-minute inactivity limit. A separate 30-minute overall limit bounds each generation. Timeouts stop both the CLI process group and its relay; buffered partial output is not committed.
+Requests allow five minutes for startup and the first generated content, then five minutes without further progress. Text, reasoning (including signatures and redacted reasoning), and tool-call output reset the progress timer; keepalives and metadata do not. An internal per-request progress timeout can override the five-minute inactivity limit. A separate 30-minute overall limit bounds each generation. Timeouts stop both the CLI process group and its relay. Accepted partial text remains in session history; incomplete tool calls are never released.
 
-When a request is rejected, magi-code shows the HTTP status and a short error category. It never logs raw upstream responses or CLI stderr.
+When a request is rejected, magi-code shows the HTTP status and a short error category. Relay failures retain a fixed failure category and execution phase, even when the CLI attempts another request afterward. It never logs raw upstream responses, credential-bearing URLs or CLI stderr.
 
 ### Custom OpenAI-compatible providers
 
