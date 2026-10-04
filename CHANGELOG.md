@@ -11,6 +11,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Add `/ultrafast [on|off|status]` for catalog-advertised Codex Ultrafast support, including GPT-6 Astra. Share global Fast persistence with mutually exclusive modes and animate the model-label rainbow at twice the movement speed without extra redraws.
 - Show loaded skills above the Session Files tree, with separate load counts for skill bodies and reference files. Exclude failed or truncated reads and deduplicate repeated activity events.
 
+### Changed
+
+- Instruct agents to reuse skill content already in context rather than rereading it during a session.
+
 ### Fixed
 
 - Treat Codex `default` and `auto` response tiers as unconfirmed routing rather than evidence that Fast was ignored; remove misleading warnings while retaining status explanations. Map legacy and missing-catalog Fast selections to the accepted `priority` wire tier.
