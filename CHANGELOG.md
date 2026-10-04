@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.96.3] - 2026-10-04
+
 ### Added
 
 - Add `Alt-V` clipboard paste in primary and side prompts: save supported images as private PNGs under `$MC_HOME/tmp`, show `[Pasted Image #N]` in editor/chat, and send file references for model inspection. Fall back to text when no image is available; keep saved files for resumed sessions.

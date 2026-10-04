@@ -25,7 +25,7 @@
 Requires [Rust 1.88.0+ and Cargo](https://rustup.rs/), network access, and a supported provider account or API key.
 
 ```sh
-cargo install magi-code --version 0.96.2 --locked
+cargo install magi-code --version 0.96.3 --locked
 cd /path/to/your/repository
 magi-code
 ```
