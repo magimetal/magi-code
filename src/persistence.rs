@@ -572,7 +572,7 @@ fn lock_owner_token() -> String {
     format!("{}-{stamp}", std::process::id())
 }
 
-fn lock_path(path: &Path) -> PathBuf {
+pub(crate) fn lock_path(path: &Path) -> PathBuf {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())

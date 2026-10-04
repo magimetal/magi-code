@@ -1,0 +1,524 @@
+{
+  "source_revision": "4497b37329a115bb20883dc6c5c03b610138a970",
+  "executable_sha256": "fc88c4985520f05315004606cad04c902555d0daecb6836d5cd87cd58948ded4",
+  "protocol": "magi-code.local-agent",
+  "protocol_version": 1,
+  "fixture_version": 1,
+  "platform": "macOS",
+  "observation": "actual process, synthetic deleted session, rejected symlink/FIFO, directory work limit and concurrent shutdown; no turn.start",
+  "frames": [
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety1",
+        "method": "initialize",
+        "params": {
+          "required_capabilities": [
+            "session.list",
+            "session.open",
+            "history.page",
+            "status",
+            "shutdown"
+          ]
+        }
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "id": "safety1",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "capabilities": [
+            "initialize",
+            "status",
+            "shutdown",
+            "session.create",
+            "session.open",
+            "session.list",
+            "model.catalog",
+            "selection.set",
+            "history.page",
+            "turn.start",
+            "turn.cancel",
+            "approval.answer"
+          ],
+          "limits": {
+            "catalog_file_bytes": 1048576,
+            "catalog_models": 2048,
+            "catalog_page_bytes": 32768,
+            "catalog_page_entries": 100,
+            "catalog_providers": 32,
+            "catalog_scan_bytes": 8388608,
+            "catalog_scan_ms": 2000,
+            "catalog_snapshot_bytes": 1048576,
+            "catalog_string_bytes": 256,
+            "content_chunk_bytes": 16384,
+            "discovery_directory_entries": 4096,
+            "discovery_page_bytes": 32768,
+            "discovery_page_entries": 100,
+            "discovery_scan_bytes": 67108864,
+            "discovery_scan_lines": 100000,
+            "discovery_scan_ms": 2000,
+            "discovery_session_bytes": 8388608,
+            "discovery_session_lines": 10000,
+            "discovery_sessions": 256,
+            "discovery_title_bytes": 256,
+            "frame_bytes": 65536,
+            "history_page_bytes": 32768,
+            "history_page_entries": 100,
+            "id_bytes": 64,
+            "json_depth": 32,
+            "output_deadline_ms": 2000,
+            "pending_responses": 32,
+            "prompt_bytes": 16384,
+            "requests_per_child": 4096,
+            "selection_append_bytes": 4096
+          },
+          "status": {
+            "context_id": "06d5daaa3535156d591c1c4a06a1630d391758948bd2385e1a66e214147ae2a4",
+            "model": "synthetic-model",
+            "provider": "local-observation",
+            "readiness": "ready",
+            "run_id": null,
+            "selection": {
+              "effective_effort": null,
+              "effort_support": "unknown",
+              "model": "synthetic-model",
+              "permitted_efforts": [
+                "default"
+              ],
+              "provider": "local-observation",
+              "requested_effort": "default",
+              "revision": "56aa7b4f-c4b5-42f0-afb6-18a0fdedc511"
+            },
+            "session_id": null,
+            "state": "idle"
+          }
+        },
+        "seq": 1,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety2",
+        "method": "session.open",
+        "params": {
+          "session_id": "old-a"
+        }
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "id": "safety2",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "durable": true,
+          "notices": [],
+          "revision": "f838ef4d-ec3e-435b-94cb-f30007fa56df",
+          "session_id": "old-a"
+        },
+        "seq": 2,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety3",
+        "method": "session.list",
+        "params": {
+          "limit": 1
+        }
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "id": "safety3",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "complete": false,
+          "next_cursor": "f70bbfd9-1d9a-4d49-bf92-52e8de4eff16.1",
+          "notices": [
+            "sessions_omitted_invalid"
+          ],
+          "revision": "f70bbfd9-1d9a-4d49-bf92-52e8de4eff16",
+          "sessions": [
+            {
+              "eligibility": "cwd_unverified",
+              "notices": [
+                "cwd_unverified"
+              ],
+              "session_id": "empty",
+              "title": null,
+              "updated_at": null
+            }
+          ]
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety4",
+        "method": "session.list",
+        "params": {
+          "revision": "f70bbfd9-1d9a-4d49-bf92-52e8de4eff16",
+          "cursor": "f70bbfd9-1d9a-4d49-bf92-52e8de4eff16.1",
+          "limit": 1
+        }
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "stale_revision"
+        },
+        "id": "safety4",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "seq": 4,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety5",
+        "method": "session.open",
+        "params": {
+          "session_id": "empty"
+        }
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "session_missing"
+        },
+        "id": "safety5",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "seq": 5,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety6",
+        "method": "session.open",
+        "params": {
+          "session_id": "unsafe-fifo"
+        }
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "session_invalid"
+        },
+        "id": "safety6",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "seq": 6,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety7",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "id": "safety7",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "06d5daaa3535156d591c1c4a06a1630d391758948bd2385e1a66e214147ae2a4",
+          "model": "synthetic-model",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": null,
+            "effort_support": "unknown",
+            "model": "synthetic-model",
+            "permitted_efforts": [
+              "default"
+            ],
+            "provider": "local-observation",
+            "requested_effort": "default",
+            "revision": "c942388e-cf26-4df2-a6ca-3a2768231c08"
+          },
+          "session_id": "old-a",
+          "state": "idle"
+        },
+        "seq": 7,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety8",
+        "method": "session.list",
+        "params": {}
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "id": "safety8",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "complete": true,
+          "next_cursor": null,
+          "notices": [
+            "sessions_omitted_invalid"
+          ],
+          "revision": "fe6ff508-f29e-422e-af16-763ead315ab0",
+          "sessions": [
+            {
+              "eligibility": "cwd_unverified",
+              "notices": [
+                "cwd_unverified"
+              ],
+              "session_id": "legacy",
+              "title": null,
+              "updated_at": "2026-09-30T10:00:00Z"
+            },
+            {
+              "eligibility": "available",
+              "notices": [],
+              "session_id": "old-a",
+              "title": "Older A",
+              "updated_at": "2026-10-01T10:01:00Z"
+            },
+            {
+              "eligibility": "available",
+              "notices": [],
+              "session_id": "old-b",
+              "title": null,
+              "updated_at": "2026-10-02T10:00:00Z"
+            }
+          ]
+        },
+        "seq": 8,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety9",
+        "method": "session.open",
+        "params": {
+          "session_id": "legacy"
+        }
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "id": "safety9",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "durable": true,
+          "notices": [
+            "cwd_unverified"
+          ],
+          "revision": "fe62c191-8bdf-4291-8653-68325347afa2",
+          "session_id": "legacy"
+        },
+        "seq": 9,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety10",
+        "method": "session.list",
+        "params": {}
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety11",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "id": "safety11",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "06d5daaa3535156d591c1c4a06a1630d391758948bd2385e1a66e214147ae2a4",
+          "model": "synthetic-model",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": null,
+            "effort_support": "unknown",
+            "model": "synthetic-model",
+            "permitted_efforts": [
+              "default"
+            ],
+            "provider": "local-observation",
+            "requested_effort": "default",
+            "revision": "ae3c1a15-4e92-4c88-96bd-d4ce022ffc42"
+          },
+          "session_id": "legacy",
+          "state": "idle"
+        },
+        "seq": 10,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "discovery_limit"
+        },
+        "id": "safety10",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "seq": 11,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety12",
+        "method": "session.list",
+        "params": {}
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "safety13",
+        "method": "shutdown",
+        "params": {}
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "id": "safety13",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "state": "stopping"
+        },
+        "seq": 12,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "safety",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "operation_cancelled"
+        },
+        "id": "safety12",
+        "instance_id": "0a4b3173-8a60-43d4-8403-189835862cfe",
+        "protocol": "magi-code.local-agent",
+        "seq": 13,
+        "type": "response",
+        "version": 1
+      }
+    }
+  ]
+}

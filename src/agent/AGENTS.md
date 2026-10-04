@@ -20,6 +20,7 @@ Owns preparation, prompt/replay projection, provider turns, tool lifecycle and c
 ## Local contracts
 
 - Preparation selects normal-run provider; `../providers/factory.rs` constructs it. Auto-compaction surrounds the existing request loop.
+- Reasoning metadata in preparation uses admitted settings snapshot, not a second settings read; local-agent effort admission can reject stale metadata before input/provider work.
 - Preflight token projection is single-use for first non-compacted execution. Rebuild/validate replay and compare the complete projection request before reuse; retain fresh diagnostics and invalidate on provider/session/generation changes.
 - Stream acceptance belongs in `provider_stream.rs`; terminal partial-text recording in `session_persistence.rs`. Accepted text survives cancellation/failure for replay; rejected sink deltas never enter accumulated output.
 - Steering is delivered at continuation boundaries and acknowledged only after required persistence. Flush assistant completion before tools; preserve call/result identity and order across retries.

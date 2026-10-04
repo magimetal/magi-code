@@ -9,6 +9,8 @@ use crate::{
 };
 use std::{sync::Arc, thread};
 
+#[cfg(unix)]
+pub(crate) use cache::read_selection_catalog;
 pub(crate) use cache::write_catalog_cache;
 use cache::{
     metadata_entries_for_provider, read_catalog_cache, read_catalog_cache_for_configured_provider,
@@ -550,8 +552,28 @@ pub(crate) fn cached_model_thinking_metadata(
     model: &str,
 ) -> Option<crate::thinking::CatalogThinkingMetadata> {
     let cache = read_catalog_cache_for_configured_provider(paths, provider)?;
-    cache
-        .entries
+    thinking_metadata_for_model(&cache.entries, provider, model)
+}
+
+pub(crate) fn cached_model_thinking_metadata_with_settings(
+    paths: &McPaths,
+    provider: &str,
+    model: &str,
+    settings: &crate::config::Settings,
+) -> Option<crate::thinking::CatalogThinkingMetadata> {
+    let cache = match settings.custom_providers.get(provider) {
+        Some(custom) => read_custom_provider_catalog_cache(paths, provider, custom),
+        None => read_catalog_cache(paths, provider),
+    }?;
+    thinking_metadata_for_model(&cache.entries, provider, model)
+}
+
+fn thinking_metadata_for_model(
+    entries: &[ModelCatalogEntry],
+    provider: &str,
+    model: &str,
+) -> Option<crate::thinking::CatalogThinkingMetadata> {
+    entries
         .iter()
         .find(|entry| entry.provider == provider && entry.model == model)
         .map(|entry| crate::thinking::CatalogThinkingMetadata {

@@ -1,5 +1,11 @@
 //! Private wire boundary, deliberately independent of runtime/display/session enums.
 #[cfg(unix)]
+mod catalog;
+#[cfg(unix)]
+mod discovery;
+#[cfg(unix)]
+mod selection;
+#[cfg(unix)]
 mod sessions;
 #[cfg(unix)]
 mod startup;
@@ -24,12 +30,15 @@ const MAX_FRAME_BYTES: usize = 65_536;
 #[cfg(unix)]
 const MAX_REQUESTS: usize = 4096;
 #[cfg(unix)]
-const CAPABILITIES: [&str; 9] = [
+const CAPABILITIES: [&str; 12] = [
     "initialize",
     "status",
     "shutdown",
     "session.create",
     "session.open",
+    "session.list",
+    "model.catalog",
+    "selection.set",
     "history.page",
     "turn.start",
     "turn.cancel",
@@ -91,6 +100,7 @@ struct Connection {
     cwd: std::path::PathBuf,
     context_id: Option<String>,
     selection: Option<crate::providers::ProviderSelection>,
+    selection_details: Option<Value>,
     startup: Option<startup::StartupWorker>,
     runtime: Option<startup::RuntimeContext>,
     session_worker: Option<sessions::SessionWorker>,
@@ -113,6 +123,7 @@ impl Connection {
             cwd,
             context_id: None,
             selection: None,
+            selection_details: None,
             startup: None,
             runtime: None,
             session_worker: None,
@@ -182,7 +193,8 @@ impl Connection {
                 }
                 Err(code) => Err(code),
             },
-            "session.create" | "session.open" | "history.page" => {
+            "session.create" | "session.open" | "session.list" | "history.page"
+            | "model.catalog" | "selection.set" => {
                 match self.start_session_request(&request.method, &request.params) {
                     Ok(()) => {
                         self.session_request_id = Some(request.id.clone());
@@ -241,6 +253,16 @@ impl Connection {
                 "history_page_entries": 100, "content_chunk_bytes": 16_384,
                 "pending_responses": 32, "requests_per_child": MAX_REQUESTS,
                 "output_deadline_ms": 2000,
+                "discovery_page_bytes": 32_768, "discovery_page_entries": 100,
+                "discovery_directory_entries": 4096, "discovery_sessions": 256,
+                "discovery_session_bytes": 8 * 1024 * 1024, "discovery_session_lines": 10_000,
+                "discovery_scan_bytes": 64 * 1024 * 1024, "discovery_scan_lines": 100_000,
+                "discovery_scan_ms": 2000, "discovery_title_bytes": 256,
+                "catalog_page_bytes": 32_768, "catalog_page_entries": 100,
+                "catalog_providers": 32, "catalog_models": 2048,
+                "catalog_file_bytes": 1024 * 1024, "catalog_scan_bytes": 8 * 1024 * 1024,
+                "catalog_snapshot_bytes": 1024 * 1024, "catalog_string_bytes": 256,
+                "catalog_scan_ms": 2000, "selection_append_bytes": 4096,
             },
             "status": self.status(),
         })
@@ -252,6 +274,7 @@ impl Connection {
             "readiness": if self.initialize_request_id.is_some() { "initializing" } else { self.startup_error.unwrap_or("ready") },
             "provider": self.selection.as_ref().and_then(|selection| safe_name(&selection.provider)),
             "model": self.selection.as_ref().and_then(|selection| safe_name(&selection.model)),
+            "selection": self.selection_details,
             "context_id": self.context_id, "session_id": self.session_id, "run_id": self.turn_worker.as_ref().map(|w| &w.run_id),
         })
     }
@@ -263,6 +286,7 @@ impl Connection {
         let id = self.initialize_request_id.take()?;
         let result = match loaded.result {
             Ok(runtime) => {
+                self.selection_details = Some(runtime.selection_details.clone());
                 self.runtime = Some(runtime);
                 Ok(self.initialization_result())
             }
@@ -279,6 +303,11 @@ impl Connection {
         method: &str,
         params: &serde_json::value::RawValue,
     ) -> Result<(), &'static str> {
+        if self.initialize_request_id.is_some()
+            && matches!(method, "model.catalog" | "selection.set")
+        {
+            return Err("busy");
+        }
         if !self.initialized || self.initialize_request_id.is_some() {
             return Err("not_initialized");
         }
@@ -314,6 +343,7 @@ impl Connection {
                 runtime.effective_config(),
             ),
         );
+        self.selection_details = Some(runtime.selection_details.clone());
         self.runtime = Some(runtime);
         let id = self.session_request_id.take()?;
         Some(self.response(Some(&id), result))
@@ -410,6 +440,7 @@ impl Connection {
         terminal["session_id"] = json!(worker.session_id);
         terminal["run_id"] = json!(worker.run_id);
         self.turn_worker = None;
+        self.selection_details = Some(runtime.selection_details.clone());
         self.runtime = Some(runtime);
         Some(self.event("run.finished", terminal))
     }

@@ -129,11 +129,13 @@ fn prepare_with_codex_auth<'config>(
     let herdr_reporter = options.herdr_reporter.clone();
     let context_budget = super::context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();
-    let cached_thinking_metadata = crate::model_catalog::cached_model_thinking_metadata(
-        &config.paths,
-        &selection.provider,
-        &selection.model,
-    );
+    let cached_thinking_metadata =
+        crate::model_catalog::cached_model_thinking_metadata_with_settings(
+            &config.paths,
+            &selection.provider,
+            &selection.model,
+            &settings,
+        );
     let capability_scope = match selected_custom_provider {
         Some(custom) => crate::thinking::ThinkingCapabilityScope::Custom(custom.reasoning_protocol),
         None => crate::thinking::ThinkingCapabilityScope::BuiltIn,

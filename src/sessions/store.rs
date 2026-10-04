@@ -454,7 +454,7 @@ fn open_relative(root: &Path, name: &str, write: bool, create: bool) -> anyhow::
         } else {
             libc::O_RDONLY
         };
-        flags |= libc::O_CLOEXEC | libc::O_NOFOLLOW;
+        flags |= libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
         if create {
             flags |= libc::O_CREAT;
         }
