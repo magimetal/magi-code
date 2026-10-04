@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Recognize Claude CLI masked-thinking deltas with positive token estimates as generation progress, preventing startup timeouts during active thinking without extending timeout limits.
+
 ## [0.96.2] - 2026-10-04
 
 ### Added

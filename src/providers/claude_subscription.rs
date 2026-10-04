@@ -480,7 +480,13 @@ fn native_event_has_progress(event: &Value) -> bool {
             let delta = &event["delta"];
             let field = match delta.get("type").and_then(Value::as_str) {
                 Some("text_delta") => "text",
-                Some("thinking_delta") => "thinking",
+                Some("thinking_delta") => {
+                    // Claude CLI can mask thinking text while reporting generated tokens.
+                    return nonempty(&delta["thinking"])
+                        || delta["estimated_tokens"]
+                            .as_u64()
+                            .is_some_and(|tokens| tokens > 0);
+                }
                 Some("signature_delta") => "signature",
                 Some("redacted_thinking_delta") => "data",
                 Some("input_json_delta") => "partial_json",
