@@ -1,8 +1,8 @@
 # Local-agent backend handoff
 
-Contract: [Local-agent stdio protocol](local-agent-protocol.md). Backend work does not depend on a frontend release. Ma-gi must independently validate its decoder, application state and native controls before closing its integration milestone.
+Contract: [Local-agent stdio protocol](local-agent-protocol.md). Backend work does not depend on a frontend release. Ma-gi's independent decoder, application-state and native-control evidence is linked under [Integrated acceptance](#integrated-acceptance).
 
-Historical validation record for pinned revision below. Current repository retains no process-test suite or trace recapture runner. These observations do not verify current backend behavior.
+Historical validation records for the pinned revisions below. Current repository retains no process-test suite or trace recapture runner. These observations do not verify later backend revisions.
 
 ## Tested backend
 
@@ -59,4 +59,23 @@ Seven captures were checked for metadata, frame size, monotonic sequence, matchi
 
 Only production change is a cancellation check after Bash approval returns. Runtime APIs remain private; no new public Rust exports. Local `cargo semver-checks` is unavailable. GitHub checks for prerequisite PR #844 never started due to account billing/spending limits; no Linux, Windows or automated public-API-check success is claimed here. Unix pipe support is implemented for macOS/Linux; Windows serving explicitly remains unsupported. Additional platform/CI checks require separate execution.
 
-Ma-gi native input/focus/resize/shortcuts/accessibility/visual checks and independent decoder/state validation remain frontend work. No live provider checks or user-state access performed. Backend handoff belongs to magi-code #824; integrated closure still requires Ma-gi #2, #3 and #4, tracked by magi-code #819 and Ma-gi #1.
+At the backend handoff revision, Ma-gi native checks and independent decoder/state validation remained frontend work. No live provider checks or user-state access were performed for that handoff. Subsequent integrated evidence follows.
+
+## Integrated acceptance
+
+Backend tracker [#819](https://github.com/magimetal/magi-code/issues/819) retains its original four acceptance criteria. Delivery and evidence:
+
+| Original criterion | Evidence |
+| --- | --- |
+| Child prerequisites, source evidence and native GitHub dependency edges agree | Backend children #820, #821, #822, #823 and #824 are closed, with native blocked-by edges forming that sequence. Frontend [#1](https://github.com/magimetal/ma-gi/issues/1) and children #2, #3 and #4 are closed. Frontend #2 depends on backend #820/#821/#822; #3 on frontend #2/backend #823; #4 on frontend #3/backend #824. All referenced prerequisites are closed. |
+| Non-TTY open/create, send, streamed text, tool continuation, approval, cancel and restart/resume use the normal runner | Backend process captures above and independent frontend decoding cover the conversation flow. Actual frozen-child MCP continuation, pointer Allow/Deny/Stop and exact durable reopen are recorded separately from synthetic protocol/native UI observations. No frontend provider fallback. |
+| Errors, partial durability, disconnect and lock conflicts remain explicit, without duplicate submission or tool execution | Independent worker observations cover admission/ack uncertainty, buffered-output drain, required nullable fields, persistence faults and explicit recovery. Actual-child observations cover busy-session rejection and effect-free reopen. Duplicate persisted identity is rejected before transcript mutation; uncertain drafts remain available without automatic resend. |
+| Final backend/client smoke evidence records revisions and separate synthetic/native/live limitations | The immutable frontend [verification record](https://github.com/magimetal/ma-gi/blob/b9a7fcf00b7467ca68f958a04a1604c29590acfc/docs/verification.md) separates published captures, controlled processes, frozen-child workflows, native observations and human visual confirmation. |
+
+Frozen backend: source `dd9e31890f70a00926b6ed90178614666e37ab15`, package `0.96.1`, executable SHA-256 `60cb267f5c7611f9cef6274f21e850152c2633d9bc04854e2468ddb1d88f80e5`. Earlier actual-child observations lacked per-launch hashes; they must not be assigned this revision. Published captures retain their original `490c366c35011ea5aa583eb8406a69ec7f869753` provenance.
+
+Merged frontend evidence: `b9a7fcf00b7467ca68f958a04a1604c29590acfc` (PR #14). Production last changed in PR #12 (`94161c4`); final staged frontend `80a430b` used the same executable UUID `C0363200-FAEB-3699-A34B-8E8FD6F8527F`. Recorded native coverage includes pointer/drag/wheel, Unicode clipboard/selection, VoiceOver transcript/composer/error/approval actions, Japanese/Pinyin/Korean input at three sizes, and owned-child cleanup. User watched six Japanese/Pinyin candidate/main scenes and confirmed readability/placement without clipping, obstruction or hidden controls. This is human display evidence, not screenshot proof or an acceptance deferral.
+
+The frontend record reports formatting, strict locked Clippy, locked desktop build and source review; no tests written or run during frontend verification. This reconciliation does not rerun those native workflows. No live provider/TypeSafe requests, other-platform certification, packaging or always-on guarantee. Child lifetime remains application lifetime.
+
+Retained limits and incidents: inconsistent `AXFocused` despite successful observed workflows; earlier premature closure/approval attribution corrected; historical edits/reverts and failed capture/focus/restoration attempts preserved. Earlier unrelated-window/shell restoration and byte-for-byte cache/learning restoration remain unverified. Input/VoiceOver effective baselines were restored; disabled recording rows may leave running Ghostty access until user restart. Milestone acceptance does not certify restoration of historical external effects.

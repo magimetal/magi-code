@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Document Fast/Ultrafast eligibility, higher usage charges, command behavior, configuration and response-tier limitations; update settings schema, scoped agent guides and generated site pages.
+- Reconcile Ma-gi integration acceptance with closed backend/frontend prerequisites and revision-pinned process/native evidence; retain synthetic/live/platform distinctions and historical safety/restoration limits (#819).
 
 ## [0.96.1] - 2026-10-03
 
