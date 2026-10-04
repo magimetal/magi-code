@@ -1,0 +1,877 @@
+{
+  "source_revision": "50c9fc8081842fb5131c039346feda3154fe13a9",
+  "executable_sha256": "acd231a0a56d4893bb341da198f09d14c3ce529ea50c217ce21544c0a01d5a65",
+  "protocol": "magi-code.local-agent",
+  "protocol_version": 1,
+  "fixture_version": 1,
+  "platform": "macOS",
+  "observation": "actual isolated process with deliberate synthetic cache mutation, oversized catalog and read-only append failure; no turn.start",
+  "frames": [
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults1",
+        "method": "initialize",
+        "params": {
+          "required_capabilities": [
+            "status",
+            "session.open",
+            "model.catalog",
+            "selection.set",
+            "turn.start",
+            "shutdown"
+          ]
+        }
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults2",
+        "method": "model.catalog",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "busy"
+        },
+        "id": "faults2",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "seq": 1,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults1",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "capabilities": [
+            "initialize",
+            "status",
+            "shutdown",
+            "session.create",
+            "session.open",
+            "session.list",
+            "model.catalog",
+            "selection.set",
+            "history.page",
+            "turn.start",
+            "turn.cancel",
+            "approval.answer"
+          ],
+          "limits": {
+            "catalog_file_bytes": 1048576,
+            "catalog_models": 2048,
+            "catalog_page_bytes": 32768,
+            "catalog_page_entries": 100,
+            "catalog_providers": 32,
+            "catalog_scan_bytes": 8388608,
+            "catalog_scan_ms": 2000,
+            "catalog_snapshot_bytes": 1048576,
+            "catalog_string_bytes": 256,
+            "content_chunk_bytes": 16384,
+            "discovery_directory_entries": 4096,
+            "discovery_page_bytes": 32768,
+            "discovery_page_entries": 100,
+            "discovery_scan_bytes": 67108864,
+            "discovery_scan_lines": 100000,
+            "discovery_scan_ms": 2000,
+            "discovery_session_bytes": 8388608,
+            "discovery_session_lines": 10000,
+            "discovery_sessions": 256,
+            "discovery_title_bytes": 256,
+            "frame_bytes": 65536,
+            "history_page_bytes": 32768,
+            "history_page_entries": 100,
+            "id_bytes": 64,
+            "json_depth": 32,
+            "output_deadline_ms": 2000,
+            "pending_responses": 32,
+            "prompt_bytes": 16384,
+            "requests_per_child": 4096,
+            "selection_append_bytes": 4096
+          },
+          "status": {
+            "context_id": "d298a3604a10478ff5132930261f1d940edad2eb4b4acc16a86b7f88976f751e",
+            "model": "plain",
+            "provider": "local-observation",
+            "readiness": "ready",
+            "run_id": null,
+            "selection": {
+              "effective_effort": null,
+              "effort_support": "unknown",
+              "model": "plain",
+              "permitted_efforts": [
+                "default"
+              ],
+              "provider": "local-observation",
+              "requested_effort": "default",
+              "revision": "51bf53f3-890a-4d45-834d-400a4a437c3a"
+            },
+            "session_id": null,
+            "state": "idle"
+          }
+        },
+        "seq": 2,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults3",
+        "method": "session.open",
+        "params": {
+          "session_id": "saved"
+        }
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults3",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "durable": true,
+          "notices": [],
+          "revision": "819927d9-df37-4bfd-bc8e-22848dc2eddb",
+          "session_id": "saved"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults4",
+        "method": "model.catalog",
+        "params": {
+          "limit": 1
+        }
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults4",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "choices": [
+            {
+              "availability": "available",
+              "effort_support": "supported",
+              "model": "claude-sonnet-4-6",
+              "model_name": "Claude Sonnet 4.6",
+              "permitted_efforts": [
+                "default",
+                "low",
+                "medium",
+                "high"
+              ],
+              "provider": "claude-subscription",
+              "provider_name": null,
+              "selection_id": "7abdc4383a66aca6c0bee6bac261cb67964ea7f6023926943eb1a1fe06852d10"
+            }
+          ],
+          "complete": false,
+          "next_cursor": "8645f419-563f-469a-960a-63d6a7c370b8.1",
+          "notices": [
+            "provider_catalog_unavailable"
+          ],
+          "revision": "8645f419-563f-469a-960a-63d6a7c370b8",
+          "source": "cache_only"
+        },
+        "seq": 4,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults5",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults5",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "d298a3604a10478ff5132930261f1d940edad2eb4b4acc16a86b7f88976f751e",
+          "model": "reasoning",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": "high",
+            "effort_support": "supported",
+            "model": "reasoning",
+            "permitted_efforts": [
+              "default",
+              "low",
+              "medium",
+              "high"
+            ],
+            "provider": "local-observation",
+            "requested_effort": "high",
+            "revision": "f773e527-c4ac-4f95-88e1-d1e320d8eb93"
+          },
+          "session_id": "saved",
+          "state": "idle"
+        },
+        "seq": 5,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults6",
+        "method": "model.catalog",
+        "params": {
+          "revision": "8645f419-563f-469a-960a-63d6a7c370b8",
+          "cursor": "8645f419-563f-469a-960a-63d6a7c370b8.1",
+          "limit": 1
+        }
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "stale_catalog"
+        },
+        "id": "faults6",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "seq": 6,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults7",
+        "method": "selection.set",
+        "params": {
+          "session_id": "saved",
+          "selection_revision": "f773e527-c4ac-4f95-88e1-d1e320d8eb93",
+          "catalog_revision": "8645f419-563f-469a-960a-63d6a7c370b8",
+          "provider": "local-observation",
+          "model": "reasoning",
+          "effort": {
+            "mode": "default"
+          }
+        }
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "stale_catalog"
+        },
+        "id": "faults7",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "seq": 7,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults8",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults8",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "d298a3604a10478ff5132930261f1d940edad2eb4b4acc16a86b7f88976f751e",
+          "model": "reasoning",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": "high",
+            "effort_support": "supported",
+            "model": "reasoning",
+            "permitted_efforts": [
+              "default",
+              "low",
+              "medium",
+              "high"
+            ],
+            "provider": "local-observation",
+            "requested_effort": "high",
+            "revision": "f773e527-c4ac-4f95-88e1-d1e320d8eb93"
+          },
+          "session_id": "saved",
+          "state": "idle"
+        },
+        "seq": 8,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults9",
+        "method": "model.catalog",
+        "params": {
+          "revision": "8645f419-563f-469a-960a-63d6a7c370b8",
+          "cursor": "8645f419-563f-469a-960a-63d6a7c370b8.1",
+          "limit": 1
+        }
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "stale_catalog"
+        },
+        "id": "faults9",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "seq": 9,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults10",
+        "method": "model.catalog",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults10",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "choices": [
+            {
+              "availability": "available",
+              "effort_support": "supported",
+              "model": "claude-sonnet-4-6",
+              "model_name": "Claude Sonnet 4.6",
+              "permitted_efforts": [
+                "default",
+                "low",
+                "medium",
+                "high"
+              ],
+              "provider": "claude-subscription",
+              "provider_name": null,
+              "selection_id": "7abdc4383a66aca6c0bee6bac261cb67964ea7f6023926943eb1a1fe06852d10"
+            },
+            {
+              "availability": "available",
+              "effort_support": "unknown",
+              "model": "plain",
+              "model_name": "Synthetic plain",
+              "permitted_efforts": [
+                "default"
+              ],
+              "provider": "local-observation",
+              "provider_name": "Local Observation",
+              "selection_id": "61a09bfc1fe7216fba534ddfef7ac7a43bbeaa87c2d22cb92d0b83c855ffd20d"
+            },
+            {
+              "availability": "available",
+              "effort_support": "supported",
+              "model": "reasoning",
+              "model_name": "Synthetic reasoning",
+              "permitted_efforts": [
+                "default",
+                "low",
+                "medium",
+                "high"
+              ],
+              "provider": "local-observation",
+              "provider_name": "Local Observation",
+              "selection_id": "3d63522e1f8952e8df0b323cdf58ac5eb08fd4808dbcdb274ef8b8824413b2e9"
+            },
+            {
+              "availability": "available",
+              "effort_support": "unsupported",
+              "model": "unsupported",
+              "model_name": "Synthetic unsupported",
+              "permitted_efforts": [
+                "default"
+              ],
+              "provider": "local-observation",
+              "provider_name": "Local Observation",
+              "selection_id": "b705902e44a00dc2e5e84f9c8fecad48dbe2a1199e653c28f22bea9d2928d585"
+            },
+            {
+              "availability": "authentication_unavailable",
+              "effort_support": "unknown",
+              "model": "unavailable",
+              "model_name": null,
+              "permitted_efforts": [
+                "default"
+              ],
+              "provider": "missing-auth",
+              "provider_name": "Missing Authentication",
+              "selection_id": "c83e2b9b7c6f500510073666616589112e7790917beda219bfbc39d90e130494"
+            }
+          ],
+          "complete": true,
+          "next_cursor": null,
+          "notices": [
+            "provider_catalog_unavailable"
+          ],
+          "revision": "9bf7533a-5710-416f-a834-a1511ab3a73c",
+          "source": "cache_only"
+        },
+        "seq": 10,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults11",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults11",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "d298a3604a10478ff5132930261f1d940edad2eb4b4acc16a86b7f88976f751e",
+          "model": "reasoning",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": "high",
+            "effort_support": "supported",
+            "model": "reasoning",
+            "permitted_efforts": [
+              "default",
+              "low",
+              "medium",
+              "high"
+            ],
+            "provider": "local-observation",
+            "requested_effort": "high",
+            "revision": "f773e527-c4ac-4f95-88e1-d1e320d8eb93"
+          },
+          "session_id": "saved",
+          "state": "idle"
+        },
+        "seq": 11,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults12",
+        "method": "selection.set",
+        "params": {
+          "session_id": "saved",
+          "selection_revision": "f773e527-c4ac-4f95-88e1-d1e320d8eb93",
+          "catalog_revision": "9bf7533a-5710-416f-a834-a1511ab3a73c",
+          "provider": "local-observation",
+          "model": "reasoning",
+          "effort": {
+            "mode": "default"
+          }
+        }
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "persistence_failed"
+        },
+        "id": "faults12",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "seq": 12,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults13",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults13",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "d298a3604a10478ff5132930261f1d940edad2eb4b4acc16a86b7f88976f751e",
+          "model": "reasoning",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": "high",
+            "effort_support": "supported",
+            "model": "reasoning",
+            "permitted_efforts": [
+              "default",
+              "low",
+              "medium",
+              "high"
+            ],
+            "provider": "local-observation",
+            "requested_effort": "high",
+            "revision": "f773e527-c4ac-4f95-88e1-d1e320d8eb93"
+          },
+          "session_id": "saved",
+          "state": "idle"
+        },
+        "seq": 13,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults14",
+        "method": "model.catalog",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults15",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults15",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "d298a3604a10478ff5132930261f1d940edad2eb4b4acc16a86b7f88976f751e",
+          "model": "reasoning",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": "high",
+            "effort_support": "supported",
+            "model": "reasoning",
+            "permitted_efforts": [
+              "default",
+              "low",
+              "medium",
+              "high"
+            ],
+            "provider": "local-observation",
+            "requested_effort": "high",
+            "revision": "f773e527-c4ac-4f95-88e1-d1e320d8eb93"
+          },
+          "session_id": "saved",
+          "state": "idle"
+        },
+        "seq": 14,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "catalog_limit"
+        },
+        "id": "faults14",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "seq": 15,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults16",
+        "method": "model.catalog",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults16",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "choices": [
+            {
+              "availability": "available",
+              "effort_support": "supported",
+              "model": "claude-sonnet-4-6",
+              "model_name": "Claude Sonnet 4.6",
+              "permitted_efforts": [
+                "default",
+                "low",
+                "medium",
+                "high"
+              ],
+              "provider": "claude-subscription",
+              "provider_name": null,
+              "selection_id": "7abdc4383a66aca6c0bee6bac261cb67964ea7f6023926943eb1a1fe06852d10"
+            },
+            {
+              "availability": "available",
+              "effort_support": "unknown",
+              "model": "plain",
+              "model_name": "Synthetic plain",
+              "permitted_efforts": [
+                "default"
+              ],
+              "provider": "local-observation",
+              "provider_name": "Local Observation",
+              "selection_id": "61a09bfc1fe7216fba534ddfef7ac7a43bbeaa87c2d22cb92d0b83c855ffd20d"
+            },
+            {
+              "availability": "available",
+              "effort_support": "supported",
+              "model": "reasoning",
+              "model_name": "Synthetic reasoning",
+              "permitted_efforts": [
+                "default",
+                "low",
+                "medium",
+                "high"
+              ],
+              "provider": "local-observation",
+              "provider_name": "Local Observation",
+              "selection_id": "3d63522e1f8952e8df0b323cdf58ac5eb08fd4808dbcdb274ef8b8824413b2e9"
+            },
+            {
+              "availability": "available",
+              "effort_support": "unsupported",
+              "model": "unsupported",
+              "model_name": "Synthetic unsupported",
+              "permitted_efforts": [
+                "default"
+              ],
+              "provider": "local-observation",
+              "provider_name": "Local Observation",
+              "selection_id": "b705902e44a00dc2e5e84f9c8fecad48dbe2a1199e653c28f22bea9d2928d585"
+            },
+            {
+              "availability": "authentication_unavailable",
+              "effort_support": "unknown",
+              "model": "unavailable",
+              "model_name": null,
+              "permitted_efforts": [
+                "default"
+              ],
+              "provider": "missing-auth",
+              "provider_name": "Missing Authentication",
+              "selection_id": "c83e2b9b7c6f500510073666616589112e7790917beda219bfbc39d90e130494"
+            }
+          ],
+          "complete": true,
+          "next_cursor": null,
+          "notices": [
+            "provider_catalog_unavailable"
+          ],
+          "revision": "28b0d532-b99d-458d-be8a-2e9b804165b6",
+          "source": "cache_only"
+        },
+        "seq": 16,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults17",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults17",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "d298a3604a10478ff5132930261f1d940edad2eb4b4acc16a86b7f88976f751e",
+          "model": "reasoning",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": "high",
+            "effort_support": "supported",
+            "model": "reasoning",
+            "permitted_efforts": [
+              "default",
+              "low",
+              "medium",
+              "high"
+            ],
+            "provider": "local-observation",
+            "requested_effort": "high",
+            "revision": "f773e527-c4ac-4f95-88e1-d1e320d8eb93"
+          },
+          "session_id": "saved",
+          "state": "idle"
+        },
+        "seq": 17,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "faults18",
+        "method": "shutdown",
+        "params": {}
+      }
+    },
+    {
+      "child": "faults",
+      "direction": "backend",
+      "frame": {
+        "id": "faults18",
+        "instance_id": "82b5b39b-abf1-4f5e-b92e-684235fd7f6a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "state": "stopping"
+        },
+        "seq": 18,
+        "type": "response",
+        "version": 1
+      }
+    }
+  ]
+}
