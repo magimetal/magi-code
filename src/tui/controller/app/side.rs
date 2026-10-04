@@ -18,6 +18,7 @@ struct ConversationExecution {
     events: Sender<TuiEvent>,
     receiver: Receiver<TuiEvent>,
     worker: Option<WorkerState>,
+    clipboard_paste: super::clipboard_paste::ClipboardPasteRuntime,
     mcp: ConversationMcp,
     active_run: bool,
     steering: crate::agent::steering::AgentSteering,
@@ -42,6 +43,7 @@ impl ConversationExecution {
         std::mem::swap(&mut self.state, &mut app.state);
         std::mem::swap(&mut self.events, &mut app.events);
         std::mem::swap(&mut self.worker, &mut app.worker);
+        std::mem::swap(&mut self.clipboard_paste, &mut app.clipboard_paste);
         std::mem::swap(&mut self.mcp, &mut app.mcp);
         std::mem::swap(&mut self.active_run, &mut app.active_run);
         std::mem::swap(&mut self.steering, &mut app.steering);
@@ -99,6 +101,9 @@ impl SideRuntime {
     pub(super) fn cleanup(&mut self) -> Vec<String> {
         self.request_shutdown();
         let mut errors = Vec::new();
+        if let Some(side) = &mut self.conversation {
+            errors.extend(side.clipboard_paste.cleanup());
+        }
         // Drop the event receiver before joining: terminal teardown no longer
         // drains it, so a full preview queue must not hold a worker in delivery.
         let worker = self
@@ -264,6 +269,7 @@ impl MissionControlApp {
                         events,
                         receiver,
                         worker: None,
+                        clipboard_paste: Default::default(),
                         active_run: false,
                         steering: crate::agent::steering::AgentSteering::new(),
                         last_steering_pending_count: 0,
@@ -285,7 +291,11 @@ impl MissionControlApp {
         changed
     }
 
-    pub(super) fn poll_side(&mut self, ui: &mut state::MissionControlState) -> bool {
+    pub(super) fn poll_side(
+        &mut self,
+        ui: &mut state::MissionControlState,
+        primary_candidates: &[state::AutocompleteCandidate],
+    ) -> bool {
         let mut changed = self.poll_side_creation(ui);
         let Some(mut side) = self.side.conversation.take() else {
             if self.side.reset_requested && self.side.creation.is_none() {
@@ -307,7 +317,13 @@ impl MissionControlApp {
             changed |= outcome.result.changed;
             changed |= side.with_app(self, |app| {
                 let finished = app.finish_worker_if_ready(&mut modal.state);
-                app.sync_steering_feedback(&mut modal.state) || finished
+                let pasted = app.poll_clipboard_paste(&mut modal.state);
+                if pasted {
+                    modal
+                        .state
+                        .recompute_autocomplete(&side_autocomplete_candidates(primary_candidates));
+                }
+                app.sync_steering_feedback(&mut modal.state) || finished || pasted
             });
             modal.active = side.worker.is_some();
             if modal.visible {
@@ -341,6 +357,7 @@ impl MissionControlApp {
         let reset_ready = self.side.reset_requested
             && self.side.creation.is_none()
             && side.worker.is_none()
+            && !side.clipboard_paste.is_running()
             && side.receiver.is_empty();
         if reset_ready {
             // Drop admission and the old channel only after completion has been
@@ -474,6 +491,16 @@ impl MissionControlApp {
         clipboard: &mut impl input::clipboard::ClipboardWriter,
     ) {
         let (action, display) = command.into_parts();
+        if matches!(action, input::InputAction::Submit(_))
+            && self
+                .side
+                .conversation
+                .as_ref()
+                .is_some_and(|side| side.clipboard_paste.is_pending())
+        {
+            modal.state.status = "clipboard paste is in progress; please wait".into();
+            return;
+        }
         if matches!(
             action,
             input::InputAction::SubagentPromptKey(..)
@@ -514,6 +541,7 @@ impl MissionControlApp {
             action,
             input::InputAction::None
                 | input::InputAction::Submit(_)
+                | input::InputAction::PasteClipboard(_)
                 | input::InputAction::CopySelectedPrompt(_)
                 | input::InputAction::CancelRunningPrompt
                 | input::InputAction::Exit
@@ -530,6 +558,14 @@ impl MissionControlApp {
         }
         match action {
             input::InputAction::Submit(prompt) => self.submit_side(prompt, modal),
+            input::InputAction::PasteClipboard(viewport) => {
+                if let Some(mut side) = self.side.conversation.take() {
+                    side.with_app(self, |app| {
+                        app.start_clipboard_paste(&mut modal.state, viewport)
+                    });
+                    self.side.conversation = Some(side);
+                }
+            }
             input::InputAction::CancelRunningPrompt => self.side.request_shutdown(),
             input::InputAction::Exit => modal.visible = false,
             input::InputAction::CopySelectedPrompt(text) => {

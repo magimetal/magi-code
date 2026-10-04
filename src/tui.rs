@@ -6,6 +6,7 @@ mod images;
 mod input;
 mod layout;
 pub(crate) mod modal_container;
+mod pasted_image;
 mod perf;
 mod prompt_editor;
 mod prompt_history;

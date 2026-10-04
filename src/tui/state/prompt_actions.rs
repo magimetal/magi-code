@@ -22,6 +22,10 @@ impl MissionControlState {
     pub(crate) fn prompt_content_revision(&self) -> u64 {
         self.prompt_editor.content_revision()
     }
+    pub(crate) fn insert_prompt_image(&mut self, path: &str, id: u64) -> PromptEditResult {
+        let result = self.prompt_editor.insert_image(path, id);
+        self.apply_prompt_edit_result(result)
+    }
 
     pub(crate) fn prompt_is_empty(&self) -> bool {
         self.prompt_editor.is_empty()

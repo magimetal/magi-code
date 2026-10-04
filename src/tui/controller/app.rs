@@ -226,6 +226,7 @@ pub(crate) struct MissionControlApp {
     pub(crate) active_run: bool,
     pub(crate) last_steering_pending_count: usize,
     pub(in crate::tui) worker: Option<WorkerState>,
+    clipboard_paste: clipboard_paste::ClipboardPasteRuntime,
     startup_cancel: Arc<AtomicBool>,
     startup_critical_event_sent: Arc<AtomicBool>,
     pub(crate) model_catalog_loading: bool,
@@ -298,6 +299,7 @@ mod actions;
 mod auth;
 mod catalog;
 mod claude_quota;
+mod clipboard_paste;
 mod codex_quota;
 mod compaction;
 mod completion_worker;
@@ -398,6 +400,7 @@ impl MissionControlApp {
             next_model_selection_request_id: 0,
             pending_model_selection: None,
             model_selection_workers: Vec::new(),
+            clipboard_paste: Default::default(),
             steering: crate::agent::steering::AgentSteering::new(),
             disabled_tools: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashSet::new(),

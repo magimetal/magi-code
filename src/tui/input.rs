@@ -78,6 +78,7 @@ pub(crate) enum InputAction {
     SettingsEditorMouse(crossterm::event::MouseEvent, ratatui::layout::Rect),
     SettingsEditorPaste(RedactedInputText),
     Submit(String),
+    PasteClipboard(PromptViewport),
     SelectModel(String),
     SelectSession(String),
     PreviewTheme(String),

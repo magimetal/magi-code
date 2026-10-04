@@ -183,7 +183,7 @@ pub(in crate::tui) fn current_cell_pixels() -> Option<(u16, u16)> {
 }
 
 fn supported_terminal(term: &str, program: &str, tmux: bool, screen: bool) -> bool {
-    !tmux && !screen && (term == "xterm-kitty" || program == "ghostty")
+    !tmux && !screen && (term == "xterm-kitty" || matches!(program, "ghostty" | "herdr"))
 }
 
 pub(in crate::tui) fn draw_images(placements: &[ImagePlacement]) -> io::Result<()> {

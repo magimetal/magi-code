@@ -14,6 +14,7 @@ Owns UI loop, worker lifetimes, input-to-paint sequencing and workflow admission
 | Auth/theme/catalog/compaction/rewind/export | Matching modules under `app/` |
 | Scoped settings/global fast/panel saves | `app/{settings_persistence,fast_mode_persistence,panel_layout_persistence}.rs` |
 | Session maintenance/update/quota | `app/{session_maintenance,updates,codex_quota}.rs` |
+| Native clipboard paste/storage | `app/clipboard_paste.rs`; shared completion: `app/completion_worker.rs` |
 
 ## Local contracts
 
@@ -28,3 +29,4 @@ Owns UI loop, worker lifetimes, input-to-paint sequencing and workflow admission
 - Session maintenance validates captured generation and cannot reopen closed picker. Prune separates from prompt/switch admission; retain report if subsequent list fails. Scope switches preserve global/project separation and bounded/sanitized status.
 - Update keeps one timeout-bounded result outside queue; `/update` requests idle restart, never Cargo work in loop or a restart-held session lease.
 - Quota uses one join-result worker including stored-auth checks, activity-gated HTTP at five minutes; `/usage` shares pending work. Match final request account, not token revision; clear stale indicators on account change/logout/invalidation/failure.
+- Alt-V owns one clipboard worker per conversation. Match session/generation/editor insertion state; reject submit before consuming draft. Timeout releases insertion, not worker ownership; side reset waits for reaping. PNG writes use held no-follow tmp directory and retain files for session replay.

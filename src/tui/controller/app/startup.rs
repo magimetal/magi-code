@@ -293,6 +293,7 @@ impl MissionControlApp {
         errors.extend(self.panel_layout_persistence.cleanup(&self.config.paths));
         errors.extend(self.session_maintenance.cleanup());
         errors.extend(self.system_prompt.cleanup());
+        errors.extend(self.clipboard_paste.cleanup());
         errors.extend(self.side.cleanup());
         errors.extend(self.codex_quota.cleanup());
         errors.extend(self.claude_quota.cleanup());

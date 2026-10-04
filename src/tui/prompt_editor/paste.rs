@@ -6,6 +6,7 @@ pub(super) struct PasteAtom {
     pub(super) start: usize,
     pub(super) end: usize,
     line_count: usize,
+    image: bool,
     pub(super) payload: Arc<str>,
 }
 
@@ -17,12 +18,17 @@ impl PasteAtom {
             start: 0,
             end: 0,
             line_count,
+            image: false,
             payload: Arc::from(payload),
         }
     }
 
     pub(super) fn label(&self) -> String {
-        format!("[Pasted #{} · {} lines]", self.id, self.line_count)
+        if self.image {
+            format!("[Pasted Image #{}]", self.id)
+        } else {
+            format!("[Pasted #{} · {} lines]", self.id, self.line_count)
+        }
     }
 }
 
@@ -68,6 +74,24 @@ pub(super) fn expand_visible_range_with_atoms(
 }
 
 impl PromptEditor {
+    pub(crate) fn next_paste_id(&self) -> u64 {
+        self.next_paste_id
+    }
+
+    pub(crate) fn paste_insertion_state(&self) -> (u64, usize, Option<(usize, usize)>) {
+        (
+            self.content_revision(),
+            self.visible_cursor(),
+            self.selection_visible_bounds(),
+        )
+    }
+
+    pub(crate) fn insert_image(&mut self, path: &str, id: u64) -> PromptEditResult {
+        let payload = crate::tui::pasted_image::image_reference(path);
+        let mut atom = PasteAtom::new(id, payload.clone());
+        atom.image = true;
+        self.replace_active_selection(&atom.label(), &payload, Some(atom))
+    }
     pub(crate) fn insert_paste(
         &mut self,
         text: &str,

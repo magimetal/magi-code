@@ -315,7 +315,8 @@ fn project_entry(
             legacy_diagnostic_card(id, entry.rendered())
         }
         TranscriptEntryKind::UserPrompt { automatic: false } => {
-            basic_card(id, TranscriptCardRole::UserPrompt, "", body)
+            let display = crate::tui::pasted_image::display_image_references(body);
+            basic_card(id, TranscriptCardRole::UserPrompt, "", &display)
         }
         TranscriptEntryKind::Bash => basic_card(id, TranscriptCardRole::Bash, "Bash", body),
         TranscriptEntryKind::Thinking => {

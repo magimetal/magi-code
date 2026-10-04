@@ -6,9 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add `Alt-V` clipboard paste in primary and side prompts: save supported images as private PNGs under `$MC_HOME/tmp`, show `[Pasted Image #N]` in editor/chat, and send file references for model inspection. Fall back to text when no image is available; keep saved files for resumed sessions.
+
 ### Fixed
 
+- Enable local transcript image previews in Herdr through its Kitty graphics passthrough, while retaining TTY, pixel-dimension and unsupported-multiplexer checks.
 - Recognize Claude CLI masked-thinking deltas with positive token estimates as generation progress, preventing startup timeouts during active thinking without extending timeout limits.
+
+### Documentation
+
+- Document native clipboard requirements, macOS Option-as-Meta setup, paste limits/timeouts and image retention; update scoped agent guides and generated site documentation.
 
 ## [0.96.2] - 2026-10-04
 

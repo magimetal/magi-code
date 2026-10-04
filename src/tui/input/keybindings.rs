@@ -21,6 +21,7 @@ pub(crate) enum KeyCommand {
     OpenActivityDetail,
     SubmitPrompt,
     InsertPromptNewline,
+    PasteClipboard,
     Exit,
     ClearInputOrExit,
     FocusPrompt,
@@ -105,6 +106,13 @@ pub(crate) struct KeyBinding {
 }
 
 pub(super) const DEFAULT_KEYBINDINGS: &[KeyBinding] = &[
+    KeyBinding {
+        action: KeyCommand::PasteClipboard,
+        context: KeyContext::Prompt,
+        key: KeyPattern::new(KeyCode::Char('v'), KeyModifiers::ALT),
+        label: "Alt-V",
+        description: "paste clipboard image, otherwise text",
+    },
     KeyBinding {
         action: KeyCommand::ToggleSummary,
         context: KeyContext::Summary,

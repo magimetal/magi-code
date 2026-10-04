@@ -20,6 +20,7 @@ Terminal input, worker events and display projections. Cross-feature code belong
 | Child editor/runtime controls | `controller/app/subagent_prompt.rs`, `../subagents/control.rs` |
 | Prompt editing/completion/selection | `prompt_editor.rs`, `prompt_editor/`, `single_line_field.rs`, `autocomplete.rs`, `selection.rs` |
 | Prompt suggestions/image preview | `prompt_history.rs`, `images.rs` |
+| Pasted-image references/chat labels | `pasted_image.rs`, `controller/app/clipboard_paste.rs`, `prompt_editor/paste.rs` |
 | Startup/release notes | `screens/primary_agent_startup.rs`, `release_notes.rs`, `render/transcript/welcome.rs` |
 
 ## Modal and layout contracts
@@ -42,6 +43,7 @@ Terminal input, worker events and display projections. Cross-feature code belong
 - Side owns session/worker/events/steering/MCP but shares prompt execution/primary renderer. Hiding does not cancel; reset reconciles/joins before replacement and closes old MCP off-thread. Side history stays outside primary selection; only `/reset` works inside modal.
 - `TranscriptEntries` owns IDs/timestamps/activity links/revisions. Move complete store during hydration; decode tool history at ingestion. Lazy width-specific indexes/cache reuse preserve final Markdown and width/theme/focus invalidation.
 - Image references are untrusted; bounded preview worker reuses view-image path policy with separate decode limits. Drawing records visible rows, controller requests them. Kitty writes/cleanup belong to terminal owner, never transcript/copy; unsupported terminals/multiplexers stay text-only.
+- Alt-V reads local native clipboard in primary/side Prompt, not terminal paste events. Image atom expands to absolute file reference; transcript-card projection alone collapses generated references, preserving session/provider text. Saved clipboard PNGs outlive terminal cleanup; graphics deletion never deletes these files.
 - Child drafts are separate: skill-only completion, no slash commands, literal `!`. Runtime controls own steering/cancellation. Completed children are read-only except pending-input recall; pending child steering blocks new primary run.
 - Prompt history is local display only; filesystem work stays in startup/run workers. Record durable user submissions/steering, not auto-continuations, side or child prompts. Right Arrow accepts only painted suggestion at draft end; token completion wins.
 - Terminal restoration covers errors/panics. `perf.rs` measures scroll apply-to-successful-draw, not input queue or physical display latency. Profiling stays with controller/render/transcript owners; compilation/Ratatui measurements do not prove terminal compatibility.
