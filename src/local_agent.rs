@@ -1,5 +1,7 @@
 //! Private wire boundary, deliberately independent of runtime/display/session enums.
 #[cfg(unix)]
+mod discovery;
+#[cfg(unix)]
 mod sessions;
 #[cfg(unix)]
 mod startup;
@@ -24,12 +26,13 @@ const MAX_FRAME_BYTES: usize = 65_536;
 #[cfg(unix)]
 const MAX_REQUESTS: usize = 4096;
 #[cfg(unix)]
-const CAPABILITIES: [&str; 9] = [
+const CAPABILITIES: [&str; 10] = [
     "initialize",
     "status",
     "shutdown",
     "session.create",
     "session.open",
+    "session.list",
     "history.page",
     "turn.start",
     "turn.cancel",
@@ -182,7 +185,7 @@ impl Connection {
                 }
                 Err(code) => Err(code),
             },
-            "session.create" | "session.open" | "history.page" => {
+            "session.create" | "session.open" | "session.list" | "history.page" => {
                 match self.start_session_request(&request.method, &request.params) {
                     Ok(()) => {
                         self.session_request_id = Some(request.id.clone());
@@ -241,6 +244,11 @@ impl Connection {
                 "history_page_entries": 100, "content_chunk_bytes": 16_384,
                 "pending_responses": 32, "requests_per_child": MAX_REQUESTS,
                 "output_deadline_ms": 2000,
+                "discovery_page_bytes": 32_768, "discovery_page_entries": 100,
+                "discovery_directory_entries": 4096, "discovery_sessions": 256,
+                "discovery_session_bytes": 8 * 1024 * 1024, "discovery_session_lines": 10_000,
+                "discovery_scan_bytes": 64 * 1024 * 1024, "discovery_scan_lines": 100_000,
+                "discovery_scan_ms": 2000, "discovery_title_bytes": 256,
             },
             "status": self.status(),
         })

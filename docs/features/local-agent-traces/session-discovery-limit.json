@@ -1,0 +1,171 @@
+{
+  "source_revision": "06995429b5685bba739562f3bbef1ace741b3128",
+  "executable_sha256": "1fc0bd6b9eecfe2c0b33d579cba9532d76432c5b422437c5cd678465ee6af70a",
+  "protocol": "magi-code.local-agent",
+  "protocol_version": 1,
+  "fixture_version": 1,
+  "platform": "macOS",
+  "observation": "actual isolated process; guard/limit observation, loopback port 9, no live provider",
+  "frames": [
+    {
+      "child": "guard",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "guard1",
+        "method": "initialize",
+        "params": {
+          "required_capabilities": [
+            "session.list",
+            "session.open",
+            "turn.start",
+            "status",
+            "shutdown"
+          ]
+        }
+      }
+    },
+    {
+      "child": "guard",
+      "direction": "backend",
+      "frame": {
+        "id": "guard1",
+        "instance_id": "34fe1405-0b52-4069-955b-0e023b7fd530",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "capabilities": [
+            "initialize",
+            "status",
+            "shutdown",
+            "session.create",
+            "session.open",
+            "session.list",
+            "history.page",
+            "turn.start",
+            "turn.cancel",
+            "approval.answer"
+          ],
+          "limits": {
+            "content_chunk_bytes": 16384,
+            "discovery_directory_entries": 4096,
+            "discovery_page_bytes": 32768,
+            "discovery_page_entries": 100,
+            "discovery_scan_bytes": 67108864,
+            "discovery_scan_lines": 100000,
+            "discovery_scan_ms": 2000,
+            "discovery_session_bytes": 8388608,
+            "discovery_session_lines": 10000,
+            "discovery_sessions": 256,
+            "discovery_title_bytes": 256,
+            "frame_bytes": 65536,
+            "history_page_bytes": 32768,
+            "history_page_entries": 100,
+            "id_bytes": 64,
+            "json_depth": 32,
+            "output_deadline_ms": 2000,
+            "pending_responses": 32,
+            "prompt_bytes": 16384,
+            "requests_per_child": 4096
+          },
+          "status": {
+            "context_id": "06d5daaa3535156d591c1c4a06a1630d391758948bd2385e1a66e214147ae2a4",
+            "model": "synthetic-model",
+            "provider": "local-observation",
+            "readiness": "ready",
+            "run_id": null,
+            "session_id": null,
+            "state": "idle"
+          }
+        },
+        "seq": 1,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "guard",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "guard2",
+        "method": "session.list",
+        "params": {}
+      }
+    },
+    {
+      "child": "guard",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "guard3",
+        "method": "status",
+        "params": {}
+      }
+    },
+    {
+      "child": "guard",
+      "direction": "backend",
+      "frame": {
+        "id": "guard3",
+        "instance_id": "34fe1405-0b52-4069-955b-0e023b7fd530",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "06d5daaa3535156d591c1c4a06a1630d391758948bd2385e1a66e214147ae2a4",
+          "model": "synthetic-model",
+          "provider": "local-observation",
+          "readiness": "ready",
+          "run_id": null,
+          "session_id": null,
+          "state": "idle"
+        },
+        "seq": 2,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "guard",
+      "direction": "backend",
+      "frame": {
+        "error": {
+          "code": "discovery_limit"
+        },
+        "id": "guard2",
+        "instance_id": "34fe1405-0b52-4069-955b-0e023b7fd530",
+        "protocol": "magi-code.local-agent",
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "child": "guard",
+      "direction": "client",
+      "frame": {
+        "protocol": "magi-code.local-agent",
+        "version": 1,
+        "id": "guard4",
+        "method": "shutdown",
+        "params": {}
+      }
+    },
+    {
+      "child": "guard",
+      "direction": "backend",
+      "frame": {
+        "id": "guard4",
+        "instance_id": "34fe1405-0b52-4069-955b-0e023b7fd530",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "state": "stopping"
+        },
+        "seq": 4,
+        "type": "response",
+        "version": 1
+      }
+    }
+  ]
+}

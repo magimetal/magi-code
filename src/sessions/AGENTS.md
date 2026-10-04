@@ -8,6 +8,7 @@ Durable JSONL events, bounded reads, metadata, scope, retention and export.
 | --- | --- |
 | Event kinds and local-only classification | `event.rs` |
 | Create/open/list and writer admission | `manager.rs`, `writer.rs` |
+| Read-only bounded local-agent inventory | `discovery.rs` |
 | IDs, tolerant reads, append outcomes | `read.rs`, `write.rs` |
 | Usage and preferences | `usage.rs`, `usage_recorder.rs`, `preferences.rs` |
 | Neutral presentation/history hydration helpers | `chat.rs`; wire pages: `../local_agent/sessions.rs` |
@@ -19,6 +20,7 @@ Durable JSONL events, bounded reads, metadata, scope, retention and export.
 
 - Validate IDs before constructing paths; new sessions may lack JSONL until first append. Use `Session::append_with_outcome`; `append_owned_batch` owns validation, redaction, locking, writes, rollback and metadata. Distinguish rolled-back from uncertain outcomes.
 - Metadata validates session ID/schema/file length/modification time; stale sidecars rebuild from JSONL. Read limits count original line bytes, tolerant errors expose line numbers/safe errors rather than malformed content, unknown kinds remain readable. Provider replay belongs to context.
+- Local-agent inventory stays read-only and bounded; no sidecar rebuild, retention or lease acquisition. Held-file opens use `O_NONBLOCK` before regular-file validation so FIFOs cannot stall admission.
 - Chat projection reconciles final/chunk output before redaction/chunking, excludes internal prompts/private provider records and summarizes tools without raw bodies. Snapshot IDs are revision-scoped; mutation invalidates wire pages. This is separate from TUI state and provider replay.
 - Writer leases differ from retention protection and stay in `Session` clones through cleanup. Lock order: writer → activation → append; nested work reuses admission. Delete sidecars only after successful session deletion.
 - Worktree normalization belongs in `scope.rs`, deletion in `prune.rs`. Title records belong here, provider/background work in `../session_titles.rs`; best-effort title/cache failures cannot replace required append outcomes.

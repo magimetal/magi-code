@@ -19,6 +19,7 @@ pub(super) struct RuntimeContext {
     pub(super) launch: LaunchContext,
     pub(super) policy: StartupPolicy,
     pub(super) attachment: Option<super::sessions::Attachment>,
+    pub(super) discovery: Option<super::discovery::Snapshot>,
 }
 
 pub(super) struct StartupResult {
@@ -82,6 +83,7 @@ impl StartupResult {
                 launch,
                 policy,
                 attachment: None,
+                discovery: None,
             })
         })();
         loaded.result = result;
