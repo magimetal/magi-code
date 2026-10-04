@@ -33,6 +33,8 @@ pub(super) enum Action {
     Create,
     Open(String),
     List(super::discovery::ListParams),
+    Catalog(super::catalog::CatalogParams),
+    Select(super::selection::SelectionParams),
     Page {
         session_id: String,
         revision: String,
@@ -48,6 +50,10 @@ impl Action {
             return Err("invalid_params");
         }
         match method {
+            "model.catalog" => Ok(Self::Catalog(super::catalog::CatalogParams::parse(params)?)),
+            "selection.set" => Ok(Self::Select(super::selection::SelectionParams::parse(
+                params,
+            )?)),
             "session.list" => Ok(Self::List(super::discovery::ListParams::parse(params)?)),
             "session.create" if super::empty_params(params) => Ok(Self::Create),
             "session.open" => {
@@ -336,6 +342,8 @@ impl RuntimeContext {
     ) -> Result<Value, &'static str> {
         cancellation.check().map_err(|_| "operation_cancelled")?;
         match action {
+            Action::Catalog(params) => self.catalog_page(params, cancellation),
+            Action::Select(params) => self.select_model(params, cancellation),
             Action::List(params) => self.list_sessions(params, cancellation),
             Action::Page {
                 session_id,
@@ -472,6 +480,7 @@ impl RuntimeContext {
         };
         let result = attachment.result();
         self.attachment = Some(attachment);
+        self.refresh_selection_status();
         Ok(result)
     }
 }
