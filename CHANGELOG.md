@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Enable local transcript image previews in Herdr through its Kitty graphics passthrough, while retaining TTY, pixel-dimension and unsupported-multiplexer checks.
+
 ## [0.96.2] - 2026-10-04
 
 ### Added

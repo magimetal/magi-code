@@ -38,7 +38,7 @@ Header toggles open Activity Tree (`Alt-1`), Session Files (`Alt-2`), or Summary
 
 ## Show local images
 
-Kitty and Ghostty can show local PNG, JPEG, GIF, and WebP images below transcript cards. Previews can come from `view_image` results or local Markdown image links in completed assistant responses.
+Kitty, Ghostty, and Herdr can show local PNG, JPEG, GIF, and WebP images below transcript cards. Previews can come from `view_image` results or local Markdown image links in completed assistant responses.
 
 Image previews:
 
