@@ -18,7 +18,7 @@ const ANTHROPIC_STREAM_TRACE_EVENT_LIMIT: usize = 16;
 const ANTHROPIC_STREAM_TRACE_PENDING_TOOL_LIMIT: usize = 16;
 
 #[derive(Default)]
-pub(super) struct AnthropicStreamParser {
+pub(in crate::providers) struct AnthropicStreamParser {
     event_buffer: String,
     recent_event_types: VecDeque<String>,
     trace_sequence: u64,
@@ -57,7 +57,10 @@ impl AnthropicStreamParser {
     pub(super) fn stop_reason(&self) -> Option<&str> {
         self.message_delta_stop_reason.as_deref()
     }
-    pub(super) fn push_chunk_outcome(&mut self, chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+    pub(in crate::providers) fn push_chunk_outcome(
+        &mut self,
+        chunk: &str,
+    ) -> anyhow::Result<StreamParseOutcome> {
         self.event_buffer.push_str(chunk);
         let mut buffer = std::mem::take(&mut self.event_buffer);
         let mut events = Vec::new();

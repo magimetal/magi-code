@@ -1,6 +1,6 @@
 mod stream;
 
-use self::stream::AnthropicStreamParser;
+pub(super) use self::stream::AnthropicStreamParser;
 
 pub(super) fn parse_captured_sse(
     bytes: &[u8],

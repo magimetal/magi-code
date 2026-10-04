@@ -27,6 +27,7 @@ struct AdmissionState {
     denied: u32,
     result: Option<RelayResult>,
     failed: bool,
+    failure_reason: Option<&'static str>,
     phase: &'static str,
 }
 
@@ -79,31 +80,31 @@ impl ClaudeAdmission {
                         if worker_cancel.is_canceled() {
                             break;
                         }
-                        if serve(
+                        if let Err(error) = serve(
                             socket,
                             &route,
                             &upstream,
                             &host_messages,
                             &worker_state,
                             &worker_cancel,
-                        )
-                        .is_err()
-                            && !worker_cancel.is_canceled()
+                        ) && !worker_cancel.is_canceled()
                         {
-                            worker_state
-                                .lock()
-                                .unwrap_or_else(|p| p.into_inner())
-                                .failed = true;
+                            let mut state = worker_state.lock().unwrap_or_else(|p| p.into_inner());
+                            state.failed = true;
+                            state
+                                .failure_reason
+                                .get_or_insert(relay_failure_reason(&error));
                         }
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(SOCKET_POLL);
                     }
                     Err(_) => {
-                        worker_state
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .failed = true;
+                        let mut state = worker_state.lock().unwrap_or_else(|p| p.into_inner());
+                        state.failed = true;
+                        state
+                            .failure_reason
+                            .get_or_insert("local connection accept failed");
                         break;
                     }
                 }
@@ -118,12 +119,26 @@ impl ClaudeAdmission {
         })
     }
 
+    /// Copy only new upstream bytes; never hold the relay lock while parsing or delivering.
+    pub(super) fn stream_bytes(&self, offset: &mut usize) -> Result<Vec<u8>> {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(reason) = state.failure_reason {
+            bail!("Claude relay failed: {reason} (phase={})", state.phase);
+        }
+        let Some(result) = state.result.as_ref().filter(|result| result.status == 200) else {
+            return Ok(Vec::new());
+        };
+        let bytes = result.body[*offset..].to_vec();
+        *offset = result.body.len();
+        Ok(bytes)
+    }
+
     pub(super) fn finish(mut self) -> Result<RelayResult> {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             self.cancellation.check()?;
             let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            if state.failed || state.result.is_some() {
+            if state.failed || state.phase == "response complete" {
                 break;
             }
             drop(state);
@@ -137,6 +152,13 @@ impl ClaudeAdmission {
         if let Some(result) = state.result.as_ref().filter(|result| result.status != 200) {
             return Err(upstream_error_diagnostic(result.status, &result.body));
         }
+        if let Some(reason) = state.failure_reason {
+            bail!(
+                "Claude relay failed: {reason} (phase={}, additional_requests={})",
+                state.phase,
+                state.denied
+            );
+        }
         if state.denied != 0 {
             bail!(
                 "Claude CLI attempted {} additional model requests; magi-code admits one request per generation (claimed={}, failed={}, phase={})",
@@ -146,7 +168,7 @@ impl ClaudeAdmission {
                 state.phase
             );
         }
-        if !state.claimed || state.failed {
+        if !state.claimed || state.failed || state.phase != "response complete" {
             bail!(
                 "Claude relay incomplete (claimed={}, failed={}, phase={})",
                 state.claimed,
@@ -173,6 +195,23 @@ impl ClaudeAdmission {
 impl Drop for ClaudeAdmission {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+/// Fixed categories only: reqwest errors can contain credential-bearing URLs.
+fn relay_failure_reason(error: &anyhow::Error) -> &'static str {
+    if let Some(error) = error.downcast_ref::<reqwest::Error>() {
+        if error.is_timeout() {
+            "upstream request timed out"
+        } else if error.is_connect() {
+            "upstream connection failed"
+        } else if error.is_body() || error.is_decode() {
+            "upstream response read failed"
+        } else {
+            "upstream transport failed"
+        }
+    } else {
+        "local relay I/O or protocol failed"
     }
 }
 
@@ -216,6 +255,10 @@ pub(super) fn claude_error_hint(message: &[u8]) -> Option<&'static str> {
         Some("model unavailable for this Claude account or CLI; choose a supported model")
     } else if text.contains("rate_limit") || text.contains("rate limit") {
         Some("Claude rate limit reached; retry later")
+    } else if text.contains("overloaded_error") {
+        Some("Claude upstream overloaded; retry later")
+    } else if text.contains("api_error") {
+        Some("Claude upstream API failed; retry later")
     } else if text.contains("authentication_error") || text.contains("unauthorized") {
         Some("Claude authentication rejected; check claude auth status")
     } else {
@@ -484,19 +527,34 @@ fn serve(
             .body(payload);
         let upstream = async {
             let mut response = request.send().await?;
-            state.lock().unwrap_or_else(|p| p.into_inner()).phase = "streaming upstream";
             let status = response.status().as_u16();
-            let mut body = Vec::new();
+            {
+                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                state.phase = "streaming upstream";
+                state.result = Some(RelayResult {
+                    status,
+                    body: Vec::new(),
+                    denied: 0,
+                });
+            }
             let mut socket_started = false;
             while let Some(chunk) = response.chunk().await? {
-                if body.len().saturating_add(chunk.len()) > MAX_RESPONSE {
-                    bail!("Claude upstream response too large");
+                {
+                    let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                    let result = state
+                        .result
+                        .as_mut()
+                        .context("Claude relay missing response")?;
+                    if result.body.len().saturating_add(chunk.len()) > MAX_RESPONSE {
+                        state.failure_reason = Some("upstream response exceeded size limit");
+                        bail!("Claude upstream response too large");
+                    }
+                    result.body.extend_from_slice(&chunk);
                 }
                 if !socket_started {
                     write_stream_headers(&mut socket, status, cancel)?;
                     socket_started = true;
                 }
-                body.extend_from_slice(&chunk);
                 write_chunk(&mut socket, &chunk, cancel)?;
             }
             if !socket_started {
@@ -504,18 +562,14 @@ fn serve(
             }
             write_all_cancellable(&mut socket, b"0\r\n\r\n", cancel)?;
             state.lock().unwrap_or_else(|p| p.into_inner()).phase = "response complete";
-            Ok::<_, anyhow::Error>(RelayResult {
-                status,
-                body,
-                denied: 0,
-            })
+            Ok::<_, anyhow::Error>(())
         };
         tokio::select! {
             result = upstream => result,
             _ = canceled => bail!("Claude relay canceled"),
         }
     });
-    state.lock().unwrap_or_else(|p| p.into_inner()).result = Some(relay?);
+    relay?;
     Ok(())
 }
 

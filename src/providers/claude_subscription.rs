@@ -1,12 +1,13 @@
 //! Claude subscription adapter. No host tools run inside Claude CLI.
 use super::{
     Provider, ProviderEvent, ProviderRequest,
-    anthropic::parse_captured_sse,
+    anthropic::{AnthropicStreamParser, parse_captured_sse},
     claude_admission::{
         CLAUDE_MAX_REQUEST_DURATION, CLAUDE_STARTUP_TIMEOUT, ClaudeAdmission, claude_error_hint,
         claude_error_with_hint,
     },
     claude_projection::ClaudeProjection,
+    transport::dispatch_utf8_bytes,
 };
 use crate::{cancellation::AgentCancellation, tools::process::terminate_child_tree_and_wait};
 use anyhow::{Context, Result, bail};
@@ -293,6 +294,36 @@ impl Provider for ClaudeSubscriptionProvider {
                 }
             }
         });
+        let mut parser = AnthropicStreamParser::default();
+        let mut pending_utf8 = Vec::new();
+        let mut read_bytes = 0;
+        let mut streamed_events = 0;
+        let mut tools_pending = false;
+        let mut stream_progress = || {
+            let bytes = relay.stream_bytes(&mut read_bytes)?;
+            dispatch_utf8_bytes(&mut pending_utf8, &bytes, &mut |chunk| {
+                let parsed = parser.push_chunk_outcome(chunk).map_err(|error| {
+                    claude_error_with_hint(
+                        anyhow::anyhow!("Claude upstream stream parsing failed"),
+                        claude_error_hint(error.to_string().as_bytes()),
+                    )
+                })?;
+                for event in parsed.events {
+                    // Keep host replay in upstream order. Once a tool appears, defer
+                    // the entire suffix until terminal, usage and CLI validation.
+                    tools_pending |=
+                        matches!(event, ProviderEvent::ToolCall(_) | ProviderEvent::Done)
+                            || matches!(&event, ProviderEvent::ResponseItem(item)
+                            if item.get("type").and_then(Value::as_str) == Some("function_call"));
+                    if !tools_pending {
+                        cancellation.check()?;
+                        on_event(event)?;
+                        streamed_events += 1;
+                    }
+                }
+                Ok(())
+            })
+        };
         let outcome = run_native(
             child.0.as_mut().context("Claude child missing")?,
             &receiver,
@@ -305,6 +336,7 @@ impl Provider for ClaudeSubscriptionProvider {
                     .unwrap_or(NATIVE_PROGRESS_TIMEOUT),
                 CLAUDE_MAX_REQUEST_DURATION,
             ),
+            &mut stream_progress,
         );
         // Always terminate descendants before checking relay status, even on successful CLI exit.
         let cleanup = child
@@ -321,11 +353,19 @@ impl Provider for ClaudeSubscriptionProvider {
         if let Some(warning) = cleanup.cleanup_warning {
             bail!("Claude process cleanup failed: {warning}");
         }
-        let completion = outcome.map_err(|error| claude_error_with_hint(error, stderr_hint))?;
+        let response = relay.finish();
+        let completion = outcome.map_err(|error| {
+            let error = match response.as_ref() {
+                Err(relay_error) => {
+                    let message = format!("{error}; {relay_error}");
+                    error.context(message)
+                }
+                Ok(_) => error,
+            };
+            claude_error_with_hint(error, stderr_hint)
+        })?;
         let hint = completion.error_hint.or(stderr_hint);
-        let response = relay
-            .finish()
-            .map_err(|error| claude_error_with_hint(error, hint))?;
+        let response = response.map_err(|error| claude_error_with_hint(error, hint))?;
         if !(completion.assistant && completion.result && completion.stop) {
             return Err(claude_error_with_hint(
                 anyhow::anyhow!(
@@ -374,7 +414,7 @@ impl Provider for ClaudeSubscriptionProvider {
                 _ => {}
             }
         }
-        for event in events {
+        for event in events.into_iter().skip(streamed_events) {
             cancellation.check()?;
             on_event(event)?;
         }
@@ -502,10 +542,12 @@ fn receive(
     receiver: &mpsc::Receiver<Option<Vec<u8>>>,
     cancel: &AgentCancellation,
     deadline: &NativeDeadline,
+    on_poll: &mut dyn FnMut() -> Result<()>,
 ) -> Result<Option<Value>> {
     loop {
         cancel.check()?;
         deadline.check()?;
+        on_poll()?;
         let wait = deadline
             .progress_deadline
             .unwrap_or(deadline.startup_deadline)
@@ -521,7 +563,10 @@ fn receive(
                     .map(Some)
                     .context("invalid Claude CLI stream-json output");
             }
-            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                on_poll()?;
+                return Ok(None);
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
@@ -563,6 +608,7 @@ fn run_native(
     frames: &[Value],
     cancellation: &AgentCancellation,
     mut deadline: NativeDeadline,
+    on_poll: &mut dyn FnMut() -> Result<()>,
 ) -> Result<NativeCompletion> {
     let mut stdin = child.stdin.take().context("Claude CLI missing stdin")?;
     #[cfg(unix)]
@@ -588,7 +634,7 @@ fn run_native(
         }
         if frame.get("shouldQuery") == Some(&Value::Bool(false)) {
             loop {
-                let event = receive(receiver, cancellation, &deadline)?
+                let event = receive(receiver, cancellation, &deadline, on_poll)?
                     .context("Claude CLI exited before replay acknowledgment")?;
                 if replay_acknowledged(&event)? {
                     break;
@@ -605,7 +651,7 @@ fn run_native(
         is_error: false,
         error_hint: None,
     };
-    while let Some(event) = receive(receiver, cancellation, &deadline)? {
+    while let Some(event) = receive(receiver, cancellation, &deadline, on_poll)? {
         deadline.observe(&event);
         match event.get("type").and_then(Value::as_str) {
             Some("assistant") => {
