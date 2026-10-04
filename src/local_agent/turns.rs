@@ -101,6 +101,7 @@ impl TurnWorker {
                     owned_events.clone(), session.clone(), runtime.launch.cwd.clone(), owned_approvals,
                 );
                 let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    runtime.validate_effort_for_turn().map_err(RunFailure)?;
                     runtime.attachment.as_mut().expect("admitted attachment")
                         .validate_for_turn().map_err(RunFailure)?;
                     let options = runtime.run_options(&prompt, Some(&session), Some(&mut sink), cancel);

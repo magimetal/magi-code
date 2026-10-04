@@ -20,6 +20,9 @@ pub(super) struct RuntimeContext {
     pub(super) policy: StartupPolicy,
     pub(super) attachment: Option<super::sessions::Attachment>,
     pub(super) discovery: Option<super::discovery::Snapshot>,
+    pub(super) catalog: Option<super::catalog::Snapshot>,
+    pub(super) selection_revision: String,
+    pub(super) selection_details: serde_json::Value,
 }
 
 pub(super) struct StartupResult {
@@ -79,11 +82,20 @@ impl StartupResult {
             if !ready {
                 return Err("provider_unavailable");
             }
+            let selection_revision = uuid::Uuid::new_v4().to_string();
+            let selection_details = super::selection::initial_status(
+                &launch.config,
+                &launch.settings,
+                &selection_revision,
+            );
             Ok(RuntimeContext {
                 launch,
                 policy,
                 attachment: None,
                 discovery: None,
+                catalog: None,
+                selection_revision,
+                selection_details,
             })
         })();
         loaded.result = result;

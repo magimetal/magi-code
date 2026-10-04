@@ -110,22 +110,77 @@ pub(super) fn read_catalog_cache_with_fingerprint(
     let path = catalog_cache_path(paths, provider)?;
     let text = read_bounded_file_to_string(path, DEFAULT_BOUNDED_BODY_MAX_BYTES)?;
     let cache: CachedCatalog = serde_json::from_str(&text).ok()?;
+    validate_catalog_cache(cache, provider, expected_fingerprint)
+}
+
+fn validate_catalog_cache(
+    cache: CachedCatalog,
+    provider: &str,
+    expected_fingerprint: &CatalogCacheFingerprint,
+) -> Option<CachedCatalog> {
     if cache.schema_version != CACHE_SCHEMA_VERSION
         || cache.provider != provider
         || cache.cache_fingerprint != *expected_fingerprint
         || cache.entries.is_empty()
+        || cache.entries.iter().any(|entry| {
+            entry.provider != provider
+                || ModelId::from_parts(provider, &entry.model)
+                    .map(|model_id| entry.id != model_id.to_string())
+                    .unwrap_or(true)
+        })
     {
         return None;
     }
-    if cache.entries.iter().any(|entry| {
-        entry.provider != provider
-            || ModelId::from_parts(provider, &entry.model)
-                .map(|model_id| entry.id != model_id.to_string())
-                .unwrap_or(true)
-    }) {
-        return None;
-    }
     Some(cache)
+}
+
+#[cfg(unix)]
+pub(crate) struct SelectionCatalog {
+    pub(crate) entries: Option<Vec<ModelCatalogEntry>>,
+    pub(crate) fingerprint: [u8; 32],
+    pub(crate) bytes_read: usize,
+}
+
+/// Local-agent cache-only admission, with explicit limits rather than silent oversize fallback.
+#[cfg(unix)]
+pub(crate) fn read_selection_catalog(
+    paths: &McPaths,
+    provider: &str,
+    settings: &crate::config::Settings,
+    max_bytes: usize,
+) -> Result<SelectionCatalog, &'static str> {
+    use sha2::{Digest, Sha256};
+    let expected = match settings.custom_providers.get(provider) {
+        Some(custom) => custom_provider_catalog_cache_fingerprint(provider, custom)
+            .map_err(|_| "catalog_unavailable")?,
+        None => built_in_catalog_cache_fingerprint(provider),
+    };
+    let path = catalog_cache_path(paths, provider).ok_or("catalog_unavailable")?;
+    let file = match crate::persistence::open_regular_file(&path, false) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(SelectionCatalog {
+                entries: None,
+                fingerprint: Sha256::digest([]).into(),
+                bytes_read: 0,
+            });
+        }
+        Err(_) => return Err("catalog_unavailable"),
+    };
+    if file.metadata().map_err(|_| "catalog_unavailable")?.len() > max_bytes as u64 {
+        return Err("catalog_limit");
+    }
+    let bytes = crate::persistence::read_regular_file_bounded(&file, max_bytes as u64)
+        .map_err(|_| "catalog_unavailable")?;
+    let entries = serde_json::from_slice::<CachedCatalog>(&bytes)
+        .ok()
+        .and_then(|cache| validate_catalog_cache(cache, provider, &expected))
+        .map(|cache| cache.entries);
+    Ok(SelectionCatalog {
+        entries,
+        fingerprint: Sha256::digest(&bytes).into(),
+        bytes_read: bytes.len(),
+    })
 }
 
 pub(super) fn custom_provider_catalog_cache_fingerprint(

@@ -133,6 +133,9 @@ impl RuntimeContext {
                     return Err("discovery_limit");
                 }
                 Err(_) => {
+                    // A failed read has no trustworthy stats: charge its entire admitted budget.
+                    remaining_bytes -= remaining_bytes.min(8 * 1024 * 1024);
+                    remaining_lines -= remaining_lines.min(10_000);
                     if !notices.contains(&"sessions_omitted_invalid") {
                         notices.push("sessions_omitted_invalid");
                     }
