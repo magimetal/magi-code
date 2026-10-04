@@ -197,3 +197,60 @@ fn profile_large_response_first_display_and_resize() {
         }
     }
 }
+
+#[test]
+#[ignore = "manual scroll workload; projection only; run with --ignored --nocapture"]
+fn profile_scroll_completed_reply() {
+    let mut state = MissionControlState::default();
+    state.apply_output_event(&OutputEvent::AssistantComplete {
+        text: "completed response 界 cafe\u{301}\n".repeat(20000),
+    });
+    drop(visible_scrollback_visual_lines(&state, 80, 24, 4000));
+    let mut samples = Vec::new();
+    for frame in 0..60 {
+        let started = std::time::Instant::now();
+        let visible = visible_scrollback_visual_lines(&state, 80, 24, 4000 + frame % 20);
+        drop(std::hint::black_box(visible));
+        samples.push(started.elapsed().as_micros());
+    }
+    samples.sort_unstable();
+    eprintln!(
+        "scroll_completed_reply frames=60 median_us={} p95_us={} width=80 height=24 physical_terminal=false",
+        samples[30], samples[56],
+    );
+}
+
+#[test]
+#[ignore = "manual scroll workload; projection only; run with --ignored --nocapture"]
+fn profile_scroll_history_updates() {
+    let mut state = MissionControlState::default();
+    for turn in 0..180 {
+        state.apply_output_event(&OutputEvent::UserPrompt {
+            text: format!("synthetic turn {turn}"),
+        });
+        state.apply_output_event(&OutputEvent::AssistantComplete {
+            text: "completed history row\n".repeat(40),
+        });
+    }
+    drop(visible_scrollback_visual_lines(&state, 80, 24, 6000));
+    let mut samples = Vec::new();
+    for frame in 0..60 {
+        let started = std::time::Instant::now();
+        if frame % 10 == 0 {
+            state.apply_output_event(&OutputEvent::UserPrompt {
+                text: format!("stream turn {frame}"),
+            });
+        }
+        state.apply_output_event(&OutputEvent::AssistantDelta {
+            text: format!("stream row {frame}\n"),
+        });
+        let visible = visible_scrollback_visual_lines(&state, 80, 24, 6000 + frame % 20);
+        drop(std::hint::black_box(visible));
+        samples.push(started.elapsed().as_micros());
+    }
+    samples.sort_unstable();
+    eprintln!(
+        "scroll_history_updates frames=60 median_us={} p95_us={} width=80 height=24 physical_terminal=false",
+        samples[30], samples[56],
+    );
+}

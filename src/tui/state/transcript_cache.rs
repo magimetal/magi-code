@@ -39,9 +39,11 @@ impl MissionControlState {
         }
         self.final_assistant_plain_first_enabled.set(false);
         self.bump_transcript_visual_generation();
-        self.transcript_cache
-            .borrow_mut()
-            .evict_front(old_base, drained);
+        self.transcript_cache.borrow_mut().evict_front(
+            old_base,
+            drained,
+            self.transcript_visual_generation(),
+        );
     }
 
     pub(super) fn invalidate_transcript_visual_projection_cache(&self) {
@@ -64,7 +66,7 @@ impl MissionControlState {
         self.bump_transcript_visual_generation();
         self.transcript_cache
             .borrow_mut()
-            .evict_card(absolute_index);
+            .evict_card(absolute_index, self.transcript_visual_generation());
     }
 
     pub(super) fn invalidate_transcript_entries_cache(
@@ -84,7 +86,7 @@ impl MissionControlState {
         self.bump_transcript_visual_generation();
         self.transcript_cache
             .borrow_mut()
-            .evict_cards(entry_indices);
+            .evict_cards(entry_indices, self.transcript_visual_generation());
     }
 
     pub(super) fn mark_transcript_entry_changed(&self, absolute_index: usize) {
@@ -135,6 +137,13 @@ impl MissionControlState {
         }
         self.final_assistant_plain_first_enabled.set(true);
         self.bump_transcript_visual_generation();
+        self.transcript_cache.borrow_mut().evict_cards(
+            self.final_assistant_plain_first_entries
+                .borrow()
+                .iter()
+                .copied(),
+            self.transcript_visual_generation(),
+        );
         true
     }
 
@@ -153,8 +162,11 @@ impl MissionControlState {
         }
         self.final_assistant_rich_refresh_entries
             .borrow_mut()
-            .extend(entries);
+            .extend(entries.iter().copied());
         self.bump_transcript_visual_generation();
+        self.transcript_cache
+            .borrow_mut()
+            .evict_cards(entries, self.transcript_visual_generation());
         true
     }
 
@@ -170,11 +182,17 @@ impl MissionControlState {
             .borrow_mut()
             .insert(entry_index);
         self.bump_transcript_visual_generation();
+        self.transcript_cache
+            .borrow_mut()
+            .evict_card(entry_index, self.transcript_visual_generation());
     }
 
     pub(super) fn invalidate_transcript_append_cache(&self, drained: usize) {
         if drained == 0 {
-            self.invalidate_transcript_visual_projection_cache();
+            self.bump_transcript_visual_generation();
+            self.transcript_cache
+                .borrow_mut()
+                .invalidate_append(self.transcript_visual_generation());
         }
     }
 

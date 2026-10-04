@@ -187,7 +187,7 @@ pub(crate) fn visible_visual_lines_windowed(
                 None::<()>
             },
         );
-        byte_base = byte_base.saturating_add(block.copy_bytes());
+        byte_base = byte_base.saturating_add(block.copy_bytes);
         copy_line_seen = true;
         current_row = current_row.saturating_add(block.rows);
     }
@@ -249,7 +249,7 @@ pub(super) fn scrollback_visual_lines(
         let cached_index = cache.history_indices.remove(&width).filter(|index| {
             index.generation == state.transcript_visual_generation()
                 && index.source_start == state.transcript_absolute_index(0)
-                && index.source_len == state.transcript.len()
+                && index.source_len <= state.transcript.len()
                 && index.theme_revision == state.theme_revision()
                 && index.active == state.is_transcript_focused()
                 && index.subagent_card_rows == state.subagent_card_rows()
@@ -269,6 +269,7 @@ pub(super) fn scrollback_visual_lines(
             ..Default::default()
         })
     };
+    refresh_history_index(state, width, &mut index);
     if let Some(anchor) = anchor {
         let local_entry = state.transcript_local_index(anchor.entry_index);
         let target_entry = local_entry.unwrap_or(0);
@@ -276,7 +277,7 @@ pub(super) fn scrollback_visual_lines(
         let block_index = index
             .entry_indices
             .partition_point(|&entry| entry > target_entry);
-        if let Some(block) = index.blocks.get(block_index) {
+        if let Some(Some(block)) = index.blocks.get(block_index) {
             let row = if local_entry.is_some() {
                 anchor.row.min(block.rows.saturating_sub(1))
             } else {
@@ -320,7 +321,10 @@ pub(super) fn scrollback_visual_lines(
     } else {
         index.cumulative_rows[end - 1]
     };
-    let blocks = index.blocks[start..end].to_vec();
+    let blocks = index.blocks[start..end]
+        .iter()
+        .map(|block| Arc::clone(block.as_ref().expect("history block refreshed")))
+        .collect();
     if anchor_viewport && visible_rows > 0 {
         // Resizing or shrinking content must not resume following without user input.
         let stored_scrollback = scrollback_rows.max(usize::from(
@@ -399,6 +403,51 @@ pub(super) fn scrollback_visual_lines(
     visible
 }
 
+// Reproject the changed tail, retaining older blocks and their source positions.
+// Include the adjacent older span: an edit can merge neighboring reasoning cards.
+fn refresh_history_index(
+    state: &MissionControlState,
+    width: u16,
+    index: &mut transcript::CachedTranscriptHistoryIndex,
+) {
+    if index.source_len < state.transcript.len() {
+        let entry = index.source_len.saturating_sub(1);
+        index.dirty_entry = Some(index.dirty_entry.map_or(entry, |dirty| dirty.min(entry)));
+    }
+    let Some(entry) = index.dirty_entry.take() else {
+        return;
+    };
+    let changed_blocks = index
+        .entry_indices
+        .partition_point(|&first| first > entry)
+        .saturating_add(2)
+        .min(index.blocks.len());
+    let boundary = index
+        .entry_indices
+        .get(changed_blocks.saturating_sub(1))
+        .copied()
+        .unwrap_or(index.next_entry);
+    let older_entries = index.entry_indices.split_off(changed_blocks);
+    let older_blocks = index.blocks.split_off(changed_blocks);
+    let next_entry = index.next_entry;
+    index.entry_indices.clear();
+    index.blocks.clear();
+    index.cumulative_rows.clear();
+    index.source_len = state.transcript.len();
+    index.next_entry = state.transcript.len();
+    extend_history_index(state, width, index, 0, boundary);
+    if !older_blocks.is_empty() {
+        let mut rows = index.cumulative_rows.last().copied().unwrap_or(1);
+        for block in &older_blocks {
+            rows = rows.saturating_add(block.as_ref().expect("unchanged history block").rows);
+            index.cumulative_rows.push(rows);
+        }
+        index.entry_indices.extend(older_entries);
+        index.blocks.extend(older_blocks);
+        index.next_entry = next_entry;
+    }
+}
+
 fn extend_history_index(
     state: &MissionControlState,
     width: u16,
@@ -415,7 +464,7 @@ fn extend_history_index(
         collected_rows = collected_rows.saturating_add(block.rows);
         index.next_entry = span.first_entry_index;
         index.entry_indices.push(span.first_entry_index);
-        index.blocks.push(block);
+        index.blocks.push(Some(block));
         index.cumulative_rows.push(collected_rows);
         if collected_rows >= target_rows && index.next_entry <= target_entry {
             break;
@@ -574,7 +623,7 @@ fn cached_card_visual_block(
         }
     };
 
-    let lines = card_visual_lines_uncached(
+    let mut lines = card_visual_lines_uncached(
         state,
         &span.card,
         entry_index,
@@ -593,12 +642,22 @@ fn cached_card_visual_block(
         )
     });
     drop(previous);
-    let line_rows = lines
+    annotate_copy_byte_ranges(&mut lines);
+    let copy_bytes = lines
         .iter()
-        .map(|line| visual_line_rows(line, width))
-        .collect::<Vec<_>>();
-    let rows =
-        line_rows.iter().copied().sum::<usize>() + streaming.as_ref().map_or(0, |body| body.rows);
+        .rev()
+        .find_map(|line| line.copy_byte_range)
+        .map_or(0, |(_, end)| end)
+        + streaming.as_ref().map_or(0, |body| 1 + body.copy_bytes());
+    let mut rows = 0usize;
+    let cumulative_line_rows = lines
+        .iter()
+        .map(|line| {
+            rows = rows.saturating_add(visual_line_rows(line, width));
+            rows
+        })
+        .collect();
+    rows = rows.saturating_add(streaming.as_ref().map_or(0, |body| body.rows));
     let block = Arc::new(transcript::CachedTranscriptVisualBlock {
         content_marker: span.content_marker,
         theme_revision,
@@ -606,7 +665,8 @@ fn cached_card_visual_block(
         prepend_blank,
         subagent_card_rows,
         lines,
-        line_rows,
+        cumulative_line_rows,
+        copy_bytes,
         rows,
         streaming,
     });

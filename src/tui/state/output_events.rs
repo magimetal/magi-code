@@ -324,7 +324,7 @@ impl MissionControlState {
             && let Some(index) = self.transcript_local_index(absolute_index)
             && self.transcript.replace(index, entry.clone()).is_some()
         {
-            self.invalidate_transcript_append_cache(0);
+            self.invalidate_transcript_entry_cache(index);
             self.pending_compaction_transcript_index = Some(absolute_index);
             return;
         }
@@ -348,7 +348,7 @@ impl MissionControlState {
             && let Some(index) = self.transcript_local_index(absolute_index)
             && self.transcript.replace(index, entry.clone()).is_some()
         {
-            self.invalidate_transcript_append_cache(0);
+            self.invalidate_transcript_entry_cache(index);
             return;
         }
         self.push_transcript(entry);
@@ -365,7 +365,7 @@ impl MissionControlState {
             && let Some(index) = self.transcript_local_index(absolute_index)
             && self.transcript.replace(index, entry.clone()).is_some()
         {
-            self.invalidate_transcript_append_cache(0);
+            self.invalidate_transcript_entry_cache(index);
             return;
         }
         self.push_transcript(entry);
@@ -534,7 +534,7 @@ impl MissionControlState {
                     tool_name,
                 },
             );
-            self.invalidate_transcript_visual_projection_cache();
+            self.invalidate_transcript_entry_cache(normalized_index);
         }
     }
 
@@ -774,7 +774,7 @@ impl MissionControlState {
             if let Some(active_absolute_index) = active_absolute_index {
                 self.transcript_cache
                     .borrow_mut()
-                    .evict_card(active_absolute_index);
+                    .evict_card(active_absolute_index, self.transcript_visual_generation());
             }
             self.invalidate_transcript_visual_projection_cache();
         }

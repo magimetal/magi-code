@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Treat Codex `default` and `auto` response tiers as unconfirmed routing rather than evidence that Fast was ignored; remove misleading warnings while retaining status explanations. Map legacy and missing-catalog Fast selections to the accepted `priority` wire tier.
+- Restore fast transcript scrolling in large sessions by retaining unchanged history blocks during updates and indexing visible rows in completed replies. Preserve copy positions, scroll anchors and streaming cache bounds.
 
 ### Documentation
 

@@ -315,24 +315,13 @@ impl StreamingBody {
         }
         None
     }
+    pub(super) fn copy_bytes(&self) -> usize {
+        self.copy_bytes
+    }
 }
 
 impl transcript::CachedTranscriptVisualBlock {
-    pub(super) fn copy_bytes(&self) -> usize {
-        let mut bytes = 0;
-        let mut seen = false;
-        for line in &self.lines {
-            advance_copy_byte_range(line, &mut bytes, &mut seen);
-        }
-        bytes
-            + self
-                .streaming
-                .as_ref()
-                .map_or(0, |body| 1 + body.copy_bytes)
-    }
-
-    // `row` is block-local; byte coordinates describe the complete block copy
-    // projection, not just the visible slice. Nonstreaming blocks stay unchanged.
+    // `row` is block-local; copy coordinates cover the complete block.
     pub(super) fn visit_lines<T>(
         &self,
         range: Range<usize>,
@@ -341,10 +330,35 @@ impl transcript::CachedTranscriptVisualBlock {
         if range.start >= range.end || range.start >= self.rows {
             return None;
         }
+        if self.streaming.is_none() {
+            let start = self
+                .cumulative_line_rows
+                .partition_point(|&end| end <= range.start);
+            let mut row = start
+                .checked_sub(1)
+                .map_or(0, |previous| self.cumulative_line_rows[previous]);
+            for index in start..self.lines.len() {
+                if row >= range.end {
+                    break;
+                }
+                let line = &self.lines[index];
+                let end = self.cumulative_line_rows[index];
+                if let Some(result) = visit(line, row, end - row, line.copy_byte_range) {
+                    return Some(result);
+                }
+                row = end;
+            }
+            return None;
+        }
+        // Streaming chrome is bounded; body rows use their sparse cursor index.
         let mut current_row = 0usize;
         let mut bytes = 0;
         let mut seen = false;
-        for (index, (line, &rows)) in self.lines.iter().zip(&self.line_rows).enumerate() {
+        for (index, line) in self.lines.iter().enumerate() {
+            let rows = self.cumulative_line_rows[index]
+                - index
+                    .checked_sub(1)
+                    .map_or(0, |previous| self.cumulative_line_rows[previous]);
             if index + 1 == self.lines.len()
                 && let Some(body) = &self.streaming
             {

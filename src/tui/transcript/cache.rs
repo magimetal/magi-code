@@ -13,7 +13,8 @@ pub(crate) struct CachedTranscriptVisualBlock {
     pub(crate) prepend_blank: bool,
     pub(crate) subagent_card_rows: usize,
     pub(crate) lines: Vec<crate::tui::transcript_cards::TranscriptVisualLine>,
-    pub(crate) line_rows: Vec<usize>,
+    pub(crate) cumulative_line_rows: Vec<usize>,
+    pub(crate) copy_bytes: usize,
     pub(crate) rows: usize,
     // Streaming blocks keep only their chrome plus a bounded sparse body index.
     pub(crate) streaming: Option<crate::tui::transcript_cards::StreamingBody>,
@@ -50,8 +51,10 @@ pub(crate) struct CachedTranscriptHistoryIndex {
     pub(crate) active: bool,
     pub(crate) subagent_card_rows: usize,
     pub(crate) next_entry: usize,
+    pub(crate) dirty_entry: Option<usize>,
     // Newest first; cumulative heights allow binary searches from the bottom.
-    pub(crate) blocks: Vec<Arc<CachedTranscriptVisualBlock>>,
+    // Evicted slots keep heights/positions, not old streaming response snapshots.
+    pub(crate) blocks: Vec<Option<Arc<CachedTranscriptVisualBlock>>>,
     pub(crate) entry_indices: Vec<usize>,
     pub(crate) cumulative_rows: Vec<usize>,
 }
@@ -89,10 +92,23 @@ impl TranscriptRenderCache {
     }
 
     pub(crate) fn clear_visual_aggregates(&mut self) {
+        self.clear_visual_measurements();
+        self.history_indices.clear();
+    }
+
+    fn clear_visual_measurements(&mut self) {
         self.visual_rows.clear();
         self.scrollbar_rows.clear();
         self.visual_lines.clear();
-        self.history_indices.clear();
+    }
+
+    pub(crate) fn invalidate_append(&mut self, generation: u64) {
+        self.clear_visual_measurements();
+        for index in self.history_indices.values_mut() {
+            index.generation = generation;
+            let entry = index.source_len.saturating_sub(1);
+            index.dirty_entry = Some(index.dirty_entry.map_or(entry, |dirty| dirty.min(entry)));
+        }
     }
 
     pub(crate) fn touch_visual_width(&mut self, width: u16) {
@@ -149,11 +165,15 @@ impl TranscriptRenderCache {
             .insert(entry_index, block);
     }
 
-    pub(crate) fn evict_card(&mut self, entry_index: usize) {
-        self.evict_cards(std::iter::once(entry_index));
+    pub(crate) fn evict_card(&mut self, entry_index: usize, generation: u64) {
+        self.evict_cards(std::iter::once(entry_index), generation);
     }
 
-    pub(crate) fn evict_cards(&mut self, entry_indices: impl IntoIterator<Item = usize>) {
+    pub(crate) fn evict_cards(
+        &mut self,
+        entry_indices: impl IntoIterator<Item = usize>,
+        generation: u64,
+    ) {
         let entry_indices = entry_indices.into_iter().collect::<Vec<_>>();
         if entry_indices.is_empty() {
             return;
@@ -163,16 +183,33 @@ impl TranscriptRenderCache {
             for blocks in self.visual_blocks.values_mut() {
                 blocks.remove(&entry_index);
             }
+            for index in self.history_indices.values_mut() {
+                index.generation = generation;
+                if let Some(entry) = index
+                    .source_start
+                    .and_then(|base| entry_index.checked_sub(base))
+                    && entry < index.source_len
+                    && entry.saturating_add(1) >= index.next_entry
+                {
+                    index.dirty_entry =
+                        Some(index.dirty_entry.map_or(entry, |dirty| dirty.min(entry)));
+                    let block_index = index.entry_indices.partition_point(|&first| first > entry);
+                    if let Some(block) = index.blocks.get_mut(block_index) {
+                        *block = None;
+                    }
+                }
+            }
         }
-        self.clear_visual_aggregates();
+        self.clear_visual_measurements();
     }
 
-    pub(crate) fn evict_front(&mut self, old_base: usize, drained: usize) {
+    pub(crate) fn evict_front(&mut self, old_base: usize, drained: usize, generation: u64) {
         if self.streaming_reuse.as_ref().is_some_and(|(_, index, _)| {
             (old_base..old_base.saturating_add(drained)).contains(index)
         }) {
             self.streaming_reuse = None;
         }
-        self.evict_cards(old_base..old_base.saturating_add(drained));
+        self.evict_cards(old_base..old_base.saturating_add(drained), generation);
+        self.history_indices.clear();
     }
 }
