@@ -333,7 +333,14 @@ impl MissionControlState {
             return;
         }
 
-        if let ActivityEvent::ToolResultDetail { detail, .. } = &event {
+        if let ActivityEvent::ToolResultDetail { id, detail } = &event {
+            if detail.tool_name.as_ref() == "read" {
+                self.session_files.record_skills(
+                    &id.0,
+                    detail.status == ActivityStatus::Success,
+                    &detail.metadata,
+                );
+            }
             self.session_files.record(
                 &detail.tool_name,
                 detail.status == ActivityStatus::Success,

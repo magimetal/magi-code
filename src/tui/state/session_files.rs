@@ -2,7 +2,10 @@ use crate::tui::theme::MissionControlTheme;
 use ratatui::style::Color;
 use ratatui::text::{Line, Text};
 use serde_json::Value;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+};
 
 const MAX_TREE_ROWS: usize = 8192;
 const MAX_TREE_BYTES: usize = 1024 * 1024;
@@ -17,6 +20,8 @@ pub(crate) struct SessionFiles {
     omitted: bool,
     tree_omitted: bool,
     paths: BTreeMap<String, u8>,
+    skill_loads: BTreeMap<String, BTreeMap<String, u64>>,
+    skill_calls: BTreeSet<String>,
     lines: Vec<(String, u8)>,
     pub(crate) scroll: u16,
 }
@@ -71,6 +76,48 @@ impl SessionFiles {
         if self.dirty {
             self.rebuild_tree();
         }
+    }
+
+    pub(crate) fn record_skills(&mut self, call_id: &str, success: bool, metadata: &Value) {
+        let results = metadata.get("results").and_then(Value::as_array);
+        let items = results
+            .map(Vec::as_slice)
+            .unwrap_or_else(|| std::slice::from_ref(metadata));
+        let loads: Vec<_> = items
+            .iter()
+            .take(8)
+            .filter_map(|item| {
+                if !item
+                    .get("success")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(success)
+                    || item.get("truncated").and_then(Value::as_bool) == Some(true)
+                {
+                    return None;
+                }
+                let skill = item.get("skill")?.as_str()?;
+                let reference = item.get("reference").and_then(Value::as_str).unwrap_or("");
+                (skill.len() <= 1024 && reference.len() <= 4096).then_some((skill, reference))
+            })
+            .collect();
+        if loads.is_empty() || self.skill_calls.contains(call_id) {
+            return;
+        }
+        if self.skill_calls.len() >= 4096 {
+            self.omitted = true;
+            return;
+        }
+        self.skill_calls.insert(call_id.to_owned());
+        for (skill, reference) in loads {
+            let count = self
+                .skill_loads
+                .entry(skill.to_owned())
+                .or_default()
+                .entry(reference.to_owned())
+                .or_default();
+            *count = count.saturating_add(1);
+        }
+        self.rebuild_tree();
     }
 
     fn record_read_results(&mut self, success: bool, metadata: &Value) {
@@ -147,7 +194,43 @@ impl SessionFiles {
             }
         }
         self.lines.clear();
-        let mut bytes = OMITTED_NOTICE.len() + 1;
+        let mut bytes = OMITTED_NOTICE.len() + 64;
+        if !self.skill_loads.is_empty() {
+            self.lines
+                .push(("Loaded skills (load count)".to_owned(), 0));
+            'skills: for (skill, references) in &self.skill_loads {
+                let skill =
+                    crate::tui::activity::sanitize_and_bound_preview(skill).replace('\n', " ");
+                let count = references.get("").copied().unwrap_or_default();
+                let line = format!("{skill} ({count})");
+                let rows = std::iter::once(line).chain(
+                    references
+                        .iter()
+                        .filter(|(path, _)| !path.is_empty())
+                        .map(|(path, count)| {
+                            let path = crate::tui::activity::sanitize_and_bound_preview(path)
+                                .replace('\n', " ");
+                            format!("  {path} ({count})")
+                        }),
+                );
+                for line in rows {
+                    if self.lines.len() >= MAX_TREE_ROWS - 3
+                        || bytes + line.len() + 1 > MAX_TREE_BYTES
+                    {
+                        self.tree_omitted = true;
+                        break 'skills;
+                    }
+                    bytes += line.len() + 1;
+                    self.lines.push((line, 1));
+                }
+            }
+            self.lines.push((String::new(), 0));
+            self.lines.push(("Files".to_owned(), 0));
+            if self.paths.is_empty() {
+                self.lines
+                    .push(("No recorded file activity.".to_owned(), 0));
+            }
+        }
         self.tree_omitted |= !tree.append_lines("", &mut self.lines, &mut bytes);
     }
 
