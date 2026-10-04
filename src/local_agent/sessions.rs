@@ -32,6 +32,7 @@ struct PageParams {
 pub(super) enum Action {
     Create,
     Open(String),
+    List(super::discovery::ListParams),
     Page {
         session_id: String,
         revision: String,
@@ -47,6 +48,7 @@ impl Action {
             return Err("invalid_params");
         }
         match method {
+            "session.list" => Ok(Self::List(super::discovery::ListParams::parse(params)?)),
             "session.create" if super::empty_params(params) => Ok(Self::Create),
             "session.open" => {
                 let params: OpenParams =
@@ -334,6 +336,7 @@ impl RuntimeContext {
     ) -> Result<Value, &'static str> {
         cancellation.check().map_err(|_| "operation_cancelled")?;
         match action {
+            Action::List(params) => self.list_sessions(params, cancellation),
             Action::Page {
                 session_id,
                 revision,
@@ -419,20 +422,7 @@ impl RuntimeContext {
             return Err("session_invalid");
         }
         let mut notices = Vec::new();
-        let mut verified_cwd = false;
-        let mut recorded_cwds = std::collections::HashSet::new();
-        for event in &read.events {
-            cancellation.check().map_err(|_| "operation_cancelled")?;
-            if event.cwd.as_os_str().is_empty() || !recorded_cwds.insert(&event.cwd) {
-                continue;
-            }
-            if !event.cwd.is_absolute()
-                || event.cwd.canonicalize().map_err(|_| "cwd_mismatch")? != self.launch.cwd
-            {
-                return Err("cwd_mismatch");
-            }
-            verified_cwd = true;
-        }
+        let verified_cwd = validate_cwds(&read.events, &self.launch.cwd, cancellation)?;
         if durable && !verified_cwd {
             notices.push("cwd_unverified");
         }
@@ -484,6 +474,27 @@ impl RuntimeContext {
         self.attachment = Some(attachment);
         Ok(result)
     }
+}
+
+pub(super) fn validate_cwds(
+    events: &[crate::sessions::SessionEvent],
+    cwd: &std::path::Path,
+    cancellation: &crate::cancellation::AgentCancellation,
+) -> Result<bool, &'static str> {
+    let mut verified = false;
+    let mut recorded = std::collections::HashSet::new();
+    for event in events {
+        cancellation.check().map_err(|_| "operation_cancelled")?;
+        if event.cwd.as_os_str().is_empty() || !recorded.insert(&event.cwd) {
+            continue;
+        }
+        if !event.cwd.is_absolute() || event.cwd.canonicalize().map_err(|_| "cwd_mismatch")? != cwd
+        {
+            return Err("cwd_mismatch");
+        }
+        verified = true;
+    }
+    Ok(verified)
 }
 
 // One operation at a time; owning the runtime also retains all leases/MCP during cleanup.

@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 This project follows the spirit of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) with grouped `Added`, `Changed`, `Fixed`, and `Documentation` sections.
 
 ## [Unreleased]
+### Added
+
+- Expose read-only, workspace-filtered `session.list` on local-agent stdio with bounded scans/pages, truthful metadata, advisory eligibility and revision-scoped discovery (#854).
+
+### Fixed
+
+- Reject session-store FIFOs through nonblocking held-file opens instead of waiting for a writer.
+
 
 ## [0.96.3] - 2026-10-04
 

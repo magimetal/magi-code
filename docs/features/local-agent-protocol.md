@@ -4,7 +4,7 @@
 
 `magi-code serve --stdio` serves **magi-code.local-agent**, version **1**, on inherited stdin/stdout pipes. No embedding API, daemon, sockets or second binary.
 
-Implemented: `initialize`, `status`, `shutdown`, `session.create`, `session.open`, `history.page`, `turn.start`, `turn.cancel`, `approval.answer`. All nine capabilities are advertised. Initialization loads the same configuration, instructions, skills, profiles and strict cancellable MCP policy as Mission Control, without terminal state. Turns use the existing full agent runner, not a separate provider path.
+Implemented: `initialize`, `status`, `shutdown`, `session.create`, `session.open`, `session.list`, `history.page`, `turn.start`, `turn.cancel`, `approval.answer`. All ten capabilities are advertised; clients requiring only the original nine remain compatible. Initialization loads the same configuration, instructions, skills, profiles and strict cancellable MCP policy as Mission Control, without terminal state. Turns use the existing full agent runner, not a separate provider path.
 
 Initial transport supports Unix pipes (macOS/Linux); Windows `serve` fails explicitly, without changing normal CLI support. TTYs, regular files and sockets are not supported transport endpoints. Other launch flags cannot accompany `serve`; existing default/`--prompt` TTY requirements and legacy `--app`/`daemon` rejections remain unchanged.
 
@@ -88,6 +88,32 @@ All text chunks fit both raw UTF-8 and serialized page bounds; JSON escaping may
 Session IDs match existing backend grammar `[A-Za-z0-9_-]+`, at most 64 ASCII bytes. Reject missing (`session_missing`), owned (`session_busy`), unsafe/unreadable/malformed (`session_invalid`), over-budget (`history_limit`) or wrong-workspace (`cwd_mismatch`) sessions explicitly. Stored reads reject diagnostics and mismatched event session IDs. Required visible text must be valid; legacy assistant output without text uses its stored chunks. Fixed-workspace resume requires every nonempty recorded cwd to be absolute and canonicalize to canonical child cwd; missing recorded path fails `cwd_mismatch`; absent older metadata yields `cwd_unverified` notice, never fabricated verification. Cwd identifies context, not an OS sandbox. Attachment retains stored delegated task-scope ceilings. Existing CLI retention remains unchanged (30-day default; zero disables auto-prune); this endpoint adds no pruning sweep, and attached sessions retain active deletion protection.
 
 Session/history errors: `busy`, `stale_session`, `session_missing`, `session_busy`, `session_invalid`, `cwd_mismatch`, `history_limit`, `stale_revision`, `content_limit`, `operation_cancelled`. Errors carry no raw paths/content and leave the connection usable.
+
+## Read-only session discovery
+
+Require capability `session.list`. Params exactly `{ "revision":string|null, "cursor":string|null, "limit":integer }`; all fields optional, defaults null/null/100. Limit 1–100. Revision and cursor must both be null/omitted for a fresh snapshot, or both nonnull for continuation. Both follow 64-byte ID grammar. Unknown/duplicate fields, invalid bounds or unmatched revision/cursor → `invalid_params`.
+
+Result exactly `{ "revision":string, "sessions":[entry], "next_cursor":string|null, "complete":boolean, "notices":[string] }`. Entry exactly `{ "session_id":string, "title":string|null, "updated_at":string|null, "eligibility":"available"|"cwd_unverified"|"busy", "notices":[string] }`. IDs remain exact existing backend session IDs. Order: ascending ASCII session ID, independent of directory iteration and timestamps. `updated_at` is greatest durable event timestamp, UTC RFC 3339; empty history → null. Title comes only from durable title/compaction metadata, sanitized to existing 50-character title bound and at most 256 input bytes; missing/unsafe title → null, never derived from a prompt or generated. Use session ID as fallback display.
+
+Every primary `.jsonl` candidate is checked through existing safe held-file reads and the same all-recorded-cwd rule as exact open. Wrong workspace, nonabsolute/missing recorded cwd targets are excluded. Legacy histories with no recorded cwd remain explicitly `cwd_unverified`, with notice `cwd_unverified`; no workspace verification is invented. Subagent/archive histories and lazy handles without JSONL are not listed. Malformed, unsafe or unreadable histories are omitted with one bounded top-level `sessions_omitted_invalid` notice (no names/content/paths). Invalid/overlong primary filenames or inaccessible/unsafe root → `discovery_unavailable`. A vanished entry or changing inventory during scan → `stale_revision`. Unknown eligibility from open-specific validation is not promised: `session.open` remains authoritative for history projection, scope, availability and writer ownership.
+
+`busy` is conservative advisory presence of another writer/active/append lease file. Listing never acquires, renews, recovers or removes a lease; stale/unsafe lock files can conservatively report busy. This child's attached session is available to this child. Exact open rechecks real ownership, may return `session_busy` even after available listing, and never changes prior attachment on failure. Active/admitting turn or session/history worker → `busy`, without cancellation or deferred attachment; listing uses the existing single cancellable session worker.
+
+Keep one discovery snapshot per child. Each continuation rescans bounded content/inventory and compares fingerprint, including file identity/permissions, event content, lease presence and attachment. Any detected mutation invalidates snapshot **stickily** with `stale_revision`; start again with null revision/cursor. Lease renewal timestamps alone do not invalidate. Fresh listing replaces old discovery snapshot, not attachment/history snapshot. No state across children; cursor/revision opaque. No promise of an OS-atomic store transaction: files may change after response; exact open always revalidates.
+
+Bounds advertised in initialization: `discovery_page_bytes=32768`, `discovery_page_entries=100`, `discovery_directory_entries=4096`, `discovery_sessions=256`, `discovery_session_bytes=8388608`, `discovery_session_lines=10000`, `discovery_scan_bytes=67108864`, `discovery_scan_lines=100000`, `discovery_scan_ms=2000`, `discovery_title_bytes=256`. Directory bound includes sidecars/locks/non-session names; two inventory passes each enforce it. Read-work limits apply per request, not per page entry; metadata derived from those bounded events without sidecar rebuild. Snapshot holds at most 256 bounded entries; serialized result ≤32768 bytes including metadata. Cooperative 2000 ms scan deadline and cancellation checks between files/entries; filesystem calls remain OS-owned. Work stays off protocol loop → status/shutdown remain responsive. Any limit exceeded → `discovery_limit`, **no partial page or fake complete result**. `complete=true` only when all safely eligible entries in that bounded inventory have been paged; invalid omissions are explicit notices, never silent scan truncation.
+
+Listing never attaches/switches, appends/rewrites settings/history/sidecars, prunes, generates titles, executes/replays turns, accesses frontend drafts or fetches provider catalogs. Errors additionally `discovery_limit`, `discovery_unavailable`, `stale_revision`, `operation_cancelled`, plus existing startup/busy errors; bounded code-only responses leave connection usable. Shutdown cancels through existing session-worker cleanup policy.
+
+Synthetic version-1 wire example (response envelope omitted for brevity):
+
+```json
+{"protocol":"magi-code.local-agent","version":1,"id":"discover1","method":"session.list","params":{"limit":1}}
+{"revision":"<opaque-revision>","sessions":[{"session_id":"older-id","title":null,"updated_at":null,"eligibility":"cwd_unverified","notices":["cwd_unverified"]}],"next_cursor":"<opaque-cursor>","complete":false,"notices":[]}
+{"protocol":"magi-code.local-agent","version":1,"id":"discover2","method":"session.list","params":{"revision":"<opaque-revision>","cursor":"<opaque-cursor>","limit":1}}
+```
+
+Actual isolated-process observations and revision provenance: [discovery handoff](local-agent-discovery-handoff.md).
 
 ## Turns, approvals and events
 
