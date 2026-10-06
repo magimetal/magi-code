@@ -51,7 +51,7 @@ impl SubagentsSettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ModelsSettings {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub disabled: Vec<String>,
+    pub enabled: Vec<String>,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }

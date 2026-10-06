@@ -151,9 +151,9 @@ impl SettingsEditor {
 
     pub fn loaded(&mut self, settings: &Settings) {
         self.fields = fields(settings);
-        let value = json!(settings.models.disabled);
+        let value = json!(settings.models.enabled);
         self.fields.push(SettingsField {
-            path: "providers.catalog.disabled",
+            path: "providers.catalog.enabled",
             label: "Models",
             help: "",
             tab: usize::MAX,
@@ -299,10 +299,9 @@ impl SettingsEditor {
     }
 
     pub fn model_enabled(&self, id: &str) -> bool {
-        !self
-            .fields
+        self.fields
             .iter()
-            .find(|f| f.path == "providers.catalog.disabled")
+            .find(|f| f.path == "providers.catalog.enabled")
             .and_then(|f| f.value.as_array())
             .is_some_and(|ids| ids.iter().any(|v| v.as_str() == Some(id)))
     }
@@ -410,13 +409,13 @@ impl SettingsEditor {
         let Some(ids) = self
             .fields
             .iter_mut()
-            .find(|field| field.path == "providers.catalog.disabled")
+            .find(|field| field.path == "providers.catalog.enabled")
             .and_then(|field| field.value.as_array_mut())
         else {
             return;
         };
         ids.retain(|value| value.as_str() != Some(&id));
-        if !enabled {
+        if enabled {
             ids.push(json!(id));
         }
         ids.sort_by(|left, right| left.as_str().cmp(&right.as_str()));

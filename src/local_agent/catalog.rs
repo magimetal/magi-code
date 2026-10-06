@@ -101,7 +101,7 @@ impl RuntimeContext {
         if providers.len() > 32 {
             return Err("catalog_limit");
         }
-        let disabled = crate::config::disabled_model_ids_from_settings(settings);
+        let enabled = crate::config::enabled_model_ids_from_settings(settings);
         let mut remaining = 8 * 1024 * 1024;
         let mut scanned_entries = 0;
         let mut choices = Vec::new();
@@ -142,7 +142,7 @@ impl RuntimeContext {
             digest.update([u8::from(ready)]);
             for entry in entries {
                 cancellation.check().map_err(|_| "operation_cancelled")?;
-                if disabled.contains(&entry.id)
+                if !enabled.contains(&entry.id)
                     || crate::config::reject_retired_provider_selection(
                         &entry.provider,
                         &entry.model,

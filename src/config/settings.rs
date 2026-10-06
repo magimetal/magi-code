@@ -48,12 +48,12 @@ pub(crate) use agent::{CompactionConfig, SessionTitleConfig};
 pub(crate) use core::AppearanceSettings;
 pub(crate) use json::{remove_path, set_path, value_at_path};
 pub(crate) use mutations::{
-    disabled_model_ids_from_settings, disabled_names_for_modal_scope,
     disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
-    disabled_tool_names_from_settings, fast_mode_enabled, remove_custom_provider,
-    set_appearance_theme, set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
-    set_panel_layout, set_selected_model, set_selected_primary_agent, set_skill_disabled_for_scope,
-    set_subagent_profile_disabled, set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
+    disabled_tool_names_from_settings, enabled_model_ids_from_settings, fast_mode_enabled,
+    list_names_for_modal_scope, remove_custom_provider, set_appearance_theme, set_fast_mode,
+    set_mcp_server_enabled, set_model_enabled_for_scope, set_panel_layout, set_selected_model,
+    set_selected_primary_agent, set_skill_disabled_for_scope, set_subagent_profile_disabled,
+    set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
 };
 #[cfg(test)]
 pub(crate) use persistence::load_config_with_settings;

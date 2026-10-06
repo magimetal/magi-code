@@ -54,27 +54,6 @@ pub(crate) fn remove_path(value: &mut Value, path: &[&str]) {
     }
 }
 
-pub(crate) fn value_at_path_mut_or_create<'a>(
-    value: &'a mut Value,
-    path: &[&str],
-) -> anyhow::Result<&'a mut Map<String, Value>> {
-    let mut current = value;
-    for key in path {
-        let object = current
-            .as_object_mut()
-            .ok_or_else(|| anyhow::anyhow!("settings path parent is not an object"))?;
-        current = object
-            .entry((*key).to_string())
-            .or_insert_with(|| Value::Object(Map::new()));
-        if !current.is_object() {
-            *current = Value::Object(Map::new());
-        }
-    }
-    current
-        .as_object_mut()
-        .ok_or_else(|| anyhow::anyhow!("settings path is not an object"))
-}
-
 pub(crate) fn has_path(root: Option<&Map<String, Value>>, path: &[&str]) -> bool {
     let Some(mut current) = root.and_then(|object| path.first().and_then(|key| object.get(*key)))
     else {

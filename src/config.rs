@@ -59,15 +59,15 @@ pub(crate) use settings::{
 };
 pub(crate) use settings::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 pub(crate) use settings::{
-    disabled_model_ids_from_settings, disabled_skill_names_from_settings,
-    disabled_subagent_profile_names_from_settings, disabled_tool_names_from_settings,
+    disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
+    disabled_tool_names_from_settings, enabled_model_ids_from_settings,
     load_startup_config_with_settings,
 };
 pub(crate) use settings::{
-    disabled_names_for_modal_scope, fast_mode_enabled, read_settings, remove_custom_provider,
-    set_fast_mode, set_mcp_server_enabled, set_model_disabled_for_scope,
-    set_selected_primary_agent, set_skill_disabled_for_scope, set_subagent_profile_disabled,
-    set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
+    fast_mode_enabled, list_names_for_modal_scope, read_settings, remove_custom_provider,
+    set_fast_mode, set_mcp_server_enabled, set_model_enabled_for_scope, set_selected_primary_agent,
+    set_skill_disabled_for_scope, set_subagent_profile_disabled, set_tool_disabled,
+    toggle_fast_mode, upsert_custom_provider,
 };
 pub(crate) use settings::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
 

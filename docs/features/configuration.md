@@ -130,7 +130,7 @@ Startup does not create project settings. In Mission Control, `/skills` and `/su
 | `providers.openai_codex.experimental_reasoning_updates` | Boolean, default `false`. Opts primary `gpt-6-astra` conversations into experimental in-history reasoning updates. Codex support is unverified; disable if rejected. |
 | `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`. Custom Responses providers require this value plus Responses mode and explicit verbosity support; otherwise they omit the field. |
 | `providers.anthropic.cache_ttl` | Optional `"5m"` or `"1h"`; omission sends no cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
-| `providers.catalog.disabled` | Canonical `provider/model` ids, saved by `/settings` → Models. `/model` filters and blocks these models without switching the active one; CLI `--model` bypasses the list. |
+| `providers.catalog.enabled` | Canonical `provider/model` IDs, default empty (all models disabled), saved by `/settings` → Models. Model pickers show only these models; `/model` blocks other IDs without switching the active one or changing startup selection. Project lists replace global lists, including empty lists. CLI `--model` bypasses the list. |
 | `agent.primary_agent` | Profile id selected in Mission Control, or `null` for `None`; never the prompt body. |
 
 Thinking controls effort. It does not expose hidden reasoning, encrypted reasoning, chain-of-thought, or raw provider payloads. Known model profiles prevent generic catalog booleans from changing supported levels:

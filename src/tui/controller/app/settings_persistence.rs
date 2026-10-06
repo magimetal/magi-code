@@ -56,7 +56,7 @@ impl SettingsChange {
                         crate::config::set_subagent_profile_disabled(paths, *scope, name, !enabled)?
                     }
                     SettingsListKind::Models => {
-                        crate::config::set_model_disabled_for_scope(paths, *scope, name, !enabled)?
+                        crate::config::set_model_enabled_for_scope(paths, *scope, name, *enabled)?
                     }
                 };
             }

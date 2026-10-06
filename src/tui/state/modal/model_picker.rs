@@ -19,14 +19,14 @@ impl MissionControlState {
     pub(crate) fn open_model_picker(
         &mut self,
         entries: Vec<crate::model_catalog::ModelCatalogEntry>,
-        disabled_ids: std::collections::BTreeSet<String>,
+        enabled_ids: std::collections::BTreeSet<String>,
         notice: Option<String>,
         _visible_rows: usize,
     ) {
         let current_model_id = format!("{}/{}", self.provider, self.model);
         let entries = entries
             .into_iter()
-            .filter(|entry| !disabled_ids.contains(&entry.id))
+            .filter(|entry| enabled_ids.contains(&entry.id))
             .collect::<Vec<_>>();
         let selected = entries
             .iter()

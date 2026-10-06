@@ -56,6 +56,14 @@ pub(in crate::tui::render) fn draw_model_picker(
     let Some(list_area) = picker_list_area(text_area, header_rows) else {
         return;
     };
+    if picker.entries.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No enabled models. Enable models in /settings → Models.")
+                .style(theme.muted(false)),
+            list_area,
+        );
+        return;
+    }
     let items = picker
         .entries
         .iter()

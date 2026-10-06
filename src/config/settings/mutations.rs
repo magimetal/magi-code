@@ -18,8 +18,7 @@ use super::{
     persistence::{
         read_settings, read_settings_for_scope,
         update_settings_for_scope_preserving_unknown_top_level_fields,
-        update_settings_for_scope_with_disabled_list,
-        update_settings_preserving_unknown_top_level_fields,
+        update_settings_for_scope_with_list, update_settings_preserving_unknown_top_level_fields,
     },
     validation::{validate_mcp_server_name, validate_settings},
     wire::validate_settings_schema_version,
@@ -79,8 +78,8 @@ pub(crate) fn disabled_subagent_profile_names_from_settings(
     normalized_name_set(&settings.subagents.disabled)
 }
 
-pub(crate) fn disabled_model_ids_from_settings(settings: &Settings) -> BTreeSet<String> {
-    normalized_name_set(&settings.models.disabled)
+pub(crate) fn enabled_model_ids_from_settings(settings: &Settings) -> BTreeSet<String> {
+    normalized_name_set(&settings.models.enabled)
 }
 
 fn normalized_name_set(names: &[String]) -> BTreeSet<String> {
@@ -92,12 +91,12 @@ fn normalized_name_set(names: &[String]) -> BTreeSet<String> {
         .collect()
 }
 
-fn disabled_names_from_settings(settings: &Settings, kind: SettingsListKind) -> BTreeSet<String> {
+fn list_names_from_settings(settings: &Settings, kind: SettingsListKind) -> BTreeSet<String> {
     match kind {
         SettingsListKind::Skills => disabled_skill_names_from_settings(settings),
         SettingsListKind::Tools => disabled_tool_names_from_settings(settings),
         SettingsListKind::Subagents => disabled_subagent_profile_names_from_settings(settings),
-        SettingsListKind::Models => disabled_model_ids_from_settings(settings),
+        SettingsListKind::Models => enabled_model_ids_from_settings(settings),
     }
 }
 
@@ -179,7 +178,7 @@ pub(crate) fn set_skill_disabled_for_scope(
     skill_name: &str,
     disabled: bool,
 ) -> anyhow::Result<BTreeSet<String>> {
-    update_disabled_name_for_scope(paths, scope, SettingsListKind::Skills, skill_name, disabled)
+    update_list_name_for_scope(paths, scope, SettingsListKind::Skills, skill_name, disabled)
 }
 
 pub(crate) fn set_tool_disabled(
@@ -188,7 +187,7 @@ pub(crate) fn set_tool_disabled(
     tool_name: &str,
     disabled: bool,
 ) -> anyhow::Result<BTreeSet<String>> {
-    update_disabled_name_for_scope(paths, scope, SettingsListKind::Tools, tool_name, disabled)
+    update_list_name_for_scope(paths, scope, SettingsListKind::Tools, tool_name, disabled)
 }
 
 pub(crate) fn set_subagent_profile_disabled(
@@ -197,7 +196,7 @@ pub(crate) fn set_subagent_profile_disabled(
     profile_id: &str,
     disabled: bool,
 ) -> anyhow::Result<BTreeSet<String>> {
-    update_disabled_name_for_scope(
+    update_list_name_for_scope(
         paths,
         scope,
         SettingsListKind::Subagents,
@@ -206,30 +205,30 @@ pub(crate) fn set_subagent_profile_disabled(
     )
 }
 
-pub(crate) fn set_model_disabled_for_scope(
+pub(crate) fn set_model_enabled_for_scope(
     paths: &McPaths,
     scope: SettingsScope,
     model_id: &str,
-    disabled: bool,
+    enabled: bool,
 ) -> anyhow::Result<BTreeSet<String>> {
-    update_disabled_name_for_scope(paths, scope, SettingsListKind::Models, model_id, disabled)
+    update_list_name_for_scope(paths, scope, SettingsListKind::Models, model_id, enabled)
 }
 
-fn update_disabled_name_for_scope(
+fn update_list_name_for_scope(
     paths: &McPaths,
     scope: SettingsScope,
     kind: SettingsListKind,
     name: &str,
-    disabled: bool,
+    included: bool,
 ) -> anyhow::Result<BTreeSet<String>> {
     let name = name.trim();
     if name.is_empty() {
         anyhow::bail!("setting name must be non-empty");
     }
     let mut effective = BTreeSet::new();
-    update_settings_for_scope_with_disabled_list(paths, scope, Some(kind), |settings| {
-        effective = disabled_names_from_settings(settings, kind);
-        if disabled {
+    update_settings_for_scope_with_list(paths, scope, Some(kind), |settings| {
+        effective = list_names_from_settings(settings, kind);
+        if included {
             effective.insert(name.to_string());
         } else {
             effective.remove(name);
@@ -239,19 +238,19 @@ fn update_disabled_name_for_scope(
             SettingsListKind::Skills => settings.skills.disabled = list,
             SettingsListKind::Tools => settings.tools.disabled = list,
             SettingsListKind::Subagents => settings.subagents.disabled = list,
-            SettingsListKind::Models => settings.models.disabled = list,
+            SettingsListKind::Models => settings.models.enabled = list,
         }
     })?;
     Ok(effective)
 }
 
-pub(crate) fn disabled_names_for_modal_scope(
+pub(crate) fn list_names_for_modal_scope(
     paths: &McPaths,
     scope: SettingsScope,
     kind: SettingsListKind,
 ) -> anyhow::Result<BTreeSet<String>> {
-    if scope == SettingsScope::Project && !scope_has_disabled_list(paths, scope, kind)? {
-        return Ok(disabled_names_from_settings(&read_settings(paths)?, kind));
+    if scope == SettingsScope::Project && !scope_has_list(paths, scope, kind)? {
+        return Ok(list_names_from_settings(&read_settings(paths)?, kind));
     }
     let settings = if scope == SettingsScope::Project {
         // Read the effective project settings so a partial local override is
@@ -260,10 +259,10 @@ pub(crate) fn disabled_names_for_modal_scope(
     } else {
         read_settings_for_scope(paths, scope)?
     };
-    Ok(disabled_names_from_settings(&settings, kind))
+    Ok(list_names_from_settings(&settings, kind))
 }
 
-pub(crate) fn scope_has_disabled_list(
+pub(crate) fn scope_has_list(
     paths: &McPaths,
     scope: SettingsScope,
     kind: SettingsListKind,
@@ -278,9 +277,7 @@ pub(crate) fn scope_has_disabled_list(
         SettingsListKind::Subagents => {
             has_path(raw.as_object(), &["agent", "subagents", "disabled"])
         }
-        SettingsListKind::Models => {
-            has_path(raw.as_object(), &["providers", "catalog", "disabled"])
-        }
+        SettingsListKind::Models => has_path(raw.as_object(), &["providers", "catalog", "enabled"]),
     })
 }
 

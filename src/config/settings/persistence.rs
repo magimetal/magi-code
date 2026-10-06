@@ -12,7 +12,7 @@ use crate::config::{
 
 use super::{
     core::{AppearanceSettings, SessionSettings, Settings, SettingsListKind, SettingsScope},
-    json::{remove_path, set_path, value_at_path, value_at_path_mut_or_create},
+    json::{remove_path, set_path, value_at_path},
     validation::validate_settings,
     wire::{SettingsDocument, canonical_settings_value, session_settings_from_value},
 };
@@ -163,13 +163,13 @@ pub(crate) fn update_settings_for_scope_preserving_unknown_top_level_fields(
     scope: SettingsScope,
     mutate: impl FnOnce(&mut Settings),
 ) -> anyhow::Result<()> {
-    update_settings_for_scope_with_disabled_list(paths, scope, None, mutate)
+    update_settings_for_scope_with_list(paths, scope, None, mutate)
 }
 
-pub(super) fn update_settings_for_scope_with_disabled_list(
+pub(super) fn update_settings_for_scope_with_list(
     paths: &McPaths,
     scope: SettingsScope,
-    explicit_disabled_list: Option<SettingsListKind>,
+    explicit_list: Option<SettingsListKind>,
     mutate: impl FnOnce(&mut Settings),
 ) -> anyhow::Result<()> {
     update_settings_json(paths, scope, |raw| {
@@ -182,7 +182,7 @@ pub(super) fn update_settings_for_scope_with_disabled_list(
         } else {
             serde_json::from_value(raw.clone())?
         };
-        if explicit_disabled_list.is_some() {
+        if explicit_list.is_some() {
             validate_settings(&before)?;
         }
         let mut after = before.clone();
@@ -190,9 +190,9 @@ pub(super) fn update_settings_for_scope_with_disabled_list(
         validate_settings(&after)?;
         update_raw_from_settings(raw, &before, &after, scope)?;
         if scope == SettingsScope::Project
-            && let Some(kind) = explicit_disabled_list
+            && let Some(kind) = explicit_list
         {
-            preserve_explicit_disabled_list(raw, &after, kind)?;
+            preserve_explicit_list(raw, &after, kind)?;
         }
         Ok(())
     })?;
@@ -364,20 +364,31 @@ fn is_dynamic_map(path: &[&str]) -> bool {
     )
 }
 
-fn preserve_explicit_disabled_list(
+fn preserve_explicit_list(
     raw: &mut Value,
     settings: &Settings,
     kind: SettingsListKind,
 ) -> anyhow::Result<()> {
-    let (group, list): (&[&str], &[String]) = match kind {
-        SettingsListKind::Skills => (&["knowledge", "skills"], &settings.skills.disabled),
-        SettingsListKind::Tools => (&["capabilities", "tools"], &settings.tools.disabled),
-        SettingsListKind::Subagents => (&["agent", "subagents"], &settings.subagents.disabled),
-        SettingsListKind::Models => (&["providers", "catalog"], &settings.models.disabled),
+    let (path, list): (&[&str], &[String]) = match kind {
+        SettingsListKind::Skills => (
+            &["knowledge", "skills", "disabled"],
+            &settings.skills.disabled,
+        ),
+        SettingsListKind::Tools => (
+            &["capabilities", "tools", "disabled"],
+            &settings.tools.disabled,
+        ),
+        SettingsListKind::Subagents => (
+            &["agent", "subagents", "disabled"],
+            &settings.subagents.disabled,
+        ),
+        SettingsListKind::Models => (
+            &["providers", "catalog", "enabled"],
+            &settings.models.enabled,
+        ),
     };
     if list.is_empty() {
-        let group_value = value_at_path_mut_or_create(raw, group)?;
-        group_value.insert("disabled".to_string(), Value::Array(Vec::new()));
+        set_path(raw, path, Value::Array(Vec::new()))?;
     }
     Ok(())
 }

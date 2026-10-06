@@ -782,8 +782,10 @@ fn switch_model_with_settings(
     let model_id = normalize_switch_model_id(ModelId::parse(model_id)?)?;
     crate::config::reject_retired_provider_selection(model_id.provider(), model_id.model())?;
     let normalized_model_id = model_id.to_string();
-    if crate::config::disabled_model_ids_from_settings(settings).contains(&normalized_model_id) {
-        anyhow::bail!("cannot select disabled model: {normalized_model_id}");
+    if !crate::config::enabled_model_ids_from_settings(settings).contains(&normalized_model_id) {
+        anyhow::bail!(
+            "cannot select disabled model: {normalized_model_id}; enable it in /settings → Models"
+        );
     }
     let catalog = if model_id.provider() == providers::CLAUDE_SUBSCRIPTION_PROVIDER {
         load_cached_catalog(read_catalog_cache(

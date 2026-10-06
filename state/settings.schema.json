@@ -1206,7 +1206,7 @@
     "ModelsSettings": {
       "type": "object",
       "properties": {
-        "disabled": {
+        "enabled": {
           "type": "array",
           "items": {
             "type": "string"

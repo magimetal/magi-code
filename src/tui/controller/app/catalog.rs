@@ -345,14 +345,14 @@ impl MissionControlApp {
             return;
         }
         if let Some(catalog) = &self.model_catalog_cache {
-            let disabled = crate::config::disabled_model_ids_from_settings(&self.settings);
+            let enabled = crate::config::enabled_model_ids_from_settings(&self.settings);
             let notice = if catalog.entries.is_empty() {
                 Some("No cached models. Use /settings → Models → Refresh catalog.".to_string())
             } else {
                 catalog.notice.clone()
             };
             let visible_rows = model_picker_visible_rows(terminal_area, notice.is_some());
-            ui_state.open_model_picker(catalog.entries.clone(), disabled, notice, visible_rows);
+            ui_state.open_model_picker(catalog.entries.clone(), enabled, notice, visible_rows);
             ui_state.status = "model catalog loaded".to_string();
             return;
         }

@@ -11,6 +11,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Expose read-only, workspace-filtered `session.list` on local-agent stdio with bounded scans/pages, truthful metadata, advisory eligibility and revision-scoped discovery (#854).
 - Add cached-only local-agent `model.catalog`, authoritative requested/effective effort status, and atomic, revision-guarded `selection.set` with durable session-only preferences; preserve normal configuration and publish wire/process/live-provider handoff (#855).
 
+### Changed
+
+- Default provider models to disabled in model pickers; enable desired models through `/settings` → Models and save canonical IDs in `providers.catalog.enabled`. Ignore legacy disabled lists without migration, preserve startup selection and CLI overrides, and retain explicit empty project overrides.
+
 ### Fixed
 
 - Reject session-store FIFOs through nonblocking held-file opens instead of waiting for a writer.

@@ -36,7 +36,7 @@ impl MissionControlApp {
         &self,
         scope: SettingsScope,
     ) -> anyhow::Result<Vec<state::SkillToggleRow>> {
-        let disabled = crate::config::disabled_names_for_modal_scope(
+        let disabled = crate::config::list_names_for_modal_scope(
             &self.config.paths,
             scope,
             SettingsListKind::Skills,
@@ -76,7 +76,7 @@ impl MissionControlApp {
         &self,
         scope: SettingsScope,
     ) -> anyhow::Result<Vec<state::ToolToggleRow>> {
-        let disabled = crate::config::disabled_names_for_modal_scope(
+        let disabled = crate::config::list_names_for_modal_scope(
             &self.config.paths,
             scope,
             SettingsListKind::Tools,
@@ -121,7 +121,7 @@ impl MissionControlApp {
         &self,
         scope: SettingsScope,
     ) -> anyhow::Result<Vec<state::SubagentProfileToggleRow>> {
-        let disabled = crate::config::disabled_names_for_modal_scope(
+        let disabled = crate::config::list_names_for_modal_scope(
             &self.config.paths,
             scope,
             SettingsListKind::Subagents,
@@ -612,11 +612,11 @@ impl MissionControlApp {
                     if let Some(super::PendingModelCatalogConsumer::ModelPicker) =
                         self.pending_model_catalog_consumer.take()
                     {
-                        let disabled =
-                            crate::config::disabled_model_ids_from_settings(&self.settings);
+                        let enabled =
+                            crate::config::enabled_model_ids_from_settings(&self.settings);
                         ui_state.open_model_picker(
                             catalog.entries.clone(),
-                            disabled,
+                            enabled,
                             catalog.notice.clone(),
                             *visible_rows,
                         );
