@@ -283,10 +283,8 @@ fn append_activity_feed_lines(
         .with_status_indicator(row.status, Some(0), Some(row.activity_id.clone()));
         push_activity_card_feed_row(lines, Some(segment), width, body_style, theme);
     }
-    for index in card.activity_rows.len()..super::TOOL_PREVIEW_LINES {
-        let placeholder = (index == 0)
-            .then(|| ActivityCardSegment::plain("No tool calls yet", theme.muted(false)));
-        push_activity_card_feed_row(lines, placeholder, width, body_style, theme);
+    for _ in card.activity_rows.len()..super::TOOL_PREVIEW_LINES {
+        push_activity_card_feed_row(lines, None, width, body_style, theme);
     }
     push_activity_card_box_edge(lines, width, body_style, theme, false, Vec::new());
 }
