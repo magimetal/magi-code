@@ -301,14 +301,14 @@ impl MissionControlApp {
         self.start_settings_catalog(crate::model_catalog::CachePreference::RefreshAllowStale, ui);
     }
 
-    fn start_settings_catalog(
+    pub(super) fn start_settings_catalog(
         &mut self,
         preference: crate::model_catalog::CachePreference,
         ui: &mut state::MissionControlState,
     ) {
-        let Some(editor) = &mut ui.modals.settings_editor else {
+        if self.settings_persistence.catalog_pending() || self.model_catalog_loading {
             return;
-        };
+        }
         let paths = self.config.paths.clone();
         match super::completion_worker::CompletionWorker::spawn(
             "magi-settings-catalog",
@@ -324,14 +324,25 @@ impl MissionControlApp {
         ) {
             Ok(worker) => {
                 self.settings_persistence.catalog = Some(worker);
-                editor.catalog_loading = true;
-                editor.catalog_notice = match preference {
-                    crate::model_catalog::CachePreference::CacheOnly => "Loading cached catalog…",
-                    _ => "Refreshing catalog…",
+                if let Some(editor) = &mut ui.modals.settings_editor {
+                    editor.catalog_loading = true;
+                    editor.catalog_notice = match preference {
+                        crate::model_catalog::CachePreference::CacheOnly => {
+                            "Loading cached catalog…"
+                        }
+                        _ => "Refreshing catalog…",
+                    }
+                    .into();
                 }
-                .into();
             }
-            Err(error) => editor.catalog_notice = format!("Catalog refresh failed: {error}"),
+            Err(error) => {
+                let notice = format!("Catalog refresh failed: {error}");
+                if let Some(editor) = &mut ui.modals.settings_editor {
+                    editor.catalog_notice = notice;
+                } else {
+                    ui.status = notice;
+                }
+            }
         }
     }
 
@@ -358,8 +369,11 @@ impl MissionControlApp {
                 self.model_catalog_cache = Some(catalog);
             }
             Err(error) => {
+                let notice = format!("Catalog refresh failed: {error}");
                 if let Some(editor) = &mut ui.modals.settings_editor {
-                    editor.catalog_notice = format!("Catalog refresh failed: {error}");
+                    editor.catalog_notice = notice;
+                } else {
+                    ui.status = notice;
                 }
             }
         }

@@ -232,8 +232,11 @@ fn load_claude_subscription_catalog(
     cli_ready: impl FnOnce() -> bool,
 ) -> Result<CatalogLoadResult, String> {
     let provider = providers::CLAUDE_SUBSCRIPTION_PROVIDER;
-    if preference == CachePreference::CacheOnly {
-        return Ok(load_cached_catalog(read_catalog_cache(paths, provider)));
+    if preference != CachePreference::RefreshAllowStale {
+        let cached = read_catalog_cache(paths, provider);
+        if preference == CachePreference::CacheOnly || cached.is_some() {
+            return Ok(load_cached_catalog(cached));
+        }
     }
     if !cli_ready() {
         return Err("Claude subscription CLI is not ready; sign in with claude auth login".into());
@@ -323,10 +326,11 @@ fn load_custom_provider_catalog_with_models_dev(
             format!("custom provider '{provider}' has invalid extra_models: {error}")
         })?;
     let api_key = custom_provider_catalog_api_key(provider, credential)?;
-    if preference == CachePreference::CacheOnly {
-        return Ok(load_cached_catalog(read_custom_provider_catalog_cache(
-            paths, provider, custom,
-        )));
+    if preference != CachePreference::RefreshAllowStale {
+        let cached = read_custom_provider_catalog_cache(paths, provider, custom);
+        if preference == CachePreference::CacheOnly || cached.is_some() {
+            return Ok(load_cached_catalog(cached));
+        }
     }
     let live = crate::providers::OpenAiCompatibleProvider::custom(
         provider.to_string(),
@@ -394,11 +398,11 @@ fn load_openai_codex_catalog_with_models_dev(
     models_dev: Option<&SharedModelsDevLookup>,
 ) -> Result<CatalogLoadResult, String> {
     validate_openai_codex_active(auth_state)?;
-    if preference == CachePreference::CacheOnly {
-        return Ok(load_cached_catalog(read_catalog_cache(
-            paths,
-            providers::OPENAI_CODEX_PROVIDER,
-        )));
+    if preference != CachePreference::RefreshAllowStale {
+        let cached = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER);
+        if preference == CachePreference::CacheOnly || cached.is_some() {
+            return Ok(load_cached_catalog(cached));
+        }
     }
 
     let live_result = crate::auth::refreshed_codex_auth_state(paths, auth_state)
@@ -510,11 +514,11 @@ pub fn load_anthropic_catalog(
     auth_state: &AuthState,
     preference: CachePreference,
 ) -> Result<CatalogLoadResult, String> {
-    if preference == CachePreference::CacheOnly {
-        return Ok(load_cached_catalog(read_catalog_cache(
-            paths,
-            providers::ANTHROPIC_PROVIDER,
-        )));
+    if preference != CachePreference::RefreshAllowStale {
+        let cached = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER);
+        if preference == CachePreference::CacheOnly || cached.is_some() {
+            return Ok(load_cached_catalog(cached));
+        }
     }
     let live_result = fetch_live_anthropic_catalog(auth_state).and_then(|entries| {
         write_catalog_cache(paths, providers::ANTHROPIC_PROVIDER, &entries)

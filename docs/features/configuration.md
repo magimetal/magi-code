@@ -29,7 +29,7 @@ Run `/settings` to open the editor. It starts in **Global** scope. **Project** s
 
 Category headings are not selectable. The modal's height stays fixed across tabs and value edits. Its size fits the longest tab, including heading rows, but cannot exceed terminal height. On short terminals, the field list scrolls to keep the selection visible.
 
-Models initially shows the cached catalog and does not request a refresh. If the cache is empty, the list prompts you to use **Refresh catalog**. Only clicking that button, or selecting it and pressing Enter, requests a refresh from this tab. Separate startup catalog loading remains unchanged.
+Models initially shows the cached catalog and does not request a refresh when opened. At launch, a background worker reuses each valid provider catalog and attempts to reload missing or invalid catalogs once, without delaying UI readiness or prompts. Providers still require their configured credentials. Failed loads remain available for manual retry through **Refresh catalog**, which refreshes all available providers.
 
 In Models, Up/Down selects the refresh button or a model. Enter activates the selection. A refresh uses the existing catalog path without discarding drafts. Click a model to toggle its draft checkbox; use the mouse wheel to scroll. The button is disabled while its worker runs. Failures and stale-cache notices appear below the list. Model counts never enlarge the modal.
 

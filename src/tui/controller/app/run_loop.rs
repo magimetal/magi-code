@@ -153,6 +153,7 @@ impl MissionControlApp {
         let startup_request_id = self.start_startup_loader();
         state.pending_startup_critical_request_id = Some(startup_request_id);
         state.pending_startup_decorative_request_id = Some(startup_request_id);
+        self.start_settings_catalog(crate::model_catalog::CachePreference::CacheFirst, state);
         Ok(RunLoopState {
             last_area,
             autocomplete_candidates,

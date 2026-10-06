@@ -181,6 +181,8 @@ pub struct CatalogLoadResult {
 pub enum CachePreference {
     /// Read persisted entries; never fetch or refresh credentials.
     CacheOnly,
+    /// Reuse valid persisted entries; fetch only when the cache is missing or invalid.
+    CacheFirst,
     /// Fetch live entries; retain cached entries as fallback on failure.
     RefreshAllowStale,
 }

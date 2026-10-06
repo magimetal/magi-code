@@ -126,7 +126,7 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 Model availability lives in `/settings` → Models. The scrollable list includes enabled and disabled catalog models, grouped by provider. Use Up/Down and Enter or click a row to toggle its draft checkbox; Enter or click on a provider header toggles its whole group. Left folds the selected row's provider group and selects its header; Right unfolds it. Clicking the `▸`/`▾` arrow on a header also folds or unfolds it. Headers show the group's model count. Fold state is display-only and is not saved. Above the list, **Refresh catalog** accepts a click or Enter when selected; it is unavailable while refreshing. Refresh keeps drafts intact. Ctrl-S stores canonical `provider/model` IDs in `providers.catalog.disabled` and updates `/model`. Disabling the active model does not switch it. CLI `--model` remains an explicit override.
 
-Opening Models uses cached rows and never requests a catalog refresh; an empty cache shows a manual-refresh hint.
+Opening Models uses cached rows and never requests a catalog refresh. At launch, a background worker reloads missing or invalid provider catalogs once; valid catalogs are reused. An empty cache after that attempt shows a manual-refresh hint.
 
 `/mcp` lists servers from `CONFIG_DIR/.mcp.json` and `cwd/.mcp.json`, with stdio/http type and an enabled checkbox. Servers default disabled. `Up`/`Down` selects, `Enter` saves a global `capabilities.mcp_approvals[canonical_source_path][name]` boolean, and `Esc` closes. Project settings cannot approve servers. Toggles apply next launch, not after `/new`; live managers do not reconnect.
 

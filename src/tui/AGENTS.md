@@ -38,7 +38,7 @@ Terminal input, worker events and display projections. Cross-feature code belong
 
 - Primary queue is bounded at 1024 events; best-effort previews reserve 64 slots when capacity permits. Critical sends wait boundedly and report failure; synchronous delivery and worker-outcome reconciliation survive missing final wake events.
 - Usage starts/snapshots persist before delivery; reconcile worker usage before folding completion. Totals outlive transcript/activity retention.
-- Settings retains scoped changed-path drafts and requires restart. Model availability is Settings → Models; `/model` is cache-only even stale/missing. Explicit catalog refresh retains completion outside wake queue.
+- Settings retains scoped changed-path drafts and requires restart. Model availability is Settings → Models; `/model` is cache-only even stale/missing. Startup reloads missing/invalid provider catalogs once off-thread, reusing valid caches. Startup and explicit catalog refresh share one worker with completion retained outside wake queue.
 - Primary switching is blocked during runs. `controller/app/preferences.rs` writes local-only requested thinking through owned worker; resume/compaction preserve it without global changes, `/new` restores startup defaults.
 - Side owns session/worker/events/steering/MCP but shares prompt execution/primary renderer. Hiding does not cancel; reset reconciles/joins before replacement and closes old MCP off-thread. Side history stays outside primary selection; only `/reset` works inside modal.
 - `TranscriptEntries` owns IDs/timestamps/activity links/revisions. Move complete store during hydration; decode tool history at ingestion. Lazy width-specific indexes/cache reuse preserve final Markdown and width/theme/focus invalidation.
