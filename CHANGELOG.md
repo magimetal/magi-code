@@ -15,6 +15,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Suppress unavailable-catalog notices and authentication work for unused providers so unrelated missing caches do not degrade enabled model choices (#859).
 
+### Documentation
+
+- Define reserved negotiated local-agent tool-card schema, bounded live/saved projections, privacy allowlist and opt-in capability advertisement; document implementation handoff without advertising unimplemented APIs (#862).
+
 ## [0.96.4] - 2026-10-05
 
 ### Added
