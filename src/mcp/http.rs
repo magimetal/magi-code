@@ -5,7 +5,7 @@ use crate::{
         McpError, McpResult,
         jsonrpc::{JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
         oauth::{TokenProvider, parse_www_authenticate_resource_metadata},
-        protocol::{METHOD_INITIALIZE, METHOD_INITIALIZED, PROTOCOL_VERSION},
+        protocol::{METHOD_INITIALIZE, METHOD_INITIALIZED, SUPPORTED_PROTOCOL_VERSIONS},
         sse::{
             DEFAULT_MAX_SSE_EVENT_BYTES, SseDecoder, jsonrpc_message_from_event, read_sse_event,
         },
@@ -496,7 +496,7 @@ impl HttpConnection {
 
     fn capture_initialize_result(&self, value: &Value) {
         if let Some(protocol_version) = value.get("protocolVersion").and_then(Value::as_str)
-            && protocol_version == PROTOCOL_VERSION
+            && SUPPORTED_PROTOCOL_VERSIONS.contains(&protocol_version)
             && let Ok(mut stored) = self.protocol_version.lock()
         {
             *stored = Some(protocol_version.to_string());

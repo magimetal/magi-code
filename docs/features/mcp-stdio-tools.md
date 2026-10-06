@@ -79,7 +79,11 @@ Discovery parses every definition's structural fields, including server names, t
 
 For enabled entries, `${VAR}` and `${VAR:-default}` expand once while loading `command`, each argument, environment values, URL, and header values. A missing variable without a default fails configuration loading. Defaults apply to unset variables; an empty variable stays empty. Expansion is not recursive or shell evaluation. Use environment references rather than storing secrets in `.mcp.json`.
 
+Stdio servers that locate configuration or a daemon through the home directory must receive it explicitly, for example `"env": { "HOME": "${HOME}" }` for `cua-driver mcp`. Ambient `HOME` is not inherited.
+
 HTTP `timeout` bounds each request. Cancellation is checked before and around an HTTP request, but an in-flight blocking POST/body cannot be interrupted; `notifications/initialized` uses the same path. Stdio and pending-response waits remain cancellation-responsive.
+
+Initialization requests MCP `2025-06-18` and accepts a negotiated response of `2025-06-18` or `2025-03-26`. Other versions fail initialization. HTTP requests after initialization carry the negotiated version in `MCP-Protocol-Version`.
 
 Calls to the same server can overlap, including calls from parallel subagents. Request IDs correlate replies; connection shutdown remains exclusive. Canceling or timing out an admitted request closes the shared connection and fails pending siblings, so later calls need a new connection. A call canceled before admission does not close it. In-flight blocking HTTP POSTs still run until completion or their timeout. OAuth token acquisition/refresh is serialized within the shared provider; tool POSTs are not.
 

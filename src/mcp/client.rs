@@ -8,7 +8,7 @@ use crate::{
         protocol::{
             CallToolParams, CallToolResult, InitializeRequestParams, InitializeResult,
             ListToolsParams, ListToolsResult, METHOD_INITIALIZE, METHOD_INITIALIZED,
-            METHOD_TOOLS_CALL, METHOD_TOOLS_LIST, PROTOCOL_VERSION, Tool,
+            METHOD_TOOLS_CALL, METHOD_TOOLS_LIST, SUPPORTED_PROTOCOL_VERSIONS, Tool,
         },
         stdio::StdioConnection,
     },
@@ -184,12 +184,13 @@ impl McpClient {
             cancellation.check().map_err(McpError::transport)?;
         }
         let result: InitializeResult = decode(response)?;
-        if result.protocol_version != PROTOCOL_VERSION {
+        if !SUPPORTED_PROTOCOL_VERSIONS.contains(&result.protocol_version.as_str()) {
             return Err(McpError::Protocol {
                 code: -32602,
                 message: format!(
-                    "unsupported MCP protocol version {}; expected {PROTOCOL_VERSION}",
-                    result.protocol_version
+                    "unsupported MCP protocol version {}; supported versions: {}",
+                    result.protocol_version,
+                    SUPPORTED_PROTOCOL_VERSIONS.join(", ")
                 ),
             });
         }

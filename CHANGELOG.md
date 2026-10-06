@@ -21,6 +21,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Count discovery directory iterations rather than unique names, and charge failed-read budgets conservatively so concurrent mutation/I/O faults cannot bypass scan limits.
 - Stream Claude subscription response progress before generation finishes while holding tool calls until complete response and CLI validation; preserve signed reasoning during replay and retain sanitized relay failure causes.
 - Reload missing or invalid provider model catalogs once at Mission Control startup through the existing background worker; reuse valid caches without delaying UI readiness or prompts, and retain manual refresh for failed loads.
+- Accept negotiated MCP `2025-06-18` and `2025-03-26` versions, request `2025-06-18` during initialization, and preserve the negotiated version in subsequent HTTP headers so servers such as cua-driver can connect.
+
+### Documentation
+
+- Document explicit `HOME` forwarding for stdio MCP servers such as cua-driver; child processes do not inherit the ambient home directory.
 
 ## [0.96.3] - 2026-10-04
 
