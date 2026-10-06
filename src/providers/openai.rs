@@ -12,6 +12,7 @@ pub(crate) use codex::{codex_account_id_for, normalize_codex_model};
 pub use compatible::OpenAiCompatibleProvider;
 
 pub(crate) use bodies::response_instructions;
+pub(crate) use catalog::ModelCatalogRequestFailure;
 pub(crate) use catalog::fetch_model_catalog_response_text_cancellable;
 pub(crate) use headers::{codex_sse_headers_with_routing_hint, package_user_agent};
 

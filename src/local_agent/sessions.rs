@@ -33,6 +33,9 @@ pub(super) enum Action {
     Create,
     Open(String),
     List(super::discovery::ListParams),
+    Discover(super::discovery::ListParams),
+    CatalogStatus(super::catalog::CatalogParams),
+    Refresh(super::catalog::RefreshParams),
     Catalog(super::catalog::CatalogParams),
     Select(super::selection::SelectionParams),
     Page {
@@ -51,6 +54,11 @@ impl Action {
         }
         match method {
             "model.catalog" => Ok(Self::Catalog(super::catalog::CatalogParams::parse(params)?)),
+            "model.catalog.status" => Ok(Self::CatalogStatus(
+                super::catalog::CatalogParams::parse(params)?,
+            )),
+            "model.refresh" => Ok(Self::Refresh(super::catalog::RefreshParams::parse(params)?)),
+            "session.discover" => Ok(Self::Discover(super::discovery::ListParams::parse(params)?)),
             "selection.set" => Ok(Self::Select(super::selection::SelectionParams::parse(
                 params,
             )?)),
@@ -342,7 +350,10 @@ impl RuntimeContext {
     ) -> Result<Value, &'static str> {
         cancellation.check().map_err(|_| "operation_cancelled")?;
         match action {
-            Action::Catalog(params) => self.catalog_page(params, cancellation),
+            Action::Catalog(params) => self.catalog_page(params, cancellation, false),
+            Action::CatalogStatus(params) => self.catalog_page(params, cancellation, true),
+            Action::Refresh(params) => self.refresh_catalog(params, cancellation),
+            Action::Discover(params) => self.discover_sessions(params, cancellation),
             Action::Select(params) => self.select_model(params, cancellation),
             Action::List(params) => self.list_sessions(params, cancellation),
             Action::Page {

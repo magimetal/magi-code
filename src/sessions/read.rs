@@ -113,6 +113,11 @@ pub(crate) const MAX_METADATA_VISIT_LINES: usize = 100_000;
 pub(crate) const MAX_METADATA_VISIT_BYTES: usize = 64 * 1024 * 1024;
 
 impl Session {
+    #[cfg(unix)]
+    pub(crate) fn open_discovery_file(&self) -> anyhow::Result<fs::File> {
+        open_session_file(self)
+    }
+
     pub(crate) fn read_events_tolerant_bounded(
         &self,
         max_lines: usize,

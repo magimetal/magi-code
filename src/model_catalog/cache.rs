@@ -113,7 +113,7 @@ pub(super) fn read_catalog_cache_with_fingerprint(
     validate_catalog_cache(cache, provider, expected_fingerprint)
 }
 
-fn validate_catalog_cache(
+pub(super) fn validate_catalog_cache(
     cache: CachedCatalog,
     provider: &str,
     expected_fingerprint: &CatalogCacheFingerprint,
@@ -137,6 +137,7 @@ fn validate_catalog_cache(
 #[cfg(unix)]
 pub(crate) struct SelectionCatalog {
     pub(crate) entries: Option<Vec<ModelCatalogEntry>>,
+    pub(crate) status: &'static str,
     pub(crate) fingerprint: [u8; 32],
     pub(crate) bytes_read: usize,
 }
@@ -161,6 +162,7 @@ pub(crate) fn read_selection_catalog(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(SelectionCatalog {
                 entries: None,
+                status: "missing_cache",
                 fingerprint: Sha256::digest([]).into(),
                 bytes_read: 0,
             });
@@ -172,12 +174,21 @@ pub(crate) fn read_selection_catalog(
     }
     let bytes = crate::persistence::read_regular_file_bounded(&file, max_bytes as u64)
         .map_err(|_| "catalog_unavailable")?;
-    let entries = serde_json::from_slice::<CachedCatalog>(&bytes)
-        .ok()
-        .and_then(|cache| validate_catalog_cache(cache, provider, &expected))
-        .map(|cache| cache.entries);
+    let (entries, status) = match serde_json::from_slice::<CachedCatalog>(&bytes) {
+        Err(_) => (None, "invalid_format"),
+        Ok(cache) if cache.schema_version != CACHE_SCHEMA_VERSION || cache.provider != provider => {
+            (None, "invalid_schema")
+        }
+        Ok(cache) if cache.cache_fingerprint != expected => (None, "incompatible_fingerprint"),
+        Ok(cache) if cache.entries.is_empty() => (None, "empty_cache"),
+        Ok(cache) => match validate_catalog_cache(cache, provider, &expected) {
+            Some(cache) => (Some(cache.entries), "available"),
+            None => (None, "invalid_format"),
+        },
+    };
     Ok(SelectionCatalog {
         entries,
+        status,
         fingerprint: Sha256::digest(&bytes).into(),
         bytes_read: bytes.len(),
     })

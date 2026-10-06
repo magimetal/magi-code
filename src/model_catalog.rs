@@ -1,5 +1,9 @@
 mod cache;
 mod models_dev;
+#[cfg(unix)]
+mod refresh;
+#[cfg(unix)]
+pub(crate) use refresh::refresh_provider_catalog;
 pub(crate) mod types;
 
 use crate::{

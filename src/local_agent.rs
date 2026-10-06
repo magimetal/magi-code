@@ -30,7 +30,7 @@ const MAX_FRAME_BYTES: usize = 65_536;
 #[cfg(unix)]
 const MAX_REQUESTS: usize = 4096;
 #[cfg(unix)]
-const CAPABILITIES: [&str; 12] = [
+const CAPABILITIES: [&str; 16] = [
     "initialize",
     "status",
     "shutdown",
@@ -43,6 +43,10 @@ const CAPABILITIES: [&str; 12] = [
     "turn.start",
     "turn.cancel",
     "approval.answer",
+    "session.discover",
+    "model.catalog.status",
+    "model.refresh",
+    "operation.cancel",
 ];
 
 #[derive(Debug)]
@@ -87,6 +91,13 @@ struct Initialize {
 #[cfg(unix)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CancelOperation {
+    request_id: String,
+}
+
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct EmptyParams {}
 
 #[cfg(unix)]
@@ -111,6 +122,7 @@ struct Connection {
     startup_error: Option<&'static str>,
     initialized: bool,
     request_ids: HashSet<String>,
+    negotiated_capabilities: HashSet<String>,
     sequence: u64,
 }
 
@@ -134,6 +146,7 @@ impl Connection {
             startup_error: None,
             initialized: false,
             request_ids: HashSet::new(),
+            negotiated_capabilities: HashSet::new(),
             sequence: 0,
         })
     }
@@ -193,8 +206,15 @@ impl Connection {
                 }
                 Err(code) => Err(code),
             },
-            "session.create" | "session.open" | "session.list" | "history.page"
-            | "model.catalog" | "selection.set" => {
+            "session.create"
+            | "session.open"
+            | "session.list"
+            | "history.page"
+            | "session.discover"
+            | "model.catalog.status"
+            | "model.refresh"
+            | "model.catalog"
+            | "selection.set" => {
                 match self.start_session_request(&request.method, &request.params) {
                     Ok(()) => {
                         self.session_request_id = Some(request.id.clone());
@@ -203,6 +223,7 @@ impl Connection {
                     Err(code) => Err(code),
                 }
             }
+            "operation.cancel" => self.cancel_operation(&request.params),
             "turn.start" => self.start_turn(&request.params),
             "turn.cancel" => self.cancel_turn(&request.params),
             "approval.answer" => self.answer_approval(&request.params),
@@ -238,6 +259,7 @@ impl Connection {
         {
             return Err("unsupported_capability");
         }
+        self.negotiated_capabilities = params.required_capabilities.into_iter().collect();
         self.startup =
             Some(startup::StartupWorker::start(self.cwd.clone()).map_err(|_| "startup_failed")?);
         self.initialized = true;
@@ -245,7 +267,7 @@ impl Connection {
     }
 
     fn initialization_result(&self) -> Value {
-        json!({
+        let mut result = json!({
             "capabilities": CAPABILITIES,
             "limits": {
                 "frame_bytes": MAX_FRAME_BYTES, "json_depth": 32, "id_bytes": 64,
@@ -265,7 +287,22 @@ impl Connection {
                 "catalog_scan_ms": 2000, "selection_append_bytes": 4096,
             },
             "status": self.status(),
-        })
+        });
+        if self.negotiated_capabilities.contains("session.discover") {
+            result["extensions"]["session.discover"] = json!({
+                "consistency":"provisional_until_complete", "ordering":"directory",
+                "step_directory_entries":256,"step_lines":10_000,"step_bytes":8 * 1024 * 1024,
+                "record_bytes":8 * 1024 * 1024,"step_ms":2000,
+                "page_entries":100,"page_bytes":32_768,
+            });
+        }
+        if self.negotiated_capabilities.contains("model.refresh") {
+            result["extensions"]["model.refresh"] = json!({
+                "providers_per_request":1,"cache_bytes":1024 * 1024,
+                "models":2048,"preferences":"unchanged",
+            });
+        }
+        result
     }
 
     fn status(&self) -> Value {
@@ -298,6 +335,27 @@ impl Connection {
         Some(self.response(Some(&id), result))
     }
 
+    fn cancel_operation(
+        &mut self,
+        params: &serde_json::value::RawValue,
+    ) -> Result<Value, &'static str> {
+        if !self.negotiated_capabilities.contains("operation.cancel") {
+            return Err("unsupported_capability");
+        }
+        let params: CancelOperation = turns::parse(params)?;
+        if !valid_id(&params.request_id) {
+            return Err("invalid_params");
+        }
+        if self.session_request_id.as_ref() != Some(&params.request_id) {
+            return Err("operation_missing");
+        }
+        self.session_worker
+            .as_ref()
+            .ok_or("operation_missing")?
+            .cancel();
+        Ok(json!({"state":"cancelling","request_id":params.request_id}))
+    }
+
     fn start_session_request(
         &mut self,
         method: &str,
@@ -316,6 +374,13 @@ impl Connection {
         }
         if self.session_worker.is_some() {
             return Err("busy");
+        }
+        if matches!(
+            method,
+            "session.discover" | "model.catalog.status" | "model.refresh"
+        ) && !self.negotiated_capabilities.contains(method)
+        {
+            return Err("unsupported_capability");
         }
         let action = sessions::Action::parse(method, params)?;
         let runtime = self.runtime.take().ok_or("busy")?;

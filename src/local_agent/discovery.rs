@@ -1,4 +1,5 @@
 //! Workspace-filtered discovery; no writer admission or history mutation.
+pub(super) mod incremental;
 use super::{sessions::validate_cwds, startup::RuntimeContext};
 use crate::{
     cancellation::AgentCancellation,
@@ -12,10 +13,10 @@ use std::time::{Duration, Instant};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ListParams {
-    revision: Option<String>,
-    cursor: Option<String>,
+    pub(super) revision: Option<String>,
+    pub(super) cursor: Option<String>,
     #[serde(default = "default_limit")]
-    limit: usize,
+    pub(super) limit: usize,
 }
 fn default_limit() -> usize {
     100
