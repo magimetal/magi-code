@@ -49,10 +49,10 @@ Live delivery, negotiated advertisement and hierarchy mapping belong to #864. Im
 
 ## Verification scope
 
-Source comparison against backend `e006ba70` covers every adapter listed above: timeout titles, stale-tag recovery instructions, partial-commit rows, denied-change input previews, search-limit messages, unknown child outcomes, response token estimates and no rollback. This is source review, not recorded physical-terminal or native acceptance.
+Source comparison against backend `e006ba70` covers every adapter listed above. [Recorded Mission Control observations](../archive/tool-card-projection-863-observations.md) compare that baseline with `fd48176c` using isolated synthetic histories and one bounded direct Bash command. Captured terminal text covers timeout, stale tags, partial commits, denied attempted previews, search limits, unknown children, missing counts and public protection. Observation found two terminal integration regressions; both were repaired and after frames recaptured.
 
 Intentional presentation changes are recorded in `CHANGELOG.md`: private assessments are excluded, custom/MCP detail and unstructured Code Mode exceptions are unavailable, Bash-mode/compaction display text is bounded, absent resource/call counts are not replaced with failure or zero, and scalar limits replace column-based source truncation. Provider output and stored compaction handoffs are unchanged.
 
 Required static checks: `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `git diff --check`. Check results and executable provenance belong in the implementing PR. No new correctness tests or replacement scripts.
 
-Still unverified: per-adapter before/after terminal observations, lost-preview/final reconciliation through a running process, negotiated live/saved rendering, escaping-heavy wire budgets, provider behavior, native layout/input/accessibility and cross-repository parity. The handoff's bounded acceptance observations remain required before rich support is advertised.
+Still unverified: live applied-diff rendering, actual tool enforcement/mutations/cancellation races, lost-preview/final reconciliation, negotiated live/saved rendering, escaping-heavy wire budgets, provider behavior, native frontend layout/input/accessibility and cross-repository parity. Legacy replay observes honest absence of saved applied diffs, not live diff execution. The handoff's delivery acceptance observations remain required before rich support is advertised.

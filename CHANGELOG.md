@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Suppress unavailable-catalog notices and authentication work for unused providers so unrelated missing caches do not degrade enabled model choices (#859).
+- Preserve Bash-mode response summaries when activity previews are empty, and remove Code Mode's zero-call placeholder when child evidence is unavailable (#863).
 
 ### Documentation
 

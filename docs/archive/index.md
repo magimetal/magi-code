@@ -13,5 +13,6 @@ These records preserve old ADRs, PRDs, plans, measurements, acceptance results, 
 - [0.78.0 candidate synthetic-fixture review](0.78.0-synthetic-fixture-review.md)
 - [Application performance baseline, 6 September 2026](performance-baseline-2026-09-06.md)
 - [Mixed-card and massive-session measurements, 6 September 2026](performance-mixed-sessions-2026-09-06.md)
+- [Tool-card projection observations for #863, 6 October 2026](tool-card-projection-863-observations.md)
 
 For new releases, use the [current release procedure](../release.md).
