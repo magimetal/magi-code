@@ -21,6 +21,15 @@ use std::{
     time::Duration,
 };
 
+#[derive(Debug, thiserror::Error)]
+#[error("model catalog request failed: {0}")]
+pub(crate) struct ModelCatalogRequestFailure(&'static str);
+impl ModelCatalogRequestFailure {
+    #[cfg(unix)]
+    pub(crate) fn code(&self) -> &'static str {
+        self.0
+    }
+}
 const MODEL_CATALOG_WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 const MODEL_CATALOG_WORKER_LIMIT: usize = 32;
 static MODEL_CATALOG_WORKERS: AtomicUsize = AtomicUsize::new(0);
@@ -115,15 +124,27 @@ fn fetch_model_catalog_response_text_blocking(
         builder = builder.header(name, value);
     }
     let response = builder.send().map_err(|error| {
+        let code = if error.is_timeout() {
+            "remote_timeout"
+        } else {
+            "remote_unavailable"
+        };
         let error = error.without_url();
         anyhow::anyhow!("{provider_id} model discovery request failed for {endpoint}: {error}")
+            .context(ModelCatalogRequestFailure(code))
     })?;
     if !response.status().is_success() {
         let status = response.status();
         let body = read_bounded_redacted_response_body(response);
-        anyhow::bail!(
+        let code = match status.as_u16() {
+            401 | 403 => "authentication_rejected",
+            429 => "rate_limited",
+            _ => "remote_unavailable",
+        };
+        return Err(anyhow::anyhow!(
             "{provider_id} model discovery failed for {endpoint} with status {status}: {body}"
-        );
+        )
+        .context(ModelCatalogRequestFailure(code)));
     }
     read_bounded_response_text(response, MODEL_CATALOG_SUCCESS_BODY_MAX_BYTES).map_err(|error| {
         let error = error.to_string();

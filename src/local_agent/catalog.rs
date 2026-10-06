@@ -1,4 +1,4 @@
-//! Cached-only, bounded provider/model options; no refresh or credential exchange.
+//! Bounded cache-only options and separately admitted single-provider refresh.
 use super::{selection::EffortOptions, startup::RuntimeContext};
 use crate::{cancellation::AgentCancellation, config::EffectiveConfig};
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,21 @@ impl CatalogParams {
         Ok(params)
     }
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RefreshParams {
+    provider: String,
+}
+impl RefreshParams {
+    pub(super) fn parse(params: &serde_json::value::RawValue) -> Result<Self, &'static str> {
+        let params: Self = serde_json::from_str(params.get()).map_err(|_| "invalid_params")?;
+        if super::safe_name(&params.provider).is_none() || params.provider.len() > 256 {
+            return Err("invalid_params");
+        }
+        Ok(params)
+    }
+}
 #[derive(Serialize)]
 pub(super) struct Choice {
     pub(super) selection_id: String,
@@ -54,6 +69,16 @@ pub(super) struct Snapshot {
     pub(super) choices: Vec<Choice>,
     notices: Vec<&'static str>,
     invalidated: bool,
+    providers: Vec<ProviderStatus>,
+}
+
+#[derive(Serialize)]
+struct ProviderStatus {
+    provider: String,
+    catalog_status: &'static str,
+    authentication: &'static str,
+    relevant: bool,
+    recovery: &'static str,
 }
 
 pub(super) fn provider_ready(config: &EffectiveConfig) -> bool {
@@ -84,6 +109,57 @@ fn display_name(name: &str) -> Option<String> {
     (!sanitized.trim().is_empty() && sanitized.len() <= 256).then_some(sanitized)
 }
 impl RuntimeContext {
+    pub(super) fn refresh_catalog(
+        &mut self,
+        params: RefreshParams,
+        cancellation: &AgentCancellation,
+    ) -> Result<Value, &'static str> {
+        let provider = &params.provider;
+        if !matches!(
+            provider.as_str(),
+            "openai-codex" | "anthropic" | "claude-subscription"
+        ) && !self.launch.settings.custom_providers.contains_key(provider)
+        {
+            return Err("invalid_params");
+        }
+        cancellation.check().map_err(|_| "operation_cancelled")?;
+        if let Some(stored) = self.catalog.as_mut() {
+            stored.invalidated = true;
+        }
+        let config = crate::config::load_effective_provider_selection_with_settings(
+            &self.launch.config.paths,
+            provider,
+            "catalog-refresh",
+            &self.launch.settings,
+        );
+        let outcome = match config {
+            Ok(config) if provider_ready(&config) => {
+                crate::model_catalog::refresh_provider_catalog(
+                    &config,
+                    &self.launch.settings,
+                    cancellation,
+                )
+            }
+            Ok(_) => Err("authentication_unavailable"),
+            Err(_) => Err("configuration_invalid"),
+        };
+        cancellation.check().map_err(|_| "operation_cancelled")?;
+        let (revision, catalog_error) = match self.scan_catalog(cancellation) {
+            Ok(scanned) => {
+                let revision = scanned.revision.clone();
+                self.catalog = Some(scanned);
+                (Some(revision), None)
+            }
+            Err("operation_cancelled") => return Err("operation_cancelled"),
+            Err(code) => (None, Some(code)),
+        };
+        Ok(
+            json!({"provider":provider,"outcome":if outcome.is_ok() { "refreshed" } else { "failed" },
+            "reason":outcome.err(),"catalog_revision":revision,"catalog_error":catalog_error,
+            "recovery":"reload_catalog","configuration_reload":"restart_child",
+            "selection_unchanged":true}),
+        )
+    }
     pub(super) fn scan_catalog(
         &self,
         cancellation: &AgentCancellation,
@@ -106,11 +182,21 @@ impl RuntimeContext {
         let mut scanned_entries = 0;
         let mut choices = Vec::new();
         let mut notices = Vec::new();
+        let mut provider_statuses = Vec::new();
         let mut digest = Sha256::new();
         for provider in providers {
             cancellation.check().map_err(|_| "operation_cancelled")?;
             if Instant::now() >= deadline {
                 return Err("catalog_limit");
+            }
+            if provider.len() > 256 {
+                return Err("catalog_limit");
+            }
+            if super::safe_name(&provider).is_none() {
+                if !notices.contains(&"catalog_entries_omitted_unsafe") {
+                    notices.push("catalog_entries_omitted_unsafe");
+                }
+                continue;
             }
             digest.update(provider.len().to_le_bytes());
             digest.update(&provider);
@@ -122,8 +208,42 @@ impl RuntimeContext {
             )?;
             remaining -= cached.bytes_read;
             digest.update(cached.fingerprint);
+            let relevant = enabled.iter().any(|id| {
+                crate::model_catalog::ModelId::parse(id).is_ok_and(|id| id.provider() == provider)
+            }) || self.effective_config().provider_id() == provider;
+            let ready = relevant
+                && crate::config::load_effective_provider_selection_with_settings(
+                    &self.launch.config.paths,
+                    &provider,
+                    "catalog-readiness",
+                    settings,
+                )
+                .as_ref()
+                .is_ok_and(provider_ready);
+            digest.update([u8::from(relevant), u8::from(ready)]);
+            provider_statuses.push(ProviderStatus {
+                provider: provider.clone(),
+                catalog_status: cached.status,
+                authentication: if !relevant {
+                    "not_checked"
+                } else if ready {
+                    "ready"
+                } else {
+                    "authentication_unavailable"
+                },
+                relevant,
+                recovery: if !relevant {
+                    "enable_models_and_restart"
+                } else if !ready {
+                    "configure_authentication"
+                } else if cached.entries.is_none() {
+                    "refresh_catalog"
+                } else {
+                    "none"
+                },
+            });
             let Some(entries) = cached.entries else {
-                if !notices.contains(&"provider_catalog_unavailable") {
+                if relevant && !notices.contains(&"provider_catalog_unavailable") {
                     notices.push("provider_catalog_unavailable");
                 }
                 continue;
@@ -132,14 +252,6 @@ impl RuntimeContext {
             if scanned_entries > 2048 {
                 return Err("catalog_limit");
             }
-            let config = crate::config::load_effective_provider_selection_with_settings(
-                &self.launch.config.paths,
-                &provider,
-                "catalog-readiness",
-                settings,
-            );
-            let ready = config.as_ref().is_ok_and(provider_ready);
-            digest.update([u8::from(ready)]);
             for entry in entries {
                 cancellation.check().map_err(|_| "operation_cancelled")?;
                 if !enabled.contains(&entry.id)
@@ -216,12 +328,14 @@ impl RuntimeContext {
             choices,
             notices,
             invalidated: false,
+            providers: provider_statuses,
         })
     }
     pub(super) fn catalog_page(
         &mut self,
         params: CatalogParams,
         cancellation: &AgentCancellation,
+        include_status: bool,
     ) -> Result<Value, &'static str> {
         let scan = self.scan_catalog(cancellation);
         if params.cursor.is_some() {
@@ -257,7 +371,14 @@ impl RuntimeContext {
             return Err("stale_catalog");
         }
         let mut end = start;
-        let mut bytes = 512;
+        let mut bytes = 1024
+            + if include_status {
+                serde_json::to_vec(&stored.providers)
+                    .map_err(|_| "catalog_limit")?
+                    .len()
+            } else {
+                0
+            };
         for entry in stored.choices[start..].iter().take(params.limit) {
             let cost = serde_json::to_vec(entry)
                 .map_err(|_| "catalog_limit")?
@@ -273,8 +394,12 @@ impl RuntimeContext {
             return Err("catalog_limit");
         }
         let next = (end < stored.choices.len()).then(|| format!("{}.{}", stored.revision, end));
-        let result = json!({"revision":stored.revision,"choices":&stored.choices[start..end],
+        let mut result = json!({"revision":stored.revision,"choices":&stored.choices[start..end],
             "next_cursor":next,"complete":next.is_none(),"notices":stored.notices,"source":"cache_only"});
+        if include_status {
+            result["providers"] = json!(stored.providers);
+            result["configuration_reload"] = json!("restart_child");
+        }
         if serde_json::to_vec(&result)
             .map_err(|_| "catalog_limit")?
             .len()

@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add explicitly negotiated local-agent `session.discover` with bounded incremental, provisional pages and final inventory validation; retain `session.list` schemas/limits (#859).
+- Add provider-scoped cached catalog diagnostics, deliberate single-provider `model.refresh`, and request-scoped `operation.cancel`; preserve enabled-model allowlist, cached choices on remote failure and selection preferences (#859).
+
+### Fixed
+
+- Suppress unavailable-catalog notices and authentication work for unused providers so unrelated missing caches do not degrade enabled model choices (#859).
+
 ## [0.96.4] - 2026-10-05
 
 ### Added

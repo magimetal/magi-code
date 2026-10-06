@@ -4,6 +4,9 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
 impl SessionManager {
+    pub(crate) fn validate_discovery_root(&self) -> Result<(), &'static str> {
+        super::store::validate_session_root(&self.root).map_err(|_| "discovery_unavailable")
+    }
     /// No leases, metadata repair, retention sweep or permission changes.
     pub(crate) fn discovery_inventory(
         &self,
