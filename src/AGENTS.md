@@ -17,7 +17,7 @@
 | Compaction generation/rotation | `compaction.rs` / `sessions/write.rs`; optional early timing: `agent/compaction_timing.rs` |
 | Review snapshots/comments | `diff_review.rs`, `diff_review/`; display: `tui/diff/` |
 | Hooks and post-edit diagnostics | `hooks.rs`, `hooks/`; `lsp.rs`, `lsp/` |
-| Redaction/display metadata vs semantic lines | `output/` vs `rendering/`; tool display: `output/tool_display/` |
+| Redaction/display metadata vs semantic lines | `output/` vs `rendering/`; normalization: `output/tool_display/`; shared safe tool meaning: `output/tool_card/` |
 | Appearance roles/styles | `appearance.rs`, `appearance/roles.rs` |
 | Checkpoint rewind planning/mutation | `checkpoints/rewind.rs`, `checkpoints/rewind/` |
 | Active runtime and platform-shell spawning | `shell.rs`, `shell/runtime.rs`; bounded stdin: `shell/child_pipe_writer.rs` |

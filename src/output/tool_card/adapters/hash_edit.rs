@@ -19,41 +19,31 @@ fn hash_edit_running_ops(input: &str) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn hash_edit_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<TranscriptActivityLink>,
-) -> TranscriptCard {
-    let node = link
-        .as_ref()
-        .and_then(|link| state.nodes.get(&link.activity_id));
-    let detail = node.and_then(|node| node.tool_detail.as_ref());
+pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
+    let detail = input.detail;
     let metadata = detail.map(|detail| &detail.metadata);
     let error_kind = hash_edit_metadata_str(metadata, "error_kind");
     let outcome = hash_edit_metadata_str(metadata, "outcome");
-    let mut status = node
-        .map(|node| transcript_status_from_activity(node.status))
-        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
-    if error_kind == Some("canceled") && outcome != Some("partial") {
-        status = TranscriptCardStatus::Canceled;
+    let mut status = input_status(input);
+    if status == CardStatus::Failed && error_kind == Some("canceled") {
+        status = CardStatus::Canceled;
     }
     let files = metadata
         .and_then(|metadata| metadata.get("files"))
         .and_then(serde_json::Value::as_array);
-    let added = hash_edit_metadata_usize(metadata, "added").unwrap_or(0);
-    let removed = hash_edit_metadata_usize(metadata, "removed").unwrap_or(0);
+    let added = hash_edit_metadata_usize(metadata, "added");
+    let removed = hash_edit_metadata_usize(metadata, "removed");
     let stale = outcome == Some("stale_tag") || error_kind == Some("stale_tag");
     let partial = outcome == Some("partial");
     let mut diff_preview_start = None;
-    let (title, lines) = if status == TranscriptCardStatus::Running {
+    let (title, lines) = if status == CardStatus::Running {
         let operations = detail
             .and_then(|detail| detail.params.get("input"))
             .and_then(serde_json::Value::as_str)
             .map(hash_edit_running_ops)
             .unwrap_or_default();
         ("Hash Edit".to_string(), hash_edit_bounded_rows(operations))
-    } else if status == TranscriptCardStatus::Canceled {
+    } else if status == CardStatus::Canceled && !partial {
         (
             "Hash Edit • canceled".to_string(),
             vec!["Canceled before completion".to_string()],
@@ -77,10 +67,9 @@ pub(super) fn hash_edit_card(
             ],
         )
     } else if partial {
-        let committed = hash_edit_metadata_usize(metadata, "committed").unwrap_or(0);
-        let changed = hash_edit_metadata_usize(metadata, "changed").unwrap_or(committed);
-        let sections = hash_edit_metadata_usize(metadata, "sections")
-            .unwrap_or_else(|| files.map_or(0, Vec::len));
+        let committed = hash_edit_metadata_usize(metadata, "committed");
+        let changed = hash_edit_metadata_usize(metadata, "changed");
+        let sections = hash_edit_metadata_usize(metadata, "sections");
         let rows = files
             .map(|files| {
                 files
@@ -90,12 +79,21 @@ pub(super) fn hash_edit_card(
             })
             .unwrap_or_default();
         let mut rows = hash_edit_bounded_rows(rows);
-        rows.push(format!(
-            "Changes to {changed} {} remain on disk.",
-            plural(changed, "file", "files")
+        rows.push(changed.map_or_else(
+            || "Completed operations are not rolled back.".into(),
+            |changed| {
+                format!(
+                    "Changes to {changed} {} remain on disk.",
+                    plural(changed, "file", "files")
+                )
+            },
         ));
-        (format!("Hash Edit • partial {committed}/{sections}"), rows)
-    } else if status == TranscriptCardStatus::Failed {
+        let title = committed.zip(sections).map_or_else(
+            || "Hash Edit • partial".into(),
+            |(committed, sections)| format!("Hash Edit • partial {committed}/{sections}"),
+        );
+        (title, rows)
+    } else if status == CardStatus::Failed {
         let mut rows = Vec::new();
         if let Some(path) = hash_edit_failure_path(detail, files) {
             rows.push(path);
@@ -115,8 +113,7 @@ pub(super) fn hash_edit_card(
             ));
         }
         ("Hash Edit".to_string(), rows)
-    } else {
-        let total = files.map_or(0, Vec::len);
+    } else if status == CardStatus::Success {
         let operations = files
             .map(|files| {
                 files
@@ -133,7 +130,9 @@ pub(super) fn hash_edit_card(
             })
         });
         if !contains_delete
-            && (added > 0 || removed > 0)
+            && added
+                .zip(removed)
+                .is_some_and(|(added, removed)| added.saturating_add(removed) > 0)
             && let Some(diff) = detail.and_then(|detail| detail.applied_diff.as_deref())
         {
             diff_preview_start = Some(rows.len());
@@ -145,8 +144,9 @@ pub(super) fn hash_edit_card(
                     .unwrap_or(false),
             ));
         }
-        debug_assert!(total == 0 || !rows.is_empty());
         (title, rows)
+    } else {
+        ("Hash Edit".to_string(), Vec::new())
     };
     let body_lines = lines
         .iter()
@@ -154,27 +154,24 @@ pub(super) fn hash_edit_card(
         .map(|(index, line)| {
             let role = if diff_preview_start.is_some_and(|start| index >= start) {
                 match line.as_bytes().first() {
-                    Some(b'+') => DisplayRole::DiffInserted,
-                    Some(b'-') => DisplayRole::DiffRemoved,
-                    _ => DisplayRole::Plain,
+                    Some(b'+') => TextMeaning::Added,
+                    Some(b'-') => TextMeaning::Removed,
+                    _ => TextMeaning::Plain,
                 }
             } else {
-                DisplayRole::Plain
+                TextMeaning::Plain
             };
-            DisplayLine::from_span(line, role)
+            TextLine::from_span(line, role)
         })
         .collect();
-    TranscriptCard {
-        id,
-        role: TranscriptCardRole::HashEdit,
+    CardDraft {
+        role: ToolCardRole::HashEdit,
         status,
         title,
         metadata: humanize_protection_metadata(detail),
         body: lines.join("\n"),
         body_lines,
-        children: Vec::new(),
         activity_rows: Vec::new(),
-        subagent_card: None,
     }
 }
 
@@ -204,9 +201,12 @@ fn hash_edit_bounded_rows(mut rows: Vec<String>) -> Vec<String> {
 
 fn hash_edit_success_title(
     files: Option<&Vec<serde_json::Value>>,
-    added: usize,
-    removed: usize,
+    added: Option<usize>,
+    removed: Option<usize>,
 ) -> String {
+    let counts = added
+        .zip(removed)
+        .map(|(added, removed)| format!("+{added} −{removed}"));
     let total = files.map_or(0, Vec::len);
     if total > 1 {
         let all_noop = files.is_some_and(|files| {
@@ -217,7 +217,10 @@ fn hash_edit_success_title(
         return if all_noop {
             format!("Hash Edit • {total} files • no changes")
         } else {
-            format!("Hash Edit • {total} files • +{added} −{removed}")
+            counts.as_ref().map_or_else(
+                || format!("Hash Edit • {total} files"),
+                |counts| format!("Hash Edit • {total} files • {counts}"),
+            )
         };
     }
     match files
@@ -225,13 +228,24 @@ fn hash_edit_success_title(
         .and_then(|file| file.get("operation"))
         .and_then(serde_json::Value::as_str)
     {
-        Some("move") if added + removed > 0 => {
-            format!("Hash Edit • moved • +{added} −{removed}")
+        Some("move")
+            if counts.is_some()
+                && added
+                    .zip(removed)
+                    .is_some_and(|(added, removed)| added.saturating_add(removed) > 0) =>
+        {
+            format!("Hash Edit • moved • {}", counts.unwrap_or_default())
         }
         Some("move") => "Hash Edit • moved".to_string(),
-        Some("delete") => format!("Hash Edit • deleted • −{removed}"),
+        Some("delete") => removed.map_or_else(
+            || "Hash Edit • deleted".into(),
+            |removed| format!("Hash Edit • deleted • −{removed}"),
+        ),
         Some("noop") => "Hash Edit • no changes".to_string(),
-        Some("update") => format!("Hash Edit • +{added} −{removed}"),
+        Some("update") => counts.map_or_else(
+            || "Hash Edit".into(),
+            |counts| format!("Hash Edit • {counts}"),
+        ),
         _ => "Hash Edit".to_string(),
     }
 }
@@ -279,7 +293,8 @@ fn hash_edit_success_row(value: &serde_json::Value) -> Option<String> {
         )),
         Some("delete") => Some(format!("Deleted {path}")),
         Some("noop") => Some(format!("Unchanged {path}")),
-        _ => Some(format!("Updated {path}")),
+        Some("update") => Some(format!("Updated {path}")),
+        _ => None,
     }
 }
 
@@ -332,8 +347,8 @@ fn hash_edit_diff_preview(diff: &str, diff_truncated: bool) -> Vec<String> {
         if !(line.starts_with('+') || line.starts_with('-')) {
             continue;
         }
-        let safe = transcript::sanitize_preview(line);
-        changed.push(truncate_preview_line(&safe, PREVIEW_LINE_MAX_DISPLAY_WIDTH));
+        let safe = sanitize_display_text(line);
+        changed.push(truncate_preview_line(&safe, PREVIEW_LINE_MAX_CHARS));
     }
     let limited = diff_truncated || changed.len() > HASH_EDIT_DIFF_PREVIEW_LINES;
     changed.truncate(HASH_EDIT_DIFF_PREVIEW_LINES);

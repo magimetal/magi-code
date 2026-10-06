@@ -225,7 +225,7 @@ pub(super) fn append_card_body_lines(
         return;
     }
     if !card.body_lines.is_empty() {
-        let skip_intent = has_bordered_intent && card.role == TranscriptCardRole::CodeMode;
+        let skip_intent = has_bordered_intent;
         for line in card.body_lines.iter().skip(usize::from(skip_intent)) {
             append_display_body_line(lines, card, line, theme, body_style, width);
         }

@@ -31,10 +31,7 @@ use metadata::grep_pattern_label;
 
 use summary::append_bash_protection_detail;
 pub(crate) use summary::bash_file_tracking_summary;
-pub(crate) use summary::bash_protection_summary;
-pub(crate) use summary::humanize_protection_summary;
 pub(crate) use summary::pending_tool_summary_metadata;
-pub(crate) use summary::prompt_injection_protection_summary;
 pub(crate) use summary::tool_summary_metadata;
 
 use summary::file_count_label;

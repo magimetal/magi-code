@@ -1,23 +1,13 @@
 use super::*;
 
-pub(super) fn grep_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<TranscriptActivityLink>,
-) -> TranscriptCard {
-    let node = link
-        .as_ref()
-        .and_then(|link| state.nodes.get(&link.activity_id));
-    let detail = node.and_then(|node| node.tool_detail.as_ref());
-    let status = node
-        .map(|node| transcript_status_from_activity(node.status))
-        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
+pub(super) fn grep_card(input: &ToolCardInput<'_>) -> CardDraft {
+    let detail = input.detail;
+    let status = input_status(input);
     let timed_out = grep_bool(detail, "timed_out");
     let truncated = grep_bool(detail, "truncated");
     let matches = grep_usize(detail, "matches_returned");
     let title = match status {
-        TranscriptCardStatus::Success if truncated => matches.map_or_else(
+        CardStatus::Success if truncated => matches.map_or_else(
             || "Grep • results returned".to_string(),
             |count| {
                 format!(
@@ -26,12 +16,12 @@ pub(super) fn grep_card(
                 )
             },
         ),
-        TranscriptCardStatus::Success => matches.map_or_else(
+        CardStatus::Success => matches.map_or_else(
             || "Grep".to_string(),
             |count| format!("Grep • {count} {}", plural(count, "match", "matches")),
         ),
-        TranscriptCardStatus::Failed if timed_out => "Grep • timed out".to_string(),
-        TranscriptCardStatus::Canceled => "Grep • canceled".to_string(),
+        CardStatus::Failed if timed_out => "Grep • timed out".to_string(),
+        CardStatus::Canceled => "Grep • canceled".to_string(),
         _ => "Grep".to_string(),
     };
     let mut lines = Vec::new();
@@ -44,8 +34,8 @@ pub(super) fn grep_card(
     let preview_start = lines.len();
     let mut preview_end = preview_start;
     match status {
-        TranscriptCardStatus::Running => {}
-        TranscriptCardStatus::Success => {
+        CardStatus::Running => {}
+        CardStatus::Success => {
             if let Some(preview) = detail.map(|detail| grep_preview(detail.output.as_ref()))
                 && !preview.is_empty()
             {
@@ -56,42 +46,39 @@ pub(super) fn grep_card(
                 lines.extend(grep_truncation_messages(detail));
             }
         }
-        TranscriptCardStatus::Failed if timed_out => lines.push("search timed out".to_string()),
-        TranscriptCardStatus::Failed => lines.push(
+        CardStatus::Failed if timed_out => lines.push("search timed out".to_string()),
+        CardStatus::Failed => lines.push(
             detail
                 .and_then(|detail| first_non_empty_line(detail.output.as_ref()))
-                .or_else(|| node.and_then(|node| first_non_empty_line(&node.preview)))
+                .or_else(|| first_non_empty_line(input.preview))
                 .unwrap_or_else(|| "grep failed".to_string()),
         ),
-        TranscriptCardStatus::Canceled => lines.push("canceled".to_string()),
-        TranscriptCardStatus::None => {}
+        CardStatus::Canceled => lines.push("canceled".to_string()),
+        CardStatus::None => {}
     }
     let body_lines = lines
         .iter()
         .enumerate()
         .map(|(index, line)| {
             if index == scope_index {
-                split_role_line(line, 3, DisplayRole::Plain, DisplayRole::InlineCode)
+                split_role_line(line, 3, TextMeaning::Plain, TextMeaning::Resource)
             } else if index < scope_index {
-                DisplayLine::from_span(line, DisplayRole::String)
+                TextLine::from_span(line, TextMeaning::Pattern)
             } else if (preview_start..preview_end).contains(&index) {
                 grep_match_line(line)
             } else {
-                DisplayLine::plain(line)
+                TextLine::plain(line)
             }
         })
         .collect();
-    TranscriptCard {
-        id,
-        role: TranscriptCardRole::Grep,
+    CardDraft {
+        role: ToolCardRole::Grep,
         status,
         title,
         metadata: Vec::new(),
         body: lines.join("\n"),
         body_lines,
-        children: Vec::new(),
         activity_rows: Vec::new(),
-        subagent_card: None,
     }
 }
 
@@ -149,7 +136,7 @@ pub(super) fn grep_usize(
 }
 
 fn grep_quoted_pattern(text: &str) -> String {
-    serde_json::to_string(&transcript::sanitize_preview(text))
+    serde_json::to_string(&sanitize_display_text(text))
         .unwrap_or_else(|_| "\"grep pattern\"".to_string())
 }
 
@@ -167,12 +154,12 @@ fn grep_quoted_patterns(patterns: &[&str]) -> String {
 pub(super) const GREP_PREVIEW_LINES: usize = 10;
 
 fn grep_preview(output: &str) -> String {
-    let sanitized = transcript::sanitize_preview(output.trim_end_matches('\n'));
+    let sanitized = sanitize_display_text(output.trim_end_matches('\n'));
     let mut lines = sanitized.lines();
     let mut preview = lines
         .by_ref()
         .take(GREP_PREVIEW_LINES)
-        .map(|line| truncate_preview_line(line, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
+        .map(|line| truncate_preview_line(line, PREVIEW_LINE_MAX_CHARS))
         .collect::<Vec<_>>();
     if lines.next().is_some() {
         preview.push(format!("… preview limited to {GREP_PREVIEW_LINES} lines"));
@@ -259,7 +246,7 @@ fn grep_truncation_messages(detail: Option<&crate::output::ToolActivityDetail>) 
     }]
 }
 
-fn grep_match_line(line: &str) -> DisplayLine {
+fn grep_match_line(line: &str) -> TextLine {
     // Only recognize a path:number: prefix; source text stays literal, including Markdown.
     for (path_end, _) in line.match_indices(':') {
         let after_path = &line[path_end + 1..];
@@ -271,12 +258,12 @@ fn grep_match_line(line: &str) -> DisplayLine {
         }
         let source_start = path_end + number.len() + 2;
         return tool_display_line(vec![
-            DisplaySpan::new(&line[..path_end], DisplayRole::InlineCode),
-            DisplaySpan::new(":", DisplayRole::Punctuation),
-            DisplaySpan::new(number, DisplayRole::Number),
-            DisplaySpan::new(":", DisplayRole::Punctuation),
-            DisplaySpan::new(&line[source_start..], DisplayRole::Plain),
+            TextSpan::new(&line[..path_end], TextMeaning::Resource),
+            TextSpan::new(":", TextMeaning::Separator),
+            TextSpan::new(number, TextMeaning::Count),
+            TextSpan::new(":", TextMeaning::Separator),
+            TextSpan::new(&line[source_start..], TextMeaning::Plain),
         ]);
     }
-    DisplayLine::plain(line)
+    TextLine::plain(line)
 }

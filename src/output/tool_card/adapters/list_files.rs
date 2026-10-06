@@ -1,25 +1,15 @@
 use super::*;
-pub(super) fn list_files_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<TranscriptActivityLink>,
-    body: &str,
-) -> TranscriptCard {
+pub(super) fn list_files_card(input: &ToolCardInput<'_>) -> CardDraft {
     use crate::tools::contract::{arg_key, metadata_key};
-    let node = link
-        .as_ref()
-        .and_then(|link| state.nodes.get(&link.activity_id));
-    let detail = node.and_then(|node| node.tool_detail.as_ref());
-    let mut status = node
-        .map(|node| transcript_status_from_activity(node.status))
-        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
-    if status == TranscriptCardStatus::Failed && tool_was_canceled(detail) {
-        status = TranscriptCardStatus::Canceled;
+    let detail = input.detail;
+    let body = input.body;
+    let mut status = input_status(input);
+    if status == CardStatus::Failed && tool_was_canceled(detail) {
+        status = CardStatus::Canceled;
     }
     let metadata = detail.map(|detail| &detail.metadata);
     let params = detail.map(|detail| &detail.params);
-    let path = if status == TranscriptCardStatus::Success {
+    let path = if status == CardStatus::Success {
         metadata
             .and_then(|value| value.get(metadata_key::PATH))
             .and_then(serde_json::Value::as_str)
@@ -39,7 +29,7 @@ pub(super) fn list_files_card(
             })
     }
     .unwrap_or(".");
-    let path = truncate_preview_line(&sanitized_single_line(path), PREVIEW_LINE_MAX_DISPLAY_WIDTH);
+    let path = truncate_preview_line(&sanitized_single_line(path), PREVIEW_LINE_MAX_CHARS);
     let files = list_files_count(metadata, metadata_key::FILES);
     let directories = list_files_count(metadata, metadata_key::DIRECTORIES);
     let include_directories = params
@@ -55,29 +45,29 @@ pub(super) fn list_files_card(
         .zip(directories)
         .map(|(files, directories)| files.saturating_add(directories));
     let title = match status {
-        TranscriptCardStatus::Success if truncated => returned.map_or_else(
+        CardStatus::Success if truncated => returned.map_or_else(
             || "List Files • entries returned".to_string(),
             |returned| format!("List Files • {returned} entries returned"),
         ),
-        TranscriptCardStatus::Success if includes_directories => returned.map_or_else(
+        CardStatus::Success if includes_directories => returned.map_or_else(
             || "List Files".to_string(),
             |returned| format!("List Files • {returned} entries"),
         ),
-        TranscriptCardStatus::Success => files.map_or_else(
+        CardStatus::Success => files.map_or_else(
             || "List Files".to_string(),
             |files| format!("List Files • {files} {}", plural(files, "file", "files")),
         ),
-        TranscriptCardStatus::Canceled => "List Files • canceled".to_string(),
+        CardStatus::Canceled => "List Files • canceled".to_string(),
         _ => "List Files".to_string(),
     };
     let mut lines = vec![path];
     match status {
-        TranscriptCardStatus::Running => {
+        CardStatus::Running => {
             if include_directories {
                 lines.push("include directories".to_string());
             }
         }
-        TranscriptCardStatus::Success => {
+        CardStatus::Success => {
             let output_lines = detail
                 .map(|detail| {
                     detail
@@ -88,7 +78,7 @@ pub(super) fn list_files_card(
                 })
                 .unwrap_or_default();
             lines.extend(output_lines.iter().take(TOOL_PREVIEW_LINES).map(|line| {
-                truncate_preview_line(&sanitized_single_line(line), PREVIEW_LINE_MAX_DISPLAY_WIDTH)
+                truncate_preview_line(&sanitized_single_line(line), PREVIEW_LINE_MAX_CHARS)
             }));
             if output_lines.len() > TOOL_PREVIEW_LINES {
                 lines.push(format!("… preview limited to {TOOL_PREVIEW_LINES} lines"));
@@ -100,23 +90,20 @@ pub(super) fn list_files_card(
                 lines.push("0 entries".to_string());
             }
         }
-        TranscriptCardStatus::Failed => lines.push(bounded_error_line(
+        CardStatus::Failed => lines.push(bounded_error_line(
             detail.map_or(body, |detail| detail.output.as_ref()),
         )),
-        TranscriptCardStatus::Canceled => lines.push("Canceled before completion".to_string()),
-        TranscriptCardStatus::None => {}
+        CardStatus::Canceled => lines.push("Canceled before completion".to_string()),
+        CardStatus::None => {}
     }
-    TranscriptCard {
-        id,
-        role: TranscriptCardRole::ListFiles,
+    CardDraft {
+        role: ToolCardRole::ListFiles,
         status,
         title,
         metadata: Vec::new(),
         body: lines.join("\n"),
         body_lines: Vec::new(),
-        children: Vec::new(),
         activity_rows: Vec::new(),
-        subagent_card: None,
     }
 }
 

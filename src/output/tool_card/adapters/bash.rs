@@ -1,20 +1,10 @@
 use super::*;
 
-pub(super) fn bash_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<TranscriptActivityLink>,
-) -> TranscriptCard {
-    let node = link
-        .as_ref()
-        .and_then(|link| state.nodes.get(&link.activity_id));
-    let detail = node.and_then(|node| node.tool_detail.as_ref());
-    let mut status = node
-        .map(|node| transcript_status_from_activity(node.status))
-        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
-    if status == TranscriptCardStatus::Failed && tool_was_canceled(detail) {
-        status = TranscriptCardStatus::Canceled;
+pub(super) fn bash_card(input: &ToolCardInput<'_>) -> CardDraft {
+    let detail = input.detail;
+    let mut status = input_status(input);
+    if status == CardStatus::Failed && tool_was_canceled(detail) {
+        status = CardStatus::Canceled;
     }
     let timed_out = detail
         .and_then(|detail| detail.metadata.get("timed_out"))
@@ -23,8 +13,9 @@ pub(super) fn bash_card(
     let exit_code = detail
         .and_then(|detail| detail.metadata.get("exit_code"))
         .and_then(serde_json::Value::as_i64);
-    let command = node
-        .and_then(|node| node.transcript_bash_command.clone())
+    let command = input
+        .bash_command
+        .map(sanitize_display_text)
         .unwrap_or_default();
     let title = bash_title(status, timed_out, exit_code);
     let intent = detail
@@ -34,81 +25,73 @@ pub(super) fn bash_card(
         .map(sanitized_single_line)
         .filter(|intent| !intent.is_empty());
     let mut body_rows = intent.iter().cloned().collect::<Vec<_>>();
-    let mut display_lines = if command.is_empty() {
-        Vec::new()
-    } else {
-        body_rows.push(command.clone());
-        highlight_code(&command, Some("bash"))
-    };
+    if !command.is_empty() {
+        body_rows.push(command);
+    }
+    let mut display_lines = Vec::new();
     let status_row = match status {
-        TranscriptCardStatus::Running | TranscriptCardStatus::None => None,
-        TranscriptCardStatus::Success => {
-            let lines = bash_output_line_count(detail);
-            Some(format!(
-                "{lines} {}",
-                if lines == 1 { "line" } else { "lines" }
-            ))
-        }
-        TranscriptCardStatus::Failed if timed_out => {
-            let timeout = detail
+        CardStatus::Running | CardStatus::None => None,
+        CardStatus::Success => bash_output_line_count(detail)
+            .map(|lines| format!("{lines} {}", if lines == 1 { "line" } else { "lines" })),
+        CardStatus::Failed if timed_out => Some(
+            detail
                 .and_then(|detail| detail.params.get("timeout"))
                 .and_then(serde_json::Value::as_u64)
-                .unwrap_or(30);
-            Some(format!("timed out after {timeout}s"))
-        }
-        TranscriptCardStatus::Failed => Some(
+                .map_or_else(
+                    || "timed out".to_string(),
+                    |timeout| format!("timed out after {timeout}s"),
+                ),
+        ),
+        CardStatus::Failed => Some(
             bash_failure_reason(detail)
-                .or_else(|| node.and_then(|node| first_non_empty_line(&node.preview)))
+                .or_else(|| first_non_empty_line(input.preview))
                 .unwrap_or_else(|| "command failed".to_string()),
         ),
-        TranscriptCardStatus::Canceled => Some("canceled".to_string()),
+        CardStatus::Canceled => Some("canceled".to_string()),
     };
     if let Some(status_row) = status_row {
-        display_lines.push(DisplayLine::plain(&status_row));
+        display_lines.push(TextLine::plain(&status_row));
         body_rows.push(status_row);
     }
-    TranscriptCard {
-        id,
-        role: TranscriptCardRole::Bash,
+    CardDraft {
+        role: ToolCardRole::Bash,
         status,
         title,
         metadata: bash_jev_metadata(detail),
         body: body_rows.join("\n"),
         body_lines: display_lines,
-        children: Vec::new(),
         activity_rows: Vec::new(),
-        subagent_card: None,
     }
 }
 
-fn bash_title(status: TranscriptCardStatus, timed_out: bool, exit_code: Option<i64>) -> String {
+fn bash_title(status: CardStatus, timed_out: bool, exit_code: Option<i64>) -> String {
     if timed_out {
         return "Bash • timed out".to_string();
     }
-    if matches!(
-        status,
-        TranscriptCardStatus::Success | TranscriptCardStatus::Failed
-    ) && let Some(exit_code) = exit_code
+    if matches!(status, CardStatus::Success | CardStatus::Failed)
+        && let Some(exit_code) = exit_code
     {
         format!("Bash • exit {exit_code}")
-    } else if status == TranscriptCardStatus::Canceled {
+    } else if status == CardStatus::Canceled {
         "Bash • canceled".to_string()
     } else {
         "Bash".to_string()
     }
 }
 
-fn bash_output_line_count(detail: Option<&crate::output::ToolActivityDetail>) -> usize {
-    ["stdout", "stderr"]
-        .iter()
-        .filter_map(|key| {
-            detail?
-                .metadata
-                .get(key)
-                .and_then(serde_json::Value::as_str)
-        })
-        .map(|stream| stream.lines().count())
-        .sum()
+fn bash_output_line_count(detail: Option<&ToolActivityDetail>) -> Option<usize> {
+    let metadata = &detail?.metadata;
+    let streams = ["stdout", "stderr"].map(|key| metadata[key].as_str());
+    if streams.iter().all(Option::is_none) {
+        return None;
+    }
+    Some(
+        streams
+            .into_iter()
+            .flatten()
+            .map(|stream| stream.lines().count())
+            .sum(),
+    )
 }
 
 fn bash_failure_reason(detail: Option<&crate::output::ToolActivityDetail>) -> Option<String> {

@@ -11,6 +11,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Add explicitly negotiated local-agent `session.discover` with bounded incremental, provisional pages and final inventory validation; retain `session.list` schemas/limits (#859).
 - Add provider-scoped cached catalog diagnostics, deliberate single-provider `model.refresh`, and request-scoped `operation.cancel`; preserve enabled-model allowlist, cached choices on remote failure and selection preferences (#859).
 
+### Changed
+
+- Extract shared safe tool-card projection from Mission Control; keep terminal styling and navigation in TUI, preserve typed outcomes and applied/partial change facts, and expose selected semantic blocks without raw parameter/metadata maps (#863).
+- Tool cards show public protection decisions without private scores. Custom/MCP detail and unstructured Code Mode exceptions stay unavailable; compact/Bash-mode previews use bounded display-only text, unknown counts remain unavailable, and preview line limits count Unicode scalars rather than terminal columns (#863).
+
 ### Fixed
 
 - Suppress unavailable-catalog notices and authentication work for unused providers so unrelated missing caches do not degrade enabled model choices (#859).

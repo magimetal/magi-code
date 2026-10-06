@@ -6,6 +6,8 @@ This is the normative implementation contract for issue [#862](https://github.co
 
 The extension enhances display of existing activities, never provider execution, tool permissions or approval routing. It uses a shared safe backend projection, independent of Mission Control's private Rust types. No raw `ToolActivityDetail`, `TranscriptCard`, tool-result endpoint or arbitrary metadata passthrough. [Version-1 envelopes, admission and transport limits](local-agent-protocol.md) remain authoritative.
 
+Backend meaning and source selection are implemented in [shared tool-card projection](tool-card-projection.md). This internal model is not a wire card; negotiated live/history delivery and serialized-byte accounting remain unimplemented.
+
 ## Negotiation and advertisement
 
 `initialize` params remain exactly `{ "required_capabilities": [string, ...] }`, at most **16 request names**. A client supporting this entire schema requests `tool.cards` alongside needed existing names. There is no speculative event subscription or second initialization after admission.
