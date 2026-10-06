@@ -59,7 +59,10 @@ pub(super) fn project_tool_card(
         interrupted: false,
         bash_command: node.and_then(|node| node.transcript_bash_command.as_deref()),
         bash_mode_response: is_bash_mode_response_card(state, id.entry_index, capability),
-        preview: node.map_or(body, |node| node.preview.as_str()),
+        preview: node
+            .map(|node| node.preview.as_str())
+            .filter(|preview| !preview.trim().is_empty())
+            .unwrap_or(body),
         body,
         children: &children,
         children_complete: false,
