@@ -1,5 +1,5 @@
-use super::super as input;
 use super::{KeyCode, KeyEvent, KeyModifiers, MissionControlState, PickerViewport};
+use crate::tui::input;
 
 pub(super) fn classify_theme_picker_key(
     key: KeyEvent,

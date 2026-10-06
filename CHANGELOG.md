@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.96.4] - 2026-10-05
+
 ### Added
 
 - Expose read-only, workspace-filtered `session.list` on local-agent stdio with bounded scans/pages, truthful metadata, advisory eligibility and revision-scoped discovery (#854).
