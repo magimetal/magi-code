@@ -45,6 +45,8 @@ This reference defines exact settings, limits, storage behavior, integration con
 - [MCP stdio and HTTP tools](mcp-stdio-tools.md): connect external tool servers.
 - [Local-agent stdio protocol](local-agent-protocol.md): shared runtime readiness, owned sessions, bounded history, streamed full-agent turns, approvals and cancellation.
 - [Local-agent backend handoff](local-agent-handoff.md): build/setup, captured synthetic traces, tested revision and native/client/platform verification limits.
+- [Negotiated local-agent tool cards](local-agent-tool-cards.md): reserved display-only schema, bounded live/saved facts, explicit negotiation and compatibility policy; not yet implemented.
+- [Tool-card handoff](local-agent-tool-cards-handoff.md): source evidence, delivery ownership and unverified process/native acceptance.
 - [LSP diagnostics](lsp-diagnostics.md): get language-server feedback after edits.
 - [Tool-call hooks](tool-call-hooks.md): run local scripts around tool calls and messages.
 - [Jev and internal tooling](jev-and-internal-tooling.md): configure skill suggestions, command and prose checks, prompt injection protection, completion verification, and cache handling.
