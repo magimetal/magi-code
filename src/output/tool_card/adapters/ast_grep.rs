@@ -1,28 +1,15 @@
 use super::*;
 
-pub(super) fn ast_grep_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<TranscriptActivityLink>,
-    body: &str,
-) -> TranscriptCard {
+pub(super) fn ast_grep_card(input: &ToolCardInput<'_>) -> CardDraft {
     use crate::tools::contract::{arg_key, metadata_key};
-    let node = link
-        .as_ref()
-        .and_then(|link| state.nodes.get(&link.activity_id));
-    let detail = node.and_then(|node| node.tool_detail.as_ref());
-    let mut status = node
-        .map(|node| transcript_status_from_activity(node.status))
-        .or_else(|| detail.map(|detail| transcript_status_from_activity(detail.status)))
-        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
+    let detail = input.detail;
+    let body = input.body;
+    let mut status = input_status(input);
     let timed_out = grep_bool(detail, metadata_key::TIMED_OUT);
-    if status == TranscriptCardStatus::Failed
+    if status == CardStatus::Failed
         && detail.is_some_and(|detail| detail.output.trim() == "prompt canceled")
     {
-        status = TranscriptCardStatus::Canceled;
-    }
-    if timed_out && status != TranscriptCardStatus::Canceled {
-        status = TranscriptCardStatus::Failed;
+        status = CardStatus::Canceled;
     }
     let param = |key: &str| {
         detail
@@ -54,16 +41,16 @@ pub(super) fn ast_grep_card(
     let output_truncated = grep_bool(detail, metadata_key::STDOUT_TRUNCATED)
         || grep_bool(detail, metadata_key::STDERR_TRUNCATED);
     let title = match status {
-        TranscriptCardStatus::Success if truncated => matches.map_or_else(
+        CardStatus::Success if truncated => matches.map_or_else(
             || "AST Grep".into(),
             |n| format!("AST Grep • {n} {} returned", plural(n, "match", "matches")),
         ),
-        TranscriptCardStatus::Success => matches.map_or_else(
+        CardStatus::Success => matches.map_or_else(
             || "AST Grep".into(),
             |n| format!("AST Grep • {n} {}", plural(n, "match", "matches")),
         ),
-        TranscriptCardStatus::Failed if timed_out => "AST Grep • timed out".into(),
-        TranscriptCardStatus::Canceled => "AST Grep • canceled".into(),
+        CardStatus::Failed if timed_out => "AST Grep • timed out".into(),
+        CardStatus::Canceled => "AST Grep • canceled".into(),
         _ => "AST Grep".into(),
     };
     let mut lines = Vec::new();
@@ -90,7 +77,7 @@ pub(super) fn ast_grep_card(
         lines.push(format!("limit {limit}"));
     }
     match status {
-        TranscriptCardStatus::Success => {
+        CardStatus::Success => {
             let output = detail.map(|detail| detail.output.as_ref()).unwrap_or("");
             let rows = output
                 .lines()
@@ -107,8 +94,8 @@ pub(super) fn ast_grep_card(
                 lines.push("… search incomplete".into());
             }
         }
-        TranscriptCardStatus::Failed if timed_out => lines.push("search timed out".into()),
-        TranscriptCardStatus::Failed => lines.push(
+        CardStatus::Failed if timed_out => lines.push("search timed out".into()),
+        CardStatus::Failed => lines.push(
             detail
                 .and_then(|d| d.metadata.get(metadata_key::CLEANUP_WARNING))
                 .and_then(serde_json::Value::as_str)
@@ -117,31 +104,28 @@ pub(super) fn ast_grep_card(
                 .or_else(|| ast_grep_first_line(body))
                 .unwrap_or_else(|| "ast-grep failed".into()),
         ),
-        TranscriptCardStatus::Canceled => lines.push("Canceled before completion".into()),
+        CardStatus::Canceled => lines.push("Canceled before completion".into()),
         _ => {}
     }
-    TranscriptCard {
-        id,
-        role: TranscriptCardRole::AstGrep,
+    CardDraft {
+        role: ToolCardRole::AstGrep,
         status,
         title,
         metadata: Vec::new(),
         body: lines.join("\n"),
         body_lines: Vec::new(),
-        children: Vec::new(),
         activity_rows: Vec::new(),
-        subagent_card: None,
     }
 }
 
 fn ast_grep_quoted(text: &str) -> String {
-    serde_json::to_string(&redact_sensitive_text(&transcript::sanitize_preview(text)))
+    serde_json::to_string(&redact_sensitive_text(&sanitize_display_text(text)))
         .unwrap_or_else(|_| "\"ast-grep value\"".into())
 }
 fn ast_grep_bounded(text: &str) -> String {
     truncate_preview_line(
-        &redact_sensitive_text(&transcript::sanitize_preview(text)),
-        PREVIEW_LINE_MAX_DISPLAY_WIDTH,
+        &redact_sensitive_text(&sanitize_display_text(text)),
+        PREVIEW_LINE_MAX_CHARS,
     )
 }
 fn ast_grep_first_line(text: &str) -> Option<String> {

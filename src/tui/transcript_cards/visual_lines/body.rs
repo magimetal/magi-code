@@ -225,7 +225,7 @@ pub(super) fn append_card_body_lines(
         return;
     }
     if !card.body_lines.is_empty() {
-        let skip_intent = has_bordered_intent && card.role == TranscriptCardRole::CodeMode;
+        let skip_intent = has_bordered_intent;
         for line in card.body_lines.iter().skip(usize::from(skip_intent)) {
             append_display_body_line(lines, card, line, theme, body_style, width);
         }
@@ -283,10 +283,8 @@ fn append_activity_feed_lines(
         .with_status_indicator(row.status, Some(0), Some(row.activity_id.clone()));
         push_activity_card_feed_row(lines, Some(segment), width, body_style, theme);
     }
-    for index in card.activity_rows.len()..super::TOOL_PREVIEW_LINES {
-        let placeholder = (index == 0)
-            .then(|| ActivityCardSegment::plain("No tool calls yet", theme.muted(false)));
-        push_activity_card_feed_row(lines, placeholder, width, body_style, theme);
+    for _ in card.activity_rows.len()..super::TOOL_PREVIEW_LINES {
+        push_activity_card_feed_row(lines, None, width, body_style, theme);
     }
     push_activity_card_box_edge(lines, width, body_style, theme, false, Vec::new());
 }

@@ -30,7 +30,7 @@ These are bounded source observations retrieved with GitHub CLI, not an executed
 
 | Issue | Required handoff |
 | --- | --- |
-| [#863](https://github.com/magimetal/magi-code/issues/863) | Extract shared safe display projection from Mission Control adapters. Produce typed outcomes, safe selected blocks, omission reasons and bounded hierarchy without exporting private TUI DTOs. Audit each source allowlist before use. |
+| [#863](https://github.com/magimetal/magi-code/issues/863) | Shared `output::tool_card` projection and Mission Control adaptation: [inputs, allowlists and bounds](tool-card-projection.md). Internal types are not wire DTOs. |
 | [#864](https://github.com/magimetal/magi-code/issues/864) | Implement explicitly requested advertisement, descriptor validation and bounded live snapshots on the existing runner/worker path. Preserve base IDs, ordering, authoritative finals and terminal budget reservation. Do not advertise partial contract support. |
 | [#865](https://github.com/magimetal/magi-code/issues/865) | Implement negotiated immutable history field and bounded display-only applied-diff persistence. Exclude display records from provider replay; preserve append boundaries and truthful missing-data/persistence states. |
 
@@ -55,6 +55,8 @@ Use controlled, disposable process/native sessions with isolated `MC_HOME` and c
 
 ## Verification scope
 
-This issue changes documentation and generated site pages only. Normative examples are synthetic/sanitized schema illustrations, not observed tool/native/provider behavior. Source review establishes the capability-list trap, existing fallback mechanism and ownership boundaries; no rich-support binary exists in this change, so there is no new binary provenance or rich process trace to report.
+The shared backend projection and Mission Control adapter now use plain tool meaning, selected semantic blocks and public decisions. `tool.cards` remains unadvertised; no new event, saved-history field, display persistence or raw-detail endpoint exists. [Projection evidence and remaining observations](tool-card-projection.md#verification-scope) distinguish source review from executed process/native acceptance.
+
+Recorded baseline/after Mission Control adapter observations and executable hashes: [#863 observation record](../archive/tool-card-projection-863-observations.md). These establish bounded terminal presentation evidence, not negotiated transport, live tool execution or native frontend acceptance.
 
 Required repository checks: `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `git diff --check`. Regenerate site docs with `python3 scripts/build_site_docs.py`, then review all changed source documents and generated differences. Check results belong in the linked PR, not invented runtime evidence here. New rich runtime delivery, unmodified-client/new-backend compatibility execution, provider behavior, Linux/macOS native rendering/input/accessibility and cross-repository parity remain unverified until their implementing revisions undergo the observations above.

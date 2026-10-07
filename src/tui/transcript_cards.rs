@@ -20,9 +20,7 @@ pub(crate) use visual_lines::{
 };
 
 pub(super) const TOOL_PREVIEW_LINES: usize = 4;
-pub(super) const BASH_MODE_RESPONSE_TITLE: &str = "Bash Mode Response";
 pub(crate) const TRANSCRIPT_VIEWPORT_OVERSCAN_ROWS: u16 = 2;
-pub(super) const PREVIEW_LINE_MAX_DISPLAY_WIDTH: usize = 240;
 
 #[cfg(test)]
 mod profiling;

@@ -2,27 +2,14 @@ use super::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) fn project_code_mode_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<&TranscriptActivityLink>,
-) -> TranscriptCard {
-    let node = link.and_then(|link| state.nodes.get(&link.activity_id));
-    let detail = node.and_then(|node| node.tool_detail.as_ref());
-    let status = node
-        .map(|node| transcript_status_from_activity(node.status))
-        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
-    let running = status == TranscriptCardStatus::Running;
+pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
+    let detail = input.detail;
+    let status = input_status(input);
+    let running = status == CardStatus::Running;
     let execution = detail
         .and_then(|detail| detail.metadata.get("code_mode_execution"))
         .filter(|value| value.is_object());
-    let children: Vec<_> = node
-        .and_then(|node| state.children.get(&node.id))
-        .into_iter()
-        .flatten()
-        .filter_map(|id| state.nodes.get(id))
-        .filter(|node| node.kind == ActivityKind::Tool)
-        .collect();
+    let children = input.children;
     let count = |key: &str, fallback: usize| {
         execution
             .and_then(|value| value.get(key))
@@ -63,7 +50,21 @@ pub(super) fn project_code_mode_card(
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let mut title = format!("Code Mode • {}", counted(calls, "call", "calls"));
+    let calls_known = input.children_complete
+        || execution
+            .and_then(|value| value["inner_calls"].as_u64())
+            .is_some();
+    let counts_known = input.children_complete
+        || execution.is_some_and(|value| {
+            ["successful", "recoverable_failures", "unknown_outcomes"]
+                .iter()
+                .all(|key| value[*key].as_u64().is_some())
+        });
+    let mut title = if calls_known {
+        format!("Code Mode • {}", counted(calls, "call", "calls"))
+    } else {
+        "Code Mode".into()
+    };
     if let Some(elapsed) = execution.and_then(|value| value["elapsed_ms"].as_u64()) {
         title.push_str(&if elapsed < 1000 {
             format!(" • {elapsed} ms")
@@ -95,10 +96,8 @@ pub(super) fn project_code_mode_card(
                 *tools.entry(name).or_default() += 1;
             }
         } else {
-            for child in &children {
-                *tools
-                    .entry(child.transcript_tool_name.as_deref().unwrap_or("tool"))
-                    .or_default() += 1;
+            for child in children {
+                *tools.entry(child.tool_name.unwrap_or("tool")).or_default() += 1;
             }
         }
         if !tools.is_empty() {
@@ -123,11 +122,12 @@ pub(super) fn project_code_mode_card(
         format!("{} completed", counted(succeeded + failed, "call", "calls"))
     } else {
         match status {
-            TranscriptCardStatus::Success if has_warning => {
+            CardStatus::Success if has_warning => {
                 format!("⚠ Script completed · {succeeded} succeeded")
             }
-            TranscriptCardStatus::Success => format!("✓ {succeeded} succeeded"),
-            TranscriptCardStatus::Canceled => format!("⊘ Script canceled · {succeeded} succeeded"),
+            CardStatus::Success => format!("✓ {succeeded} succeeded"),
+            CardStatus::Canceled => format!("⊘ Script canceled · {succeeded} succeeded"),
+            CardStatus::None => "Script outcome unavailable".into(),
             _ => format!("✗ Script failed · {succeeded} succeeded"),
         }
     };
@@ -143,25 +143,19 @@ pub(super) fn project_code_mode_card(
             counted(unknown, "unknown outcome", "unknown outcomes")
         ));
     }
-    rows.push(summary);
-    if matches!(
-        status,
-        TranscriptCardStatus::Failed | TranscriptCardStatus::Canceled
-    ) {
-        if status == TranscriptCardStatus::Failed {
-            let output = detail
-                .map(|detail| detail.output.as_ref())
-                .unwrap_or_default();
-            let parsed = serde_json::from_str::<Value>(output).ok();
-            if let Some(error) = parsed.as_ref().and_then(|value| value["error"].as_str()) {
-                rows.push(format!("✗ {}", compact_line(error)));
-            } else if !output.trim_start().starts_with('{') && !output.trim().is_empty() {
-                rows.push(format!(
-                    "✗ {}",
-                    compact_line(output.lines().next().unwrap_or_default())
-                ));
-            }
+    rows.push(if counts_known {
+        summary
+    } else {
+        match status {
+            CardStatus::Running => "Call counts unavailable",
+            CardStatus::Success => "Script completed • call counts unavailable",
+            CardStatus::Canceled => "Script canceled • call counts unavailable",
+            CardStatus::None => "Script outcome and call counts unavailable",
+            _ => "Script failed • call counts unavailable",
         }
+        .into()
+    });
+    if matches!(status, CardStatus::Failed | CardStatus::Canceled) {
         rows.push("⚠ Completed actions remain applied; no rollback".into());
     }
     // Keep failures visible even when they have fallen out of the recent-call tail.
@@ -170,15 +164,23 @@ pub(super) fn project_code_mode_card(
         .filter(|node| node.status == ActivityStatus::Failed)
         .take(2)
     {
-        let name = child.transcript_tool_name.as_deref().unwrap_or("tool");
-        let error = child
-            .tool_detail
-            .as_ref()
-            .map_or(child.preview.as_str(), |detail| detail.output.as_ref());
+        let name = child.tool_name.unwrap_or("tool");
+        let child_card = super::adapters::project_tool_card(&ToolCardInput {
+            tool_name: name,
+            detail: child.detail,
+            status: Some(child.status),
+            interrupted: false,
+            bash_command: None,
+            bash_mode_response: false,
+            preview: "",
+            body: "",
+            children: &[],
+            children_complete: false,
+        });
         rows.push(format!(
             "✗ {}: {}",
             compact_line(name),
-            super::tool_adapters::bounded_error_line(error)
+            super::adapters::common::bounded_error_line(&child_card.body)
         ));
     }
     for warning in warnings.iter().take(2) {
@@ -196,31 +198,36 @@ pub(super) fn project_code_mode_card(
         .take(TOOL_PREVIEW_LINES)
         .rev()
         .map(|child| {
-            let name = child.transcript_tool_name.as_deref().unwrap_or("tool");
-            // Generic cards preview raw results; keep those in activity details.
-            let target = if ToolCapability::from_dispatch_name(name).is_some() {
-                let card = project_activity_card(state, child);
-                compact_line(card.body.lines().next().unwrap_or_default())
-            } else {
-                String::new()
-            };
-            TranscriptCardActivityRow {
+            let name = child.tool_name.unwrap_or("tool");
+            // Unknown/custom tools never contribute arbitrary result/argument text.
+            let target = child
+                .safe_target
+                .as_deref()
+                .filter(|_| ToolCapability::from_dispatch_name(name).is_some())
+                .map(compact_line)
+                .unwrap_or_default();
+            ToolActivityRow {
                 label: format!("{}  {target}", compact_line(name))
                     .trim_end()
                     .to_string(),
-                status: transcript_status_from_activity(child.status),
+                status: card_status_from_activity(child.status),
                 activity_id: child.id.clone(),
             }
         })
         .collect();
     if let Some(execution) = execution {
-        let changed = count("changed_path_count", 0);
+        let changed = execution["changed_path_count"].as_u64();
         let incomplete = execution["changed_paths_incomplete"].as_bool() == Some(true);
-        if changed > 0 || incomplete {
+        if changed.is_some_and(|changed| changed > 0) || incomplete {
             let qualifier = if incomplete { "at least " } else { "" };
-            rows.push(format!(
-                "{qualifier}{} changed",
-                counted(changed, "tracked file", "tracked files")
+            rows.push(changed.map_or_else(
+                || "Tracked change count unavailable".into(),
+                |changed| {
+                    format!(
+                        "{qualifier}{} changed",
+                        counted(changed, "tracked file", "tracked files")
+                    )
+                },
             ));
             let paths = execution["changed_paths"].as_array();
             for path in paths
@@ -232,27 +239,24 @@ pub(super) fn project_code_mode_card(
                 rows.push(format!("  {}", compact_line(path)));
             }
             let shown = paths.map_or(0, |paths| paths.len().min(3)) as u64;
-            if changed > shown {
+            if let Some(changed) = changed.filter(|changed| *changed > shown) {
                 rows.push(format!("… {} more tracked files", changed - shown));
             }
         }
     }
-    TranscriptCard {
-        id,
-        role: TranscriptCardRole::CodeMode,
+    CardDraft {
+        role: ToolCardRole::CodeMode,
         status,
         title,
         metadata: Vec::new(),
         body: rows.join("\n"),
-        body_lines: rows.into_iter().map(DisplayLine::plain).collect(),
-        children: Vec::new(),
+        body_lines: rows.into_iter().map(TextLine::plain).collect(),
         activity_rows,
-        subagent_card: None,
     }
 }
 
 fn compact_line(text: &str) -> String {
-    truncate_preview_line(&sanitized_single_line(text), PREVIEW_LINE_MAX_DISPLAY_WIDTH)
+    truncate_preview_line(&sanitized_single_line(text), PREVIEW_LINE_MAX_CHARS)
 }
 
 fn counted(count: u64, singular: &str, plural: &str) -> String {

@@ -1,17 +1,8 @@
 use super::*;
 
-pub(super) fn web_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<TranscriptActivityLink>,
-) -> TranscriptCard {
-    let node = link
-        .as_ref()
-        .and_then(|link| state.nodes.get(&link.activity_id));
-    let detail = node.and_then(|node| node.tool_detail.as_ref());
-    let status = node
-        .map(|node| transcript_status_from_activity(node.status))
-        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
+pub(super) fn web_card(input: &ToolCardInput<'_>) -> CardDraft {
+    let detail = input.detail;
+    let status = input_status(input);
     let operation = detail
         .and_then(|detail| detail.params.get("operation"))
         .and_then(serde_json::Value::as_str)
@@ -40,7 +31,7 @@ pub(super) fn web_card(
         .into_iter()
         .collect::<Vec<_>>();
     match status {
-        TranscriptCardStatus::Success => {
+        CardStatus::Success => {
             if let Some(detail) = detail {
                 let preview = bounded_preview_lines(detail.output.as_ref());
                 if !preview.is_empty() {
@@ -48,17 +39,16 @@ pub(super) fn web_card(
                 }
             }
         }
-        TranscriptCardStatus::Failed => lines.push(bounded_error_line(
+        CardStatus::Failed => lines.push(bounded_error_line(
             detail
                 .map(|detail| detail.output.as_ref())
                 .unwrap_or("web request failed"),
         )),
-        TranscriptCardStatus::Canceled => lines.push("canceled".to_string()),
-        TranscriptCardStatus::Running | TranscriptCardStatus::None => {}
+        CardStatus::Canceled => lines.push("canceled".to_string()),
+        CardStatus::Running | CardStatus::None => {}
     }
-    TranscriptCard {
-        id,
-        role: TranscriptCardRole::Web,
+    CardDraft {
+        role: ToolCardRole::Web,
         status,
         title: match operation {
             "search" => "Web Search",
@@ -69,8 +59,6 @@ pub(super) fn web_card(
         metadata,
         body: lines.join("\n"),
         body_lines: Vec::new(),
-        children: Vec::new(),
         activity_rows: Vec::new(),
-        subagent_card: None,
     }
 }

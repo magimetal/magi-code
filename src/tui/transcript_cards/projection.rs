@@ -1,9 +1,6 @@
-use super::{BASH_MODE_RESPONSE_TITLE, PREVIEW_LINE_MAX_DISPLAY_WIDTH, TOOL_PREVIEW_LINES};
 use crate::{
     hash::stable_hash,
-    output::{
-        ActivityId, ActivityKind, ActivityStatus, redact_sensitive_text, sanitize_display_controls,
-    },
+    output::{ActivityId, ActivityKind, ActivityStatus},
     rendering::{DisplayLine, RenderInputKind, render},
     tools::ToolCapability,
     tui::{
@@ -15,10 +12,7 @@ use crate::{
 #[cfg(test)]
 use std::cell::Cell;
 use std::sync::Arc;
-use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
-mod code_mode;
 mod span_cache;
 mod subagent_aggregation;
 mod tool_adapters;
@@ -479,10 +473,6 @@ fn is_bash_mode_response_card(
             .is_some_and(|entry| matches!(entry.kind(), TranscriptEntryKind::Bash))
 }
 
-fn full_activity_preview(text: &str) -> String {
-    redact_sensitive_text(text.trim_end_matches('\n'))
-}
-
 fn sanitized_single_line(text: &str) -> String {
     transcript::sanitize_preview(text)
         .chars()
@@ -492,32 +482,6 @@ fn sanitized_single_line(text: &str) -> String {
             character => vec![character],
         })
         .collect()
-}
-
-fn first_non_empty_line(preview: &str) -> Option<String> {
-    preview
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| normalize_inline_separators(&redact_sensitive_text(line)))
-}
-
-fn tool_title(
-    linked_tool_name: Option<&str>,
-    transcript_tool_name: Option<&str>,
-    role: TranscriptCardRole,
-) -> String {
-    linked_tool_name
-        .and_then(nonempty_trimmed)
-        .or_else(|| transcript_tool_name.and_then(nonempty_trimmed))
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            if role == TranscriptCardRole::SubagentBatch {
-                ToolCapability::Subagents.canonical_name().to_string()
-            } else {
-                "Tool".to_string()
-            }
-        })
 }
 
 fn nonempty_trimmed(text: &str) -> Option<&str> {
@@ -551,47 +515,4 @@ fn transcript_tool_name(state: &MissionControlState, entry_index: usize) -> Opti
         .get(entry_index)?
         .tool_data()
         .map(|data| data.identity.name())
-}
-
-fn transcript_tool_status(state: &MissionControlState, entry_index: usize) -> TranscriptCardStatus {
-    state
-        .transcript
-        .get(entry_index)
-        .and_then(TranscriptEntry::tool_data)
-        .and_then(|data| data.identity.status())
-        .map(transcript_status_from_activity)
-        .unwrap_or(TranscriptCardStatus::None)
-}
-
-pub(super) fn bounded_lines(text: &str, max_lines: usize) -> String {
-    let text = redact_sensitive_text(text.trim_end_matches('\n'));
-    if text.is_empty() {
-        return String::new();
-    }
-    text.lines()
-        .take(max_lines)
-        .map(|line| truncate_preview_line(line, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn truncate_preview_line(line: &str, max_width: usize) -> String {
-    const MARKER: &str = "… [truncated]";
-    if UnicodeWidthStr::width(line) <= max_width {
-        return line.to_string();
-    }
-    let marker_width = UnicodeWidthStr::width(MARKER);
-    let content_width = max_width.saturating_sub(marker_width);
-    let mut out = String::new();
-    let mut width = 0usize;
-    for grapheme in line.graphemes(true) {
-        let next_width = width.saturating_add(UnicodeWidthStr::width(grapheme));
-        if next_width > content_width {
-            break;
-        }
-        out.push_str(grapheme);
-        width = next_width;
-    }
-    out.push_str(MARKER);
-    out
 }

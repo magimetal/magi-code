@@ -1,6 +1,7 @@
 mod events;
 mod redaction;
 mod terminal_warnings;
+pub(crate) mod tool_card;
 pub(crate) mod tool_display;
 mod tool_summary;
 

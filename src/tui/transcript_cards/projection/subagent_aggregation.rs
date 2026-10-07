@@ -1,4 +1,5 @@
 use super::*;
+use crate::output::tool_card::{self, TaskActivityFacts, TaskFacts};
 
 fn subagent_card_total_from_fields(node: &crate::tui::activity::ActivityNode) -> Option<usize> {
     node.metadata.fields.iter().find_map(|(key, value)| {
@@ -20,42 +21,33 @@ pub(super) fn subagent_children(
                 .iter()
                 .filter_map(|child_id| {
                     let node = state.nodes.get(child_id)?;
-                    let label = normalize_inline_separators(&node.metadata.label);
-                    let task_id = node
-                        .transcript_subagent
-                        .as_ref()
-                        .map(|summary| summary.task_id.clone())
-                        .unwrap_or_default();
-                    let intent = node
-                        .transcript_subagent
-                        .as_ref()
-                        .map(|summary| summary.intent.clone())
-                        .unwrap_or_else(|| label.clone());
-                    let identity = identity_from_fields(&node.metadata.fields);
-                    let agent = agent_from_fields(&node.metadata.fields);
-                    let model_line = model_line_from_fields(&node.metadata.fields);
-                    let status = subagent_card_status_from_activity(node.status);
-                    let body = if status == TranscriptCardStatus::Failed {
-                        first_non_empty_line(&node.preview).unwrap_or_default()
-                    } else {
-                        String::new()
-                    };
+                    let task = node.transcript_subagent.as_ref();
                     let live_tail = task_live_tail(state, child_id);
-                    Some(TranscriptCardChild {
-                        label,
-                        status,
-                        metadata: Vec::new(),
-                        body,
-                        task_id,
-                        intent,
-                        identity,
-                        agent,
-                        model_line,
-                        subagent_display: node.subagent_display.clone(),
+                    let shared = tool_card::project_task(&TaskFacts {
+                        label: &node.metadata.label,
+                        intent: task.map(|task| task.intent.as_str()),
+                        status: Some(node.status),
+                        fields: &node.metadata.fields,
+                        failure: (node.status == ActivityStatus::Failed)
+                            .then_some(node.preview.as_str()),
                         usage: node.usage,
+                        live_tail: &live_tail,
+                    });
+                    Some(TranscriptCardChild {
+                        label: shared.label,
+                        status: tool_adapters::terminal_status(shared.status),
+                        metadata: Vec::new(),
+                        body: shared.body,
+                        task_id: task.map(|task| task.task_id.clone()).unwrap_or_default(),
+                        intent: shared.intent,
+                        identity: shared.identity,
+                        agent: shared.agent,
+                        model_line: shared.model_line,
+                        subagent_display: node.subagent_display.clone(),
+                        usage: shared.usage,
                         last_known_cache_percent: node.last_known_cache_percent,
                         last_known_latest_cache_percent: node.last_known_latest_cache_percent,
-                        live_tail,
+                        live_tail: shared.live_tail,
                         activity_id: Some(child_id.clone()),
                     })
                 })
@@ -73,55 +65,37 @@ pub(super) fn subagent_children(
         .map(|data| {
             data.children
                 .iter()
-                .map(|child| TranscriptCardChild {
-                    label: child.label.clone(),
-                    status: child
-                        .status
-                        .map(subagent_card_status_from_activity)
-                        .unwrap_or(TranscriptCardStatus::None),
-                    metadata: Vec::new(),
-                    body: String::new(),
-                    task_id: child.task_id.clone(),
-                    intent: child.intent.clone(),
-                    identity: None,
-                    agent: None,
-                    model_line: None,
-                    subagent_display: Default::default(),
-                    usage: None,
-                    last_known_cache_percent: None,
-                    last_known_latest_cache_percent: None,
-                    live_tail: Vec::new(),
-                    activity_id: None,
+                .map(|child| {
+                    let shared = tool_card::project_task(&TaskFacts {
+                        label: &child.label,
+                        intent: Some(&child.intent),
+                        status: child.status,
+                        fields: &[],
+                        failure: None,
+                        usage: None,
+                        live_tail: &[],
+                    });
+                    TranscriptCardChild {
+                        label: shared.label,
+                        status: tool_adapters::terminal_status(shared.status),
+                        metadata: Vec::new(),
+                        body: shared.body,
+                        task_id: child.task_id.clone(),
+                        intent: shared.intent,
+                        identity: shared.identity,
+                        agent: shared.agent,
+                        model_line: shared.model_line,
+                        subagent_display: Default::default(),
+                        usage: shared.usage,
+                        last_known_cache_percent: None,
+                        last_known_latest_cache_percent: None,
+                        live_tail: shared.live_tail,
+                        activity_id: None,
+                    }
                 })
                 .collect()
         })
         .unwrap_or_default()
-}
-
-fn metadata_field_from_fields(fields: &[(String, String)], key: &str) -> Option<String> {
-    fields.iter().find_map(|(field, value)| {
-        if field != key {
-            return None;
-        }
-        let value = value.trim();
-        (!value.is_empty()).then(|| sanitized_single_line(value))
-    })
-}
-
-fn identity_from_fields(fields: &[(String, String)]) -> Option<String> {
-    metadata_field_from_fields(fields, "identity")
-}
-
-fn agent_from_fields(fields: &[(String, String)]) -> Option<String> {
-    metadata_field_from_fields(fields, "agent")
-}
-
-fn model_line_from_fields(fields: &[(String, String)]) -> Option<String> {
-    let provider = metadata_field_from_fields(fields, "provider")?;
-    let model = metadata_field_from_fields(fields, "model")?;
-    let reasoning =
-        metadata_field_from_fields(fields, "reasoning").unwrap_or_else(|| "default".to_string());
-    Some(format!("{provider}/{model}({reasoning})"))
 }
 
 fn task_live_tail(state: &MissionControlState, task_id: &ActivityId) -> Vec<String> {
@@ -175,123 +149,17 @@ fn activity_is_descendant_of(
 }
 
 fn subagent_card_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
-    if let Some(summary) = &node.transcript_reasoning {
-        return subagent_card_reasoning_activity_lines(node, summary);
-    }
-    match node.kind {
-        crate::output::ActivityKind::SubagentTask if node.preview.trim().is_empty() => Vec::new(),
-        crate::output::ActivityKind::Tool => subagent_card_tool_activity_lines(node),
-        crate::output::ActivityKind::Assistant => {
-            let source = if node.preview.trim().is_empty() {
-                &node.metadata.label
-            } else {
-                &node.preview
-            };
-            subagent_card_activity_source_lines(source, "agent")
-        }
-        crate::output::ActivityKind::SubagentTask => {
-            subagent_card_activity_source_lines(&node.preview, "agent")
-        }
-        crate::output::ActivityKind::Diagnostic => subagent_card_activity_source_lines(
-            if node.preview.trim().is_empty() {
-                &node.metadata.label
-            } else {
-                &node.preview
-            },
-            "diagnostic",
-        ),
-        crate::output::ActivityKind::Hook => {
-            subagent_card_activity_source_lines(&node.metadata.label, "hook")
-        }
-        crate::output::ActivityKind::ProviderContextInjection => {
-            subagent_card_activity_source_lines(&node.metadata.label, "provider context injection")
-        }
-        crate::output::ActivityKind::SubagentBatch => {
-            subagent_card_activity_source_lines(&node.metadata.label, "subagent batch")
-        }
-        crate::output::ActivityKind::Compaction => {
-            subagent_card_activity_source_lines(&node.metadata.label, "compaction")
-        }
-    }
-}
-
-fn subagent_card_reasoning_activity_lines(
-    node: &crate::tui::activity::ActivityNode,
-    summary: &crate::tui::activity::ActivityReasoningSummary,
-) -> Vec<String> {
-    let label = subagent_card_sanitized_line(&node.metadata.label)
-        .unwrap_or_else(|| "reasoning".to_string());
-    let latest = summary
-        .latest
-        .as_deref()
-        .and_then(subagent_card_sanitized_line);
-    let count = summary.count;
-
-    match (count, latest) {
-        (Some(0 | 1), Some(latest)) => vec![format!("reasoning • {latest}")],
-        (Some(count), Some(latest)) => {
-            vec![format!("reasoning summaries ×{count} • {latest}")]
-        }
-        (_, Some(latest)) => vec![format!("reasoning • {latest}")],
-        _ => vec![label],
-    }
-}
-
-fn subagent_card_tool_activity_lines(node: &crate::tui::activity::ActivityNode) -> Vec<String> {
-    if node.tool_detail.is_none() && !node.preview.trim().is_empty() {
-        return subagent_card_activity_source_lines(&node.preview, "tool");
-    }
-    let status = match node.status {
-        ActivityStatus::Queued => "○",
-        ActivityStatus::Running | ActivityStatus::Writing => "●",
-        ActivityStatus::Success => "✓",
-        ActivityStatus::Failed => "✗",
-        ActivityStatus::Canceled => "⊘",
-    };
-    let (name, label) = node.tool_detail.as_ref().map_or_else(
-        || ("tool".to_string(), node.metadata.label.clone()),
-        |detail| (detail.tool_name.to_string(), detail.label.to_string()),
-    );
-    let Some(name) = subagent_card_sanitized_line(&name) else {
-        return Vec::new();
-    };
-    let label = subagent_card_sanitized_line(&label)
-        .filter(|label| !label.eq_ignore_ascii_case(&name))
-        .map(|label| strip_tool_prefix(&label, &name).to_string());
-    let summary = label.map_or_else(|| name.clone(), |label| format!("{name} • {label}"));
-    vec![format!("{summary} • {status}")]
-}
-
-fn subagent_card_activity_source_lines(source: &str, prefix: &str) -> Vec<String> {
-    source
-        .lines()
-        .rev()
-        .filter_map(subagent_card_sanitized_line)
-        .map(|line| {
-            if line.eq_ignore_ascii_case(prefix) {
-                prefix.to_string()
-            } else {
-                let line = strip_tool_prefix(&line, prefix);
-                format!("{prefix} • {line}")
-            }
-        })
-        .collect()
-}
-
-fn strip_tool_prefix<'a>(label: &'a str, tool: &str) -> &'a str {
-    let Some(rest) = label.get(tool.len()..) else {
-        return label;
-    };
-    if label[..tool.len()].eq_ignore_ascii_case(tool)
-        && rest
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_whitespace() || ch == '•' || ch == '·')
-    {
-        rest.trim_start_matches([' ', '\t', '•', '·'])
-    } else {
-        label
-    }
+    tool_card::project_task_activity(&TaskActivityFacts {
+        kind: &node.kind,
+        status: node.status,
+        label: &node.metadata.label,
+        permitted_preview: &node.preview,
+        tool_detail: node.tool_detail.as_ref(),
+        reasoning_summary: node
+            .transcript_reasoning
+            .as_ref()
+            .map(|summary| (summary.count, summary.latest.as_deref())),
+    })
 }
 
 pub(super) fn subagent_card_summary_from_children(
@@ -300,16 +168,14 @@ pub(super) fn subagent_card_summary_from_children(
     children: &[TranscriptCardChild],
     node: Option<&crate::tui::activity::ActivityNode>,
 ) -> SubagentCardSummary {
-    let (done, failed, running) = children.iter().fold(
-        (0usize, 0usize, 0usize),
-        |(done, failed, running), child| match child.status {
-            TranscriptCardStatus::Success => (done + 1, failed, running),
-            TranscriptCardStatus::Failed => (done, failed + 1, running),
-            TranscriptCardStatus::Running => (done, failed, running + 1),
-            TranscriptCardStatus::Canceled => (done + 1, failed, running),
-            TranscriptCardStatus::None => (done, failed, running),
-        },
-    );
+    let (done, failed, running) =
+        tool_card::task_counts(children.iter().map(|child| match child.status {
+            TranscriptCardStatus::Success => tool_card::CardStatus::Success,
+            TranscriptCardStatus::Canceled => tool_card::CardStatus::Canceled,
+            TranscriptCardStatus::Failed => tool_card::CardStatus::Failed,
+            TranscriptCardStatus::Running => tool_card::CardStatus::Running,
+            TranscriptCardStatus::None => tool_card::CardStatus::None,
+        }));
     let total = children
         .len()
         .max(node.and_then(subagent_card_total_from_fields).unwrap_or(0));
@@ -340,19 +206,4 @@ pub(super) fn subagent_card_summary_from_children(
             .map(|id| id.as_str().rsplit('/').next().unwrap_or("").to_string()),
         batch_id: batch_id.cloned(),
     }
-}
-
-fn subagent_card_status_from_activity(status: ActivityStatus) -> TranscriptCardStatus {
-    match status {
-        ActivityStatus::Queued => TranscriptCardStatus::None,
-        status => transcript_status_from_activity(status),
-    }
-}
-
-fn subagent_card_sanitized_line(source: &str) -> Option<String> {
-    let sanitized = normalize_inline_separators(&transcript::sanitize_preview(
-        &redact_sensitive_text(source.trim()),
-    ));
-    (!sanitized.is_empty())
-        .then(|| truncate_preview_line(&sanitized, PREVIEW_LINE_MAX_DISPLAY_WIDTH))
 }

@@ -1,0 +1,1765 @@
+{
+  "kind": "recorded native terminal observations, not a correctness suite",
+  "platform": {
+    "os": "macOS 27.0.1",
+    "build": "26A434",
+    "rustc": "1.98.1 (48a229cea 2026-09-01)",
+    "terminal": "Apple Terminal",
+    "driver": "cua-driver 0.34.0"
+  },
+  "isolation": {
+    "cwd": "/tmp/magi-card-863-observations/cwd",
+    "mc_home": "separate before-home/after-home",
+    "environment": "env -i; no credential variables; Jev disabled; custom fixture provider at closed loopback port 9; proxies at closed loopback port 9",
+    "execution": "Replay only except three bounded literal printf commands across baseline, intermediate aedf9b18 and final fd48176c; retained observations use baseline/final. No live provider calls."
+  },
+  "capture_policy": "Terminal AX text captured alongside screenshots; outer blank rows, wide rounded tool-box edges and right-side panels excluded; runs of 3+ spaces collapsed. Inner task/feed box rows retained. Screenshot hashes refer to local /tmp/magi-card-863-observations files, not committed PNGs.",
+  "inputs": {
+    "shell": [
+      {
+        "event_type": "user_input",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "text": "Synthetic observation: shell (no tool execution)"
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_1",
+          "name": "bash",
+          "arguments": {
+            "command": "sleep 5",
+            "intent": "Observe timeout",
+            "timeout": 1
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_1",
+          "result": {
+            "tool_name": "bash",
+            "success": false,
+            "content": "command timed out",
+            "metadata": {
+              "timed_out": true,
+              "exit_code": 124,
+              "stdout": "",
+              "stderr": "",
+              "bash_protection": {
+                "decision": "allowed automatically",
+                "score": 1.2,
+                "confidence": 0.99
+              }
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_2",
+          "name": "bash",
+          "arguments": {
+            "command": "printf sample",
+            "intent": "Observe known output"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_2",
+          "result": {
+            "tool_name": "bash",
+            "success": true,
+            "content": "stdout:\nsample\nstderr:",
+            "metadata": {
+              "exit_code": 0,
+              "stdout": "sample\n",
+              "stderr": ""
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_3",
+          "name": "bash",
+          "arguments": {
+            "command": "printf unknown",
+            "intent": "Observe absent exit code"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_3",
+          "result": {
+            "tool_name": "bash",
+            "success": true,
+            "content": "completed without stream metadata",
+            "metadata": {}
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_4",
+          "name": "bash",
+          "arguments": {
+            "command": "printf canceled",
+            "intent": "Observe cancellation"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-shell",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_4",
+          "result": {
+            "tool_name": "bash",
+            "success": false,
+            "content": "prompt canceled",
+            "metadata": {}
+          }
+        }
+      }
+    ],
+    "search": [
+      {
+        "event_type": "user_input",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "text": "Synthetic observation: search (no tool execution)"
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_5",
+          "name": "grep",
+          "arguments": {
+            "patterns": [
+              "needle"
+            ],
+            "path": "."
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_5",
+          "result": {
+            "tool_name": "grep",
+            "success": true,
+            "content": "one.rs:2:needle\ntwo.rs:4:needle\nthree.rs:5:needle\nfour.rs:6:needle\nfive.rs:7:needle\nsix.rs:8:needle\nseven.rs:9:needle\neight.rs:10:needle\nnine.rs:11:needle\nten.rs:12:needle\neleven.rs:13:needle",
+            "metadata": {
+              "matches_returned": 11,
+              "truncated": true,
+              "truncation_reasons": [
+                "per_file",
+                "deadline",
+                "output_bytes"
+              ]
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_6",
+          "name": "ast_grep",
+          "arguments": {
+            "pattern": "fn $X() { $$$BODY }",
+            "language": "rust",
+            "path": "."
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_6",
+          "result": {
+            "tool_name": "ast_grep",
+            "success": false,
+            "content": "search timed out",
+            "metadata": {
+              "timed_out": true
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_7",
+          "name": "find",
+          "arguments": {
+            "query": "rs",
+            "path": ".",
+            "kind": "files"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_7",
+          "result": {
+            "tool_name": "find",
+            "success": true,
+            "content": "one.rs\ntwo.rs\nthree.rs\nfour.rs\nfive.rs",
+            "metadata": {
+              "matches_returned": 5,
+              "total_matched": 9,
+              "truncated": true,
+              "index_ready": false
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_8",
+          "name": "list_files",
+          "arguments": {
+            "path": ".",
+            "include_directories": true
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-search",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_8",
+          "result": {
+            "tool_name": "list_files",
+            "success": true,
+            "content": "one.rs\ntwo.rs\nfolder/\nthree.rs\nfour.rs",
+            "metadata": {
+              "files": 4,
+              "directories": 1,
+              "truncated": true
+            }
+          }
+        }
+      }
+    ],
+    "read": [
+      {
+        "event_type": "user_input",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-read",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "text": "Synthetic observation: read (no tool execution)"
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-read",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_9",
+          "name": "read",
+          "arguments": {
+            "paths": [
+              "one.rs",
+              "two.rs",
+              "three.rs"
+            ]
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-read",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_9",
+          "result": {
+            "tool_name": "read",
+            "success": true,
+            "content": "synthetic contents are not shown",
+            "metadata": {
+              "files": 3,
+              "succeeded": 1,
+              "failed": 1,
+              "omitted": 1,
+              "results": [
+                {
+                  "success": true,
+                  "hashline_seen_lines": [
+                    1,
+                    2,
+                    3
+                  ]
+                },
+                {
+                  "success": false,
+                  "error": "Permission denied"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-read",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_10",
+          "name": "read",
+          "arguments": {
+            "paths": [
+              "four.rs"
+            ]
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-read",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_10",
+          "result": {
+            "tool_name": "read",
+            "success": true,
+            "content": "selected source",
+            "metadata": {
+              "files": 1
+            }
+          }
+        }
+      }
+    ],
+    "edits": [
+      {
+        "event_type": "user_input",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "text": "Synthetic observation: edits (no tool execution)"
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_11",
+          "name": "hash_edit",
+          "arguments": {
+            "input": "[one.rs#OLD]\nSWAP 1:\n+hello"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_11",
+          "result": {
+            "tool_name": "hash_edit",
+            "success": false,
+            "content": "stale tag",
+            "metadata": {
+              "outcome": "stale_tag",
+              "error_kind": "stale_tag",
+              "path": "one.rs",
+              "expected_tag": "OLD",
+              "current_tag": "NEW"
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_12",
+          "name": "hash_edit",
+          "arguments": {
+            "input": "[one.rs#NEW]\nSWAP 1:\n+hello"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_12",
+          "result": {
+            "tool_name": "hash_edit",
+            "success": false,
+            "content": "partial commit",
+            "metadata": {
+              "outcome": "partial",
+              "committed": 1,
+              "changed": 1,
+              "sections": 2,
+              "files": [
+                {
+                  "path": "one.rs",
+                  "operation": "update",
+                  "status": "committed"
+                },
+                {
+                  "path": "two.rs",
+                  "operation": "update",
+                  "status": "failed",
+                  "error": "Permission denied"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_13",
+          "name": "write",
+          "arguments": {
+            "path": "notes.md",
+            "content": "first attempted line\nsecond attempted line\nthird attempted line\nfourth attempted line\nfifth attempted line"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_13",
+          "result": {
+            "tool_name": "write",
+            "success": false,
+            "content": "write denied",
+            "metadata": {
+              "humanize_protection_denied": true,
+              "humanize_protection": {
+                "decision": "denied; needs humanizing",
+                "content_probability": 0.99
+              }
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_14",
+          "name": "hash_edit",
+          "arguments": {
+            "input": "[one.rs#NEW]\nSWAP 1:\n+hello"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_14",
+          "result": {
+            "tool_name": "hash_edit",
+            "success": true,
+            "content": "committed",
+            "metadata": {
+              "changed": 1,
+              "added": 2,
+              "removed": 1,
+              "files": [
+                {
+                  "path": "one.rs",
+                  "operation": "update",
+                  "status": "committed"
+                }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_15",
+          "name": "write",
+          "arguments": {
+            "path": "notes.md",
+            "content": "sample"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-edits",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_15",
+          "result": {
+            "tool_name": "write",
+            "success": true,
+            "content": "written",
+            "metadata": {
+              "path": "notes.md",
+              "bytes": 6
+            }
+          }
+        }
+      }
+    ],
+    "media": [
+      {
+        "event_type": "user_input",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "text": "Synthetic observation: media (no tool execution)"
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_16",
+          "name": "web",
+          "arguments": {
+            "operation": "search",
+            "query": "synthetic query"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_16",
+          "result": {
+            "tool_name": "web",
+            "success": true,
+            "content": "result one\nresult two\nresult three\nresult four\nresult five",
+            "metadata": {
+              "results": 5
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_17",
+          "name": "view_image",
+          "arguments": {
+            "path": "/tmp/magi-card-863-observations/cwd/missing-image.png",
+            "prompt": "Describe synthetic image"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_17",
+          "result": {
+            "tool_name": "view_image",
+            "success": true,
+            "content": "description one\ndescription two\ndescription three\ndescription four\ndescription five",
+            "metadata": {
+              "path": "/tmp/magi-card-863-observations/cwd/missing-image.png",
+              "provider": "fixture",
+              "model": "vision-fixture",
+              "image_bytes": 128,
+              "prompt_chars": 24,
+              "truncated": true
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_18",
+          "name": "magi_control",
+          "arguments": {
+            "action": "context_usage"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_18",
+          "result": {
+            "tool_name": "magi_control",
+            "success": true,
+            "content": "context window: 20% used (2000/10000) tokens",
+            "metadata": {}
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_19",
+          "name": "magi_control",
+          "arguments": {
+            "action": "compact",
+            "context": "handoff one\nhandoff two\nhandoff three\nhandoff four\nhandoff five"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-media",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_19",
+          "result": {
+            "tool_name": "magi_control",
+            "success": true,
+            "content": "compaction complete",
+            "metadata": {}
+          }
+        }
+      }
+    ],
+    "code": [
+      {
+        "event_type": "user_input",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "text": "Synthetic observation: code (no tool execution)"
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_20",
+          "name": "code_mode",
+          "arguments": {
+            "code": "return tools.call(\"custom_secret\", {});",
+            "intent": "Observe child uncertainty"
+          }
+        }
+      },
+      {
+        "event_type": "code_mode_tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "custom_child",
+          "name": "custom_secret",
+          "arguments": {
+            "private": "PRIVATE_CUSTOM_ARGUMENT"
+          },
+          "parent_call_id": "call_20"
+        }
+      },
+      {
+        "event_type": "code_mode_tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "custom_child",
+          "parent_call_id": "call_20",
+          "result": {
+            "tool_name": "custom_secret",
+            "success": false,
+            "content": "PRIVATE_CUSTOM_RESULT",
+            "metadata": {
+              "bash_protection": {
+                "decision": "PRIVATE_DECISION"
+              },
+              "assessment": "PRIVATE_ASSESSMENT"
+            }
+          }
+        }
+      },
+      {
+        "event_type": "code_mode_tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "unknown_child",
+          "name": "bash",
+          "arguments": {
+            "command": "printf uncertain",
+            "intent": "Unknown child outcome"
+          },
+          "parent_call_id": "call_20"
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_20",
+          "result": {
+            "tool_name": "code_mode",
+            "success": false,
+            "content": "{\"status\":\"terminated\",\"error\":\"PRIVATE_CUSTOM_RESULT\",\"execution\":{}}",
+            "metadata": {
+              "code_mode_execution": {
+                "inner_calls": 2,
+                "successful": 0,
+                "recoverable_failures": 1,
+                "unknown_outcomes": 1,
+                "elapsed_ms": 12,
+                "actions": [
+                  {
+                    "tool": "custom_secret"
+                  },
+                  {
+                    "tool": "bash"
+                  }
+                ],
+                "actions_omitted": 0,
+                "changed_path_count": 1,
+                "changed_paths": [
+                  "one.rs"
+                ],
+                "changed_paths_incomplete": true,
+                "warnings": [
+                  "Completed effects remain applied"
+                ]
+              }
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_21",
+          "name": "custom_secret",
+          "arguments": {
+            "private": "PRIVATE_CUSTOM_ARGUMENT"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_21",
+          "result": {
+            "tool_name": "custom_secret",
+            "success": false,
+            "content": "PRIVATE_CUSTOM_RESULT",
+            "metadata": {
+              "assessment": "PRIVATE_ASSESSMENT",
+              "bash_protection": {
+                "decision": "denied by user"
+              }
+            }
+          }
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_22",
+          "name": "code_mode",
+          "arguments": {
+            "code": "return 1",
+            "intent": "Observe missing call counts"
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-code",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_22",
+          "result": {
+            "tool_name": "code_mode",
+            "success": true,
+            "content": "{}",
+            "metadata": {}
+          }
+        }
+      }
+    ],
+    "tasks": [
+      {
+        "event_type": "user_input",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-tasks",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "text": "Synthetic observation: tasks (no tool execution)"
+        }
+      },
+      {
+        "event_type": "tool_call",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-tasks",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "id": "call_23",
+          "name": "subagents",
+          "arguments": {
+            "tasks": [
+              {
+                "intent": "Inspect sanitized source",
+                "mode": "inspect",
+                "identity": "reviewer",
+                "agent": null,
+                "context": null,
+                "cwd": null
+              },
+              {
+                "intent": "Summarize sanitized source",
+                "mode": "inspect",
+                "identity": null,
+                "agent": null,
+                "context": null,
+                "cwd": null
+              }
+            ],
+            "concurrency": 2
+          }
+        }
+      },
+      {
+        "event_type": "tool_result",
+        "timestamp": "2026-10-06T12:00:00Z",
+        "session_id": "observation-tasks",
+        "cwd": "/tmp/magi-card-863-observations/cwd",
+        "session_path": "/tmp/magi-card-863-observations/cwd",
+        "payload": {
+          "call_id": "call_23",
+          "result": {
+            "tool_name": "subagents",
+            "success": false,
+            "content": "{\"summary\":{\"total\":2,\"completed\":1,\"failed\":1},\"results\":[{\"id\":\"g1\",\"status\":\"failed\",\"intent\":\"Inspect sanitized source\",\"agent\":null,\"identity\":\"reviewer\",\"cwd\":\"/tmp/magi-card-863-observations/cwd\",\"session_id\":null,\"session_path\":null,\"total_tokens\":null,\"changed_files\":[],\"output\":\"\",\"output_truncated\":false,\"error\":\"Synthetic task failure\"},{\"id\":\"g2\",\"status\":\"completed\",\"intent\":\"Summarize sanitized source\",\"agent\":null,\"identity\":null,\"cwd\":\"/tmp/magi-card-863-observations/cwd\",\"session_id\":null,\"session_path\":null,\"total_tokens\":null,\"changed_files\":[],\"output\":\"Permitted task summary\",\"output_truncated\":false,\"error\":null}]}",
+            "metadata": {}
+          }
+        }
+      }
+    ],
+    "bash-mode": {
+      "direct_command": "!printf 'first\\nsecond\\nthird\\nfourth\\nfifth\\nsixth\\n'",
+      "resumed_group": "shell"
+    }
+  },
+  "observations": [
+    {
+      "phase": "before",
+      "group": "shell",
+      "source_revision": "e006ba700a4fd9c4260e15ecb4a480cf1af9fade",
+      "binary_sha256": "a7474ff17023709789348da8bce2861c1f2c42f7e723da62d4da329bfba2bff1",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000005a",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "dbe3d50f403d55a7f423bb106b9438a6864560d169a88b7092527f7d17a28b96",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: shell (no tool execution)",
+        "≈12 in",
+        "✗ Bash • timed out 08:00:00",
+        "│ Jev: risk 1.20/2 · confidence 99% · allowed automatically │",
+        "│ Intent: Observe timeout │",
+        "sleep 5",
+        "timed out after 1s",
+        "≈15 out · ≈5 in",
+        "✓ Bash • exit 0 08:00:00",
+        "│ Intent: Observe known output │",
+        "printf sample",
+        "1 line",
+        "≈15 out · ≈6 in",
+        "✓ Bash 08:00:00",
+        "│ Intent: Observe absent exit code │",
+        "printf unknown",
+        "0 lines",
+        "≈16 out · ≈9 in",
+        "⊘ Bash • canceled 08:00:00",
+        "│ Intent: Observe cancellation │",
+        "printf canceled",
+        "canceled",
+        "≈16 out · ≈4 in"
+      ]
+    },
+    {
+      "phase": "before",
+      "group": "search",
+      "source_revision": "e006ba700a4fd9c4260e15ecb4a480cf1af9fade",
+      "binary_sha256": "a7474ff17023709789348da8bce2861c1f2c42f7e723da62d4da329bfba2bff1",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_0000000000000048",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "d7f4139f42a18d749681c5f5fdca433493514b05da506dc4628b0b71f76ff303",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: search (no tool execution)",
+        "≈13 in",
+        "✓ Grep • 11 matches returned 08:00:00",
+        "\"needle\"",
+        "in .",
+        "one.rs:2:needle",
+        "two.rs:4:needle",
+        "three.rs:5:needle",
+        "four.rs:6:needle",
+        "five.rs:7:needle",
+        "six.rs:8:needle",
+        "seven.rs:9:needle",
+        "eight.rs:10:needle",
+        "nine.rs:11:needle",
+        "ten.rs:12:needle",
+        "… preview limited to 10 lines",
+        "… search limited to 5 matches per file",
+        "… search timed out",
+        "… output limited to 65,536 bytes",
+        "≈9 out · ≈48 in",
+        "✗ AST Grep • timed out 08:00:00",
+        "\"fn $X() { $$$BODY }\"",
+        "in .",
+        "language rust",
+        "search timed out",
+        "≈16 out · ≈4 in",
+        "✓ Find • 5 paths returned 08:00:00",
+        "\"rs\"",
+        "files in .",
+        "one.rs",
+        "two.rs",
+        "three.rs",
+        "four.rs",
+        "… preview limited to 4 paths",
+        "… showing 1–5 of 9 paths",
+        "… index not ready; results may be incomplete",
+        "≈10 out · ≈10 in",
+        "✓ List Files • 5 entries returned 08:00:00",
+        ".",
+        "one.rs",
+        "two.rs",
+        "folder/",
+        "three.rs",
+        "… preview limited to 4 lines",
+        "… output capped at 1000 entries",
+        "≈10 out · ≈10 in"
+      ]
+    },
+    {
+      "phase": "before",
+      "group": "read",
+      "source_revision": "e006ba700a4fd9c4260e15ecb4a480cf1af9fade",
+      "binary_sha256": "a7474ff17023709789348da8bce2861c1f2c42f7e723da62d4da329bfba2bff1",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000004a",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "daf37948ab7590b96ea328b426f1a94b28c4db6d1486761ce4b5a0081915cc40",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: read (no tool execution)",
+        "≈12 in",
+        "✓ Read • 1/3 resources 08:00:00",
+        "✓ one.rs • 3 lines",
+        "✗ two.rs",
+        "Permission denied",
+        "✗ three.rs",
+        "read failed",
+        "≈10 out · ≈8 in",
+        "✓ Read 08:00:00",
+        "four.rs • 1 line",
+        "≈6 out · ≈4 in"
+      ]
+    },
+    {
+      "phase": "before",
+      "group": "edits",
+      "source_revision": "e006ba700a4fd9c4260e15ecb4a480cf1af9fade",
+      "binary_sha256": "a7474ff17023709789348da8bce2861c1f2c42f7e723da62d4da329bfba2bff1",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000004c",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "d9103a132509b84a9571d178bdb84330b9f39d04830c83a2a69cafecb9a8bf73",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: edits (no tool execution)",
+        "≈12 in",
+        "✗ Hash Edit • stale tag 08:00:00",
+        "one.rs",
+        "Expected #OLD · current #NEW",
+        "Re-read file, then retry.",
+        "≈11 out · ≈3 in",
+        "✗ Hash Edit • partial 1/2 08:00:00",
+        "✓ Updated one.rs",
+        "✗ two.rs · Permission denied",
+        "Changes to 1 file remain on disk.",
+        "≈11 out · ≈4 in",
+        "✗ Write 08:00:00",
+        "│ Jev: prose 99% · denied; needs humanizing │",
+        "notes.md",
+        "write denied",
+        "first attempted line",
+        "second attempted line",
+        "third attempted line",
+        "fourth attempted line",
+        "… change preview limited to 4 lines",
+        "≈36 out · ≈3 in",
+        "✓ Hash Edit • +2 −1 08:00:00",
+        "Updated one.rs",
+        "≈11 out · ≈3 in",
+        "✓ Write • 6 bytes 08:00:00",
+        "notes.md",
+        "≈10 out · ≈2 in"
+      ]
+    },
+    {
+      "phase": "before",
+      "group": "media",
+      "source_revision": "e006ba700a4fd9c4260e15ecb4a480cf1af9fade",
+      "binary_sha256": "a7474ff17023709789348da8bce2861c1f2c42f7e723da62d4da329bfba2bff1",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000004e",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "50ffa5475957d8baa9c088ed20e39ba6d97a6f3df3115f2e559a4a31fd86ccc2",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: media (no tool execution)",
+        "≈12 in",
+        "✓ Web Search 08:00:00",
+        "5 results",
+        "synthetic query",
+        "result one",
+        "result two",
+        "result three",
+        "result four",
+        "… response preview limited to 4 lines",
+        "≈12 out · ≈15 in",
+        "✓ View Image 08:00:00",
+        "/tmp/magi-card-863-observations/cwd/missing-image.png",
+        "provider fixture",
+        "model vision-fixture",
+        "128 bytes",
+        "prompt 24 chars",
+        "response truncated",
+        "description one",
+        "description two",
+        "description three",
+        "description four",
+        "… response preview limited to 4 lines",
+        "≈25 out · ≈21 in",
+        "✓ Magi Control • Context Usage 08:00:00",
+        "context window: 20% used (2000/10000) tokens",
+        "≈7 out · ≈11 in",
+        "✓ Magi Control • Compact 08:00:00",
+        "compaction complete",
+        "handoff one",
+        "handoff two",
+        "handoff three",
+        "handoff four",
+        "handoff five",
+        "≈25 out · ≈5 in"
+      ]
+    },
+    {
+      "phase": "before",
+      "group": "code",
+      "source_revision": "e006ba700a4fd9c4260e15ecb4a480cf1af9fade",
+      "binary_sha256": "a7474ff17023709789348da8bce2861c1f2c42f7e723da62d4da329bfba2bff1",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_0000000000000050",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "3dcf74fb7434188c9d4ce3bfc925c57dd4cd4db19badd1e49a8c3a12e76de9ed",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: code (no tool execution)",
+        "≈12 in",
+        "✗ Code Mode • 2 calls • 12 ms 08:00:00",
+        "│ Intent: Observe child uncertainty │",
+        "Model response: ≈18 tokens",
+        "bash ×1 · custom_secret ×1",
+        "✗ Script failed · 0 succeeded · 1 failed · 1 unknown outcome",
+        "✗ PRIVATE_CUSTOM_RESULT",
+        "⚠ Completed actions remain applied; no rollback",
+        "✗ custom_secret: PRIVATE_CUSTOM_RESULT",
+        "⚠ Completed effects remain applied",
+        "at least 1 tracked file changed",
+        "one.rs",
+        "│ ✗ custom_secret │",
+        "│ ● bash  Unknown child outcome │",
+        "│ │",
+        "│ │",
+        "✗ Tool • custom_secret 08:00:00",
+        "✗ custom_secret",
+        "≈10 out · ≈6 in",
+        "✓ Code Mode • 0 calls 08:00:00",
+        "│ Intent: Observe missing call counts │",
+        "Model response: ≈1 tokens",
+        "✓ 0 succeeded",
+        "│ No tool calls yet │",
+        "│ │",
+        "│ │",
+        "│ │"
+      ]
+    },
+    {
+      "phase": "before",
+      "group": "tasks",
+      "source_revision": "e006ba700a4fd9c4260e15ecb4a480cf1af9fade",
+      "binary_sha256": "a7474ff17023709789348da8bce2861c1f2c42f7e723da62d4da329bfba2bff1",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_0000000000000052",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "529f82521ad2ce842b86e25102dc44a461d530d5b92f8ede087e4562b9c33517",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: tasks (no tool execution)",
+        "≈12 in",
+        "Subagents • 2/2 settled • FAIL1 08:00:00",
+        "[g1 reviewer ✗] [g2 ✓]",
+        "✗ g1 · reviewer",
+        "│ Intent: Inspect sanitized source │",
+        "│ agent • Synthetic task failure │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "[View Subagent ↗]"
+      ]
+    },
+    {
+      "phase": "before",
+      "group": "bash-mode",
+      "source_revision": "e006ba700a4fd9c4260e15ecb4a480cf1af9fade",
+      "binary_sha256": "a7474ff17023709789348da8bce2861c1f2c42f7e723da62d4da329bfba2bff1",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_0000000000000067",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "8fbe252e13e62d15f33e2aef88054d9ea683fb8de3923ce150ca39edeb446beb",
+      "transcript_rows": [
+        "✗ Bash • timed out 08:00:00  ││▌ r",
+        "││▌ a",
+        "│ Jev: risk 1.20/2 · confidence 99% · allowed automatically │",
+        "│ Intent: Observe timeout │",
+        "sleep 5",
+        "timed out after 1s",
+        "≈15 out · ≈5 in",
+        "✓ Bash • exit 0 08:00:00",
+        "│ Intent: Observe known output │",
+        "printf sample",
+        "1 line",
+        "≈15 out · ≈6 in",
+        "✓ Bash 08:00:00",
+        "│ Intent: Observe absent exit code │",
+        "printf unknown",
+        "0 lines",
+        "≈16 out · ≈9 in",
+        "⊘ Bash • canceled 08:00:00",
+        "│ Intent: Observe cancellation │",
+        "printf canceled",
+        "canceled",
+        "≈16 out · ≈4 in",
+        "Session 19:51:42",
+        "fixture-model • /private/tmp/magi-card-863-observations/cwd",
+        "Bash 19:51:42",
+        "printf 'first\\nsecond\\nthird\\nfourth\\nfifth\\nsixth\\n'",
+        "✓ Tool • Bash Mode Response 19:51:42",
+        "✓ bash • exit 0 • 9 lines",
+        "≈29 out · ≈14 in"
+      ]
+    },
+    {
+      "phase": "after",
+      "group": "shell",
+      "source_revision": "fd48176cb48b57f3a6a5ef31501c6f05545e123e",
+      "binary_sha256": "8db905723c3993d441b2e1a49abd7f4ae433c3ef7f533130d907610a9030cd0e",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_0000000000000069",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "64d8645916e9fca5bd59f0b5155b3ca74d6f0f913eaf9d7393a6cc52c3abb445",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: shell (no tool execution)",
+        "≈12 in",
+        "✗ Bash • timed out 08:00:00",
+        "│ Jev: allowed automatically │",
+        "│ Intent: Observe timeout │",
+        "sleep 5",
+        "timed out after 1s",
+        "≈15 out · ≈5 in",
+        "✓ Bash • exit 0 08:00:00",
+        "│ Intent: Observe known output │",
+        "printf sample",
+        "1 line",
+        "≈15 out · ≈6 in",
+        "✓ Bash 08:00:00",
+        "│ Intent: Observe absent exit code │",
+        "printf unknown",
+        "≈16 out · ≈9 in",
+        "⊘ Bash • canceled 08:00:00",
+        "│ Intent: Observe cancellation │",
+        "printf canceled",
+        "canceled",
+        "≈16 out · ≈4 in"
+      ]
+    },
+    {
+      "phase": "after",
+      "group": "search",
+      "source_revision": "fd48176cb48b57f3a6a5ef31501c6f05545e123e",
+      "binary_sha256": "8db905723c3993d441b2e1a49abd7f4ae433c3ef7f533130d907610a9030cd0e",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000006a",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "a0a37f856fa5c2d0c7753e8aa54ea4953e1da00049b4cee8af1fbebb9c1df3be",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: search (no tool execution)",
+        "≈13 in",
+        "✓ Grep • 11 matches returned 08:00:00",
+        "\"needle\"",
+        "in .",
+        "one.rs:2:needle",
+        "two.rs:4:needle",
+        "three.rs:5:needle",
+        "four.rs:6:needle",
+        "five.rs:7:needle",
+        "six.rs:8:needle",
+        "seven.rs:9:needle",
+        "eight.rs:10:needle",
+        "nine.rs:11:needle",
+        "ten.rs:12:needle",
+        "… preview limited to 10 lines",
+        "… search limited to 5 matches per file",
+        "… search timed out",
+        "… output limited to 65,536 bytes",
+        "≈9 out · ≈48 in",
+        "✗ AST Grep • timed out 08:00:00",
+        "\"fn $X() { $$$BODY }\"",
+        "in .",
+        "language rust",
+        "search timed out",
+        "≈16 out · ≈4 in",
+        "✓ Find • 5 paths returned 08:00:00",
+        "\"rs\"",
+        "files in .",
+        "one.rs",
+        "two.rs",
+        "three.rs",
+        "four.rs",
+        "… preview limited to 4 paths",
+        "… showing 1–5 of 9 paths",
+        "… index not ready; results may be incomplete",
+        "≈10 out · ≈10 in",
+        "✓ List Files • 5 entries returned 08:00:00",
+        ".",
+        "one.rs",
+        "two.rs",
+        "folder/",
+        "three.rs",
+        "… preview limited to 4 lines",
+        "… output capped at 1000 entries",
+        "≈10 out · ≈10 in"
+      ]
+    },
+    {
+      "phase": "after",
+      "group": "read",
+      "source_revision": "fd48176cb48b57f3a6a5ef31501c6f05545e123e",
+      "binary_sha256": "8db905723c3993d441b2e1a49abd7f4ae433c3ef7f533130d907610a9030cd0e",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000006b",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "59bcc2e480da80c61617da0d495035a60416dcea5ff77d8a7f0731641c3a00a5",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: read (no tool execution)",
+        "≈12 in",
+        "✓ Read • 1/3 resources 08:00:00",
+        "✓ one.rs • 3 lines",
+        "✗ two.rs",
+        "Permission denied",
+        "○ three.rs",
+        "result unavailable",
+        "≈10 out · ≈8 in",
+        "✓ Read 08:00:00",
+        "four.rs",
+        "≈6 out · ≈4 in"
+      ]
+    },
+    {
+      "phase": "after",
+      "group": "edits",
+      "source_revision": "fd48176cb48b57f3a6a5ef31501c6f05545e123e",
+      "binary_sha256": "8db905723c3993d441b2e1a49abd7f4ae433c3ef7f533130d907610a9030cd0e",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000006c",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "307bc4d838ea97051033188659f97812815ec6652ec90b80e6104be62e4ee24f",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: edits (no tool execution)",
+        "≈12 in",
+        "✗ Hash Edit • stale tag 08:00:00",
+        "one.rs",
+        "Expected #OLD · current #NEW",
+        "Re-read file, then retry.",
+        "≈11 out · ≈3 in",
+        "✗ Hash Edit • partial 1/2 08:00:00",
+        "✓ Updated one.rs",
+        "✗ two.rs · Permission denied",
+        "Changes to 1 file remain on disk.",
+        "≈11 out · ≈4 in",
+        "✗ Write 08:00:00",
+        "│ Jev: denied; needs humanizing │",
+        "notes.md",
+        "write denied",
+        "first attempted line",
+        "second attempted line",
+        "third attempted line",
+        "fourth attempted line",
+        "… change preview limited to 4 lines",
+        "≈36 out · ≈3 in",
+        "✓ Hash Edit • +2 −1 08:00:00",
+        "Updated one.rs",
+        "≈11 out · ≈3 in",
+        "✓ Write • 6 bytes 08:00:00",
+        "notes.md",
+        "≈10 out · ≈2 in"
+      ]
+    },
+    {
+      "phase": "after",
+      "group": "media",
+      "source_revision": "fd48176cb48b57f3a6a5ef31501c6f05545e123e",
+      "binary_sha256": "8db905723c3993d441b2e1a49abd7f4ae433c3ef7f533130d907610a9030cd0e",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000006d",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "39f0b1cd5bb815e7d052f7f2d76370ddf833c44332823c4ba0d50b9260cc242d",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: media (no tool execution)",
+        "≈12 in",
+        "✓ Web Search 08:00:00",
+        "5 results",
+        "synthetic query",
+        "result one",
+        "result two",
+        "result three",
+        "result four",
+        "… response preview limited to 4 lines",
+        "≈12 out · ≈15 in",
+        "✓ View Image 08:00:00",
+        "/tmp/magi-card-863-observations/cwd/missing-image.png",
+        "provider fixture",
+        "model vision-fixture",
+        "128 bytes",
+        "prompt 24 chars",
+        "response truncated",
+        "description one",
+        "description two",
+        "description three",
+        "description four",
+        "… response preview limited to 4 lines",
+        "≈25 out · ≈21 in",
+        "✓ Magi Control • Context Usage 08:00:00",
+        "context window: 20% used (2000/10000) tokens",
+        "≈7 out · ≈11 in",
+        "✓ Magi Control • Compact 08:00:00",
+        "compaction complete",
+        "handoff one",
+        "handoff two",
+        "… response preview limited to 4 lines",
+        "≈25 out · ≈5 in"
+      ]
+    },
+    {
+      "phase": "after",
+      "group": "code",
+      "source_revision": "fd48176cb48b57f3a6a5ef31501c6f05545e123e",
+      "binary_sha256": "8db905723c3993d441b2e1a49abd7f4ae433c3ef7f533130d907610a9030cd0e",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000006e",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "c7c2446e4ed85a58f19d573205e553bf957e1c97f777c24dfd082579db3b360f",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: code (no tool execution)",
+        "≈12 in",
+        "✗ Code Mode • 2 calls • 12 ms 08:00:00",
+        "│ Intent: Observe child uncertainty │",
+        "Model response: ≈18 tokens",
+        "bash ×1 · custom_secret ×1",
+        "✗ Script failed · 0 succeeded · 1 failed · 1 unknown outcome",
+        "⚠ Completed actions remain applied; no rollback",
+        "✗ custom_secret: Detail unavailable for this tool",
+        "⚠ Completed effects remain applied",
+        "at least 1 tracked file changed",
+        "one.rs",
+        "│ ✗ custom_secret │",
+        "│ ● bash  Unknown child outcome │",
+        "│ │",
+        "│ │",
+        "✗ Tool • custom_secret 08:00:00",
+        "Detail unavailable for this tool",
+        "≈10 out · ≈6 in",
+        "✓ Code Mode 08:00:00",
+        "│ Intent: Observe missing call counts │",
+        "Model response: ≈1 tokens",
+        "Script completed • call counts unavailable",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │"
+      ]
+    },
+    {
+      "phase": "after",
+      "group": "tasks",
+      "source_revision": "fd48176cb48b57f3a6a5ef31501c6f05545e123e",
+      "binary_sha256": "8db905723c3993d441b2e1a49abd7f4ae433c3ef7f533130d907610a9030cd0e",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_000000000000006f",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "55a336df30b5a91e3843e1ba238edf6c8299fb639e4928bacc63d653d51d1ce3",
+      "transcript_rows": [
+        " 08:00:00 | User: Synthetic observation: tasks (no tool execution)",
+        "≈12 in",
+        "Subagents • 2/2 settled • FAIL1 08:00:00",
+        "[g1 reviewer ✗] [g2 ✓]",
+        "✗ g1 · reviewer",
+        "│ Intent: Inspect sanitized source │",
+        "│ agent • Synthetic task failure │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "│ │",
+        "[View Subagent ↗]"
+      ]
+    },
+    {
+      "phase": "after",
+      "group": "bash-mode",
+      "source_revision": "fd48176cb48b57f3a6a5ef31501c6f05545e123e",
+      "binary_sha256": "8db905723c3993d441b2e1a49abd7f4ae433c3ef7f533130d907610a9030cd0e",
+      "capture_id": "capture_c87c737e41af40cf8da58d5aa35c3f0f_0000000000000070",
+      "terminal_columns": 211,
+      "terminal_rows": 67,
+      "window_bounds": {
+        "height": 1054,
+        "width": 1497,
+        "x": 80,
+        "y": 80
+      },
+      "screenshot_sha256": "6d94b212f002df033705d2b395a2d7fcf697ba6940d04619f2536d09549064f9",
+      "transcript_rows": [
+        "≈12 in  ↑│▌ T",
+        "││▌ r",
+        "✗ Bash • timed out 08:00:00  ││▌ a",
+        "│ Jev: allowed automatically │",
+        "│ Intent: Observe timeout │",
+        "sleep 5",
+        "timed out after 1s",
+        "≈15 out · ≈5 in",
+        "✓ Bash • exit 0 08:00:00",
+        "│ Intent: Observe known output │",
+        "printf sample",
+        "1 line",
+        "≈15 out · ≈6 in",
+        "✓ Bash 08:00:00",
+        "│ Intent: Observe absent exit code │",
+        "printf unknown",
+        "≈16 out · ≈9 in",
+        "⊘ Bash • canceled 08:00:00",
+        "│ Intent: Observe cancellation │",
+        "printf canceled",
+        "canceled",
+        "≈16 out · ≈4 in",
+        "Session 19:54:54",
+        "fixture-model • /private/tmp/magi-card-863-observations/cwd",
+        "Bash 19:54:54",
+        "printf 'first\\nsecond\\nthird\\nfourth\\nfifth\\nsixth\\n'",
+        "✓ Tool • Bash Mode Response 19:54:54",
+        "✓ bash • exit 0 • 9 lines",
+        "≈29 out · ≈14 in"
+      ]
+    }
+  ]
+}

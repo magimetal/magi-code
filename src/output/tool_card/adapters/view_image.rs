@@ -1,25 +1,11 @@
 use super::*;
 
-pub(super) fn view_image_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<TranscriptActivityLink>,
-    body: &str,
-) -> TranscriptCard {
+pub(super) fn view_image_card(input: &ToolCardInput<'_>) -> CardDraft {
     use crate::tools::contract::{arg_key, metadata_key};
-    let detail = link
-        .as_ref()
-        .and_then(|link| state.nodes.get(&link.activity_id))
-        .and_then(|node| node.tool_detail.as_ref());
+    let detail = input.detail;
+    let body = input.body;
     let metadata = detail.map(|detail| &detail.metadata);
-    let status = detail
-        .map(|detail| transcript_status_from_activity(detail.status))
-        .or_else(|| {
-            link.as_ref()
-                .and_then(|link| state.nodes.get(&link.activity_id))
-                .map(|node| transcript_status_from_activity(node.status))
-        })
-        .unwrap_or_else(|| transcript_tool_status(state, id.entry_index));
+    let status = input_status(input);
     let source_path = metadata
         .and_then(|value| value.get(metadata_key::PATH))
         .and_then(serde_json::Value::as_str)
@@ -61,22 +47,19 @@ pub(super) fn view_image_card(
     {
         card_metadata.push("response truncated".to_string());
     }
-    let response = if status == TranscriptCardStatus::Success {
+    let response = if status == CardStatus::Success {
         let source = detail
             .map(|detail| detail.output.as_ref())
             .filter(|output| !output.trim().is_empty())
             .unwrap_or("");
         bounded_preview_lines(source)
-    } else if matches!(
-        status,
-        TranscriptCardStatus::Failed | TranscriptCardStatus::Canceled
-    ) {
+    } else if matches!(status, CardStatus::Failed | CardStatus::Canceled) {
         let source = detail.map(|detail| detail.output.as_ref()).unwrap_or(body);
         bounded_error_line(source)
     } else {
         String::new()
     };
-    let title = if status == TranscriptCardStatus::Canceled {
+    let title = if status == CardStatus::Canceled {
         "View Image • canceled"
     } else {
         "View Image"
@@ -84,16 +67,13 @@ pub(super) fn view_image_card(
     if let Some(path) = path {
         card_metadata.insert(0, path);
     }
-    TranscriptCard {
-        id,
-        role: TranscriptCardRole::ViewImage,
+    CardDraft {
+        role: ToolCardRole::ViewImage,
         status,
         title: title.to_string(),
         metadata: card_metadata,
         body: response,
         body_lines: Vec::new(),
-        children: Vec::new(),
         activity_rows: Vec::new(),
-        subagent_card: None,
     }
 }

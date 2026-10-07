@@ -1,51 +1,8 @@
-mod ast_grep;
-mod bash;
-mod common;
-mod find;
-mod grep;
-mod hash_edit;
-mod list_files;
-mod magi_control;
-mod read;
-mod view_image;
-mod web;
-mod write;
-use common::attempted_change_preview;
-use common::bash_jev_metadata;
-pub(super) use common::bounded_error_line;
-use common::bounded_preview_lines;
-use common::generic_tool_card;
-use common::humanize_protection_metadata;
-use common::plural;
-use common::prompt_injection_protection_metadata;
-use common::split_role_line;
-use common::tool_display_line;
-use common::tool_was_canceled;
-use view_image::view_image_card;
-use write::write_card;
-
-use hash_edit::hash_edit_card;
-
-use read::read_card;
-
-use bash::bash_card;
-
-use grep::grep_card;
-
-use grep::grep_bool;
-use grep::grep_usize;
-
-use ast_grep::ast_grep_card;
-
-use list_files::list_files_card;
-
-use find::find_card;
-
-use super::subagent_aggregation;
 use super::*;
+use crate::output::tool_card::{
+    self, CardStatus, ChildToolFacts, TextLine, TextMeaning, ToolBlock, ToolCardInput, ToolCardRole,
+};
 use crate::rendering::{DisplayRole, DisplaySpan, highlight::highlight_code};
-use magi_control::magi_control_card;
-use web::web_card;
 
 pub(super) fn project_tool_card(
     state: &MissionControlState,
@@ -53,41 +10,164 @@ pub(super) fn project_tool_card(
     link: Option<TranscriptActivityLink>,
     body: &str,
 ) -> TranscriptCard {
-    let tool_capability = link
+    let node = link
         .as_ref()
-        .and_then(|link| ToolCapability::from_dispatch_name(&link.tool_name));
-    let mut card = match tool_capability {
-        Some(ToolCapability::ViewImage) => view_image_card(state, id, link.clone(), body),
-        Some(ToolCapability::Write) => write_card(state, id, link.clone(), body),
-        Some(ToolCapability::HashEdit) => hash_edit_card(state, id, link.clone()),
-        Some(ToolCapability::Read) => read_card(state, id, link.clone()),
-        Some(ToolCapability::Bash) => {
-            if is_bash_mode_response_card(state, id.entry_index, tool_capability) {
-                generic_tool_card(state, id, link.clone(), body)
-            } else {
-                bash_card(state, id, link.clone())
-            }
-        }
-        Some(ToolCapability::AstGrep) => ast_grep_card(state, id, link.clone(), body),
-        Some(ToolCapability::Grep) => grep_card(state, id, link.clone()),
-        Some(ToolCapability::ListFiles) => list_files_card(state, id, link.clone(), body),
-        Some(ToolCapability::Find) => find_card(state, id, link.clone()),
-        Some(ToolCapability::Web) => web_card(state, id, link.clone()),
-        Some(ToolCapability::MagiControl) => magi_control_card(state, id, link.as_ref(), body),
-        None if link
-            .as_ref()
-            .is_some_and(|link| link.tool_name == crate::code_mode::TOOL_NAME) =>
-        {
-            super::code_mode::project_code_mode_card(state, id, link.as_ref())
-        }
-        Some(ToolCapability::Subagents) | None => generic_tool_card(state, id, link.clone(), body),
+        .and_then(|link| state.nodes.get(&link.activity_id));
+    let tool_name = link
+        .as_ref()
+        .map(|link| link.tool_name.as_str())
+        .or_else(|| transcript_tool_name(state, id.entry_index))
+        .unwrap_or("Tool");
+    let capability = ToolCapability::from_dispatch_name(tool_name);
+    let children: Vec<_> = node
+        .and_then(|node| state.children.get(&node.id))
+        .into_iter()
+        .flatten()
+        .filter_map(|id| state.nodes.get(id))
+        .filter(|node| node.kind == ActivityKind::Tool)
+        .map(|child| ChildToolFacts {
+            id: &child.id,
+            status: child.status,
+            tool_name: child.transcript_tool_name.as_deref(),
+            detail: child.tool_detail.as_ref(),
+            safe_target: (capability.is_none()
+                && ToolCapability::from_dispatch_name(
+                    child.transcript_tool_name.as_deref().unwrap_or("tool"),
+                )
+                .is_some())
+            .then(|| {
+                project_activity_card(state, child)
+                    .body
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_string()
+            }),
+        })
+        .collect();
+    let status = node.map(|node| node.status).or_else(|| {
+        state
+            .transcript
+            .get(id.entry_index)
+            .and_then(TranscriptEntry::tool_data)
+            .and_then(|data| data.identity.status())
+    });
+    let shared = tool_card::project_tool_card(&ToolCardInput {
+        tool_name,
+        detail: node.and_then(|node| node.tool_detail.as_ref()),
+        status,
+        interrupted: false,
+        bash_command: node.and_then(|node| node.transcript_bash_command.as_deref()),
+        bash_mode_response: is_bash_mode_response_card(state, id.entry_index, capability),
+        preview: node
+            .map(|node| node.preview.as_str())
+            .filter(|preview| !preview.trim().is_empty())
+            .unwrap_or(body),
+        body,
+        children: &children,
+        children_complete: false,
+    });
+    let role = match shared.role {
+        ToolCardRole::Bash => TranscriptCardRole::Bash,
+        ToolCardRole::CodeMode => TranscriptCardRole::CodeMode,
+        ToolCardRole::MagiControl => TranscriptCardRole::MagiControl,
+        ToolCardRole::Read => TranscriptCardRole::Read,
+        ToolCardRole::Grep => TranscriptCardRole::Grep,
+        ToolCardRole::AstGrep => TranscriptCardRole::AstGrep,
+        ToolCardRole::Find => TranscriptCardRole::Find,
+        ToolCardRole::ListFiles => TranscriptCardRole::ListFiles,
+        ToolCardRole::Web => TranscriptCardRole::Web,
+        ToolCardRole::Tool => TranscriptCardRole::Tool,
+        ToolCardRole::Write => TranscriptCardRole::Write,
+        ToolCardRole::HashEdit => TranscriptCardRole::HashEdit,
+        ToolCardRole::SubagentBatch => TranscriptCardRole::SubagentBatch,
+        ToolCardRole::ViewImage => TranscriptCardRole::ViewImage,
     };
-    let detail = link
-        .as_ref()
-        .and_then(|link| state.nodes.get(&link.activity_id))
-        .and_then(|node| node.tool_detail.as_ref());
-    if let Some(metadata) = prompt_injection_protection_metadata(detail) {
-        card.metadata.push(metadata);
+    let children = if role == TranscriptCardRole::SubagentBatch {
+        subagent_aggregation::subagent_children(
+            state,
+            link.as_ref().map(|link| &link.activity_id),
+            id.entry_index,
+        )
+    } else {
+        Vec::new()
+    };
+    let subagent_card = (role == TranscriptCardRole::SubagentBatch).then(|| {
+        subagent_aggregation::subagent_card_summary_from_children(
+            state,
+            link.as_ref().map(|link| &link.activity_id),
+            &children,
+            node,
+        )
+    });
+    let body_lines = shared.blocks.iter().flat_map(render_block).collect();
+    TranscriptCard {
+        id,
+        role,
+        status: terminal_status(shared.status),
+        title: shared.title,
+        metadata: shared.metadata,
+        body: shared.body,
+        body_lines,
+        children,
+        activity_rows: shared
+            .activity_rows
+            .into_iter()
+            .map(|row| TranscriptCardActivityRow {
+                label: row.label,
+                status: terminal_status(row.status),
+                activity_id: row.activity_id,
+            })
+            .collect(),
+        subagent_card,
     }
-    card
+}
+
+pub(super) fn terminal_status(status: CardStatus) -> TranscriptCardStatus {
+    match status {
+        CardStatus::Running => TranscriptCardStatus::Running,
+        CardStatus::Success => TranscriptCardStatus::Success,
+        CardStatus::Failed => TranscriptCardStatus::Failed,
+        CardStatus::Canceled => TranscriptCardStatus::Canceled,
+        CardStatus::None => TranscriptCardStatus::None,
+    }
+}
+
+fn render_block(block: &ToolBlock) -> Vec<DisplayLine> {
+    match block {
+        ToolBlock::Text { lines } | ToolBlock::Diff { lines, .. } => {
+            lines.iter().map(render_line).collect()
+        }
+        ToolBlock::Resources { rows } => rows.iter().map(|row| render_line(&row.line)).collect(),
+        ToolBlock::Command {
+            command: Some(command),
+            ..
+        } => highlight_code(command, Some("bash")),
+        ToolBlock::Command { command: None, .. } | ToolBlock::Progress { .. } => Vec::new(),
+    }
+}
+
+fn render_line(line: &TextLine) -> DisplayLine {
+    DisplayLine {
+        spans: line
+            .spans
+            .iter()
+            .map(|span| {
+                DisplaySpan::new(
+                    &span.text,
+                    match span.meaning {
+                        TextMeaning::Plain => DisplayRole::Plain,
+                        TextMeaning::Resource => DisplayRole::InlineCode,
+                        TextMeaning::Pattern => DisplayRole::String,
+                        TextMeaning::Count => DisplayRole::Number,
+                        TextMeaning::Separator => DisplayRole::Punctuation,
+                        TextMeaning::OutcomeMark => DisplayRole::ListMarker,
+                        TextMeaning::Added => DisplayRole::DiffInserted,
+                        TextMeaning::Removed => DisplayRole::DiffRemoved,
+                    },
+                )
+            })
+            .collect(),
+        table: None,
+    }
 }

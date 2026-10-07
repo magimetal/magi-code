@@ -1,13 +1,8 @@
 use super::*;
 
-pub(super) fn magi_control_card(
-    state: &MissionControlState,
-    id: TranscriptCardId,
-    link: Option<&TranscriptActivityLink>,
-    body: &str,
-) -> TranscriptCard {
-    let node = link.and_then(|link| state.nodes.get(&link.activity_id));
-    let detail = node.and_then(|node| node.tool_detail.as_ref());
+pub(super) fn magi_control_card(input: &ToolCardInput<'_>) -> CardDraft {
+    let detail = input.detail;
+    let body = input.body;
     let action = detail
         .and_then(|detail| detail.params.get("action"))
         .and_then(serde_json::Value::as_str);
@@ -23,18 +18,20 @@ pub(super) fn magi_control_card(
         .and_then(|detail| detail.params.get("context"))
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
-    // Compaction context is the model's handoff; never apply preview limits.
+    // Display-only handoff preview; provider/persisted compaction context is unchanged.
     let body = [output, context]
         .into_iter()
         .filter(|text| !text.trim().is_empty())
         .collect::<Vec<_>>()
         .join("\n\n");
-    let mut card = basic_card(id, TranscriptCardRole::MagiControl, title, &body);
-    card.status = node
-        .map(|node| transcript_status_from_activity(node.status))
-        .unwrap_or_else(|| transcript_tool_status(state, card.id.entry_index));
-    if card.status == TranscriptCardStatus::Failed && tool_was_canceled(detail) {
-        card.status = TranscriptCardStatus::Canceled;
+    let mut card = basic_card(
+        ToolCardRole::MagiControl,
+        title,
+        &bounded_preview_lines(&body),
+    );
+    card.status = input_status(input);
+    if card.status == CardStatus::Failed && tool_was_canceled(detail) {
+        card.status = CardStatus::Canceled;
     }
     card
 }
