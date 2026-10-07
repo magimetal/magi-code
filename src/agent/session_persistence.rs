@@ -197,7 +197,7 @@ impl<'a> SessionPersistence<'a> {
     pub(super) fn record_applied_preview(
         &mut self,
         display_id: &str,
-        result: &crate::tools::ToolResult,
+        result: &mut crate::tools::ToolResult,
         output_sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
         let Some(diff) = result.display.edit_diff.as_deref() else {
@@ -207,10 +207,13 @@ impl<'a> SessionPersistence<'a> {
             diff,
             result.metadata["diff_truncated"] == true,
         );
+        // Live and reopened adapters must consume the same bounded, sanitized source.
+        preview.apply(result);
         let payload = serde_json::json!({"display_id":display_id,"preview":preview.into_value()});
         if self.code_mode_parent.is_some() {
             if let Err(error) = self.record_required(SessionEventKind::ToolAppliedPreview, payload)
             {
+                result.display.edit_diff = None;
                 self.warn_once(output_sink, &error)?;
             }
             Ok(())
@@ -221,9 +224,10 @@ impl<'a> SessionPersistence<'a> {
                 self.cwd.to_path_buf(),
                 payload,
             );
-            let result =
+            let appended =
                 session.append_with_budget(event, &mut self.display_history_budget.borrow_mut());
-            if let Err(error) = result {
+            if let Err(error) = appended {
+                result.display.edit_diff = None;
                 self.warn_once(output_sink, &error)?;
             }
             Ok(())

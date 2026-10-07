@@ -1,0 +1,1364 @@
+{
+  "provenance": {
+    "base": "dc05efa8dd5e82a967d00eb888dc261f578b5d8d",
+    "rust_patch_sha256": "965c18060712db85a644d88fe004619b65d12e6481998736ce5a257aa5fdc5fa",
+    "binary_sha256": "9871f89d85584a6181ac45b70a0504d5d9c459318cc82c4cc036104350ef1904",
+    "platform": "macOS 27.0.1 arm64",
+    "rust": "1.98.1 (48a229cea 2026-09-01)",
+    "boundary": "Synthetic loopback provider and disposable MC_HOME; selected real wire frames, no remote provider or native frontend acceptance."
+  },
+  "active": {
+    "instance_id": "476a884d-1c1a-460c-966f-5dbf800edb0d",
+    "session": {
+      "durable": false,
+      "notices": [],
+      "revision": "c10bb013-6083-4f84-81dc-73114af8a54f",
+      "session_id": "45e52cf1-5eee-4623-850e-3b0f495ea650"
+    },
+    "live": [
+      {
+        "seq": 25,
+        "run_id": "2424b964-1f61-4f83-8bfa-a6b1ad595b58",
+        "card": {
+          "activity_id": "2daad7ec-7059-44d4-b286-5c623ed522d5",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated example.rs",
+              "type": "text"
+            },
+            {
+              "application": "applied",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "let value = 1;"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "let value = 2;"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            }
+          ],
+          "card_id": "2daad7ec-7059-44d4-b286-5c623ed522d5",
+          "changes": "applied",
+          "detail": {
+            "availability": "complete",
+            "reason": null
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [],
+          "origin": "live",
+          "outcome": "success",
+          "parent_activity_id": "5598df5b-3c5e-4936-92b4-c13babea04b4",
+          "parent_state": "available",
+          "revision": 3,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +1 −1",
+          "tool_kind": "edit"
+        }
+      },
+      {
+        "seq": 57,
+        "run_id": "19d1e7ec-ae6e-4534-bd5d-ea38625be8f1",
+        "card": {
+          "activity_id": "1baf2b17-e355-44c8-800a-f221d817a8a1",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "✓ Updated first.txt\n✗ second.txt · atomic write rename failed: /private/tmp/magi-865-observation/cwd/second.txt\nChanges to 1 file remain on disk.",
+              "type": "text"
+            },
+            {
+              "application": "partial",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "after"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            }
+          ],
+          "card_id": "1baf2b17-e355-44c8-800a-f221d817a8a1",
+          "changes": "partial",
+          "detail": {
+            "availability": "complete",
+            "reason": null
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [],
+          "origin": "live",
+          "outcome": "failure",
+          "parent_activity_id": "c1faf9f3-508e-474d-baed-a222a40a97f2",
+          "parent_state": "available",
+          "revision": 3,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • partial 1/2",
+          "tool_kind": "edit"
+        }
+      },
+      {
+        "seq": 89,
+        "run_id": "4522d930-df09-4749-b5d6-6ee0f9177a69",
+        "card": {
+          "activity_id": "5a170e56-a306-45c9-91f4-6d175ab5cab8",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated large.txt",
+              "type": "text"
+            },
+            {
+              "application": "applied",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 0"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 1"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 2"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 3"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 4"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 5"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 6"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 7"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 8"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 9"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            },
+            {
+              "format": "plain",
+              "language": null,
+              "text": "… diff preview limited to 10 changed lines",
+              "type": "text"
+            }
+          ],
+          "card_id": "5a170e56-a306-45c9-91f4-6d175ab5cab8",
+          "changes": "applied",
+          "detail": {
+            "availability": "truncated",
+            "reason": "size_limit"
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [
+            {
+              "omitted_count": null,
+              "reason": "size_limit",
+              "subject": "diff_lines"
+            }
+          ],
+          "origin": "live",
+          "outcome": "success",
+          "parent_activity_id": "6bea246a-3e95-4d89-9cce-25be35b7df0d",
+          "parent_state": "available",
+          "revision": 3,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +160 −160",
+          "tool_kind": "edit"
+        }
+      },
+      {
+        "seq": 123,
+        "run_id": "23eebd2d-5a2d-425c-94e2-a24de76598a8",
+        "card": {
+          "activity_id": "d7825774-fc1d-4a65-8e12-62250f81882e",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated secret.txt",
+              "type": "text"
+            },
+            {
+              "application": "applied",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "public"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "<redacted>"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            }
+          ],
+          "card_id": "d7825774-fc1d-4a65-8e12-62250f81882e",
+          "changes": "applied",
+          "detail": {
+            "availability": "truncated",
+            "reason": "redacted"
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [
+            {
+              "omitted_count": null,
+              "reason": "redacted",
+              "subject": "text"
+            }
+          ],
+          "origin": "live",
+          "outcome": "success",
+          "parent_activity_id": "7c437708-f6fb-40c5-84e0-cee18361f2bd",
+          "parent_state": "available",
+          "revision": 3,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +3 −1",
+          "tool_kind": "edit"
+        }
+      }
+    ],
+    "reopened": [
+      {
+        "message_id": "92d2dc68-f100-4d67-939c-3a69c2b1664b",
+        "part": 0,
+        "card": {
+          "activity_id": "92d2dc68-f100-4d67-939c-3a69c2b1664b",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated example.rs",
+              "type": "text"
+            },
+            {
+              "application": "applied",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "let value = 1;"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "let value = 2;"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            }
+          ],
+          "card_id": "92d2dc68-f100-4d67-939c-3a69c2b1664b",
+          "changes": "applied",
+          "detail": {
+            "availability": "complete",
+            "reason": null
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [],
+          "origin": "saved",
+          "outcome": "success",
+          "parent_activity_id": "5b0d4944-26f7-4734-bd42-e29275b5041d",
+          "parent_state": "available",
+          "revision": 0,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +1 −1",
+          "tool_kind": "edit"
+        }
+      },
+      {
+        "message_id": "42ed720e-8dd7-4c7f-a020-045e5e9c0c43",
+        "part": 0,
+        "card": {
+          "activity_id": "42ed720e-8dd7-4c7f-a020-045e5e9c0c43",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "✓ Updated first.txt\n✗ second.txt · atomic write rename failed: /private/tmp/magi-865-observation/cwd/second.txt\nChanges to 1 file remain on disk.",
+              "type": "text"
+            },
+            {
+              "application": "partial",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "after"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            }
+          ],
+          "card_id": "42ed720e-8dd7-4c7f-a020-045e5e9c0c43",
+          "changes": "partial",
+          "detail": {
+            "availability": "complete",
+            "reason": null
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [],
+          "origin": "saved",
+          "outcome": "failure",
+          "parent_activity_id": "338eb833-5dbc-4dd7-830d-f7bbdc2d4028",
+          "parent_state": "available",
+          "revision": 0,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • partial 1/2",
+          "tool_kind": "edit"
+        }
+      },
+      {
+        "message_id": "23beb2d4-150b-4916-b5d1-5a2fff3de03d",
+        "part": 0,
+        "card": {
+          "activity_id": "23beb2d4-150b-4916-b5d1-5a2fff3de03d",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated large.txt",
+              "type": "text"
+            },
+            {
+              "application": "applied",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 0"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 1"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 2"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 3"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 4"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 5"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 6"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 7"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 8"
+                },
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before 9"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            },
+            {
+              "format": "plain",
+              "language": null,
+              "text": "… diff preview limited to 10 changed lines",
+              "type": "text"
+            }
+          ],
+          "card_id": "23beb2d4-150b-4916-b5d1-5a2fff3de03d",
+          "changes": "applied",
+          "detail": {
+            "availability": "truncated",
+            "reason": "size_limit"
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [
+            {
+              "omitted_count": null,
+              "reason": "size_limit",
+              "subject": "diff_lines"
+            }
+          ],
+          "origin": "saved",
+          "outcome": "success",
+          "parent_activity_id": "5a47b437-2f13-480d-a4f5-23cfe5b3155b",
+          "parent_state": "available",
+          "revision": 0,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +160 −160",
+          "tool_kind": "edit"
+        }
+      },
+      {
+        "message_id": "b3779526-9c00-4495-b554-5b394755f239",
+        "part": 0,
+        "card": {
+          "activity_id": "b3779526-9c00-4495-b554-5b394755f239",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated secret.txt",
+              "type": "text"
+            },
+            {
+              "application": "applied",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "public"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "<redacted>"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            }
+          ],
+          "card_id": "b3779526-9c00-4495-b554-5b394755f239",
+          "changes": "applied",
+          "detail": {
+            "availability": "truncated",
+            "reason": "redacted"
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [
+            {
+              "omitted_count": null,
+              "reason": "redacted",
+              "subject": "text"
+            }
+          ],
+          "origin": "saved",
+          "outcome": "success",
+          "parent_activity_id": "a640b43b-bb97-44f8-8df4-fbcab8643c0d",
+          "parent_state": "available",
+          "revision": 0,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +3 −1",
+          "tool_kind": "edit"
+        }
+      }
+    ],
+    "terminal": [
+      {
+        "seq": 33,
+        "error_code": null,
+        "outcome": "completed",
+        "persistence": "durable",
+        "revision": "4e9c3710-8e53-48e3-bbe2-1d6874303ac4",
+        "run_id": "2424b964-1f61-4f83-8bfa-a6b1ad595b58",
+        "session_id": "45e52cf1-5eee-4623-850e-3b0f495ea650"
+      },
+      {
+        "seq": 65,
+        "error_code": null,
+        "outcome": "completed",
+        "persistence": "durable",
+        "revision": "960ce70f-f348-45ca-9273-c7eeadba9e1e",
+        "run_id": "19d1e7ec-ae6e-4534-bd5d-ea38625be8f1",
+        "session_id": "45e52cf1-5eee-4623-850e-3b0f495ea650"
+      },
+      {
+        "seq": 97,
+        "error_code": null,
+        "outcome": "completed",
+        "persistence": "durable",
+        "revision": "4d8b45fb-d0f5-477d-b3d9-d6fad6d93df6",
+        "run_id": "4522d930-df09-4749-b5d6-6ee0f9177a69",
+        "session_id": "45e52cf1-5eee-4623-850e-3b0f495ea650"
+      },
+      {
+        "seq": 131,
+        "error_code": null,
+        "outcome": "completed",
+        "persistence": "durable",
+        "revision": "fea6db5e-53b0-477c-aa43-e13856a18bdc",
+        "run_id": "23eebd2d-5a2d-425c-94e2-a24de76598a8",
+        "session_id": "45e52cf1-5eee-4623-850e-3b0f495ea650"
+      }
+    ]
+  },
+  "display_failure": {
+    "instance_id": "cb6a84c5-5f1b-409b-a0c7-eb7d9bf5c378",
+    "session": {
+      "durable": false,
+      "notices": [],
+      "revision": "f259892a-afdf-4cfb-98e4-8602dfb388c6",
+      "session_id": "30e83aaa-fd77-44cf-ac25-2d675b23662c"
+    },
+    "live": [
+      {
+        "seq": 17,
+        "run_id": "6a91c9db-c48f-4079-ac66-2d8f0dcbbba3",
+        "card": {
+          "activity_id": "2b98237d-025d-4c28-bc78-a20f73152409",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated failure.rs",
+              "type": "text"
+            }
+          ],
+          "card_id": "2b98237d-025d-4c28-bc78-a20f73152409",
+          "changes": "applied",
+          "detail": {
+            "availability": "truncated",
+            "reason": "not_recorded"
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [
+            {
+              "omitted_count": null,
+              "reason": "not_recorded",
+              "subject": "diff_lines"
+            }
+          ],
+          "origin": "live",
+          "outcome": "success",
+          "parent_activity_id": null,
+          "parent_state": "root",
+          "revision": 3,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +1 −1",
+          "tool_kind": "edit"
+        }
+      }
+    ],
+    "reopened": [
+      {
+        "message_id": "327e1815-215c-4ff3-a269-67ad8304d75c",
+        "part": 0,
+        "card": {
+          "activity_id": "327e1815-215c-4ff3-a269-67ad8304d75c",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated failure.rs",
+              "type": "text"
+            }
+          ],
+          "card_id": "327e1815-215c-4ff3-a269-67ad8304d75c",
+          "changes": "applied",
+          "detail": {
+            "availability": "truncated",
+            "reason": "not_recorded"
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [
+            {
+              "omitted_count": null,
+              "reason": "not_recorded",
+              "subject": "diff_lines"
+            }
+          ],
+          "origin": "saved",
+          "outcome": "success",
+          "parent_activity_id": null,
+          "parent_state": "root",
+          "revision": 0,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +1 −1",
+          "tool_kind": "edit"
+        }
+      }
+    ],
+    "terminal": [
+      {
+        "seq": 23,
+        "error_code": null,
+        "outcome": "completed",
+        "persistence": "degraded",
+        "revision": null,
+        "run_id": "6a91c9db-c48f-4079-ac66-2d8f0dcbbba3",
+        "session_id": "30e83aaa-fd77-44cf-ac25-2d675b23662c"
+      }
+    ],
+    "diagnostics": [
+      {
+        "seq": 14,
+        "code": "execution_notice",
+        "run_id": "6a91c9db-c48f-4079-ac66-2d8f0dcbbba3",
+        "session_id": "30e83aaa-fd77-44cf-ac25-2d675b23662c",
+        "summary": "session persistence failed; future resume may be incomplete: session append not written: session history byte limit exceeded (requested 633, remaining 0)"
+      },
+      {
+        "seq": 21,
+        "code": "persistence_failed",
+        "run_id": "6a91c9db-c48f-4079-ac66-2d8f0dcbbba3",
+        "session_id": "30e83aaa-fd77-44cf-ac25-2d675b23662c",
+        "summary": "History incomplete; do not automatically resubmit this prompt."
+      },
+      {
+        "seq": 22,
+        "code": "history_limit",
+        "run_id": "6a91c9db-c48f-4079-ac66-2d8f0dcbbba3",
+        "session_id": "30e83aaa-fd77-44cf-ac25-2d675b23662c",
+        "summary": "History unavailable; reopen explicitly."
+      }
+    ]
+  },
+  "escaped_preview": {
+    "instance_id": "f4c2f649-56ec-411c-85db-9a4684aadc31",
+    "live": [
+      {
+        "seq": 25,
+        "run_id": "b45cfc4c-6a72-47ae-8320-89cff5989d29",
+        "card": {
+          "activity_id": "d46ea906-ca0b-4a14-ba2c-e54983c7b7e0",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated escaping.txt",
+              "type": "text"
+            },
+            {
+              "application": "applied",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            },
+            {
+              "format": "plain",
+              "language": null,
+              "text": "… diff preview limited to 10 changed lines",
+              "type": "text"
+            }
+          ],
+          "card_id": "d46ea906-ca0b-4a14-ba2c-e54983c7b7e0",
+          "changes": "applied",
+          "detail": {
+            "availability": "truncated",
+            "reason": "size_limit"
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [
+            {
+              "omitted_count": null,
+              "reason": "size_limit",
+              "subject": "diff_lines"
+            }
+          ],
+          "origin": "live",
+          "outcome": "success",
+          "parent_activity_id": "e9b0d9c8-4f6d-4e35-9a91-16874bb6ef1a",
+          "parent_state": "available",
+          "revision": 3,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +12 −1",
+          "tool_kind": "edit"
+        }
+      }
+    ],
+    "reopened": [
+      {
+        "message_id": "ca37de7e-3386-4684-ac27-41cde25e4032",
+        "part": 0,
+        "card": {
+          "activity_id": "ca37de7e-3386-4684-ac27-41cde25e4032",
+          "blocks": [
+            {
+              "format": "plain",
+              "language": null,
+              "text": "Updated escaping.txt",
+              "type": "text"
+            },
+            {
+              "application": "applied",
+              "lines": [
+                {
+                  "kind": "removed",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "before"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                },
+                {
+                  "kind": "added",
+                  "new_line": null,
+                  "old_line": null,
+                  "text": "\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"\\Ω\"… [truncated]"
+                }
+              ],
+              "new_path": null,
+              "old_path": null,
+              "type": "diff"
+            },
+            {
+              "format": "plain",
+              "language": null,
+              "text": "… diff preview limited to 10 changed lines",
+              "type": "text"
+            }
+          ],
+          "card_id": "ca37de7e-3386-4684-ac27-41cde25e4032",
+          "changes": "applied",
+          "detail": {
+            "availability": "truncated",
+            "reason": "size_limit"
+          },
+          "metadata": {
+            "public_protection": {
+              "decision": "not_reported",
+              "summary": null
+            },
+            "resource_path": null,
+            "tool_name": "hash_edit",
+            "working_directory": null
+          },
+          "omissions": [
+            {
+              "omitted_count": null,
+              "reason": "size_limit",
+              "subject": "diff_lines"
+            }
+          ],
+          "origin": "saved",
+          "outcome": "success",
+          "parent_activity_id": "140059a1-dcb0-418e-9162-e99e92c26fa4",
+          "parent_state": "available",
+          "revision": 0,
+          "schema_version": 1,
+          "state": "finished",
+          "task_id": null,
+          "title": "Hash Edit • +12 −1",
+          "tool_kind": "edit"
+        }
+      }
+    ],
+    "stored_preview": {
+      "serialized_utf8_bytes": 7993,
+      "lines": 10,
+      "longest_line_bytes": 1023,
+      "truncated": true
+    }
+  },
+  "saved_sources": {
+    "instance_id": "491c71e8-a192-41a7-9ad3-1d497b57e13c",
+    "pages": [
+      {
+        "page": 0,
+        "revision": "5e24454e-0503-40f9-9f33-f4ff1fd160f1",
+        "entries": 37,
+        "serialized_utf8_bytes": 30022,
+        "complete": false
+      },
+      {
+        "page": 1,
+        "revision": "5e24454e-0503-40f9-9f33-f4ff1fd160f1",
+        "entries": 2,
+        "serialized_utf8_bytes": 24411,
+        "complete": false
+      },
+      {
+        "page": 2,
+        "revision": "5e24454e-0503-40f9-9f33-f4ff1fd160f1",
+        "entries": 2,
+        "serialized_utf8_bytes": 24409,
+        "complete": false
+      },
+      {
+        "page": 3,
+        "revision": "5e24454e-0503-40f9-9f33-f4ff1fd160f1",
+        "entries": 17,
+        "serialized_utf8_bytes": 32356,
+        "complete": false
+      },
+      {
+        "page": 4,
+        "revision": "5e24454e-0503-40f9-9f33-f4ff1fd160f1",
+        "entries": 57,
+        "serialized_utf8_bytes": 31562,
+        "complete": false
+      },
+      {
+        "page": 5,
+        "revision": "5e24454e-0503-40f9-9f33-f4ff1fd160f1",
+        "entries": 56,
+        "serialized_utf8_bytes": 31437,
+        "complete": false
+      },
+      {
+        "page": 6,
+        "revision": "5e24454e-0503-40f9-9f33-f4ff1fd160f1",
+        "entries": 36,
+        "serialized_utf8_bytes": 20091,
+        "complete": false
+      }
+    ],
+    "refusals": [
+      {
+        "label": "bad-cursor",
+        "response": {
+          "error": {
+            "code": "stale_revision"
+          },
+          "id": "observe-13",
+          "instance_id": "491c71e8-a192-41a7-9ad3-1d497b57e13c",
+          "protocol": "magi-code.local-agent",
+          "seq": 13,
+          "type": "response",
+          "version": 1
+        }
+      },
+      {
+        "label": "malformed-open",
+        "response": {
+          "error": {
+            "code": "session_invalid"
+          },
+          "id": "observe-14",
+          "instance_id": "491c71e8-a192-41a7-9ad3-1d497b57e13c",
+          "protocol": "magi-code.local-agent",
+          "seq": 14,
+          "type": "response",
+          "version": 1
+        }
+      },
+      {
+        "label": "mutated-page",
+        "response": {
+          "error": {
+            "code": "stale_revision"
+          },
+          "id": "observe-17",
+          "instance_id": "491c71e8-a192-41a7-9ad3-1d497b57e13c",
+          "protocol": "magi-code.local-agent",
+          "seq": 17,
+          "type": "response",
+          "version": 1
+        }
+      },
+      {
+        "label": "sticky-page",
+        "response": {
+          "error": {
+            "code": "stale_revision"
+          },
+          "id": "observe-18",
+          "instance_id": "491c71e8-a192-41a7-9ad3-1d497b57e13c",
+          "protocol": "magi-code.local-agent",
+          "seq": 18,
+          "type": "response",
+          "version": 1
+        }
+      },
+      {
+        "label": "duplicate-id-second",
+        "response": {
+          "error": {
+            "code": "duplicate_id"
+          },
+          "id": "repeated-client-id",
+          "instance_id": "491c71e8-a192-41a7-9ad3-1d497b57e13c",
+          "protocol": "magi-code.local-agent",
+          "seq": 22,
+          "type": "response",
+          "version": 1
+        }
+      }
+    ],
+    "attachment_after_error": {
+      "id": "observe-15",
+      "instance_id": "491c71e8-a192-41a7-9ad3-1d497b57e13c",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "context_id": "5f7fd0beb529f3fa791b2edf3ac56daea8a77c163043fa6099bc0e0743bf2ff1",
+        "model": "fixture-model",
+        "provider": "observation",
+        "readiness": "ready",
+        "run_id": null,
+        "selection": {
+          "effective_effort": null,
+          "effort_support": "unknown",
+          "model": "fixture-model",
+          "permitted_efforts": [
+            "default"
+          ],
+          "provider": "observation",
+          "requested_effort": "default",
+          "revision": "8bacd088-0e03-4e7c-9e1a-99e3a74ebf18"
+        },
+        "session_id": "history865",
+        "state": "idle"
+      },
+      "seq": 15,
+      "type": "response",
+      "version": 1
+    },
+    "attachment_after_duplicate": {
+      "id": "observe-23",
+      "instance_id": "491c71e8-a192-41a7-9ad3-1d497b57e13c",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "context_id": "5f7fd0beb529f3fa791b2edf3ac56daea8a77c163043fa6099bc0e0743bf2ff1",
+        "model": "fixture-model",
+        "provider": "observation",
+        "readiness": "ready",
+        "run_id": null,
+        "selection": {
+          "effective_effort": null,
+          "effort_support": "unknown",
+          "model": "fixture-model",
+          "permitted_efforts": [
+            "default"
+          ],
+          "provider": "observation",
+          "requested_effort": "default",
+          "revision": "b7c089db-7bc5-4180-a3a3-85cc689140f8"
+        },
+        "session_id": "history865",
+        "state": "idle"
+      },
+      "seq": 23,
+      "type": "response",
+      "version": 1
+    }
+  },
+  "base_client": {
+    "instance_id": "a53b641a-5126-427c-8755-05a4cad6fcb7",
+    "capabilities": [
+      "initialize",
+      "status",
+      "shutdown",
+      "session.create",
+      "session.open",
+      "session.list",
+      "model.catalog",
+      "selection.set",
+      "history.page",
+      "turn.start",
+      "turn.cancel",
+      "approval.answer",
+      "session.discover",
+      "model.catalog.status",
+      "model.refresh",
+      "operation.cancel"
+    ],
+    "initialization_fields": [
+      "capabilities",
+      "limits",
+      "status"
+    ],
+    "page_shapes": [
+      {
+        "entries": 38,
+        "serialized_utf8_bytes": 29424,
+        "entry_fields": [
+          "kind",
+          "last_part",
+          "message_id",
+          "part",
+          "partial",
+          "text"
+        ]
+      },
+      {
+        "entries": 2,
+        "serialized_utf8_bytes": 24409,
+        "entry_fields": [
+          "kind",
+          "last_part",
+          "message_id",
+          "part",
+          "partial",
+          "text"
+        ]
+      },
+      {
+        "entries": 2,
+        "serialized_utf8_bytes": 24409,
+        "entry_fields": [
+          "kind",
+          "last_part",
+          "message_id",
+          "part",
+          "partial",
+          "text"
+        ]
+      },
+      {
+        "entries": 100,
+        "serialized_utf8_bytes": 25738,
+        "entry_fields": [
+          "kind",
+          "last_part",
+          "message_id",
+          "part",
+          "partial",
+          "text"
+        ]
+      },
+      {
+        "entries": 65,
+        "serialized_utf8_bytes": 9004,
+        "entry_fields": [
+          "kind",
+          "last_part",
+          "message_id",
+          "part",
+          "partial",
+          "text"
+        ]
+      }
+    ],
+    "provider_requests": 0
+  },
+  "read_ceiling_refusal": [
+    {
+      "label": "good",
+      "frame": {
+        "id": "observe-3",
+        "instance_id": "c06ea043-a92c-494e-b2e4-124f19c08e11",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "durable": true,
+          "notices": [],
+          "revision": "9d9d8dd1-9afc-4cb7-941f-6dd7660c41bd",
+          "session_id": "45e52cf1-5eee-4623-850e-3b0f495ea650"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "label": "too-large-open",
+      "frame": {
+        "error": {
+          "code": "history_limit"
+        },
+        "id": "observe-4",
+        "instance_id": "c06ea043-a92c-494e-b2e4-124f19c08e11",
+        "protocol": "magi-code.local-agent",
+        "seq": 4,
+        "type": "response",
+        "version": 1
+      }
+    },
+    {
+      "label": "attachment-after-limit",
+      "frame": {
+        "id": "observe-5",
+        "instance_id": "c06ea043-a92c-494e-b2e4-124f19c08e11",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "context_id": "5f7fd0beb529f3fa791b2edf3ac56daea8a77c163043fa6099bc0e0743bf2ff1",
+          "model": "fixture-model",
+          "provider": "observation",
+          "readiness": "ready",
+          "run_id": null,
+          "selection": {
+            "effective_effort": null,
+            "effort_support": "unknown",
+            "model": "fixture-model",
+            "permitted_efforts": [
+              "default"
+            ],
+            "provider": "observation",
+            "requested_effort": "default",
+            "revision": "c9542692-2142-49f3-adc0-08c38a287fe4"
+          },
+          "session_id": "45e52cf1-5eee-4623-850e-3b0f495ea650",
+          "state": "idle"
+        },
+        "seq": 5,
+        "type": "response",
+        "version": 1
+      }
+    }
+  ]
+}

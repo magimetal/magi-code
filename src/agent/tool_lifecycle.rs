@@ -512,7 +512,7 @@ pub(crate) fn execute_tool_call(
             "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
     )?;
     if let Some(display_id) = &display_id {
-        session_persistence.record_applied_preview(display_id, &result, output_sink)?;
+        session_persistence.record_applied_preview(display_id, &mut result, output_sink)?;
     }
     let mut dispatch_context_items = Vec::new();
     for payload in context_payloads {
