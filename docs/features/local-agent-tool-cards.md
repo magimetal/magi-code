@@ -131,7 +131,27 @@ Text parts retain their existing immutable contiguous numbering. Schema 1's card
 
 Saved IDs are not promised to equal live IDs or IDs after reopening/compaction. After `run.finished`, replace the live transcript projection with pages of the authoritative returned history revision (or explicitly reopen if null); do not append saved cards to live copies or match by human title. Keep drafts separate. `complete=true` means the existing history completeness contract, not that every card has detailed previews. Per-card unavailable/truncated fields remain visible even on a complete page.
 
-Prospective applied-diff persistence is display-only: store only bounded, sanitized selected applied diff lines and typed public outcome/change facts through owned durable append boundaries. Include these bytes in existing storage/append/read budgets; do not widen them implicitly. Persist before acknowledging saved availability; a live preview alone is not a durable record. Display records are excluded from provider replay and cannot change execution, rewinds, permissions or session scope. No retroactive patch reconstruction from current files, proposed arguments or arbitrary raw output. If preview persistence fails, preserve execution facts, surface existing persistence degradation and expose saved detail as unavailable rather than claiming parity. Exact persistence record ownership belongs to #865; this document is not a private Rust storage schema.
+Applied-diff persistence is display-only. Required execution records retain outcome, committed-file and mutation facts; separate preview records retain bounded sanitized applied evidence. Include their bytes in existing storage/append/read budgets. No retroactive reconstruction from current files, attempted arguments or arbitrary raw output. Display append failure preserves execution truth, surfaces persistence degradation and omits the unpersisted preview from final live/saved detail. Never imply rollback or resend accepted tools.
+
+### Display-only session records
+
+The owned session log stores `tool_applied_preview` after its required `tool_result` or `code_mode_tool_result`. A result with an applied-preview source carries a unique sibling `display_id`; raw `ToolResult.display` remains excluded from serialization and deserialization. Result status and structured execution evidence, not the preview, establish success, cancellation and partial changes.
+
+Preview payload:
+
+```json
+{"display_id":"unique-result-display-id","preview":{"schema_version":1,"diff":"-before\n+after\n","truncated":false}}
+```
+
+Code Mode records also carry the same `parent_call_id` and `sequence` as their execution result. Hydration joins unique display IDs within the recorded session, requires matching scope and later record order, and refuses duplicate result IDs, duplicate previews, malformed/newer preview schemas or mismatched parents/sequences. Such detail stays unavailable; results retain independent execution facts. Unknown session event kinds remain readable without card projection; malformed required call/result data rejects exact open before replacing attachment.
+
+Schema 1 preview bounds: 8192 serialized UTF-8 bytes including JSON escaping, 128 lines, 1024 UTF-8 bytes per line. Redact multiline secrets and sanitize controls before selection. Never split a UTF-8 scalar; mark truncation explicitly. Live final and Mission Control/local-agent history hydration consume this same selected source. Ordinary preview appends consume an 8 MiB/run allowance under the existing 64 MiB session ceiling; nested Code Mode uses its existing owned history budget. JSONL-durable metadata failure does not erase a stored preview. Failed or uncertain preview append does not establish saved availability; preserve execution and require explicit reconciliation rather than replay.
+
+Partial Hash Edit retains previews from completed operations, including confirmed effects followed by durability/reporting errors. An incomplete move cannot label its attempted patch as applied; missing portion remains omitted. Deletes use recorded pre-edit content against an empty after-state. Reopen never reads current file contents to reconstruct those changes.
+
+Saved attachment uses turn, top-level/Code Mode scope, recorded parent and real call ID. Duplicate identities within that scope, including reuse after completion, produce null rich attachments. Top-level and nested IDs do not collide. A Code Mode parent must be an unambiguous earlier recorded Code Mode call in the same turn; other ancestry remains unavailable. Preserve assistant boundaries, snapshot parts, public decisions and authoritative outcomes.
+
+Display events stay local-only and never enter provider tool-result replay/context. Existing tolerant unknown-event handling preserves readable histories without schema migration or personal-history rewriting. Reopen performs no provider generation or opportunistic filesystem scan.
 
 ## Privacy and decoder policy
 

@@ -69,6 +69,7 @@ struct PartialCommitError {
     message: String,
     metadata: serde_json::Value,
     paths: Vec<PathBuf>,
+    display: ToolResultDisplay,
 }
 
 impl std::fmt::Display for PartialCommitError {
@@ -172,6 +173,8 @@ fn commit_error(
     results: &[SectionCommitResult],
     index: usize,
     error: anyhow::Error,
+    mut diff: String,
+    mut diff_truncated: bool,
 ) -> PartialCommitError {
     let current_operation_completed = error
         .downcast_ref::<FilesystemMutationError>()
@@ -226,6 +229,23 @@ fn commit_error(
         .flat_map(|result| result.touched_paths.iter().cloned())
         .collect::<Vec<_>>();
     touched_paths.extend(current_paths);
+    // Only completed operations supply before/after evidence. An incomplete move
+    // may retain its source, so its attempted patch is not an applied diff.
+    if current_operation_committed && !diff_truncated {
+        diff_truncated = append_diff(
+            &mut diff,
+            &prepared[index].source,
+            prepared[index].dest.as_deref(),
+            &prepared[index].normalized,
+            if matches!(prepared[index].section.file_op, Some(FileOp::Remove)) {
+                ""
+            } else {
+                &prepared[index].after
+            },
+        );
+    } else if current_mutated && !current_operation_committed {
+        diff_truncated = true;
+    }
     let outcome = if canceled && changed == 0 {
         "canceled"
     } else if committed > 0 || current_mutated {
@@ -238,12 +258,16 @@ fn commit_error(
         metadata: json!({
             "outcome": outcome, "error_kind": error_kind,
             "sections": prepared.len(), "committed": committed, "changed": changed,
+            "diff_truncated": diff_truncated,
             "added": prepared[..index].iter().map(|item| item.added).sum::<usize>() + usize::from(current_mutated) * prepared[index].added,
             "removed": prepared[..index].iter().map(|item| item.removed).sum::<usize>() + usize::from(current_mutated) * prepared[index].removed,
             "stale_recovery": prepared.iter().take(index).any(is_stale_recovery) || (current_mutated && is_stale_recovery(&prepared[index])),
             "files": files, "touched_paths": touched_paths.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
         }),
         paths: touched_paths,
+        display: ToolResultDisplay {
+            edit_diff: (!diff.is_empty()).then(|| bounded_hash_edit_output(&diff)),
+        },
     }
 }
 
@@ -294,7 +318,10 @@ impl ToolRuntime {
                         success: false,
                         content: bounded_hash_edit_output(&error.to_string()),
                         metadata,
-                        display: ToolResultDisplay::default(),
+                        display: error
+                            .downcast_ref::<PartialCommitError>()
+                            .map(|failure| failure.display.clone())
+                            .unwrap_or_default(),
                     },
                     paths,
                 }
@@ -348,6 +375,7 @@ impl ToolRuntime {
                         message: error.to_string(),
                         metadata: stale_metadata(stale, section_count),
                         paths: Vec::new(),
+                        display: ToolResultDisplay::default(),
                     }));
                 }
                 return Err(error);
@@ -615,7 +643,12 @@ impl ToolRuntime {
         for (index, item) in prepared.iter().enumerate() {
             if let Err(error) = cancellation.check() {
                 return Err(anyhow::Error::new(commit_error(
-                    prepared, &results, index, error,
+                    prepared,
+                    &results,
+                    index,
+                    error,
+                    diff,
+                    diff_truncated,
                 )));
             }
             match self.commit_one_hash_edit(item, cancellation) {
@@ -626,14 +659,23 @@ impl ToolRuntime {
                             &item.source,
                             item.dest.as_deref(),
                             &item.normalized,
-                            &item.after,
+                            if matches!(item.section.file_op, Some(FileOp::Remove)) {
+                                ""
+                            } else {
+                                &item.after
+                            },
                         );
                     }
                     results.push(result);
                 }
                 Err(error) => {
                     return Err(anyhow::Error::new(commit_error(
-                        prepared, &results, index, error,
+                        prepared,
+                        &results,
+                        index,
+                        error,
+                        diff,
+                        diff_truncated,
                     )));
                 }
             }

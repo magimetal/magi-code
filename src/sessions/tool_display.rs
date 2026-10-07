@@ -17,17 +17,18 @@ pub(crate) struct AppliedPreview {
 }
 impl AppliedPreview {
     pub(crate) fn select(diff: &str, already_truncated: bool) -> Self {
+        // Redact multiline secrets before line/byte selection can cut their delimiters.
+        let safe_diff = sanitize_display_text(diff);
         let mut selected = Self {
             schema_version: 1,
             diff: String::new(),
             truncated: already_truncated,
         };
-        for (index, line) in diff.lines().enumerate() {
+        for (index, safe) in safe_diff.lines().enumerate() {
             if index == PREVIEW_LINES {
                 selected.truncated = true;
                 break;
             }
-            let safe = sanitize_display_text(line);
             let mut end = safe.len().min(1024);
             while !safe.is_char_boundary(end) {
                 end -= 1;
@@ -47,6 +48,11 @@ impl AppliedPreview {
             }
         }
         selected
+    }
+    pub(crate) fn apply(&self, result: &mut crate::tools::ToolResult) {
+        result.display.edit_diff = Some(self.diff.clone());
+        result.metadata["diff_truncated"] =
+            Value::Bool(self.truncated || result.metadata["diff_truncated"] == true);
     }
     pub(crate) fn into_value(self) -> Value {
         serde_json::to_value(self).expect("selected preview")
@@ -74,7 +80,7 @@ impl AppliedPreview {
 /// Unique result IDs, not adjacency, pair display records despite background writes.
 /// Ambiguous/duplicate previews are unavailable, never last-writer-wins.
 pub(crate) struct RecordedPreviews<'a> {
-    records: HashMap<(&'a str, &'a str), Option<(usize, &'a Value)>>,
+    records: HashMap<(&'a str, &'a str), Option<(usize, &'a SessionEvent)>>,
     result_ids: HashSet<(&'a str, &'a str)>,
     duplicates: HashSet<(&'a str, &'a str)>,
 }
@@ -108,7 +114,7 @@ impl<'a> RecordedPreviews<'a> {
                         .records
                         .entry(key)
                         .and_modify(|record| *record = None)
-                        .or_insert(Some((index, &event.payload["preview"])));
+                        .or_insert(Some((index, event)));
                 }
                 _ => {}
             }
@@ -128,19 +134,20 @@ impl<'a> RecordedPreviews<'a> {
         if self.duplicates.contains(&key) {
             return;
         }
-        let Some(Some((record_index, value))) = self.records.get(&key) else {
+        let Some(Some((record_index, record))) = self.records.get(&key) else {
             return;
         };
-        if *record_index <= index {
+        if *record_index <= index
+            || record.payload["parent_call_id"] != event.payload["parent_call_id"]
+            || record.payload["sequence"] != event.payload["sequence"]
+        {
             return;
         }
         if !matches!(result.tool_name.as_str(), "hash_edit" | "write") {
             return;
         }
-        if let Some(preview) = AppliedPreview::parse(value) {
-            result.display.edit_diff = Some(preview.diff);
-            result.metadata["diff_truncated"] =
-                Value::Bool(preview.truncated || result.metadata["diff_truncated"] == true);
+        if let Some(preview) = AppliedPreview::parse(&record.payload["preview"]) {
+            preview.apply(result);
         }
     }
 }

@@ -72,7 +72,38 @@ pub(crate) fn tool_result(
             name: result.tool_name.clone(),
             arguments: serde_json::json!({}),
         });
+    if call.name != result.tool_name
+        && !(crate::tools::ToolCapability::from_dispatch_name(&call.name).is_some()
+            && crate::tools::ToolCapability::from_dispatch_name(&call.name)
+                == crate::tools::ToolCapability::from_dispatch_name(&result.tool_name))
+    {
+        return Err("session replay warning: tool result name does not match call".into());
+    }
     Ok((call, result))
+}
+
+#[cfg(unix)]
+#[derive(Hash, PartialEq, Eq)]
+struct ToolIdentity {
+    nested: bool,
+    parent: Option<String>,
+    call_id: String,
+}
+#[cfg(unix)]
+impl ToolIdentity {
+    fn from_event(event: &SessionEvent, call_id: &str) -> Self {
+        let nested = matches!(
+            event.kind(),
+            Some(SessionEventKind::CodeModeToolCall | SessionEventKind::CodeModeToolResult)
+        );
+        Self {
+            nested,
+            parent: nested
+                .then(|| event.payload["parent_call_id"].as_str().map(str::to_owned))
+                .flatten(),
+            call_id: call_id.to_owned(),
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -87,8 +118,8 @@ struct Projection {
     terminal: bool,
     incomplete: bool,
     turn_partial: bool,
-    calls: std::collections::HashMap<String, crate::providers::ToolCall>,
-    tool_entries: std::collections::HashMap<String, usize>,
+    calls: std::collections::HashMap<ToolIdentity, crate::providers::ToolCall>,
+    tool_entries: std::collections::HashMap<ToolIdentity, usize>,
     reasoning_entries: std::collections::HashMap<(String, String), usize>,
 }
 
@@ -288,14 +319,15 @@ pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool
             Some(SessionEventKind::ToolCall | SessionEventKind::CodeModeToolCall) => {
                 projection.boundary();
                 let call = tool_call(event).ok_or("session_invalid")?;
+                let identity = ToolIdentity::from_event(event, &call.id);
                 let index = projection.push(
                     "activity",
                     &format!("{}: started", crate::output::tool_display_label(&call)),
                     true,
                 )?;
-                let activity = if let Some(&previous) = projection.tool_entries.get(&call.id) {
+                let activity = if let Some(&previous) = projection.tool_entries.get(&identity) {
                     projection.messages[previous].activity = None;
-                    None // Duplicate outstanding IDs have no unambiguous rich attachment.
+                    None // Duplicate turn-scoped IDs have no unambiguous rich attachment.
                 } else {
                     Some(HistoryActivity {
                         call: Some(event_index),
@@ -306,8 +338,10 @@ pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool
                     })
                 };
                 projection.messages[index].activity = activity;
-                projection.tool_entries.insert(call.id.clone(), index);
-                projection.calls.insert(call.id.clone(), call);
+                projection
+                    .tool_entries
+                    .insert(ToolIdentity::from_event(event, &call.id), index);
+                projection.calls.insert(identity, call);
             }
             Some(
                 SessionEventKind::ToolResult
@@ -315,9 +349,15 @@ pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool
                 | SessionEventKind::CodeModeToolResult,
             ) => {
                 projection.boundary();
+                let identity = ToolIdentity::from_event(event, text("call_id"));
+                let matched_calls = projection
+                    .calls
+                    .get(&identity)
+                    .map(|call| [(call.id.clone(), call.clone())].into_iter().collect())
+                    .unwrap_or_default();
                 let (call, result) =
-                    tool_result(event, &projection.calls).map_err(|_| "session_invalid")?;
-                projection.calls.remove(&call.id);
+                    tool_result(event, &matched_calls).map_err(|_| "session_invalid")?;
+                projection.calls.remove(&identity);
                 let summary = crate::output::tool_display_summary(&call, &result);
                 let text = format!(
                     "{}: {}",
@@ -328,20 +368,31 @@ pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool
                         "failed"
                     }
                 );
-                if let Some(index) = projection.tool_entries.remove(&call.id) {
+                let previous = projection.tool_entries.get(&identity).copied();
+                let duplicate = previous.is_some_and(|index| {
+                    projection.messages[index]
+                        .activity
+                        .as_ref()
+                        .is_none_or(|activity| activity.result.is_some())
+                });
+                if let Some(index) = previous.filter(|_| !duplicate) {
                     projection.replace(index, &text, false)?;
                     if let Some(activity) = &mut projection.messages[index].activity {
                         activity.result = Some(event_index);
                     }
                 } else {
                     let index = projection.push("activity", &text, false)?;
-                    projection.messages[index].activity = Some(HistoryActivity {
+                    if duplicate && let Some(previous) = previous {
+                        projection.messages[previous].activity = None;
+                    }
+                    projection.messages[index].activity = (!duplicate).then_some(HistoryActivity {
                         call: None,
                         result: Some(event_index),
                         turn: projection.turn_start,
                         interrupted: false,
                         task_index: None,
                     });
+                    projection.tool_entries.insert(identity, index);
                 }
             }
             Some(SessionEventKind::TurnStatus) => {

@@ -88,6 +88,13 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
                 )
             },
         ));
+        if let Some(diff) = detail.and_then(|detail| detail.applied_diff.as_deref()) {
+            diff_preview_start = Some(rows.len());
+            rows.extend(hash_edit_diff_preview(
+                diff,
+                metadata.is_some_and(|value| value["diff_truncated"] == true),
+            ));
+        }
         let title = committed.zip(sections).map_or_else(
             || "Hash Edit • partial".into(),
             |(committed, sections)| format!("Hash Edit • partial {committed}/{sections}"),
@@ -124,15 +131,9 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
             .unwrap_or_default();
         let mut rows = hash_edit_bounded_rows(operations);
         let title = hash_edit_success_title(files, added, removed);
-        let contains_delete = files.is_some_and(|files| {
-            files.iter().any(|file| {
-                file.get("operation").and_then(serde_json::Value::as_str) == Some("delete")
-            })
-        });
-        if !contains_delete
-            && added
-                .zip(removed)
-                .is_some_and(|(added, removed)| added.saturating_add(removed) > 0)
+        if added
+            .zip(removed)
+            .is_some_and(|(added, removed)| added.saturating_add(removed) > 0)
             && let Some(diff) = detail.and_then(|detail| detail.applied_diff.as_deref())
         {
             diff_preview_start = Some(rows.len());

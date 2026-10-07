@@ -79,11 +79,15 @@ pub(in crate::local_agent) fn project(
             && let Some(call_index) = source.call
             && let Some(id) = events[call_index].payload["id"].as_str()
         {
-            calls
-                .entry((source.turn, id))
-                .and_modify(|value| *value = None)
-                .or_insert(Some(index));
             by_event.insert(call_index, index);
+            if events[call_index].kind() == Some(SessionEventKind::ToolCall)
+                && events[call_index].payload["name"] == crate::code_mode::TOOL_NAME
+            {
+                calls
+                    .entry((source.turn, id))
+                    .and_modify(|value| *value = None)
+                    .or_insert(Some(index));
+            }
         }
     }
     let mut cards = Vec::with_capacity(messages.len());
@@ -189,7 +193,14 @@ pub(in crate::local_agent) fn project(
                 if event.kind() == Some(SessionEventKind::CodeModeToolCall) {
                     parents[index] = event.payload["parent_call_id"]
                         .as_str()
-                        .and_then(|parent| calls.get(&(source.turn, parent)).copied().flatten());
+                        .and_then(|parent| calls.get(&(source.turn, parent)).copied().flatten())
+                        .filter(|&parent| {
+                            messages[parent]
+                                .activity
+                                .as_ref()
+                                .and_then(|source| source.call)
+                                .is_some_and(|parent_call| parent_call < call_index)
+                        });
                     if parents[index].is_none() {
                         card["parent_state"] = json!("missing");
                         omit(&mut card, "ancestry", "missing_source", None);
