@@ -16,6 +16,7 @@ struct Entry {
     name: String,
     parent: Option<String>,
     task: bool,
+    task_total: Option<usize>,
     finished: bool,
     result_outcome: Option<String>,
     card: Value,
@@ -51,22 +52,27 @@ impl Cards {
                 if self.indices.contains_key(id.as_str()) || self.excluded.contains(id.as_str()) {
                     return Ok(());
                 }
+                if id.as_str().len() > 1024
+                    || parent_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_str().len() > 1024)
+                {
+                    return Err(RunFailure("content_limit").into());
+                }
                 let kind_name = match kind {
                     ActivityKind::Tool => "tool",
                     ActivityKind::SubagentBatch | ActivityKind::SubagentTask => "subagent",
                     ActivityKind::Compaction => "compaction",
                     _ => {
+                        if self.excluded.len() == CARDS_PER_RUN {
+                            return Err(RunFailure("content_limit").into());
+                        }
                         self.excluded.insert(id.0);
-                        self.refresh_hierarchy();
-                        return self.emit_related(events, self.entries.len());
+                        let related = self.refresh_hierarchy(None);
+                        return self.emit_related(events, self.entries.len(), related);
                     }
                 };
-                if self.entries.len() == CARDS_PER_RUN
-                    || id.as_str().len() > 1024
-                    || parent_id
-                        .as_ref()
-                        .is_some_and(|id| id.as_str().len() > 1024)
-                {
+                if self.entries.len() == CARDS_PER_RUN {
                     return Err(RunFailure("content_limit").into());
                 }
                 let index = self.entries.len();
@@ -95,6 +101,7 @@ impl Cards {
                     name: super::sink::summary_text(&metadata.label),
                     parent: parent_id.map(|id| id.0),
                     task: kind == ActivityKind::SubagentTask,
+                    task_total: None,
                     finished: false,
                     result_outcome: None,
                     card,
@@ -105,9 +112,9 @@ impl Cards {
                 });
                 self.base(events, index, "started")?;
                 // Resolve children that arrived first; never guess ancestry from slash paths.
-                self.refresh_hierarchy();
+                let related = self.refresh_hierarchy(None);
                 self.emit(events, index, true)?;
-                self.emit_related(events, index)?;
+                self.emit_related(events, index, related)?;
                 return Ok(());
             }
             ActivityEvent::Finished { id, status, .. } => {
@@ -171,6 +178,12 @@ impl Cards {
                             (detail.tool_name.as_ref() == crate::code_mode::TOOL_NAME)
                                 .then_some(crate::code_mode::TOOL_NAME)
                         });
+                if entry.protection_tool_name == Some("subagents") {
+                    entry.task_total = detail.params["tasks"]
+                        .as_array()
+                        .filter(|tasks| tasks.len() <= crate::subagents::MAX_SUBAGENT_TASKS)
+                        .map(Vec::len);
+                }
                 tool_cards::project_detail(&mut entry.card, &detail, !entry.terminal_sent);
                 if !entry.finished {
                     if let Some(outcome) = entry.card["outcome"].as_str() {
@@ -235,15 +248,15 @@ impl Cards {
             | ActivityEvent::UsageUpdate { .. }
             | ActivityEvent::FastObservation { .. } => return Ok(()),
         };
-        self.refresh_hierarchy();
+        let related = self.refresh_hierarchy(Some(index));
         self.emit(events, index, authoritative)?;
-        self.emit_related(events, index)
+        self.emit_related(events, index, related)
     }
     fn base(&self, events: &Events, index: usize, state: &str) -> anyhow::Result<()> {
         let entry = &self.entries[index];
         events.emit("activity", json!({"activity_id":entry.id,"kind":entry.kind,"state":state,"name":entry.name,"summary":state}), true)
     }
-    fn refresh_hierarchy(&mut self) {
+    fn refresh_hierarchy(&mut self, changed: Option<usize>) -> Vec<usize> {
         // Eight-edge walk also rejects cycles and parents arriving with excessive depth.
         let mut parents = Vec::with_capacity(self.entries.len());
         let mut tasks = Vec::with_capacity(self.entries.len());
@@ -299,7 +312,15 @@ impl Cards {
                 children[*parent].push(child);
             }
         }
+        let mut related = Vec::new();
         for index in 0..self.entries.len() {
+            if let Some(changed) = changed
+                && index != changed
+                && parents[changed] != Some(index)
+            {
+                continue;
+            }
+            related.push(index);
             let child_rows = children[index].iter().take(32).map(|&child_index| {
                 let child = &self.entries[child_index];
                 json!({"activity_id":child.id,"task_id":tasks[child_index],"title":child.card["title"],"state":child.card["state"],"outcome":child.card["outcome"],"changes":child.card["changes"]})
@@ -349,13 +370,16 @@ impl Cards {
                     );
                 }
             }
-            if entry.kind == "subagent" && !task_children.is_empty() {
+            if entry.card["tool_kind"] == "subagent"
+                && (entry.task_total.is_some() || !task_children.is_empty())
+            {
                 entry.card["blocks"]
                     .as_array_mut()
                     .unwrap()
                     .retain(|block| block["type"] != "progress");
                 if entry.card["blocks"].as_array().unwrap().len() < 16 {
-                    entry.card["blocks"].as_array_mut().unwrap().push(json!({"type":"progress","label":"Tasks finished","completed":tasks_finished,"total":null,"unit":"items"}));
+                    let total = entry.task_total.filter(|total| tasks_finished <= *total);
+                    entry.card["blocks"].as_array_mut().unwrap().push(json!({"type":"progress","label":"Tasks finished","completed":tasks_finished,"total":total,"unit":"items"}));
                 } else {
                     tool_cards::omit(&mut entry.card, "progress", "size_limit", None);
                 }
@@ -375,10 +399,16 @@ impl Cards {
             }
             self.retained_bytes = self.retained_bytes - previous + tool_cards::bytes(&entry.card);
         }
+        related
     }
-    fn emit_related(&mut self, events: &Events, changed: usize) -> anyhow::Result<()> {
+    fn emit_related(
+        &mut self,
+        events: &Events,
+        changed: usize,
+        related: Vec<usize>,
+    ) -> anyhow::Result<()> {
         // Hierarchy changes can resolve earlier children. Equal snapshots emit nothing.
-        for index in 0..self.entries.len() {
+        for index in related {
             if index != changed {
                 self.emit(events, index, false)?;
             }
@@ -474,7 +504,7 @@ impl Cards {
                 // Run completion/requested cancellation does not prove tool completion or rollback.
             }
         }
-        self.refresh_hierarchy();
+        self.refresh_hierarchy(None);
         for index in 0..self.entries.len() {
             self.emit(events, index, true)?;
         }

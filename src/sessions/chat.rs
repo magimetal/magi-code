@@ -16,6 +16,17 @@ pub(crate) struct ChatMessage {
     pub(crate) kind: &'static str,
     pub(crate) text: String,
     pub(crate) partial: bool,
+    pub(crate) activity: Option<HistoryActivity>,
+}
+
+#[cfg(unix)]
+#[derive(Debug, Clone)]
+pub(crate) struct HistoryActivity {
+    pub(crate) call: Option<usize>,
+    pub(crate) result: Option<usize>,
+    pub(crate) turn: usize,
+    pub(crate) interrupted: bool,
+    pub(crate) task_index: Option<usize>,
 }
 
 /// Some older providers recorded a cumulative output after tool-separated chunks.
@@ -99,6 +110,7 @@ impl Projection {
             kind,
             text,
             partial,
+            activity: None,
         });
         Ok(index)
     }
@@ -174,6 +186,12 @@ impl Projection {
                 }
             }
         }
+        for message in &mut self.messages[self.turn_start..] {
+            if let Some(activity) = &mut message.activity {
+                activity.interrupted =
+                    activity.result.is_none() && (self.terminal || !self.has_output);
+            }
+        }
         self.current = None;
         self.prior.clear();
         self.calls.clear();
@@ -191,7 +209,7 @@ impl Projection {
 #[cfg(unix)]
 pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool), &'static str> {
     let mut projection = Projection::default();
-    for event in events {
+    for (event_index, event) in events.iter().enumerate() {
         let text = |key| {
             event
                 .payload
@@ -275,6 +293,19 @@ pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool
                     &format!("{}: started", crate::output::tool_display_label(&call)),
                     true,
                 )?;
+                let activity = if let Some(&previous) = projection.tool_entries.get(&call.id) {
+                    projection.messages[previous].activity = None;
+                    None // Duplicate outstanding IDs have no unambiguous rich attachment.
+                } else {
+                    Some(HistoryActivity {
+                        call: Some(event_index),
+                        result: None,
+                        turn: projection.turn_start,
+                        interrupted: false,
+                        task_index: None,
+                    })
+                };
+                projection.messages[index].activity = activity;
                 projection.tool_entries.insert(call.id.clone(), index);
                 projection.calls.insert(call.id.clone(), call);
             }
@@ -299,8 +330,18 @@ pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool
                 );
                 if let Some(index) = projection.tool_entries.remove(&call.id) {
                     projection.replace(index, &text, false)?;
+                    if let Some(activity) = &mut projection.messages[index].activity {
+                        activity.result = Some(event_index);
+                    }
                 } else {
-                    projection.push("activity", &text, false)?;
+                    let index = projection.push("activity", &text, false)?;
+                    projection.messages[index].activity = Some(HistoryActivity {
+                        call: None,
+                        result: Some(event_index),
+                        turn: projection.turn_start,
+                        interrupted: false,
+                        task_index: None,
+                    });
                 }
             }
             Some(SessionEventKind::TurnStatus) => {

@@ -1,4 +1,14 @@
 //! Schema-1 display DTO selection. Internal detail is consumed, never retained or serialized.
+pub(super) mod history;
+
+pub(super) fn descriptor() -> serde_json::Value {
+    serde_json::json!({"schema_version":1,"event":"tool.card","history_field":"tool_card","snapshot_parts":1,
+        "card_bytes":16384,"core_bytes":2048,"cards_per_run":4096,"snapshots_per_run":16384,
+        "run_snapshot_bytes":33554432,"retained_card_bytes":8388608,"blocks_per_card":16,
+        "rows_per_block":32,"diff_lines_per_block":128,"children_per_block":32,"children_depth":8,
+        "string_bytes":1024,"title_bytes":256,"metadata_bytes":512,"preview_bytes":4096})
+}
+
 use crate::output::{
     ActivityStatus, ToolActivityDetail,
     tool_card::{

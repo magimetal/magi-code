@@ -10,7 +10,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Add explicitly negotiated local-agent `session.discover` with bounded incremental, provisional pages and final inventory validation; retain `session.list` schemas/limits (#859).
 - Add provider-scoped cached catalog diagnostics, deliberate single-provider `model.refresh`, and request-scoped `operation.cancel`; preserve enabled-model allowlist, cached choices on remote failure and selection preferences (#859).
-- Stage bounded local-agent rich live cards using shared safe projection, opaque hierarchy, precise outcomes, retained late detail and reserved terminal delivery budgets; keep `tool.cards` rejected until saved-history support and acceptance observations are complete (#864).
+- Add explicitly negotiated bounded local-agent live and saved tool cards with opaque hierarchy, precise outcomes, retained final detail and reserved terminal delivery budgets; preserve base-client capability lists and wire shapes (#864).
+- Persist bounded sanitized applied previews separately from provider-visible tool results and hydrate them in saved local-agent cards and Mission Control; retain unavailable detail when previews were not recorded (#864, prerequisites for #865).
 
 ### Changed
 

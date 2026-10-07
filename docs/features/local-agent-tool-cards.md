@@ -2,11 +2,11 @@
 
 ## Status and scope
 
-This is the normative implementation contract for issue [#862](https://github.com/magimetal/magi-code/issues/862). `tool.cards` remains unavailable: current backends reject it during initialization. Live projection is staged internally by #864; advertisement must wait for saved projection (#865) and the required acceptance observations. Delivery owners and evidence limits: [tool-card handoff](local-agent-tool-cards-handoff.md).
+`tool.cards` enables schema-1 live snapshots and immutable saved cards after explicit initialization negotiation. The contract originated in issue [#862](https://github.com/magimetal/magi-code/issues/862); implementation and bounded process observations accompany [#864](https://github.com/magimetal/magi-code/issues/864). Delivery ownership and evidence limits: [tool-card handoff](local-agent-tool-cards-handoff.md).
 
 The extension enhances display of existing activities, never provider execution, tool permissions or approval routing. It uses a shared safe backend projection, independent of Mission Control's private Rust types. No raw `ToolActivityDetail`, `TranscriptCard`, tool-result endpoint or arbitrary metadata passthrough. [Version-1 envelopes, admission and transport limits](local-agent-protocol.md) remain authoritative.
 
-Backend meaning and source selection use [shared tool-card projection](tool-card-projection.md). `src/local_agent/tool_cards.rs` converts selected facts into schema-1 display objects; `turns/cards.rs` owns bounded live identities, hierarchy, revisions and drain finalization. Neither module makes the extension available without the complete negotiated live/saved contract.
+Backend meaning and source selection use [shared tool-card projection](tool-card-projection.md). `src/local_agent/tool_cards.rs` converts selected facts into schema-1 objects; `turns/cards.rs` owns bounded live identities, hierarchy, revisions and drain finalization; `tool_cards/history.rs` selects saved facts and remaps relationships into the immutable history revision. Negotiation admits both projections together.
 
 ## Negotiation and advertisement
 

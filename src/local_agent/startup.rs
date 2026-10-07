@@ -24,6 +24,7 @@ pub(super) struct RuntimeContext {
     pub(super) catalog: Option<super::catalog::Snapshot>,
     pub(super) selection_revision: String,
     pub(super) selection_details: serde_json::Value,
+    pub(super) rich_cards: bool,
 }
 
 pub(super) struct StartupResult {
@@ -98,6 +99,7 @@ impl StartupResult {
                 catalog: None,
                 selection_revision,
                 selection_details,
+                rich_cards: false,
             })
         })();
         loaded.result = result;

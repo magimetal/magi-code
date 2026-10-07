@@ -309,8 +309,8 @@ impl AgentOutputSink for Sink {
             return Ok(());
         }
         self.persisted = true;
-        let snapshot =
-            super::super::sessions::Snapshot::read(&self.session).map_err(super::RunFailure)?;
+        let snapshot = super::super::sessions::Snapshot::read(&self.session, false)
+            .map_err(super::RunFailure)?;
         let (message_id, revision) = snapshot
             .input_identity()
             .ok_or(super::RunFailure("session_invalid"))?;

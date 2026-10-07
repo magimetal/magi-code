@@ -499,13 +499,21 @@ pub(crate) fn execute_tool_call(
         "enforced": enforcement.unwrap_or(false),
         "result_id": result_id,
     });
+    let display_id = result
+        .display
+        .edit_diff
+        .as_ref()
+        .map(|_| uuid::Uuid::new_v4().to_string());
     // Persist execution evidence before network work, cancellation, or display.
     session_persistence.record_required(
         SessionEventKind::ToolResult,
-        json!({"call_id": call.id.clone(), "result": result.clone(),
+        json!({"call_id": call.id.clone(), "result": result.clone(), "display_id":display_id,
             "changed_paths": dispatch_outcome.changed_paths,
             "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
     )?;
+    if let Some(display_id) = &display_id {
+        session_persistence.record_applied_preview(display_id, &result, output_sink)?;
+    }
     let mut dispatch_context_items = Vec::new();
     for payload in context_payloads {
         session_persistence
