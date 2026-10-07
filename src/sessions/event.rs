@@ -15,6 +15,7 @@ pub(crate) enum SessionEventKind {
     ToolResult,
     ToolResultAssessment,
     ToolDisplayResult,
+    ToolAppliedPreview,
     CodeModeToolCall,
     CodeModeToolResult,
     CodeModeContext,
@@ -54,6 +55,7 @@ impl SessionEventKind {
             Self::ToolResult => "tool_result",
             Self::ToolResultAssessment => "tool_result_assessment",
             Self::ToolDisplayResult => "tool_display_result",
+            Self::ToolAppliedPreview => "tool_applied_preview",
             Self::CodeModeToolCall => "code_mode_tool_call",
             Self::CodeModeToolResult => "code_mode_tool_result",
             Self::CodeModeContext => "code_mode_context",
@@ -93,6 +95,7 @@ impl SessionEventKind {
             "tool_result" => Some(Self::ToolResult),
             "tool_result_assessment" => Some(Self::ToolResultAssessment),
             "tool_display_result" => Some(Self::ToolDisplayResult),
+            "tool_applied_preview" => Some(Self::ToolAppliedPreview),
             "code_mode_tool_call" => Some(Self::CodeModeToolCall),
             "code_mode_tool_result" => Some(Self::CodeModeToolResult),
             "code_mode_context" => Some(Self::CodeModeContext),
@@ -127,6 +130,7 @@ impl SessionEventKind {
             self,
             Self::HookDiagnostic
                 | Self::ToolDisplayResult
+                | Self::ToolAppliedPreview
                 | Self::CodeModeToolCall
                 | Self::CodeModeToolResult
                 | Self::CodeModeContext

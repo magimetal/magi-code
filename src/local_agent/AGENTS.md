@@ -13,6 +13,7 @@ Owns pipe transport, admitted startup, session attachment and streamed turns. No
 | Read-only workspace session discovery | `discovery.rs`, `discovery/incremental.rs`; safe durable inventory: `../sessions/discovery.rs` |
 | Cached model options / explicit refresh / session-only selection | `catalog.rs`, `selection.rs`; validation and refresh: `../model_catalog/{cache,refresh}.rs` |
 | Runner bridge, events and approvals | `turns.rs`, `turns/` |
+| Negotiated schema-1 display / live identities / saved selection | `tool_cards.rs`, `turns/cards.rs`, `tool_cards/history.rs` |
 | Durable usage | `../sessions/usage_recorder.rs` |
 
 ## Local contracts
@@ -28,3 +29,4 @@ Owns pipe transport, admitted startup, session attachment and streamed turns. No
 - Catalog reads remain cache-only; bound reads, model counts, labels, provider status and pages. Negotiate `model.catalog.status`, `model.refresh`, `operation.cancel` explicitly, with extension limits separate from unchanged `session.list` limits. Refresh one provider through shared auth/discovery/enrichment and atomic validated cache writes; never alter enabled IDs or preferences. Invalidate catalog guards on every admitted refresh; retain previous cache on remote failure and check cancellation before writes. Selection requires exact attachment plus selection/catalog revisions, normal admission and full effort validation; durable owned preferences append precedes config replacement. Never persist global/project selection or replay input. Keep/default/set effort objects reject extraneous fields.
 - Best-effort deltas may drop; authoritative content must reconcile or fail visibly. Accepted content and critical-event waits remain bounded. Preserve shared usage recording rather than relying on event delivery.
 - Approvals are run-scoped, first-reply-wins, expire and default deny. They cannot bypass global MCP startup approvals. Cancellation never promises rollback.
+- `tool.cards` explicitly negotiates both live and saved projections. Only rich requests gain the seventeenth capability, descriptor, events and first-part activity field. Retain selected wire facts rather than raw detail and reserve initial/terminal cores. Preserve precise outcomes, partial effects and public decisions; unresolved drain outcomes stay unknown. Keep snapshots critical; never bypass admission or silently drop authoritative facts. Saved cards use exact event attachments, bounded incremental selection and escaped whole-entry budgets before freezing revisions.

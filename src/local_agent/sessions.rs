@@ -108,6 +108,8 @@ struct Entry {
     partial: bool,
     part: usize,
     last_part: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_card: Option<Value>,
 }
 pub(super) struct Snapshot {
     revision: String,
@@ -116,12 +118,13 @@ pub(super) struct Snapshot {
     fingerprint: ([u8; 32], usize),
     complete: bool,
     invalidated: bool,
+    rich_cards: bool,
     generation: u64,
     file_present: bool,
 }
 
 impl Snapshot {
-    pub(super) fn read(session: &Session) -> Result<Self, &'static str> {
+    pub(super) fn read(session: &Session, rich_cards: bool) -> Result<Self, &'static str> {
         let (read, stats) = session
             .read_events_tolerant_bounded_with_stats(
                 crate::context::REPLAY_JSONL_MAX_LINES,
@@ -136,6 +139,7 @@ impl Snapshot {
             &read.events,
             (stats.content_digest, stats.bytes_read),
             session.replay_generation(),
+            rich_cards,
         )?;
         snapshot.file_present = session.path().exists();
         Ok(snapshot)
@@ -151,8 +155,32 @@ impl Snapshot {
         events: &[crate::sessions::SessionEvent],
         fingerprint: ([u8; 32], usize),
         generation: u64,
+        rich_cards: bool,
     ) -> Result<Self, &'static str> {
         let (messages, complete) = chat::project(events)?;
+        let messages = if rich_cards {
+            super::tool_cards::history::expand_tasks(events, messages)?
+        } else {
+            messages
+        };
+        let ids: Vec<_> = messages
+            .iter()
+            .map(|_| uuid::Uuid::new_v4().to_string())
+            .collect();
+        let mut cards = if rich_cards {
+            let summary_bytes = Self::summary_bytes(&messages, &ids)?;
+            let available = chat::CHAT_MAX_BYTES
+                .checked_sub(summary_bytes)
+                .ok_or("history_limit")?;
+            // Summary measurement already includes four bytes for each nullable card.
+            let null_bytes = 4 * messages
+                .iter()
+                .filter(|message| message.activity.is_some())
+                .count();
+            super::tool_cards::history::project(events, &messages, &ids, available + null_bytes)?
+        } else {
+            vec![None; messages.len()]
+        };
         let mut snapshot = Self {
             revision: uuid::Uuid::new_v4().to_string(),
             entries: Vec::new(),
@@ -162,61 +190,101 @@ impl Snapshot {
             invalidated: false,
             generation,
             file_present: fingerprint.1 > 0,
+            rich_cards,
         };
         let mut total_bytes = 2;
         let mut page_bytes = 512;
         let mut page_start = 0;
-        for message in messages {
+        for (message_index, message) in messages.into_iter().enumerate() {
             let text = crate::output::sanitize_display_text(&message.text);
             let message = chat::ChatMessage { text, ..message };
-            let message_id = uuid::Uuid::new_v4().to_string();
-            // Account for JSON escaping as well as raw UTF-8. Every chunk fits a page.
-            let mut start = 0;
-            let mut encoded_bytes = 0;
-            let mut part = 0;
-            for (offset, character) in message.text.char_indices() {
-                let cost = serde_json::to_string(&character.to_string())
+            let message_id = ids[message_index].clone();
+            let mut card = rich_cards
+                .then(|| cards[message_index].take().unwrap_or(Value::Null))
+                .filter(|_| message.kind == "activity");
+            let mut parts = Self::text_parts(&message.text).enumerate().peekable();
+            while let Some((part, text)) = parts.next() {
+                snapshot.push(
+                    Entry {
+                        message_id: message_id.clone(),
+                        kind: message.kind,
+                        text: text.to_owned(),
+                        partial: message.partial,
+                        part,
+                        last_part: parts.peek().is_none(),
+                        tool_card: if part == 0 { card.take() } else { None },
+                    },
+                    &mut total_bytes,
+                    &mut page_bytes,
+                    &mut page_start,
+                )?;
+            }
+        }
+        snapshot.pages.push(page_start..snapshot.entries.len());
+        Ok(snapshot)
+    }
+
+    fn summary_bytes(
+        messages: &[chat::ChatMessage],
+        ids: &[String],
+    ) -> Result<usize, &'static str> {
+        let mut bytes = 2;
+        let mut entries = 0;
+        for (index, message) in messages.iter().enumerate() {
+            let text = crate::output::sanitize_display_text(&message.text);
+            let mut parts = Self::text_parts(&text).enumerate().peekable();
+            while let Some((part, text)) = parts.next() {
+                let entry = Entry {
+                    message_id: ids[index].clone(),
+                    kind: message.kind,
+                    text: text.to_owned(),
+                    partial: message.partial,
+                    part,
+                    last_part: parts.peek().is_none(),
+                    tool_card: (part == 0 && message.kind == "activity").then_some(Value::Null),
+                };
+                bytes += serde_json::to_vec(&entry)
                     .map_err(|_| "content_limit")?
+                    .len()
+                    + 1;
+                entries += 1;
+                if bytes > chat::CHAT_MAX_BYTES || entries > chat::CHAT_MAX_ENTRIES {
+                    return Err("history_limit");
+                }
+            }
+        }
+        Ok(bytes)
+    }
+
+    fn text_parts(text: &str) -> impl Iterator<Item = &str> {
+        let mut characters = text.char_indices().peekable();
+        let mut start = 0;
+        let mut finished = false;
+        std::iter::from_fn(move || {
+            if finished {
+                return None;
+            }
+            let mut end = start;
+            let mut encoded_bytes = 0;
+            while let Some(&(offset, character)) = characters.peek() {
+                let cost = serde_json::to_string(&character.to_string())
+                    .expect("JSON character")
                     .len()
                     - 2;
                 if offset - start + character.len_utf8() > CHUNK_BYTES
                     || encoded_bytes + cost > 12_000
                 {
-                    snapshot.push(
-                        Entry {
-                            message_id: message_id.clone(),
-                            kind: message.kind,
-                            text: message.text[start..offset].to_owned(),
-                            partial: message.partial,
-                            part,
-                            last_part: false,
-                        },
-                        &mut total_bytes,
-                        &mut page_bytes,
-                        &mut page_start,
-                    )?;
-                    start = offset;
-                    encoded_bytes = 0;
-                    part += 1;
+                    break;
                 }
+                characters.next();
                 encoded_bytes += cost;
+                end = offset + character.len_utf8();
             }
-            snapshot.push(
-                Entry {
-                    message_id,
-                    kind: message.kind,
-                    text: message.text[start..].to_owned(),
-                    partial: message.partial,
-                    part,
-                    last_part: true,
-                },
-                &mut total_bytes,
-                &mut page_bytes,
-                &mut page_start,
-            )?;
-        }
-        snapshot.pages.push(page_start..snapshot.entries.len());
-        Ok(snapshot)
+            finished = characters.peek().is_none();
+            let part = &text[start..end];
+            start = end;
+            Some(part)
+        })
     }
 
     fn push(
@@ -324,7 +392,7 @@ impl Attachment {
             .history_bytes()
             .map_err(|_| "session_invalid")?
             > 0;
-        self.snapshot = Snapshot::read(&self.session)?;
+        self.snapshot = Snapshot::read(&self.session, self.snapshot.rich_cards)?;
         Ok(())
     }
     pub(super) fn revision(&self) -> &str {
@@ -467,8 +535,12 @@ impl RuntimeContext {
             self.launch.config.clone()
         };
         let fingerprint = (stats.content_digest, stats.bytes_read);
-        let mut snapshot =
-            Snapshot::from_events(&read.events, fingerprint, session.replay_generation())?;
+        let mut snapshot = Snapshot::from_events(
+            &read.events,
+            fingerprint,
+            session.replay_generation(),
+            self.rich_cards,
+        )?;
         snapshot.file_present = durable;
         if session
             .content_fingerprint_bounded(crate::context::REPLAY_JSONL_MAX_BYTES)

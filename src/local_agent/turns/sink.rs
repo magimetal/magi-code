@@ -30,6 +30,8 @@ pub(super) struct Events {
     run_id: String,
     pub(super) stopped: Arc<AtomicBool>,
     pub(super) failed: Arc<AtomicBool>,
+    rich_cards: bool,
+    input_persisted: Arc<AtomicBool>,
 }
 impl Events {
     pub(super) fn new(
@@ -37,6 +39,7 @@ impl Events {
         cancel: Arc<AtomicBool>,
         session_id: String,
         run_id: String,
+        rich_cards: bool,
     ) -> Self {
         Self {
             sender,
@@ -46,6 +49,8 @@ impl Events {
             run_id,
             stopped: Arc::new(AtomicBool::new(false)),
             failed: Arc::new(AtomicBool::new(false)),
+            rich_cards,
+            input_persisted: Arc::new(AtomicBool::new(false)),
         }
     }
     pub(super) fn cancel(&self) {
@@ -128,6 +133,7 @@ struct ActivityProjection {
     entries: HashMap<String, (String, &'static str, String)>,
     seen: std::collections::HashSet<String>,
     closed: bool,
+    cards: Option<super::cards::Cards>,
 }
 impl ActivityProjection {
     fn admit(&mut self, event: &ActivityEvent) -> anyhow::Result<bool> {
@@ -147,6 +153,12 @@ impl ActivityProjection {
         Ok(true)
     }
     fn project(&mut self, events: &Events, event: ActivityEvent) -> anyhow::Result<()> {
+        if let Some(cards) = &mut self.cards {
+            if !events.input_persisted.load(Ordering::SeqCst) {
+                return Err(super::RunFailure("persistence_failed").into());
+            }
+            return cards.project(events, event);
+        }
         match event {
             ActivityEvent::Started {
                 id, kind, metadata, ..
@@ -210,12 +222,16 @@ impl Sink {
             cwd,
             Arc::new(Mutex::new(SessionUsageLedger::default())),
         ));
+        let activity = ActivityProjection {
+            cards: events.rich_cards.then(super::cards::Cards::default),
+            ..Default::default()
+        };
         Self {
             events,
             session,
             approvals,
             usage,
-            activity: Default::default(),
+            activity: Arc::new(Mutex::new(activity)),
             degraded: Arc::new(AtomicBool::new(false)),
             persisted: false,
             segments: Vec::new(),
@@ -271,6 +287,14 @@ impl Sink {
         for index in 0..self.segments.len() {
             self.reconcile(index, partial)?;
         }
+        if let Some(cards) = &mut self
+            .activity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cards
+        {
+            cards.finish(&self.events)?;
+        }
         Ok(())
     }
     fn record_usage(&self, event: &ActivityEvent) {
@@ -285,8 +309,8 @@ impl AgentOutputSink for Sink {
             return Ok(());
         }
         self.persisted = true;
-        let snapshot =
-            super::super::sessions::Snapshot::read(&self.session).map_err(super::RunFailure)?;
+        let snapshot = super::super::sessions::Snapshot::read(&self.session, false)
+            .map_err(super::RunFailure)?;
         let (message_id, revision) = snapshot
             .input_identity()
             .ok_or(super::RunFailure("session_invalid"))?;
@@ -295,6 +319,7 @@ impl AgentOutputSink for Sink {
             json!({"message_id":message_id,"durable":true,"revision":revision}),
             true,
         )?;
+        self.events.input_persisted.store(true, Ordering::SeqCst);
         Ok(())
     }
     fn persistence_degraded(&mut self) {
@@ -325,6 +350,9 @@ impl AgentOutputSink for Sink {
         Ok(())
     }
     fn activity_event(&mut self, event: ActivityEvent) -> anyhow::Result<()> {
+        if self.events.rich_cards && matches!(event, ActivityEvent::Started { .. }) {
+            self.boundary()?;
+        }
         let mut activity = self.activity.lock().unwrap_or_else(|e| e.into_inner());
         if !activity.admit(&event)? {
             return Ok(());
@@ -388,7 +416,38 @@ impl AgentOutputSink for Sink {
                 self.segments[index].text = output;
                 self.reconcile(index, true)
             }
-            OutputEvent::ToolStarted { .. } => self.boundary(),
+            OutputEvent::ToolStarted { call, label } => {
+                self.boundary()?;
+                if self.events.rich_cards {
+                    self.activity_event(ActivityEvent::ToolStartedDetail {
+                        id: crate::output::ActivityId::new(call.id.clone()),
+                        detail: crate::output::tool_display::tool_activity_detail_pending(
+                            &call,
+                            label,
+                            crate::output::pending_activity_status(&call),
+                        ),
+                    })?;
+                }
+                Ok(())
+            }
+            OutputEvent::ToolResult {
+                call,
+                result,
+                summary,
+                ..
+            } if self.events.rich_cards => self.activity_event(ActivityEvent::ToolResultDetail {
+                id: crate::output::ActivityId::new(call.id.clone()),
+                detail: crate::output::tool_display::tool_activity_detail(
+                    &call,
+                    &result,
+                    summary.label.clone(),
+                    if result.success {
+                        ActivityStatus::Success
+                    } else {
+                        ActivityStatus::Failed
+                    },
+                ),
+            }),
             OutputEvent::Diagnostic { message, .. } => {
                 self.events.diagnostic("execution_notice", &message)
             }

@@ -12,6 +12,7 @@ Durable JSONL events, bounded reads, metadata, scope, retention and export.
 | IDs, tolerant reads, append outcomes | `read.rs`, `write.rs` |
 | Usage and preferences | `usage.rs`, `usage_recorder.rs`, `preferences.rs` |
 | Neutral presentation/history hydration helpers | `chat.rs`; wire pages: `../local_agent/sessions.rs` |
+| Prospective display-only applied previews | `tool_display.rs`; persistence: `../agent/session_persistence.rs` |
 | Sidecars, retention and worktree scope | `metadata.rs`, `prune.rs`, `scope.rs` |
 | Preparation/export | `store.rs`, `export.rs`, `export/{discovery,archive}.rs` |
 | Rewind forks and retained-prefix checkpoints | `rewind.rs`, `effects.rs`, `task_scope.rs` |
@@ -29,3 +30,4 @@ Durable JSONL events, bounded reads, metadata, scope, retention and export.
 - `effects.rs` folds removed-prefix structured mutation evidence into bounded `execution_effects`. Restores/clean diffs/model summaries cannot erase observations; legacy missing evidence is incomplete and shell calls do not prove writes.
 - `task_scope.rs` retains original delegated input and acknowledged steering outside summaries. Fold only removed prefixes into versioned checkpoints; missing/invalid required policy blocks execution. Scope caches are derived; validate steering before required append and update only after success.
 - Rewind copies ordered prefix before retained prompt into a new fork, remaps top-level session IDs and uses durable batches; never truncates source JSONL. Preserve event-count cutoffs and aggregate prompt numbering. Unsent rewind prompts remain local diagnostic metadata.
+- `tool_applied_preview` stores sanitized bounded display data after its execution result. Unique result display IDs, not adjacency or call-name guesses, join records. Duplicate/malformed previews stay unavailable. Hydration is display-only; preserve provider replay exclusion, owned append budgets, degraded persistence and required execution evidence.

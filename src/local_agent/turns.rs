@@ -1,5 +1,6 @@
 //! One normal-runner worker and bounded run-scoped protocol events.
 mod approvals;
+mod cards;
 mod sink;
 use super::startup::RuntimeContext;
 use crate::sessions::Session;
@@ -66,6 +67,7 @@ impl TurnWorker {
     pub(super) fn start(
         runtime: RuntimeContext,
         prompt: String,
+        rich_cards: bool,
     ) -> Result<Self, (Box<RuntimeContext>, &'static str)> {
         let session_id = runtime
             .attachment
@@ -82,6 +84,7 @@ impl TurnWorker {
             Arc::clone(&cancel),
             session_id.clone(),
             run_id.clone(),
+            rich_cards,
         );
         let approvals = Arc::new(approvals::Approvals::default());
         let owned_events = events.clone();

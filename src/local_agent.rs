@@ -10,6 +10,8 @@ mod sessions;
 #[cfg(unix)]
 mod startup;
 #[cfg(unix)]
+mod tool_cards;
+#[cfg(unix)]
 mod transport;
 #[cfg(unix)]
 mod turns;
@@ -255,7 +257,7 @@ impl Connection {
         if params
             .required_capabilities
             .iter()
-            .any(|name| !CAPABILITIES.contains(&name.as_str()))
+            .any(|name| name != "tool.cards" && !CAPABILITIES.contains(&name.as_str()))
         {
             return Err("unsupported_capability");
         }
@@ -302,6 +304,13 @@ impl Connection {
                 "models":2048,"preferences":"unchanged",
             });
         }
+        if self.negotiated_capabilities.contains("tool.cards") {
+            result["capabilities"]
+                .as_array_mut()
+                .expect("capability list")
+                .push(json!("tool.cards"));
+            result["extensions"]["tool.cards"] = tool_cards::descriptor();
+        }
         result
     }
 
@@ -322,7 +331,8 @@ impl Connection {
         self.selection = loaded.selection;
         let id = self.initialize_request_id.take()?;
         let result = match loaded.result {
-            Ok(runtime) => {
+            Ok(mut runtime) => {
+                runtime.rich_cards = self.negotiated_capabilities.contains("tool.cards");
                 self.selection_details = Some(runtime.selection_details.clone());
                 self.runtime = Some(runtime);
                 Ok(self.initialization_result())
@@ -441,7 +451,11 @@ impl Connection {
             return Err("stale_session");
         }
         let runtime = self.runtime.take().ok_or("busy")?;
-        match turns::TurnWorker::start(runtime, params.prompt) {
+        match turns::TurnWorker::start(
+            runtime,
+            params.prompt,
+            self.negotiated_capabilities.contains("tool.cards"),
+        ) {
             Ok(worker) => {
                 let result = json!({"run_id":worker.run_id,"accepted":true});
                 self.turn_worker = Some(worker);

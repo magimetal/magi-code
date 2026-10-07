@@ -18,6 +18,7 @@ mod rewind;
 mod scope;
 mod store;
 pub(crate) mod task_scope;
+pub(crate) mod tool_display;
 pub(crate) mod usage;
 pub(crate) mod usage_recorder;
 mod write;

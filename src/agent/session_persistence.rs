@@ -21,6 +21,7 @@ pub(super) struct SessionPersistence<'a> {
     pub(super) code_mode_sequence: u64,
     pub(super) code_mode_audit: std::cell::RefCell<crate::code_mode::audit::CodeModeAudit>,
     code_mode_history_budget: std::cell::RefCell<crate::sessions::SessionAppendBudget>,
+    display_history_budget: std::cell::RefCell<crate::sessions::SessionAppendBudget>,
 }
 
 impl<'a> SessionPersistence<'a> {
@@ -42,6 +43,10 @@ impl<'a> SessionPersistence<'a> {
                     max_session_bytes: crate::code_mode::limits::MAX_NESTED_SESSION_BYTES as u64,
                 },
             ),
+            display_history_budget: std::cell::RefCell::new(crate::sessions::SessionAppendBudget {
+                remaining_bytes: 8 * 1024 * 1024,
+                max_session_bytes: crate::context::REPLAY_JSONL_MAX_BYTES as u64,
+            }),
         }
     }
 
@@ -187,6 +192,44 @@ impl<'a> SessionPersistence<'a> {
             ),
             "session_history_bytes": crate::code_mode::limits::budget_snapshot(bytes, budget.max_session_bytes),
         }))
+    }
+
+    pub(super) fn record_applied_preview(
+        &mut self,
+        display_id: &str,
+        result: &crate::tools::ToolResult,
+        output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    ) -> anyhow::Result<()> {
+        let Some(diff) = result.display.edit_diff.as_deref() else {
+            return Ok(());
+        };
+        let preview = crate::sessions::tool_display::AppliedPreview::select(
+            diff,
+            result.metadata["diff_truncated"] == true,
+        );
+        let payload = serde_json::json!({"display_id":display_id,"preview":preview.into_value()});
+        if self.code_mode_parent.is_some() {
+            if let Err(error) = self.record_required(SessionEventKind::ToolAppliedPreview, payload)
+            {
+                self.warn_once(output_sink, &error)?;
+            }
+            Ok(())
+        } else if let Some(session) = self.session {
+            let event = crate::sessions::SessionEvent::new_kind(
+                SessionEventKind::ToolAppliedPreview,
+                session.id().to_owned(),
+                self.cwd.to_path_buf(),
+                payload,
+            );
+            let result =
+                session.append_with_budget(event, &mut self.display_history_budget.borrow_mut());
+            if let Err(error) = result {
+                self.warn_once(output_sink, &error)?;
+            }
+            Ok(())
+        } else {
+            Ok(())
+        }
     }
 
     pub(super) fn record_required(
