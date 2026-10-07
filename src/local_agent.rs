@@ -10,6 +10,8 @@ mod sessions;
 #[cfg(unix)]
 mod startup;
 #[cfg(unix)]
+mod tool_cards;
+#[cfg(unix)]
 mod transport;
 #[cfg(unix)]
 mod turns;
@@ -441,7 +443,12 @@ impl Connection {
             return Err("stale_session");
         }
         let runtime = self.runtime.take().ok_or("busy")?;
-        match turns::TurnWorker::start(runtime, params.prompt) {
+        // Admission still rejects tool.cards until the saved projection (#865) is ready.
+        match turns::TurnWorker::start(
+            runtime,
+            params.prompt,
+            self.negotiated_capabilities.contains("tool.cards"),
+        ) {
             Ok(worker) => {
                 let result = json!({"run_id":worker.run_id,"accepted":true});
                 self.turn_worker = Some(worker);

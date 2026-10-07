@@ -12,7 +12,7 @@ Ma-gi supplies cwd `~/.ma-gi/agent` and owns one child for its lifetime. Backend
 
 Build/setup instructions, revision-pinned synthetic traces and verification limits: [Backend handoff](local-agent-handoff.md). Configure login and models through Mission Control before launching the child; never add authentication UI or credential-copying to this protocol.
 
-Reserved display-only `tool.cards`/`tool.card` schema and opt-in advertisement policy: [tool-card contract](local-agent-tool-cards.md), with [implementation handoff](local-agent-tool-cards-handoff.md). These names are not implemented or advertised. Existing clients retain the sixteen-name response; the reserved seventeenth name may appear only after explicit rich negotiation.
+Display-only `tool.cards`/`tool.card` schema and opt-in advertisement policy: [tool-card contract](local-agent-tool-cards.md), with [implementation handoff](local-agent-tool-cards-handoff.md). Live projection is staged internally; the capability remains rejected and unadvertised until the saved projection and required acceptance observations are complete. Existing clients retain the sixteen-name response; the reserved seventeenth name may appear only after explicit rich negotiation.
 
 ## Frames, correlation and compatibility
 

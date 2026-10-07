@@ -12,7 +12,7 @@ use crate::output::{
 };
 use crate::tools::ToolCapability;
 pub(crate) use model::*;
-pub(crate) use protection::PublicProtection;
+pub(crate) use protection::{PublicProtection, PublicProtectionDecision};
 pub(crate) use subagents::{
     TaskActivityFacts, TaskFacts, project_task, project_task_activity, task_counts,
 };

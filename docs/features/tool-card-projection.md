@@ -45,7 +45,7 @@ Preview rows retain four lines for ordinary tools, ten for Grep, and ten changed
 
 These are internal selection bounds, not proof an escaped JSON card fits. The [negotiated contract](local-agent-tool-cards.md) still requires its fixed metadata object, typed resource/result/diff rows, mapped identities, hierarchy depth, origin/revision/detail fields and actual serialized-byte accounting. Local-agent must convert selected semantic facts into that allowlisted schema, preserve missing diff line numbers, and enforce card/core/frame/page/run budgets on its existing workers. Never serialize the internal Rust model or raw detail wholesale.
 
-Live delivery, negotiated advertisement and hierarchy mapping belong to #864. Immutable history and display-only applied-diff persistence belong to #865. This extraction adds no capability, event, history record, provider-facing output or detail endpoint.
+Local-agent wire selection and bounded live hierarchy/revisions are staged by #864 behind negotiation; admission remains disabled. Immutable history and display-only applied-diff persistence belong to #865. Shared projection adds no provider-facing output or detail endpoint. See [delivery status and source boundaries](local-agent-tool-cards-handoff.md#staged-live-implementation).
 
 ## Verification scope
 
