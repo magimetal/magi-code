@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.96.5] - 2026-10-07
+
 ### Added
 
 - Add explicitly negotiated local-agent `session.discover` with bounded incremental, provisional pages and final inventory validation; retain `session.list` schemas/limits (#859).
@@ -20,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Prevent duplicate skill entries in `$` autocomplete when startup details arrive after catalog refresh; use current enabled skills instead of an earlier snapshot.
 - Suppress unavailable-catalog notices and authentication work for unused providers so unrelated missing caches do not degrade enabled model choices (#859).
 - Preserve Bash-mode response summaries when activity previews are empty, and remove Code Mode's zero-call placeholder when child evidence is unavailable (#863).
 - Keep live and reopened tool cards on the same sanitized bounded applied-preview source, retain confirmed partial/deleted edit previews, omit detail after display append failure, and reject ambiguous or mismatched saved identities without changing attachment (#865).

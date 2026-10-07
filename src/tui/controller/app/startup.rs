@@ -107,7 +107,6 @@ fn load_startup_decorative_data(
     manager: SessionManager,
     session_snapshot: (Option<String>, u64),
     cwd: PathBuf,
-    skills: SkillDiscovery,
     model: String,
     provider: String,
 ) -> TuiStartupDecorative {
@@ -129,7 +128,6 @@ fn load_startup_decorative_data(
     });
     let file_autocomplete_candidates =
         tui_file_autocomplete_candidates(&cwd, config.file_autocomplete_respects_gitignore);
-    let skill_autocomplete_candidates = tui_skill_autocomplete_candidates(&skills);
     let thinking_levels = cached_thinking_levels_for_model(
         &config.paths,
         &provider,
@@ -155,7 +153,6 @@ fn load_startup_decorative_data(
         session_generation,
         active_latest_title,
         file_autocomplete_candidates,
-        skill_autocomplete_candidates,
         thinking_levels,
         context_max_tokens,
         footer_git_branch,
@@ -221,7 +218,6 @@ impl MissionControlApp {
         let decorative_active_session_id = self.state.active_session_id().map(ToOwned::to_owned);
         let decorative_session_generation = self.session_generation;
         let decorative_cwd = self.state.cwd.clone();
-        let decorative_skills = self.skills.clone();
         let decorative_model = self.state.model.clone();
         let decorative_provider = self.state.auth_state.provider().to_string();
         let decorative_cancel = Arc::clone(&self.startup_cancel);
@@ -235,7 +231,6 @@ impl MissionControlApp {
                     decorative_manager,
                     (decorative_active_session_id, decorative_session_generation),
                     decorative_cwd,
-                    decorative_skills,
                     decorative_model,
                     decorative_provider,
                 )
@@ -505,7 +500,7 @@ impl MissionControlApp {
                 })
             });
         autocomplete_candidates.extend(loaded.file_autocomplete_candidates);
-        autocomplete_candidates.extend(loaded.skill_autocomplete_candidates);
+        refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);
         if startup_selection_is_current && !newer_catalog_has_current_selection {
             ui_state.refresh_thinking_levels(self.config.thinking_level, loaded.thinking_levels);
         }

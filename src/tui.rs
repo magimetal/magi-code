@@ -36,7 +36,6 @@ use self::{
         autocomplete_sources::{
             refresh_file_autocomplete_candidates, refresh_skill_autocomplete_candidates,
             tui_autocomplete_candidates, tui_file_autocomplete_candidates,
-            tui_skill_autocomplete_candidates,
         },
         mouse::mouse_scroll_batch,
         submit_command::{SubmitDecision, TuiSubmitCommand, submit_decision, tui_submit_command},
@@ -129,7 +128,6 @@ pub(crate) struct TuiStartupDecorative {
     pub(crate) session_generation: u64,
     pub(crate) active_latest_title: Option<String>,
     pub(crate) file_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
-    pub(crate) skill_autocomplete_candidates: Vec<state::AutocompleteCandidate>,
     pub(crate) thinking_levels: Vec<crate::thinking::ThinkingLevel>,
     pub(crate) context_max_tokens: usize,
     pub(crate) footer_git_branch: Option<String>,
