@@ -1,0 +1,1738 @@
+{
+  "kind": "actual backend normal-runner live and independently reopened history captures; isolated loopback responses, no remote provider",
+  "source_revision": "e83205661be851610e9ff249566fac95d113f20f",
+  "executable_sha256": "b02727ee6520ce82e503c962954597f7df744bc732fdc3e0e88fb0165aea32c2",
+  "captures": [
+    {
+      "name": "timeout-cleanup-truncation",
+      "session_id": "d570dd42-2fe2-474e-9af7-b57d353410fe",
+      "local_response_requests": 2,
+      "live_frames": [
+        {
+          "id": "start",
+          "instance_id": "c0f9eddb-6d6b-4da6-a36e-5b1945c8667e",
+          "protocol": "magi-code.local-agent",
+          "result": {
+            "accepted": true,
+            "run_id": "94b36997-ffbe-4252-810d-3e98aad3a6bd"
+          },
+          "seq": 3,
+          "type": "response",
+          "version": 1
+        },
+        {
+          "data": {
+            "durable": true,
+            "message_id": "1762c683-bbf9-4a26-b5ff-d3409fb0a92a",
+            "revision": "dad41eb6-b440-4ad6-9199-0430a0d34c64",
+            "run_id": "94b36997-ffbe-4252-810d-3e98aad3a6bd",
+            "session_id": "d570dd42-2fe2-474e-9af7-b57d353410fe"
+          },
+          "event": "input.persisted",
+          "instance_id": "c0f9eddb-6d6b-4da6-a36e-5b1945c8667e",
+          "protocol": "magi-code.local-agent",
+          "seq": 4,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "activity_id": "adc97373-3b63-4b77-bdd7-c9a7e4b88d20",
+            "card": {
+              "activity_id": "adc97373-3b63-4b77-bdd7-c9a7e4b88d20",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe bounded independent Bash execution facts",
+                  "type": "text"
+                },
+                {
+                  "command": "/usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n time.sleep(1.15)\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(3)\n os._exit(0)\ntime.sleep(10)'",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                },
+                {
+                  "rows": [
+                    {
+                      "label": "Command timeout",
+                      "outcome": "unknown",
+                      "value": "timed out after 1s"
+                    },
+                    {
+                      "label": "Output truncation",
+                      "outcome": "unknown",
+                      "value": "stdout truncated; stderr not truncated"
+                    },
+                    {
+                      "label": "Cleanup warning",
+                      "outcome": "unknown",
+                      "value": "stderr reader stopped before pipe EOF after cleanup"
+                    },
+                    {
+                      "label": "Failure explanation",
+                      "outcome": "unknown",
+                      "value": "controlled child explanation"
+                    },
+                    {
+                      "label": "Output lines",
+                      "outcome": "unknown",
+                      "value": "2 lines in retained sanitized stdout + stderr; full output total unknown"
+                    }
+                  ],
+                  "type": "results"
+                }
+              ],
+              "card_id": "adc97373-3b63-4b77-bdd7-c9a7e4b88d20",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "missing_source"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 4,
+                  "reason": "missing_source",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "live",
+              "outcome": "failure",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 3,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash • timed out",
+              "tool_kind": "command"
+            },
+            "last_part": true,
+            "part": 0,
+            "run_id": "94b36997-ffbe-4252-810d-3e98aad3a6bd",
+            "session_id": "d570dd42-2fe2-474e-9af7-b57d353410fe"
+          },
+          "event": "tool.card",
+          "instance_id": "c0f9eddb-6d6b-4da6-a36e-5b1945c8667e",
+          "protocol": "magi-code.local-agent",
+          "seq": 10,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "error_code": null,
+            "outcome": "completed",
+            "persistence": "durable",
+            "revision": "5ab90bd4-7710-4553-b79c-a4dbcdb0b9c0",
+            "run_id": "94b36997-ffbe-4252-810d-3e98aad3a6bd",
+            "session_id": "d570dd42-2fe2-474e-9af7-b57d353410fe"
+          },
+          "event": "run.finished",
+          "instance_id": "c0f9eddb-6d6b-4da6-a36e-5b1945c8667e",
+          "protocol": "magi-code.local-agent",
+          "seq": 14,
+          "type": "event",
+          "version": 1
+        }
+      ],
+      "history_page": {
+        "id": "page",
+        "instance_id": "94023681-f2fb-476f-b2ee-7eb93b232882",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "complete": true,
+          "entries": [
+            {
+              "kind": "user",
+              "last_part": true,
+              "message_id": "916263b6-25b6-47bc-94e0-ec6088d4bf70",
+              "part": 0,
+              "partial": false,
+              "text": "Execute exactly the single bounded observation command supplied by isolated local response."
+            },
+            {
+              "kind": "activity",
+              "last_part": true,
+              "message_id": "d54918f2-26a8-4b0e-bcdb-c0a705884142",
+              "part": 0,
+              "partial": false,
+              "text": "bash /usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n time.sleep(1.15)\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(3)\n os._exit(0)\ntime.sleep(10)': failed",
+              "tool_card": {
+                "activity_id": "d54918f2-26a8-4b0e-bcdb-c0a705884142",
+                "blocks": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Humanize protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Bash protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "File tracking",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Inferred file activity",
+                        "outcome": "unknown",
+                        "value": null
+                      }
+                    ],
+                    "type": "results"
+                  },
+                  {
+                    "format": "plain",
+                    "language": null,
+                    "text": "Observe bounded independent Bash execution facts",
+                    "type": "text"
+                  },
+                  {
+                    "command": "/usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n time.sleep(1.15)\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(3)\n os._exit(0)\ntime.sleep(10)'",
+                    "exit_code": null,
+                    "signal": null,
+                    "type": "command",
+                    "working_directory": null
+                  },
+                  {
+                    "rows": [
+                      {
+                        "label": "Command timeout",
+                        "outcome": "unknown",
+                        "value": "timed out after 1s"
+                      },
+                      {
+                        "label": "Output truncation",
+                        "outcome": "unknown",
+                        "value": "stdout truncated; stderr not truncated"
+                      },
+                      {
+                        "label": "Cleanup warning",
+                        "outcome": "unknown",
+                        "value": "stderr reader stopped before pipe EOF after cleanup"
+                      },
+                      {
+                        "label": "Failure explanation",
+                        "outcome": "unknown",
+                        "value": "controlled child explanation"
+                      },
+                      {
+                        "label": "Output lines",
+                        "outcome": "unknown",
+                        "value": "2 lines in retained sanitized stdout + stderr; full output total unknown"
+                      }
+                    ],
+                    "type": "results"
+                  }
+                ],
+                "card_id": "d54918f2-26a8-4b0e-bcdb-c0a705884142",
+                "changes": "unknown",
+                "detail": {
+                  "availability": "truncated",
+                  "reason": "not_recorded"
+                },
+                "metadata": {
+                  "public_protection": {
+                    "decision": "not_reported",
+                    "summary": null
+                  },
+                  "resource_path": null,
+                  "tool_name": "bash",
+                  "working_directory": null
+                },
+                "omissions": [
+                  {
+                    "omitted_count": 4,
+                    "reason": "not_recorded",
+                    "subject": "rows"
+                  }
+                ],
+                "origin": "saved",
+                "outcome": "failure",
+                "parent_activity_id": null,
+                "parent_state": "root",
+                "revision": 0,
+                "schema_version": 1,
+                "state": "finished",
+                "task_id": null,
+                "title": "Bash • timed out",
+                "tool_kind": "command"
+              }
+            },
+            {
+              "kind": "assistant",
+              "last_part": true,
+              "message_id": "e57f7b41-940f-4be7-9b12-20d37dabec7b",
+              "part": 0,
+              "partial": false,
+              "text": "Bounded observation complete."
+            }
+          ],
+          "next_cursor": null,
+          "revision": "d27e96df-8a13-42c0-8fd5-17a9266819ca",
+          "session_id": "d570dd42-2fe2-474e-9af7-b57d353410fe"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      },
+      "live_card_revisions": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_replay": {
+        "name": "combined",
+        "pid": 41315,
+        "window_id": 11726,
+        "window_size": "120×43",
+        "snapshot_id": "s000002d1",
+        "screenshot_path": "/private/tmp/magi-871-observation/native-combined-final.png",
+        "selected_native_lines": [
+          "│ ✗ Bash • timed out                                                                                   22:58:41  ↑│▌ T  ",
+          "│ │ Intent: Observe bounded independent Bash execution facts                                                  │  ┃│▌ t  ",
+          "│   Command timeout • timed out after 1s                                                                         ┃│     ",
+          "│   Output truncation • stdout truncated; stderr not truncated                                                   ┃│     ",
+          "│   Cleanup warning • stderr reader stopped before pipe EOF after cleanup                                        ┃│     ",
+          "│   Failure explanation • controlled child explanation                                                           ┃│     ",
+          "│   Output lines • 2 lines in retained sanitized stdout + stderr; full output total unknown                      ┃│     "
+        ],
+        "screenshot_sha256": "e24a7d2f5cd6150e8fc82472ebcfbce273f9c41ae64f02558c1ef55898ffa83a",
+        "screenshot_committed": false
+      },
+      "observation_summary": {
+        "escaped_live_card_bytes": 1894,
+        "escaped_history_result_bytes": 2824,
+        "selected_blocks_outcome_changes_equal": true,
+        "source_record_availability": "actual durable call/result in isolated backend session; independent history.page reconstructs recorded facts; no frontend JSONL reads"
+      }
+    },
+    {
+      "name": "cleanup-truncation-failure",
+      "session_id": "6a5fe937-53df-44c4-a040-c7d187de54ca",
+      "local_response_requests": 2,
+      "live_frames": [
+        {
+          "id": "start",
+          "instance_id": "4e915f07-a8bb-4031-9583-74eac771ed22",
+          "protocol": "magi-code.local-agent",
+          "result": {
+            "accepted": true,
+            "run_id": "f854b058-1a97-4de8-8734-63134f86e29a"
+          },
+          "seq": 3,
+          "type": "response",
+          "version": 1
+        },
+        {
+          "data": {
+            "durable": true,
+            "message_id": "6e903995-f908-4e2e-9b50-815681b62c39",
+            "revision": "f1343b12-cbf6-4d09-968c-c1e197ac5a9f",
+            "run_id": "f854b058-1a97-4de8-8734-63134f86e29a",
+            "session_id": "6a5fe937-53df-44c4-a040-c7d187de54ca"
+          },
+          "event": "input.persisted",
+          "instance_id": "4e915f07-a8bb-4031-9583-74eac771ed22",
+          "protocol": "magi-code.local-agent",
+          "seq": 4,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "activity_id": "487f1ad5-e541-4e0d-9eec-a209fd258969",
+            "card": {
+              "activity_id": "487f1ad5-e541-4e0d-9eec-a209fd258969",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe bounded independent Bash execution facts",
+                  "type": "text"
+                },
+                {
+                  "command": "/usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(4)\n os._exit(0)\ntime.sleep(10)'",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                },
+                {
+                  "rows": [
+                    {
+                      "label": "Command timeout",
+                      "outcome": "unknown",
+                      "value": "not timed out"
+                    },
+                    {
+                      "label": "Output truncation",
+                      "outcome": "unknown",
+                      "value": "stdout truncated; stderr not truncated"
+                    },
+                    {
+                      "label": "Cleanup warning",
+                      "outcome": "unknown",
+                      "value": "stderr reader stopped before pipe EOF after cleanup"
+                    },
+                    {
+                      "label": "Failure explanation",
+                      "outcome": "unknown",
+                      "value": "controlled child explanation"
+                    },
+                    {
+                      "label": "Output lines",
+                      "outcome": "unknown",
+                      "value": "2 lines in retained sanitized stdout + stderr; full output total unknown"
+                    }
+                  ],
+                  "type": "results"
+                }
+              ],
+              "card_id": "487f1ad5-e541-4e0d-9eec-a209fd258969",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "missing_source"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 4,
+                  "reason": "missing_source",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "live",
+              "outcome": "failure",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 3,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            },
+            "last_part": true,
+            "part": 0,
+            "run_id": "f854b058-1a97-4de8-8734-63134f86e29a",
+            "session_id": "6a5fe937-53df-44c4-a040-c7d187de54ca"
+          },
+          "event": "tool.card",
+          "instance_id": "4e915f07-a8bb-4031-9583-74eac771ed22",
+          "protocol": "magi-code.local-agent",
+          "seq": 10,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "error_code": null,
+            "outcome": "completed",
+            "persistence": "durable",
+            "revision": "6079336a-342f-4e4a-a53f-391aee7c51a7",
+            "run_id": "f854b058-1a97-4de8-8734-63134f86e29a",
+            "session_id": "6a5fe937-53df-44c4-a040-c7d187de54ca"
+          },
+          "event": "run.finished",
+          "instance_id": "4e915f07-a8bb-4031-9583-74eac771ed22",
+          "protocol": "magi-code.local-agent",
+          "seq": 14,
+          "type": "event",
+          "version": 1
+        }
+      ],
+      "history_page": {
+        "id": "page",
+        "instance_id": "b6921c23-c85f-4180-bde7-da9d9916ba63",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "complete": true,
+          "entries": [
+            {
+              "kind": "user",
+              "last_part": true,
+              "message_id": "4221b10c-6765-41da-977c-0f63ce800ce7",
+              "part": 0,
+              "partial": false,
+              "text": "Execute exactly the single bounded observation command supplied by isolated local response."
+            },
+            {
+              "kind": "activity",
+              "last_part": true,
+              "message_id": "08d03ac4-f612-483e-82d8-9fb73264cfeb",
+              "part": 0,
+              "partial": false,
+              "text": "bash /usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(4)\n os._exit(0)\ntime.sleep(10)': failed",
+              "tool_card": {
+                "activity_id": "08d03ac4-f612-483e-82d8-9fb73264cfeb",
+                "blocks": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Humanize protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Bash protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "File tracking",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Inferred file activity",
+                        "outcome": "unknown",
+                        "value": null
+                      }
+                    ],
+                    "type": "results"
+                  },
+                  {
+                    "format": "plain",
+                    "language": null,
+                    "text": "Observe bounded independent Bash execution facts",
+                    "type": "text"
+                  },
+                  {
+                    "command": "/usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(4)\n os._exit(0)\ntime.sleep(10)'",
+                    "exit_code": null,
+                    "signal": null,
+                    "type": "command",
+                    "working_directory": null
+                  },
+                  {
+                    "rows": [
+                      {
+                        "label": "Command timeout",
+                        "outcome": "unknown",
+                        "value": "not timed out"
+                      },
+                      {
+                        "label": "Output truncation",
+                        "outcome": "unknown",
+                        "value": "stdout truncated; stderr not truncated"
+                      },
+                      {
+                        "label": "Cleanup warning",
+                        "outcome": "unknown",
+                        "value": "stderr reader stopped before pipe EOF after cleanup"
+                      },
+                      {
+                        "label": "Failure explanation",
+                        "outcome": "unknown",
+                        "value": "controlled child explanation"
+                      },
+                      {
+                        "label": "Output lines",
+                        "outcome": "unknown",
+                        "value": "2 lines in retained sanitized stdout + stderr; full output total unknown"
+                      }
+                    ],
+                    "type": "results"
+                  }
+                ],
+                "card_id": "08d03ac4-f612-483e-82d8-9fb73264cfeb",
+                "changes": "unknown",
+                "detail": {
+                  "availability": "truncated",
+                  "reason": "not_recorded"
+                },
+                "metadata": {
+                  "public_protection": {
+                    "decision": "not_reported",
+                    "summary": null
+                  },
+                  "resource_path": null,
+                  "tool_name": "bash",
+                  "working_directory": null
+                },
+                "omissions": [
+                  {
+                    "omitted_count": 4,
+                    "reason": "not_recorded",
+                    "subject": "rows"
+                  }
+                ],
+                "origin": "saved",
+                "outcome": "failure",
+                "parent_activity_id": null,
+                "parent_state": "root",
+                "revision": 0,
+                "schema_version": 1,
+                "state": "finished",
+                "task_id": null,
+                "title": "Bash",
+                "tool_kind": "command"
+              }
+            },
+            {
+              "kind": "assistant",
+              "last_part": true,
+              "message_id": "a8ed51f7-a87a-40e9-b966-236fbc1553f3",
+              "part": 0,
+              "partial": false,
+              "text": "Bounded observation complete."
+            }
+          ],
+          "next_cursor": null,
+          "revision": "ca597e48-f5e2-4407-91d2-d377aa37a846",
+          "session_id": "6a5fe937-53df-44c4-a040-c7d187de54ca"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      },
+      "live_card_revisions": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_replay": {
+        "name": "non-timeout",
+        "pid": 49810,
+        "window_id": 11745,
+        "window_size": "120×44",
+        "snapshot_id": "s000002d5",
+        "screenshot_path": "/private/tmp/magi-871-observation/native-non-timeout-final.png",
+        "selected_native_lines": [
+          "│ │ Intent: Observe bounded independent Bash execution facts                                                  │  ┃│─────",
+          "│   Command timeout • not timed out                                                                              ┃│     ",
+          "│   Output truncation • stdout truncated; stderr not truncated                                                   ┃│     ",
+          "│   Cleanup warning • stderr reader stopped before pipe EOF after cleanup                                        ┃│     ",
+          "│   Failure explanation • controlled child explanation                                                           ┃│     ",
+          "│   Output lines • 2 lines in retained sanitized stdout + stderr; full output total unknown                      ┃│     "
+        ],
+        "screenshot_sha256": "66d5a1c4ad2f36ca0481d01cc9f42f9af3a814bc8bac49359098b45e9bee1e7f",
+        "screenshot_committed": false
+      },
+      "observation_summary": {
+        "escaped_live_card_bytes": 1856,
+        "escaped_history_result_bytes": 2767,
+        "selected_blocks_outcome_changes_equal": true,
+        "source_record_availability": "actual durable call/result in isolated backend session; independent history.page reconstructs recorded facts; no frontend JSONL reads"
+      }
+    },
+    {
+      "name": "exit-zero-limited-failure",
+      "session_id": "6986b275-1725-4b3a-a3ff-851d3a7493c7",
+      "local_response_requests": 2,
+      "live_frames": [
+        {
+          "id": "start",
+          "instance_id": "023aa8a7-0e73-414c-a993-1dfbcdd107ae",
+          "protocol": "magi-code.local-agent",
+          "result": {
+            "accepted": true,
+            "run_id": "05d9697d-ba77-4ef7-8f6d-a518bbcffa7b"
+          },
+          "seq": 3,
+          "type": "response",
+          "version": 1
+        },
+        {
+          "data": {
+            "durable": true,
+            "message_id": "b5d19da7-cd45-4efc-a945-94e026545a5a",
+            "revision": "c70668f9-f7f2-4762-a5e6-12648b8a8706",
+            "run_id": "05d9697d-ba77-4ef7-8f6d-a518bbcffa7b",
+            "session_id": "6986b275-1725-4b3a-a3ff-851d3a7493c7"
+          },
+          "event": "input.persisted",
+          "instance_id": "023aa8a7-0e73-414c-a993-1dfbcdd107ae",
+          "protocol": "magi-code.local-agent",
+          "seq": 4,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "activity_id": "e0dccfe4-20c7-4f15-be07-e51c3e90ff82",
+            "card": {
+              "activity_id": "e0dccfe4-20c7-4f15-be07-e51c3e90ff82",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe bounded independent Bash execution facts",
+                  "type": "text"
+                },
+                {
+                  "command": "/usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n time.sleep(0.15)\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(3)\n os._exit(0)\nos._exit(0)'",
+                  "exit_code": 0,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                },
+                {
+                  "rows": [
+                    {
+                      "label": "Command timeout",
+                      "outcome": "unknown",
+                      "value": "not timed out"
+                    },
+                    {
+                      "label": "Output truncation",
+                      "outcome": "unknown",
+                      "value": "stdout truncated; stderr not truncated"
+                    },
+                    {
+                      "label": "Cleanup warning",
+                      "outcome": "unknown",
+                      "value": "stderr reader stopped before pipe EOF after cleanup"
+                    },
+                    {
+                      "label": "Failure explanation",
+                      "outcome": "unknown",
+                      "value": "controlled child explanation"
+                    },
+                    {
+                      "label": "Output lines",
+                      "outcome": "unknown",
+                      "value": "2 lines in retained sanitized stdout + stderr; full output total unknown"
+                    }
+                  ],
+                  "type": "results"
+                }
+              ],
+              "card_id": "e0dccfe4-20c7-4f15-be07-e51c3e90ff82",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "missing_source"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 4,
+                  "reason": "missing_source",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "live",
+              "outcome": "failure",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 3,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash • exit 0",
+              "tool_kind": "command"
+            },
+            "last_part": true,
+            "part": 0,
+            "run_id": "05d9697d-ba77-4ef7-8f6d-a518bbcffa7b",
+            "session_id": "6986b275-1725-4b3a-a3ff-851d3a7493c7"
+          },
+          "event": "tool.card",
+          "instance_id": "023aa8a7-0e73-414c-a993-1dfbcdd107ae",
+          "protocol": "magi-code.local-agent",
+          "seq": 10,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "error_code": null,
+            "outcome": "completed",
+            "persistence": "durable",
+            "revision": "33f9ca9d-e986-4e68-b523-dd73dd2bf191",
+            "run_id": "05d9697d-ba77-4ef7-8f6d-a518bbcffa7b",
+            "session_id": "6986b275-1725-4b3a-a3ff-851d3a7493c7"
+          },
+          "event": "run.finished",
+          "instance_id": "023aa8a7-0e73-414c-a993-1dfbcdd107ae",
+          "protocol": "magi-code.local-agent",
+          "seq": 14,
+          "type": "event",
+          "version": 1
+        }
+      ],
+      "history_page": {
+        "id": "page",
+        "instance_id": "57c3ef5d-b47c-4dde-9e77-6ea706e4c43d",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "complete": true,
+          "entries": [
+            {
+              "kind": "user",
+              "last_part": true,
+              "message_id": "f382dbad-419a-4d20-ab9b-4b30e7b03599",
+              "part": 0,
+              "partial": false,
+              "text": "Execute exactly the single bounded observation command supplied by isolated local response."
+            },
+            {
+              "kind": "activity",
+              "last_part": true,
+              "message_id": "c2360615-082d-4209-8b9b-b167856101a2",
+              "part": 0,
+              "partial": false,
+              "text": "bash /usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n time.sleep(0.15)\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(3)\n os._exit(0)\nos._exit(0)': failed",
+              "tool_card": {
+                "activity_id": "c2360615-082d-4209-8b9b-b167856101a2",
+                "blocks": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Humanize protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Bash protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "File tracking",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Inferred file activity",
+                        "outcome": "unknown",
+                        "value": null
+                      }
+                    ],
+                    "type": "results"
+                  },
+                  {
+                    "format": "plain",
+                    "language": null,
+                    "text": "Observe bounded independent Bash execution facts",
+                    "type": "text"
+                  },
+                  {
+                    "command": "/usr/bin/python3 -c 'import os,time\npid=os.fork()\nif pid==0:\n os.setsid()\n time.sleep(0.15)\n os.write(2,b'\\''controlled child explanation\\n'\\'')\n try: os.write(1,b'\\''x'\\''*65537)\n except BrokenPipeError: pass\n time.sleep(3)\n os._exit(0)\nos._exit(0)'",
+                    "exit_code": 0,
+                    "signal": null,
+                    "type": "command",
+                    "working_directory": null
+                  },
+                  {
+                    "rows": [
+                      {
+                        "label": "Command timeout",
+                        "outcome": "unknown",
+                        "value": "not timed out"
+                      },
+                      {
+                        "label": "Output truncation",
+                        "outcome": "unknown",
+                        "value": "stdout truncated; stderr not truncated"
+                      },
+                      {
+                        "label": "Cleanup warning",
+                        "outcome": "unknown",
+                        "value": "stderr reader stopped before pipe EOF after cleanup"
+                      },
+                      {
+                        "label": "Failure explanation",
+                        "outcome": "unknown",
+                        "value": "controlled child explanation"
+                      },
+                      {
+                        "label": "Output lines",
+                        "outcome": "unknown",
+                        "value": "2 lines in retained sanitized stdout + stderr; full output total unknown"
+                      }
+                    ],
+                    "type": "results"
+                  }
+                ],
+                "card_id": "c2360615-082d-4209-8b9b-b167856101a2",
+                "changes": "unknown",
+                "detail": {
+                  "availability": "truncated",
+                  "reason": "not_recorded"
+                },
+                "metadata": {
+                  "public_protection": {
+                    "decision": "not_reported",
+                    "summary": null
+                  },
+                  "resource_path": null,
+                  "tool_name": "bash",
+                  "working_directory": null
+                },
+                "omissions": [
+                  {
+                    "omitted_count": 4,
+                    "reason": "not_recorded",
+                    "subject": "rows"
+                  }
+                ],
+                "origin": "saved",
+                "outcome": "failure",
+                "parent_activity_id": null,
+                "parent_state": "root",
+                "revision": 0,
+                "schema_version": 1,
+                "state": "finished",
+                "task_id": null,
+                "title": "Bash • exit 0",
+                "tool_kind": "command"
+              }
+            },
+            {
+              "kind": "assistant",
+              "last_part": true,
+              "message_id": "c868326f-f38c-460d-832f-ea899055c546",
+              "part": 0,
+              "partial": false,
+              "text": "Bounded observation complete."
+            }
+          ],
+          "next_cursor": null,
+          "revision": "ba872627-abcc-43f1-898f-62c456c478dc",
+          "session_id": "6986b275-1725-4b3a-a3ff-851d3a7493c7"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      },
+      "live_card_revisions": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_replay": {
+        "name": "exit-zero",
+        "pid": 47429,
+        "window_id": 11736,
+        "window_size": "120×44",
+        "snapshot_id": "s000002d2",
+        "screenshot_path": "/private/tmp/magi-871-observation/native-exit-zero-final.png",
+        "selected_native_lines": [
+          "│ ✗ Bash • exit 0                                                                                      22:58:53  ││▌ r  ",
+          "│ │ Intent: Observe bounded independent Bash execution facts                                                  │  ┃│▌    ",
+          "│   Command timeout • not timed out                                                                              ┃│     ",
+          "│   Output truncation • stdout truncated; stderr not truncated                                                   ┃│     ",
+          "│   Cleanup warning • stderr reader stopped before pipe EOF after cleanup                                        ┃│     ",
+          "│   Failure explanation • controlled child explanation                                                           ┃│     ",
+          "│   Output lines • 2 lines in retained sanitized stdout + stderr; full output total unknown                      ┃│     "
+        ],
+        "screenshot_sha256": "f39c96ba538c0eaf479a91cf93160431cc3cc520a979a5339f1900673f6f68b8",
+        "screenshot_committed": false
+      },
+      "observation_summary": {
+        "escaped_live_card_bytes": 1880,
+        "escaped_history_result_bytes": 2807,
+        "selected_blocks_outcome_changes_equal": true,
+        "source_record_availability": "actual durable call/result in isolated backend session; independent history.page reconstructs recorded facts; no frontend JSONL reads"
+      }
+    },
+    {
+      "name": "empty-success",
+      "session_id": "9f98af11-bfb4-43bb-9a57-2cee03d8b5fc",
+      "local_response_requests": 2,
+      "live_frames": [
+        {
+          "id": "start",
+          "instance_id": "79c944a9-c689-433a-a6a9-a1019c26a5a5",
+          "protocol": "magi-code.local-agent",
+          "result": {
+            "accepted": true,
+            "run_id": "2e9d2d5e-b9ec-42e4-b7c8-9d1ea6cf8c43"
+          },
+          "seq": 3,
+          "type": "response",
+          "version": 1
+        },
+        {
+          "data": {
+            "durable": true,
+            "message_id": "95521df2-73fc-4aea-a9ce-98a51f211cec",
+            "revision": "dfc3200c-4e37-4ea9-b264-61a45c4fbd70",
+            "run_id": "2e9d2d5e-b9ec-42e4-b7c8-9d1ea6cf8c43",
+            "session_id": "9f98af11-bfb4-43bb-9a57-2cee03d8b5fc"
+          },
+          "event": "input.persisted",
+          "instance_id": "79c944a9-c689-433a-a6a9-a1019c26a5a5",
+          "protocol": "magi-code.local-agent",
+          "seq": 4,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "activity_id": "1546648e-0923-47bb-bb95-fd48c2a10317",
+            "card": {
+              "activity_id": "1546648e-0923-47bb-bb95-fd48c2a10317",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe bounded independent Bash execution facts",
+                  "type": "text"
+                },
+                {
+                  "command": ":",
+                  "exit_code": 0,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                },
+                {
+                  "rows": [
+                    {
+                      "label": "Command timeout",
+                      "outcome": "unknown",
+                      "value": "not timed out"
+                    },
+                    {
+                      "label": "Output truncation",
+                      "outcome": "unknown",
+                      "value": "stdout not truncated; stderr not truncated"
+                    },
+                    {
+                      "label": "Cleanup warning",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Failure explanation",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Output lines",
+                      "outcome": "unknown",
+                      "value": "0 lines in retained sanitized stdout + stderr; full output total unknown"
+                    }
+                  ],
+                  "type": "results"
+                }
+              ],
+              "card_id": "1546648e-0923-47bb-bb95-fd48c2a10317",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "missing_source"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": null,
+                  "reason": "missing_source",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "live",
+              "outcome": "success",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 3,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash • exit 0",
+              "tool_kind": "command"
+            },
+            "last_part": true,
+            "part": 0,
+            "run_id": "2e9d2d5e-b9ec-42e4-b7c8-9d1ea6cf8c43",
+            "session_id": "9f98af11-bfb4-43bb-9a57-2cee03d8b5fc"
+          },
+          "event": "tool.card",
+          "instance_id": "79c944a9-c689-433a-a6a9-a1019c26a5a5",
+          "protocol": "magi-code.local-agent",
+          "seq": 10,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "error_code": null,
+            "outcome": "completed",
+            "persistence": "durable",
+            "revision": "70f1e2c5-0885-46b2-94ac-5af58cfccf10",
+            "run_id": "2e9d2d5e-b9ec-42e4-b7c8-9d1ea6cf8c43",
+            "session_id": "9f98af11-bfb4-43bb-9a57-2cee03d8b5fc"
+          },
+          "event": "run.finished",
+          "instance_id": "79c944a9-c689-433a-a6a9-a1019c26a5a5",
+          "protocol": "magi-code.local-agent",
+          "seq": 14,
+          "type": "event",
+          "version": 1
+        }
+      ],
+      "history_page": {
+        "id": "page",
+        "instance_id": "7bf01d78-fec4-4833-b19f-ebbe3c64f46a",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "complete": true,
+          "entries": [
+            {
+              "kind": "user",
+              "last_part": true,
+              "message_id": "efb2864a-1cc1-4d78-a0e0-a6912ed2aec3",
+              "part": 0,
+              "partial": false,
+              "text": "Execute exactly the single bounded observation command supplied by isolated local response."
+            },
+            {
+              "kind": "activity",
+              "last_part": true,
+              "message_id": "34d3b781-6ad2-4e0f-b59f-24b30c287a72",
+              "part": 0,
+              "partial": false,
+              "text": "bash :: completed",
+              "tool_card": {
+                "activity_id": "34d3b781-6ad2-4e0f-b59f-24b30c287a72",
+                "blocks": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Humanize protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Bash protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "File tracking",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Inferred file activity",
+                        "outcome": "unknown",
+                        "value": null
+                      }
+                    ],
+                    "type": "results"
+                  },
+                  {
+                    "format": "plain",
+                    "language": null,
+                    "text": "Observe bounded independent Bash execution facts",
+                    "type": "text"
+                  },
+                  {
+                    "command": ":",
+                    "exit_code": 0,
+                    "signal": null,
+                    "type": "command",
+                    "working_directory": null
+                  },
+                  {
+                    "rows": [
+                      {
+                        "label": "Command timeout",
+                        "outcome": "unknown",
+                        "value": "not timed out"
+                      },
+                      {
+                        "label": "Output truncation",
+                        "outcome": "unknown",
+                        "value": "stdout not truncated; stderr not truncated"
+                      },
+                      {
+                        "label": "Cleanup warning",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Failure explanation",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Output lines",
+                        "outcome": "unknown",
+                        "value": "0 lines in retained sanitized stdout + stderr; full output total unknown"
+                      }
+                    ],
+                    "type": "results"
+                  }
+                ],
+                "card_id": "34d3b781-6ad2-4e0f-b59f-24b30c287a72",
+                "changes": "unknown",
+                "detail": {
+                  "availability": "truncated",
+                  "reason": "not_recorded"
+                },
+                "metadata": {
+                  "public_protection": {
+                    "decision": "not_reported",
+                    "summary": null
+                  },
+                  "resource_path": null,
+                  "tool_name": "bash",
+                  "working_directory": null
+                },
+                "omissions": [
+                  {
+                    "omitted_count": null,
+                    "reason": "not_recorded",
+                    "subject": "rows"
+                  }
+                ],
+                "origin": "saved",
+                "outcome": "success",
+                "parent_activity_id": null,
+                "parent_state": "root",
+                "revision": 0,
+                "schema_version": 1,
+                "state": "finished",
+                "task_id": null,
+                "title": "Bash • exit 0",
+                "tool_kind": "command"
+              }
+            },
+            {
+              "kind": "assistant",
+              "last_part": true,
+              "message_id": "1d5396d9-92b8-4362-b224-a504d2f43972",
+              "part": 0,
+              "partial": false,
+              "text": "Bounded observation complete."
+            }
+          ],
+          "next_cursor": null,
+          "revision": "c9ca4391-1126-4400-a957-37463b657860",
+          "session_id": "9f98af11-bfb4-43bb-9a57-2cee03d8b5fc"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      },
+      "live_card_revisions": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_replay": {
+        "name": "empty",
+        "pid": 48244,
+        "window_id": 11739,
+        "window_size": "120×43",
+        "snapshot_id": "s000002d6",
+        "screenshot_path": "/private/tmp/magi-871-observation/native-empty-final.png",
+        "selected_native_lines": [
+          "│ ✓ Bash • exit 0                                                                                      22:58:59  ┃│▌ c  ",
+          "│ │ Intent: Observe bounded independent Bash execution facts                                                  │  ┃│  h  ",
+          "│   Command timeout • not timed out                                                                              ┃│  e  ",
+          "│   Output truncation • stdout not truncated; stderr not truncated                                               ┃│  s  ",
+          "│   Cleanup warning • not reported                                                                               ┃│     ",
+          "│   Failure explanation • not reported                                                                           ┃│     ",
+          "│   Output lines • 0 lines in retained sanitized stdout + stderr; full output total unknown                      ┃│     "
+        ],
+        "screenshot_sha256": "23cd17ee6041ce86df6bfe073c8bf09442c9edfeb8279f98374ed653372a671f",
+        "screenshot_committed": false
+      },
+      "observation_summary": {
+        "escaped_live_card_bytes": 1548,
+        "escaped_history_result_bytes": 2214,
+        "selected_blocks_outcome_changes_equal": true,
+        "source_record_availability": "actual durable call/result in isolated backend session; independent history.page reconstructs recorded facts; no frontend JSONL reads"
+      }
+    },
+    {
+      "name": "nonzero",
+      "session_id": "3a6d3340-d689-4a58-80e4-13cea5c1bc72",
+      "local_response_requests": 2,
+      "live_frames": [
+        {
+          "id": "start",
+          "instance_id": "30dd9847-5d59-4e6b-9edc-8720b7bf8978",
+          "protocol": "magi-code.local-agent",
+          "result": {
+            "accepted": true,
+            "run_id": "71c0675f-291c-4376-96fc-1dff9c491c69"
+          },
+          "seq": 3,
+          "type": "response",
+          "version": 1
+        },
+        {
+          "data": {
+            "durable": true,
+            "message_id": "13045f3e-0f8d-43cb-b72d-b6965a9d80eb",
+            "revision": "a7d00734-db6f-435b-8308-080ac679d225",
+            "run_id": "71c0675f-291c-4376-96fc-1dff9c491c69",
+            "session_id": "3a6d3340-d689-4a58-80e4-13cea5c1bc72"
+          },
+          "event": "input.persisted",
+          "instance_id": "30dd9847-5d59-4e6b-9edc-8720b7bf8978",
+          "protocol": "magi-code.local-agent",
+          "seq": 4,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "activity_id": "d94ac802-606d-466f-a3ca-440a245865e5",
+            "card": {
+              "activity_id": "d94ac802-606d-466f-a3ca-440a245865e5",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe bounded independent Bash execution facts",
+                  "type": "text"
+                },
+                {
+                  "command": "printf 'controlled failure\\n' >&2; exit 7",
+                  "exit_code": 7,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                },
+                {
+                  "rows": [
+                    {
+                      "label": "Command timeout",
+                      "outcome": "unknown",
+                      "value": "not timed out"
+                    },
+                    {
+                      "label": "Output truncation",
+                      "outcome": "unknown",
+                      "value": "stdout not truncated; stderr not truncated"
+                    },
+                    {
+                      "label": "Cleanup warning",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Failure explanation",
+                      "outcome": "unknown",
+                      "value": "controlled failure"
+                    },
+                    {
+                      "label": "Output lines",
+                      "outcome": "unknown",
+                      "value": "1 line in retained sanitized stdout + stderr; full output total unknown"
+                    }
+                  ],
+                  "type": "results"
+                }
+              ],
+              "card_id": "d94ac802-606d-466f-a3ca-440a245865e5",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "missing_source"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": null,
+                  "reason": "missing_source",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "live",
+              "outcome": "failure",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 3,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash • exit 7",
+              "tool_kind": "command"
+            },
+            "last_part": true,
+            "part": 0,
+            "run_id": "71c0675f-291c-4376-96fc-1dff9c491c69",
+            "session_id": "3a6d3340-d689-4a58-80e4-13cea5c1bc72"
+          },
+          "event": "tool.card",
+          "instance_id": "30dd9847-5d59-4e6b-9edc-8720b7bf8978",
+          "protocol": "magi-code.local-agent",
+          "seq": 10,
+          "type": "event",
+          "version": 1
+        },
+        {
+          "data": {
+            "error_code": null,
+            "outcome": "completed",
+            "persistence": "durable",
+            "revision": "591f8d41-3764-4b05-82a5-057b7be2844b",
+            "run_id": "71c0675f-291c-4376-96fc-1dff9c491c69",
+            "session_id": "3a6d3340-d689-4a58-80e4-13cea5c1bc72"
+          },
+          "event": "run.finished",
+          "instance_id": "30dd9847-5d59-4e6b-9edc-8720b7bf8978",
+          "protocol": "magi-code.local-agent",
+          "seq": 14,
+          "type": "event",
+          "version": 1
+        }
+      ],
+      "history_page": {
+        "id": "page",
+        "instance_id": "cde20dce-e306-48ab-8ffe-27b4242a0d35",
+        "protocol": "magi-code.local-agent",
+        "result": {
+          "complete": true,
+          "entries": [
+            {
+              "kind": "user",
+              "last_part": true,
+              "message_id": "3de4f74e-7c73-4dab-933b-09080a56a164",
+              "part": 0,
+              "partial": false,
+              "text": "Execute exactly the single bounded observation command supplied by isolated local response."
+            },
+            {
+              "kind": "activity",
+              "last_part": true,
+              "message_id": "8fca219a-7d6c-4f03-99a8-d852e724397d",
+              "part": 0,
+              "partial": false,
+              "text": "bash printf 'controlled failure\\n' >&2; exit 7: failed",
+              "tool_card": {
+                "activity_id": "8fca219a-7d6c-4f03-99a8-d852e724397d",
+                "blocks": [
+                  {
+                    "rows": [
+                      {
+                        "label": "Humanize protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Bash protection",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "File tracking",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Inferred file activity",
+                        "outcome": "unknown",
+                        "value": null
+                      }
+                    ],
+                    "type": "results"
+                  },
+                  {
+                    "format": "plain",
+                    "language": null,
+                    "text": "Observe bounded independent Bash execution facts",
+                    "type": "text"
+                  },
+                  {
+                    "command": "printf 'controlled failure\\n' >&2; exit 7",
+                    "exit_code": 7,
+                    "signal": null,
+                    "type": "command",
+                    "working_directory": null
+                  },
+                  {
+                    "rows": [
+                      {
+                        "label": "Command timeout",
+                        "outcome": "unknown",
+                        "value": "not timed out"
+                      },
+                      {
+                        "label": "Output truncation",
+                        "outcome": "unknown",
+                        "value": "stdout not truncated; stderr not truncated"
+                      },
+                      {
+                        "label": "Cleanup warning",
+                        "outcome": "unknown",
+                        "value": null
+                      },
+                      {
+                        "label": "Failure explanation",
+                        "outcome": "unknown",
+                        "value": "controlled failure"
+                      },
+                      {
+                        "label": "Output lines",
+                        "outcome": "unknown",
+                        "value": "1 line in retained sanitized stdout + stderr; full output total unknown"
+                      }
+                    ],
+                    "type": "results"
+                  }
+                ],
+                "card_id": "8fca219a-7d6c-4f03-99a8-d852e724397d",
+                "changes": "unknown",
+                "detail": {
+                  "availability": "truncated",
+                  "reason": "not_recorded"
+                },
+                "metadata": {
+                  "public_protection": {
+                    "decision": "not_reported",
+                    "summary": null
+                  },
+                  "resource_path": null,
+                  "tool_name": "bash",
+                  "working_directory": null
+                },
+                "omissions": [
+                  {
+                    "omitted_count": null,
+                    "reason": "not_recorded",
+                    "subject": "rows"
+                  }
+                ],
+                "origin": "saved",
+                "outcome": "failure",
+                "parent_activity_id": null,
+                "parent_state": "root",
+                "revision": 0,
+                "schema_version": 1,
+                "state": "finished",
+                "task_id": null,
+                "title": "Bash • exit 7",
+                "tool_kind": "command"
+              }
+            },
+            {
+              "kind": "assistant",
+              "last_part": true,
+              "message_id": "7b1b5c70-bdb2-4587-b3ca-63f16de92981",
+              "part": 0,
+              "partial": false,
+              "text": "Bounded observation complete."
+            }
+          ],
+          "next_cursor": null,
+          "revision": "f5c67f95-91b3-4de3-8837-cc8b6e79b98f",
+          "session_id": "3a6d3340-d689-4a58-80e4-13cea5c1bc72"
+        },
+        "seq": 3,
+        "type": "response",
+        "version": 1
+      },
+      "live_card_revisions": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_replay": {
+        "name": "nonzero",
+        "pid": 49038,
+        "window_id": 11742,
+        "window_size": "120×44",
+        "snapshot_id": "s000002d4",
+        "screenshot_path": "/private/tmp/magi-871-observation/native-nonzero-final.png",
+        "selected_native_lines": [
+          "│ ✗ Bash • exit 7                                                                                      22:59:04  ┃│▌ c  ",
+          "│ │ Intent: Observe bounded independent Bash execution facts                                                  │  ┃│  h  ",
+          "│   Command timeout • not timed out                                                                              ┃│  e  ",
+          "│   Output truncation • stdout not truncated; stderr not truncated                                               ┃│  s  ",
+          "│   Cleanup warning • not reported                                                                               ┃│     ",
+          "│   Failure explanation • controlled failure                                                                     ┃│     ",
+          "│   Output lines • 1 line in retained sanitized stdout + stderr; full output total unknown                       ┃│     "
+        ],
+        "screenshot_sha256": "5ecf5e489960116cd30289f0a8db781748bbac5a46859627ffded95290d3aff9",
+        "screenshot_committed": false
+      },
+      "observation_summary": {
+        "escaped_live_card_bytes": 1604,
+        "escaped_history_result_bytes": 2308,
+        "selected_blocks_outcome_changes_equal": true,
+        "source_record_availability": "actual durable call/result in isolated backend session; independent history.page reconstructs recorded facts; no frontend JSONL reads"
+      }
+    }
+  ],
+  "native_scope": "exact independently resumed durable sessions; 120 columns, 43/44 rows; no prompt/provider request; screenshots inspected locally",
+  "consumer_scope": "ma-gi 320/default/larger rendering not observed"
+}
