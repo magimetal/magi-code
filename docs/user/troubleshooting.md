@@ -38,7 +38,7 @@ Set `ANTHROPIC_API_KEY` in the environment that launches magi-code. The `anthrop
 
 **Claude Subscription is unavailable**
 
-Install Claude Code, run `claude auth login`, and confirm `claude auth status --json` reports a `claude.ai` login. Unset `ANTHROPIC_API_KEY` and other Claude backend overrides. Magi-code looks for `claude` on `PATH`, then `~/.local/bin/claude`. Native Windows is unsupported; run magi-code and Claude Code inside WSL.
+Install Claude Code and run `claude auth login` for claude.ai access, then refresh the catalog in `/settings` → **Models**. Magi-code removes API-key and alternate-backend overrides from its Claude child processes; you can keep `ANTHROPIC_API_KEY` set for Anthropic API models. Magi-code looks for `claude` on `PATH`, then `~/.local/bin/claude`. Native Windows is unsupported; run magi-code and Claude Code inside WSL.
 
 **Wrong provider or model is selected**
 

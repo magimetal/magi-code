@@ -129,7 +129,7 @@ Startup does not create project settings. In Mission Control, `/skills` and `/su
 | `agent.fast.ultrafast` | Boolean, default `false`, global-only. When enabled with `agent.fast.enabled`, select catalog-advertised Codex `ultrafast` instead of Fast. `/ultrafast on` sets both; `/fast on` clears this flag. Unsupported models stay Standard, never silently fall back to Fast. Higher provider usage charges apply. |
 | `providers.openai_codex.experimental_reasoning_updates` | Boolean, default `false`. Opts primary `gpt-6-astra` conversations into experimental in-history reasoning updates. Codex support is unverified; disable if rejected. |
 | `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`. Custom Responses providers require this value plus Responses mode and explicit verbosity support; otherwise they omit the field. |
-| `providers.anthropic.cache_ttl` | Optional `"5m"` or `"1h"`; omission sends no cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
+| `providers.anthropic.cache_ttl` | `"5m"` or `"1h"`, default `"1h"`; explicit `null` disables cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
 | `providers.catalog.enabled` | Canonical `provider/model` IDs, default empty (all models disabled), saved by `/settings` → Models. Model pickers show only these models; `/model` blocks other IDs without switching the active one or changing startup selection. Project lists replace global lists, including empty lists. CLI `--model` bypasses the list. |
 | `agent.primary_agent` | Profile id selected in Mission Control, or `null` for `None`; never the prompt body. |
 

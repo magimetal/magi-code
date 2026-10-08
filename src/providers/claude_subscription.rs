@@ -28,17 +28,19 @@ pub(super) struct ClaudeSubscriptionProvider {
     pub(super) cwd: std::path::PathBuf,
 }
 
-fn conflicting_native_auth_override() -> Option<&'static str> {
-    [
+// Keep API billing and alternate backends out of subscription-only child processes.
+// The parent environment remains available to the separate Anthropic API provider.
+fn configure_subscription_auth(command: &mut Command) {
+    for key in [
         "ANTHROPIC_API_KEY",
         "ANTHROPIC_AUTH_TOKEN",
         "ANTHROPIC_FOUNDRY_API_KEY",
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_VERTEX",
         "CLAUDE_CODE_USE_FOUNDRY",
-    ]
-    .into_iter()
-    .find(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
+    ] {
+        command.env_remove(key);
+    }
 }
 
 fn configure_cli_effort(command: &mut Command, thinking_level: crate::thinking::ThinkingLevel) {
@@ -81,9 +83,6 @@ pub(crate) fn probe_cli_subscription() -> Result<Value, String> {
     if !cfg!(unix) {
         return Err("Claude subscription requires Unix (macOS, Linux, or WSL)".into());
     }
-    if let Some(key) = conflicting_native_auth_override() {
-        return Err(format!("unset {key}; it overrides claude.ai login"));
-    }
     use crate::tools::process::{BoundedChildProcessLimits, run_bounded_child_process};
     let mut command = Command::new(claude_cli_program());
     command
@@ -91,6 +90,7 @@ pub(crate) fn probe_cli_subscription() -> Result<Value, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    configure_subscription_auth(&mut command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -232,11 +232,7 @@ impl Provider for ClaudeSubscriptionProvider {
             .env("ENABLE_TOOL_SEARCH", "false")
             .env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER", "off")
             .env_remove("CLAUDE_CODE_EXTRA_BODY");
-        if let Some(key) = conflicting_native_auth_override() {
-            bail!(
-                "Claude subscription refuses conflicting native authentication or backend override: {key}"
-            );
-        }
+        configure_subscription_auth(&mut command);
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

@@ -14,7 +14,7 @@ use super::{
     },
     core::{
         AnthropicCacheTtl, AppearanceSettings, FastSettings, JevSettings, OpenAiCodexSettings,
-        OpenAiResponsesSettings, SessionSettings, Settings,
+        OpenAiResponsesSettings, SessionSettings, Settings, default_anthropic_cache_ttl,
     },
     helpers::default_file_autocomplete_respects_gitignore,
     providers::{ProviderStreamSettings, SelectedModelSettings},
@@ -136,16 +136,23 @@ struct ProvidersSettingsSchema {
     streaming: ProviderStreamSettings,
 }
 
-#[derive(Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 struct AnthropicProviderSettingsSchema {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(!skip_serializing_if)]
+    #[serde(default = "default_anthropic_cache_ttl")]
     cache_ttl: Option<AnthropicCacheTtl>,
+}
+
+impl Default for AnthropicProviderSettingsSchema {
+    fn default() -> Self {
+        Self {
+            cache_ttl: default_anthropic_cache_ttl(),
+        }
+    }
 }
 
 impl AnthropicProviderSettingsSchema {
     fn is_default(&self) -> bool {
-        self.cache_ttl.is_none()
+        self.cache_ttl == default_anthropic_cache_ttl()
     }
 }
 

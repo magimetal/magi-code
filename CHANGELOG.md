@@ -6,10 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Default Anthropic API prompt caching to one hour, including settings that omit the TTL; preserve explicit five-minute caching and `null` opt-out. Cache writes may increase provider charges.
+
 ### Fixed
 
+- Allow Anthropic API and Claude subscription models together by removing API-key and alternate-backend overrides only from Claude CLI child processes, leaving the parent environment unchanged.
+- Show `<1%` instead of `0%` for nonempty context below one percent of the model window.
 - Preserve concurrent Bash timeout, stream truncation, cleanup and bounded failure notices across Mission Control and negotiated live/saved cards; label counts as retained sanitized output, keep empty zero distinct from absent streams, and retain safety/exit facts under detail reduction (#871).
 - Export separately labeled public Bash protection, file-tracking status and bounded inferred-activity notices in negotiated live/saved tool cards; share Mission Control selection, retain late-update decisions and omission evidence, and keep absent or limited totals explicitly unavailable/unknown (#870).
+
+### Documentation
+
+- Explain Anthropic cache eligibility, cache-read percentages, TTL overrides, and independent Claude subscription authentication.
 
 ## [0.96.5] - 2026-10-07
 
