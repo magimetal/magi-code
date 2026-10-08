@@ -36,22 +36,42 @@ pub(super) fn ast_grep_card(input: &ToolCardInput<'_>) -> CardDraft {
         .and_then(|detail| detail.params.get(arg_key::LIMIT))
         .and_then(serde_json::Value::as_u64)
         .and_then(|n| usize::try_from(n).ok());
-    let matches = grep_usize(detail, "matches_returned");
+    let outline = param("operation") == Some("outline");
+    let matches = grep_usize(
+        detail,
+        if outline {
+            "symbols_returned"
+        } else {
+            "matches_returned"
+        },
+    );
+    let name = if outline {
+        "AST Outline"
+    } else if rewrite.is_some() {
+        "AST Rewrite Preview"
+    } else {
+        "AST Grep"
+    };
+    let unit = if outline {
+        ("entry", "entries")
+    } else {
+        ("output line", "output lines")
+    };
     let truncated = grep_bool(detail, metadata_key::TRUNCATED);
     let output_truncated = grep_bool(detail, metadata_key::STDOUT_TRUNCATED)
         || grep_bool(detail, metadata_key::STDERR_TRUNCATED);
     let title = match status {
         CardStatus::Success if truncated => matches.map_or_else(
-            || "AST Grep".into(),
-            |n| format!("AST Grep • {n} {} returned", plural(n, "match", "matches")),
+            || name.into(),
+            |n| format!("{name} • {n} {} returned", plural(n, unit.0, unit.1)),
         ),
         CardStatus::Success => matches.map_or_else(
-            || "AST Grep".into(),
-            |n| format!("AST Grep • {n} {}", plural(n, "match", "matches")),
+            || name.into(),
+            |n| format!("{name} • {n} {}", plural(n, unit.0, unit.1)),
         ),
-        CardStatus::Failed if timed_out => "AST Grep • timed out".into(),
-        CardStatus::Canceled => "AST Grep • canceled".into(),
-        _ => "AST Grep".into(),
+        CardStatus::Failed if timed_out => format!("{name} • timed out"),
+        CardStatus::Canceled => format!("{name} • canceled"),
+        _ => name.into(),
     };
     let mut lines = Vec::new();
     if let Some(pattern) = pattern {

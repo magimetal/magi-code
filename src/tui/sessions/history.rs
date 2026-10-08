@@ -379,21 +379,26 @@ pub(crate) fn hydrate_session_history(
                         }
                         let mut display_call = call.clone();
                         display_call.id = activity_id.as_str().to_string();
+                        let status = if result.success {
+                            ActivityStatus::Success
+                        } else {
+                            ActivityStatus::Failed
+                        };
+                        let mut detail = crate::output::tool_display::tool_activity_detail(
+                            &display_call,
+                            &result,
+                            crate::output::tool_display_label(&call),
+                            status,
+                        );
+                        crate::output::tool_card::ResourceReport::restore(
+                            &mut detail,
+                            &event.payload,
+                        );
                         if event.kind() == Some(SessionEventKind::CodeModeToolResult) {
-                            let status = if result.success {
-                                ActivityStatus::Success
-                            } else {
-                                ActivityStatus::Failed
-                            };
                             ui_state.apply_historical_activity_event(
                                 ActivityEvent::ToolResultDetail {
                                     id: activity_id.clone(),
-                                    detail: crate::output::tool_display::tool_activity_detail(
-                                        &display_call,
-                                        &result,
-                                        crate::output::tool_display_label(&call),
-                                        status,
-                                    ),
+                                    detail,
                                 },
                             );
                             ui_state.apply_historical_activity_event(ActivityEvent::Finished {
@@ -414,6 +419,10 @@ pub(crate) fn hydrate_session_history(
                             },
                             Some(event.timestamp),
                         );
+                        ui_state.apply_historical_activity_event(ActivityEvent::ToolResultDetail {
+                            id: activity_id,
+                            detail,
+                        });
                     }
                     Err(message) => {
                         ui_state.apply_output_event_at(

@@ -174,11 +174,7 @@ pub(super) fn project_detail(
             },
             match omission.reason {
                 OmissionReason::Redacted => "redacted",
-                OmissionReason::MissingSource
-                    if projected.role == ToolCardRole::Bash && card["origin"] == "saved" =>
-                {
-                    "not_recorded"
-                }
+                OmissionReason::MissingSource if card["origin"] == "saved" => "not_recorded",
                 OmissionReason::MissingSource => "missing_source",
                 OmissionReason::NotRecorded => "not_recorded",
                 OmissionReason::UnsupportedSource => "unsupported_source",
@@ -221,10 +217,10 @@ fn block(block: &ToolBlock) -> Value {
             json!({"type":"command","command":command,"working_directory":working_directory,"exit_code":exit_code.and_then(|code| i32::try_from(code).ok()),"signal":null})
         }
         ToolBlock::Results { rows } => {
-            json!({"type":"results","rows":rows.iter().map(|row| json!({"label":row.label,"value":row.value,"outcome":"unknown"})).collect::<Vec<_>>()})
+            json!({"type":"results","rows":rows.iter().map(|row| json!({"label":row.label,"value":row.value,"outcome":match row.outcome { tool_card::ResultOutcome::Success => "success", tool_card::ResultOutcome::Failure => "failure", tool_card::ResultOutcome::Partial => "partial", tool_card::ResultOutcome::Unknown => "unknown" }})).collect::<Vec<_>>()})
         }
         ToolBlock::Resources { rows } => {
-            json!({"type":"resources","rows":rows.iter().map(|row| json!({"kind":"resource","label":row.line.plain_text(),"location":row.location,"availability":"unknown"})).collect::<Vec<_>>()})
+            json!({"type":"resources","rows":rows.iter().map(|row| json!({"kind":"resource","label":row.line.plain_text(),"location":row.location,"availability":match row.availability { tool_card::ResourceAvailability::Available => "available", tool_card::ResourceAvailability::Unavailable => "unavailable", tool_card::ResourceAvailability::Unknown => "unknown" }})).collect::<Vec<_>>()})
         }
         ToolBlock::Diff { application, lines } => {
             json!({"type":"diff","old_path":null,"new_path":null,"application":match application { DiffApplication::Applied => "applied", DiffApplication::Partial => "partial", DiffApplication::Unknown => "unknown" },"lines":lines.iter().map(|line| {

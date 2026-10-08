@@ -77,6 +77,7 @@ pub(crate) fn tool_activity_detail_pending(
         status,
         output: Arc::from(""),
         applied_diff: None,
+        resource_report: None,
     }
 }
 
@@ -107,7 +108,7 @@ pub(crate) fn tool_activity_detail(
         metadata["code_mode_response_token_estimate"] =
             serde_json::json!(crate::context::estimate_text_tokens(&response));
     }
-    ToolActivityDetail {
+    let mut detail = ToolActivityDetail {
         tool_name: Arc::from(sanitize_display_text(&call.name)),
         label: Arc::from(sanitize_tool_label(call, &label.into())),
         params: sanitize_tool_params(call),
@@ -124,7 +125,10 @@ pub(crate) fn tool_activity_detail(
             .as_deref()
             .map(sanitize_detail_output)
             .map(Arc::from),
-    }
+        resource_report: None,
+    };
+    detail.resource_report = super::tool_card::ResourceReport::select(&detail);
+    detail
 }
 pub(crate) fn format_tool_block(call: &ToolCall, result: &ToolResult) -> String {
     format_tool_block_with_options(call, result)

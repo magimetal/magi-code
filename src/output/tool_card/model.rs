@@ -91,15 +91,30 @@ pub(crate) enum DiffApplication {
     Partial,
     Unknown,
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResourceAvailability {
+    Available,
+    Unavailable,
+    Unknown,
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResourceRow {
     pub(crate) line: TextLine,
     pub(crate) location: String,
+    pub(crate) availability: ResourceAvailability,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResultOutcome {
+    Success,
+    Failure,
+    Partial,
+    Unknown,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResultRow {
     pub(crate) label: String,
     pub(crate) value: Option<String>,
+    pub(crate) outcome: ResultOutcome,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ToolBlock {
@@ -223,6 +238,7 @@ pub(super) fn blocks_from_draft(
                     .map(|notice| ResultRow {
                         label: notice.label.to_owned(),
                         value: notice.value,
+                        outcome: ResultOutcome::Unknown,
                     })
                     .collect(),
             });
@@ -261,7 +277,11 @@ pub(super) fn blocks_from_draft(
                 });
             }
         } else if let Some(location) = resource {
-            let row = ResourceRow { line, location };
+            let row = ResourceRow {
+                line,
+                location,
+                availability: ResourceAvailability::Unknown,
+            };
             if let Some(ToolBlock::Resources { rows }) = blocks.last_mut() {
                 rows.push(row);
             } else {
