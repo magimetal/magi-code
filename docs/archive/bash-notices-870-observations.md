@@ -62,3 +62,7 @@ Preliminary native cleanup exited the first idle Mission Control child with Ctrl
 Formatting, locked compilation, all-target/all-feature Clippy with warnings denied, diff whitespace checks and site generation passed. No correctness tests, test CI or replacement scripts were added or run.
 
 Actual live `tool.card` captures and live-final-to-exact-reopen comparison remain unavailable: rich stdio execution uses the provider runner, and this task did not authorize provider requests. No alternate runner or synthetic live wire was introduced to fill that gap. Late-event races, maximum-capacity exhaustion, old-client runtime compatibility, live assessment/tracking execution, Linux and Ma-gi #35/PR #46 acceptance remain unverified. Saved/native observations and compilation do not close those acceptance criteria.
+
+## Later acceptance continuation
+
+The limitation above describes this report's original collection, not current delivery status. [Subsequent live acceptance observations](bash-notices-870-live-observations.md) collect actual normal-runner `tool.card`, independent exact reopened `history.page`, live/replayed Mission Control and base-only compatibility at source `fd5a587edb1057db6de895aa77fc9a9541fc140e`. They use bounded local provider responses and isolated synthetic risk-cache records; no remote provider request or alternate execution path. Historical unavailable-evidence statements and incidents are retained rather than rewritten.
