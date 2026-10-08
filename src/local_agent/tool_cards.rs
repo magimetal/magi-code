@@ -49,7 +49,22 @@ pub(super) fn outcome(status: ActivityStatus) -> Option<&'static str> {
     }
 }
 
-pub(super) fn project_detail(card: &mut Value, detail: &ToolActivityDetail, terminal: bool) {
+// Bounded selected state only; no raw metadata or activity paths survive an event.
+#[derive(Default)]
+pub(super) struct BashNoticeState {
+    source_rows: Option<Value>,
+    limited_entries: usize,
+    unsupported_entries: usize,
+    unsupported_notices: usize,
+    protection_labels: [Option<&'static str>; 2],
+}
+
+pub(super) fn project_detail(
+    card: &mut Value,
+    detail: &ToolActivityDetail,
+    terminal: bool,
+    notice_loss: &mut BashNoticeState,
+) {
     let command = detail.params["command"]
         .as_str()
         .or_else(|| detail.params["cmd"].as_str());
@@ -68,6 +83,12 @@ pub(super) fn project_detail(card: &mut Value, detail: &ToolActivityDetail, term
     let previous_outcome = card["outcome"].clone();
     let previous_changes = card["changes"].clone();
     let protection = card["metadata"]["public_protection"].clone();
+    let previous_notices = card["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| is_bash_notices(block))
+        .cloned();
     let previous_metadata_omission = card["omissions"]
         .as_array()
         .unwrap()
@@ -97,8 +118,10 @@ pub(super) fn project_detail(card: &mut Value, detail: &ToolActivityDetail, term
         PublicProtectionDecision::Blocked => "blocked", PublicProtectionDecision::ApprovalRequired => "approval_required",
         PublicProtectionDecision::Denied => "denied",
     }, "summary":projected.public_protection.summary});
-    let restored_protection = card["metadata"]["public_protection"]["decision"] == "not_reported";
-    if card["metadata"]["public_protection"]["decision"] == "not_reported" {
+    let restored_protection = card["metadata"]["public_protection"]["decision"] == "not_reported"
+        || (protection["decision"] == "blocked"
+            && card["metadata"]["public_protection"]["decision"] != "denied");
+    if restored_protection {
         card["metadata"]["public_protection"] = protection.clone();
     }
     card["changes"] = json!(match projected.changes {
@@ -124,6 +147,11 @@ pub(super) fn project_detail(card: &mut Value, detail: &ToolActivityDetail, term
         }));
     }
     card["blocks"] = json!(projected.blocks.iter().map(block).collect::<Vec<_>>());
+    if projected.role == ToolCardRole::Bash
+        && let Some(notices) = previous_notices
+    {
+        card["blocks"].as_array_mut().unwrap().insert(0, notices);
+    }
     card["omissions"] = json!([]);
     if restored_protection
         && protection["decision"] != "not_reported"
@@ -153,6 +181,15 @@ pub(super) fn project_detail(card: &mut Value, detail: &ToolActivityDetail, term
             },
             omission.omitted_count,
         );
+    }
+    if projected.role == ToolCardRole::Bash {
+        notice_loss.source_rows = card["omissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|omission| omission["subject"] == "rows")
+            .cloned();
+        merge_bash_notices(card, detail, notice_loss);
     }
     if detail.applied_diff.is_some()
         && !card["blocks"]
@@ -196,6 +233,155 @@ fn block(block: &ToolBlock) -> Value {
             json!({"type":"progress","label":label,"completed":completed,"total":total,"unit":"items"})
         }
     }
+}
+// `results` is already supported by schema 1. Fixed labels identify notices without prose parsing.
+pub(super) fn merge_bash_notices(
+    card: &mut Value,
+    detail: &ToolActivityDetail,
+    notice_loss: &mut BashNoticeState,
+) {
+    if crate::tools::ToolCapability::from_dispatch_name(&detail.tool_name)
+        != Some(crate::tools::ToolCapability::Bash)
+    {
+        return;
+    }
+    let notices = tool_card::bash_notices(Some(detail));
+    let blocks = card["blocks"].as_array_mut().unwrap();
+    let position = blocks.iter().position(is_bash_notices);
+    let previous = position.map(|index| blocks.remove(index));
+    if previous.is_none() {
+        notice_loss.limited_entries = 0;
+        notice_loss.unsupported_entries = 0;
+        notice_loss.unsupported_notices = 0;
+    }
+    if notices.rows[3].value.is_some() {
+        notice_loss.limited_entries = notices.limited_entries;
+        notice_loss.unsupported_entries = notices.unsupported_entries;
+    }
+    if !detail.metadata["bash_file_tracking"].is_null() {
+        notice_loss.unsupported_notices = notices.unsupported_notices;
+    }
+    let rows = notices
+        .rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, mut notice)| {
+            if index < 2 {
+                if let Some((_, label)) = notice
+                    .value
+                    .as_deref()
+                    .and_then(tool_card::public_decision_label)
+                {
+                    notice_loss.protection_labels[index] = Some(label);
+                }
+                notice.value = notice_loss.protection_labels[index].map(str::to_owned);
+            }
+            let value = notice
+                .value
+                .map(Value::String)
+                .or_else(|| {
+                    previous
+                        .as_ref()?
+                        .get("rows")?
+                        .as_array()?
+                        .iter()
+                        .find(|row| row["label"] == notice.label)
+                        .map(|row| row["value"].clone())
+                })
+                .unwrap_or(Value::Null);
+            json!({"label":notice.label,"value":value,"outcome":"unknown"})
+        })
+        .collect::<Vec<_>>();
+    let missing = rows.iter().filter(|row| row["value"].is_null()).count();
+    let protection = rows
+        .iter()
+        .take(2)
+        .filter_map(|row| tool_card::public_decision_label(row["value"].as_str()?))
+        .map(|(decision, _)| decision)
+        .max();
+    let summary = rows
+        .iter()
+        .take(2)
+        .filter_map(|row| {
+            Some(format!(
+                "{} • {}",
+                row["label"].as_str()?,
+                row["value"].as_str()?
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join(" • ");
+    let omitted_blocks = blocks.len().saturating_sub(15);
+    blocks.truncate(15);
+    blocks.insert(0, json!({"type":"results","rows":rows}));
+    card["omissions"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|omission| omission["subject"] != "rows");
+    if let Some(omission) = &notice_loss.source_rows {
+        card["omissions"]
+            .as_array_mut()
+            .unwrap()
+            .push(omission.clone());
+    }
+    if let Some(decision) = protection {
+        // Quarantine is not represented by either notice; it remains independently blocking.
+        if card["metadata"]["public_protection"]["decision"] != "blocked"
+            || decision == PublicProtectionDecision::Denied
+        {
+            card["metadata"]["public_protection"] = json!({"decision":match decision {
+                PublicProtectionDecision::NotReported => "not_reported",
+                PublicProtectionDecision::Allowed => "allowed",
+                PublicProtectionDecision::ApprovalRequired => "approval_required",
+                PublicProtectionDecision::Blocked => "blocked",
+                PublicProtectionDecision::Denied => "denied",
+            }, "summary":summary});
+        }
+    }
+    if omitted_blocks > 0 {
+        omit(card, "blocks", "size_limit", Some(omitted_blocks));
+    }
+    if missing > 0 {
+        omit(
+            card,
+            "rows",
+            if card["origin"] == "saved" {
+                "not_recorded"
+            } else {
+                "missing_source"
+            },
+            Some(missing),
+        );
+    }
+    if notice_loss.limited_entries > 0 {
+        omit(
+            card,
+            "rows",
+            "size_limit",
+            Some(notice_loss.limited_entries),
+        );
+    }
+    if notice_loss.unsupported_entries > 0 {
+        omit(
+            card,
+            "rows",
+            "unsupported_source",
+            Some(notice_loss.unsupported_entries),
+        );
+    }
+    if notice_loss.unsupported_notices > 0 {
+        omit(
+            card,
+            "rows",
+            "unsupported_source",
+            Some(notice_loss.unsupported_notices),
+        );
+    }
+    update_availability(card);
+}
+
+fn is_bash_notices(block: &Value) -> bool {
+    block["type"] == "results" && block["rows"][0]["label"] == "Humanize protection"
 }
 
 fn reason_priority(reason: &str) -> usize {

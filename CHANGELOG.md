@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Export separately labeled public Bash protection, file-tracking status and bounded inferred-activity notices in negotiated live/saved tool cards; share Mission Control selection, retain late-update decisions and omission evidence, and keep absent or limited totals explicitly unavailable/unknown (#870).
+
 ## [0.96.5] - 2026-10-07
 
 ### Added

@@ -20,6 +20,12 @@ Backend retains execution/authentication/tool ownership, approvals, cancellation
 | `src/agent/{tool_lifecycle,session_persistence}.rs` | Required execution result first, then bounded display append through existing owned persistence. |
 | `src/tui/sessions/history.rs` | Display-only preview hydration before shared tool normalization. |
 
+### Bash notice selection
+
+`src/output/tool_card/bash_notices.rs` selects four fixed public notices for both Mission Control metadata and schema-1 wire `results` rows. Exact labels, status mapping, null semantics and first-32-entry inference bounds: [public Bash notices](local-agent-tool-cards.md#public-bash-notices). Consumers use row labels, without parsing terminal prose or inspecting raw metadata. No paths, private assessments or verified-effect claims enter notice values.
+
+Live metadata updates merge notices without replacing output blocks or terminal facts. Bounded per-entry state retains two allowlisted protection labels across core reduction and aggregate omission counts across partial updates, separate from ordinary output-row omissions. Saved projection uses recorded result metadata, not ephemeral-only facts or current files. No new persistence record or provider-facing output is added.
+
 ### Live ordering and budgets
 
 - One mapped UUID enhances each existing base activity. Explicit parent IDs resolve children arriving first; no slash parsing or guessed task attachment. Cycles/excess depth are omitted. Task IDs identify nearest observed delegated task.
@@ -43,6 +49,8 @@ Sanitized summary parts and nullable card fields are measured with the same chun
 [Recorded #864 process observations](../archive/local-agent-tool-cards-864-observations.md) pin executable hashes, source state, identities, ordering, counts, deadline failure and cleanup. They cover all shared adapter families, nested Code Mode/delegation, base-only compatibility, real partial edit, timeout, cancellation, stopped output, disconnect and active shutdown. Saved observations include applied diff, mapped parents/tasks, unavailable partial detail and bounded pages. No live provider credentials or native frontend were used.
 
 [Recorded #865 history observations](../archive/local-agent-tool-card-history-865-observations.md) pin final Rust patch and executable hashes, actual successful/partial/bounded/redacted edit parity, a display-append failure after effects, independent exact reopen, legacy/corrupt/scoped source records, paged UTF-8 escaping, stale/duplicate refusals and unchanged attachment. [Selected real edit-card data](local-agent-traces/tool-card-history.json) accompanies the process report. No correctness scripts or tests are retained.
+
+[Recorded #870 saved/native observations](../archive/bash-notices-870-observations.md) publish actual `history.page` cards and corresponding Mission Control replay rows for nine sanitized sources, with Rust patch and executable hashes. These are saved-source observations, not live execution or `tool.card` evidence. Live final-to-exact-reopen capture, late-event observations and Ma-gi #35/PR #46 acceptance remain outstanding; installed package version alone does not identify notice support.
 
 These bounded observations do not establish exhaustive races/corruption combinations, maximum-capacity exhaustion, uncertain filesystem append outcomes, native rendering/input/accessibility, Linux execution, live remote providers or cross-repository parity. Ma-gi migration and its existing session-concurrency work remain separate and untouched.
 

@@ -1,5 +1,6 @@
 //! Pure, display-only tool meaning. No terminal state, history indices or wire DTOs.
 mod adapters;
+mod bash_notices;
 mod bounds;
 mod code_mode;
 mod model;
@@ -11,8 +12,9 @@ use crate::output::{
     sanitize_display_text,
 };
 use crate::tools::ToolCapability;
+pub(crate) use bash_notices::bash_notices;
 pub(crate) use model::*;
-pub(crate) use protection::{PublicProtection, PublicProtectionDecision};
+pub(crate) use protection::{PublicProtection, PublicProtectionDecision, public_decision_label};
 pub(crate) use subagents::{
     TaskActivityFacts, TaskFacts, project_task, project_task_activity, task_counts,
 };
