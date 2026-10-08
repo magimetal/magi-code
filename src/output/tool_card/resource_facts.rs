@@ -327,6 +327,7 @@ impl ResourceReport {
                         .map(|path| vec![Value::String(path.into())])
                 })
                 .unwrap_or_default();
+            report.limited |= targets.len() > 8;
             let results = metadata["results"].as_array();
             for (index, target) in targets.iter().take(8).enumerate() {
                 let Some(target) = target.as_str() else {
@@ -371,10 +372,11 @@ impl ResourceReport {
                     .and_then(|files| files.get(index))
                     .and_then(|file| file["text"].as_str());
                 let retained_output_lines = retained_text.map(|text| text.lines().count() as u64);
-                // Anchors describe selected source lines before aggregate clipping.
-                // Do not report them as supplied lines after aggregate clipping.
+                // Anchors precede aggregate clipping; unknown legacy aggregate
+                // retention cannot establish how many source lines were supplied.
                 let supplied_lines = (success == Some(true)
-                    && metadata["aggregate_truncated"] != true)
+                    && (metadata["aggregate_truncated"] == false
+                        || (results.is_none() && targets.len() == 1)))
                     .then(|| {
                         resource["hashline_seen_lines"]
                             .as_array()
@@ -492,9 +494,12 @@ impl ResourceReport {
                         == Some(ToolCapability::Read))
                 && report.resources.iter().all(|resource| {
                     resource.location.len() <= 512
+                        && !resource.location.chars().any(char::is_control)
                         && sanitize_display_text(&resource.location) == resource.location
                         && resource.reason.as_deref().is_none_or(|reason| {
-                            reason.len() <= 512 && sanitize_display_text(reason) == reason
+                            reason.len() <= 512
+                                && reason.lines().count() <= 1
+                                && sanitize_display_text(reason) == reason
                         })
                         && resource
                             .outcome

@@ -51,7 +51,7 @@ Following Results rows, for each one-based N:
 | Exact label | Value |
 | --- | --- |
 | `Resource N outcome` | `success`, `failure`, `omitted`, or null; corresponding row outcome success/failure/partial/unknown. |
-| `Resource N supplied source lines` | Recorded selected source-line count, or null. Hash anchors contribute only their count, never payload. Aggregate clipping → null; never use whole-source totals. Non-anchor reads use retained line count only when explicitly untruncated. |
+| `Resource N supplied source lines` | Recorded selected source-line count, or null. Hash anchors contribute only their count, never payload. Aggregate clipping or missing multi-read aggregate-retention flag → null; never use whole-source totals. Non-anchor reads use retained line count only when explicitly untruncated. |
 | `Resource N retained output lines` | `.lines()` of recorded sanitized retained resource output, including formatting; absent text → null, empty text → zero. Not a whole-source count. |
 | `Resource N completeness` | `complete`, `partial`, `omitted`, `unavailable`, or null. Selected range can be partial relative to source. |
 | `Resource N reason` | Bounded sanitized supplied error or fixed `selected read limited`, otherwise null. |
