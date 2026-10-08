@@ -67,7 +67,14 @@ fn modal_layout(area: Rect, editor: &SettingsEditor) -> (Rect, [u16; 8]) {
                 .fields
                 .iter()
                 .filter(|field| field.tab == tab && field.kind != FieldType::Hidden)
-                .map(|field| 1 + usize::from(field.section_heading.is_some()))
+                .map(|field| {
+                    1 + usize::from(field.section_heading.is_some()) * 3
+                        + if field.subsection_heading.is_some() {
+                            1 + usize::from(field.section_heading.is_none())
+                        } else {
+                            0
+                        }
+                })
                 .sum::<usize>()
         })
         .max()
@@ -402,6 +409,56 @@ fn tab_line(selected: usize, width: u16, theme: MissionControlTheme) -> Line<'st
     Line::from(spans)
 }
 
+fn category_card_border(
+    width: usize,
+    heading: Option<&str>,
+    theme: MissionControlTheme,
+) -> Line<'static> {
+    let border = ratatui::symbols::border::PLAIN;
+    let inner_width = width.saturating_sub(2);
+    let title = heading
+        .map(|heading| truncate_display_width(&format!(" {heading} "), inner_width))
+        .unwrap_or_default();
+    let remaining = inner_width.saturating_sub(Line::from(title.as_str()).width());
+    Line::from(vec![
+        Span::styled(
+            if heading.is_some() {
+                border.top_left
+            } else {
+                border.bottom_left
+            },
+            theme.border(false),
+        ),
+        Span::styled(
+            title,
+            Style::default()
+                .fg(theme.text_title())
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(border.horizontal_top.repeat(remaining), theme.border(false)),
+        Span::styled(
+            if heading.is_some() {
+                border.top_right
+            } else {
+                border.bottom_right
+            },
+            theme.border(false),
+        ),
+    ])
+}
+
+fn category_card_row(
+    mut line: Line<'static>,
+    width: usize,
+    theme: MissionControlTheme,
+) -> Line<'static> {
+    let padding = width.saturating_sub(2).saturating_sub(line.width());
+    line.spans.insert(0, Span::styled("│", theme.border(false)));
+    line.spans.push(Span::raw(" ".repeat(padding)));
+    line.spans.push(Span::styled("│", theme.border(false)));
+    line
+}
+
 fn draw_fields(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -409,14 +466,18 @@ fn draw_fields(
     fields: &[&SettingsField],
     theme: MissionControlTheme,
 ) {
+    // The list reserves one column for scrolling and two for its selection marker.
+    let card_width = usize::from(area.width.saturating_sub(3));
+    let field_width = card_width.saturating_sub(2);
     let label_width = fields
         .iter()
         .map(|field| field.label.len())
         .max()
         .unwrap_or(0)
-        .min(usize::from(area.width.saturating_sub(12)));
-    let value_width = usize::from(area.width).saturating_sub(label_width + 6);
+        .min(field_width.saturating_sub(12));
     let mut items = Vec::new();
+    let mut card_open = false;
+    let mut subsection_active = false;
     let mut selected_row = None;
     let jev_enabled = editor
         .fields
@@ -430,21 +491,47 @@ fn draw_fields(
             && field.path != "internal_tooling.jev.reset_cache"
             && !jev_enabled;
         if let Some(heading) = field.section_heading {
+            subsection_active = false;
+            if card_open {
+                items.push(ListItem::new(category_card_border(card_width, None, theme)));
+            }
+            items.push(ListItem::new(""));
             let heading = if inactive_jev_feature {
                 format!("{heading} (inactive — Jev is off)")
             } else {
                 heading.to_string()
             };
-            items.push(ListItem::new(Line::styled(
-                heading,
-                if inactive_jev_feature {
-                    theme.muted(false)
-                } else {
+            let mut border = category_card_border(card_width, Some(&heading), theme);
+            if inactive_jev_feature {
+                for span in &mut border.spans {
+                    span.style = theme.muted(false);
+                }
+            }
+            items.push(ListItem::new(border));
+            card_open = true;
+        }
+        if let Some(heading) = field.subsection_heading {
+            if field.section_heading.is_none() {
+                items.push(ListItem::new(category_card_row(
+                    Line::default(),
+                    card_width,
+                    theme,
+                )));
+            }
+            items.push(ListItem::new(category_card_row(
+                Line::styled(
+                    format!(
+                        "  {}",
+                        truncate_display_width(heading, field_width.saturating_sub(2))
+                    ),
                     Style::default()
-                        .fg(theme.text_title())
-                        .add_modifier(Modifier::BOLD)
-                },
+                        .fg(theme.text_primary())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                card_width,
+                theme,
             )));
+            subsection_active = true;
         }
         if index == editor.selected {
             selected_row = Some(items.len());
@@ -460,8 +547,12 @@ fn draw_fields(
             _ if field.value.is_null() => "default".into(),
             _ => value_text(&field.value),
         };
+        let indentation = if subsection_active { 2 } else { 0 };
+        let label_width = label_width.min(field_width.saturating_sub(12 + indentation));
+        let value_width = field_width.saturating_sub(label_width + indentation + 4);
         let label = truncate_display_width(field.label, label_width);
-        items.push(ListItem::new(Line::from(vec![
+        let mut line = Line::from(vec![
+            Span::raw(" ".repeat(indentation)),
             Span::styled(
                 if field.value != field.original {
                     "* "
@@ -486,17 +577,25 @@ fn draw_fields(
                     Style::default().fg(theme.text_accent())
                 },
             ),
-        ])));
+        ]);
+        line = category_card_row(line, card_width, theme);
+        items.push(ListItem::new(line));
+    }
+    if card_open {
+        items.push(ListItem::new(category_card_border(card_width, None, theme)));
     }
     let content_length = items.len();
     render_scrolling_list(
         frame,
         area,
-        List::new(items).highlight_symbol("› ").highlight_style(
-            Style::default()
-                .bg(theme.surface_selection())
-                .add_modifier(Modifier::BOLD),
-        ),
+        List::new(items)
+            .scroll_padding(2)
+            .highlight_symbol("› ")
+            .highlight_style(
+                Style::default()
+                    .bg(theme.surface_selection())
+                    .add_modifier(Modifier::BOLD),
+            ),
         selected_row.unwrap_or(0),
         content_length,
         theme,
@@ -542,9 +641,16 @@ fn draw_models(
         let selected_row = editor.model_control_document_row(selected_control);
         let offset = super::models_scroll_offset(selected_row, rows[0].height);
         let mut items = Vec::new();
+        let card_width = usize::from(rows[0].width.saturating_sub(1));
+        let mut card_open = false;
         for row in editor.model_rows() {
             let Some(control_index) = row else {
-                items.push(ListItem::new("└─".to_string()).style(theme.border(false)));
+                items.push(ListItem::new(if card_open {
+                    category_card_border(card_width, None, theme)
+                } else {
+                    Line::default()
+                }));
+                card_open = false;
                 continue;
             };
             let row_style = |default: Style| {
@@ -565,21 +671,26 @@ fn draw_models(
                         "▾"
                     };
                     let text = format!(
-                        "┌─ {arrow} [{}] {provider} ({})",
+                        "{arrow} [{}] {provider} ({})",
                         if enabled { "x" } else { " " },
                         end - start
                     );
-                    items.push(ListItem::new(text).style(row_style(theme.accent(true))));
+                    items.push(
+                        ListItem::new(category_card_border(card_width, Some(&text), theme))
+                            .style(row_style(theme.accent(true))),
+                    );
+                    card_open = true;
                 }
                 super::ModelControl::Model(index) => {
                     let (id, label) = &editor.models[index];
                     let label = crate::output::sanitize_display_text(label);
                     let text = format!(
-                        "│  [{}] {label}",
-                        if editor.model_enabled(id) { "x" } else { " " }
+                        "  [{}] {}",
+                        if editor.model_enabled(id) { "x" } else { " " },
+                        truncate_display_width(&label, card_width.saturating_sub(8)),
                     );
                     items.push(
-                        ListItem::new(text)
+                        ListItem::new(category_card_row(Line::from(text), card_width, theme))
                             .style(row_style(Style::default().fg(theme.text_primary()))),
                     );
                 }
