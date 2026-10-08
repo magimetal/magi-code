@@ -135,6 +135,8 @@ fn auto_compaction_label(
 fn context_usage_label(current_tokens: usize, max_tokens: usize) -> String {
     let percent = if max_tokens == 0 {
         "—".to_string()
+    } else if current_tokens > 0 && (current_tokens as u128 * 100) < max_tokens as u128 {
+        "<1".to_string()
     } else {
         ((current_tokens as u128 * 100 / max_tokens as u128).min(999)).to_string()
     };

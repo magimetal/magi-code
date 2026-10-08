@@ -112,11 +112,15 @@ impl OpenAiCodexSettings {
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub enum AnthropicCacheTtl {
-    #[default]
     #[serde(rename = "5m")]
     FiveMinutes,
+    #[default]
     #[serde(rename = "1h")]
     OneHour,
+}
+
+pub(super) fn default_anthropic_cache_ttl() -> Option<AnthropicCacheTtl> {
+    Some(AnthropicCacheTtl::default())
 }
 
 pub const DEFAULT_SESSION_RETENTION_DAYS: u64 = 30;
@@ -519,7 +523,7 @@ impl Default for Settings {
             openai_codex: OpenAiCodexSettings::default(),
             no_color: None,
             file_autocomplete_respects_gitignore: true,
-            anthropic_cache_ttl: None,
+            anthropic_cache_ttl: default_anthropic_cache_ttl(),
             context: None,
             session_titles: SessionTitleSettings::default(),
             summarizer: super::agent::SummarizerSettings::default(),

@@ -27,7 +27,7 @@ Do not put keys in `settings.json`, prompts, or repository files.
 
 You need the `claude` CLI installed and signed in to claude.ai. Magi-code looks for `claude` on your `PATH` first, then at `~/.local/bin/claude`. It works on macOS, Linux, and WSL. Native Windows isn't supported, so on Windows run both magi-code and Claude Code inside WSL.
 
-Magi-code never stores or reuses your Claude credentials. Leave `ANTHROPIC_API_KEY` and other Claude backend overrides unset while you use this provider. `/logout` can't sign you out of the CLI; run `claude auth logout` for that.
+Magi-code never stores or reuses your Claude credentials. It removes API-key and alternate-backend overrides from Claude child processes only, so you can keep `ANTHROPIC_API_KEY` set for the separate Anthropic provider. `/logout` can't sign you out of the CLI; run `claude auth logout` for that.
 
 Refreshing the catalog lists Claude models from the models.dev Anthropic catalog. Your account hasn't been checked against that list, so the CLI may reject a model because of your CLI version, your plan, or availability. Picking a model from the cache doesn't contact models.dev or run the CLI, but sending a request still checks that the CLI is ready. If a refresh fails, the cached models stay visible only while the CLI is ready.
 
