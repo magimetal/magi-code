@@ -89,6 +89,7 @@ pub(crate) struct SettingsField {
     pub help: &'static str,
     pub tab: usize,
     section_heading: Option<&'static str>,
+    subsection_heading: Option<&'static str>,
     kind: FieldType,
     original: Value,
     pub value: Value,
@@ -158,6 +159,7 @@ impl SettingsEditor {
             help: "",
             tab: usize::MAX,
             section_heading: None,
+            subsection_heading: None,
             kind: FieldType::Paths,
             original: value.clone(),
             value,
@@ -324,15 +326,17 @@ impl SettingsEditor {
         controls
     }
 
-    /// Rendered list rows: `Some(control_index)` for selectable rows, `None` for group footers.
+    /// Rendered list rows: selectable controls, with nonselectable spacing and group footers.
     pub(super) fn model_rows(&self) -> Vec<Option<usize>> {
         let controls = self.model_controls();
-        let mut rows = Vec::new();
+        let mut rows = vec![None];
         for (index, control) in controls.iter().enumerate() {
+            if index > 0 && matches!(control, ModelControl::Provider { .. }) {
+                rows.push(None);
+            }
             rows.push(Some(index));
-            let ends_expanded_group = matches!(control, ModelControl::Model(_))
-                && !matches!(controls.get(index + 1), Some(ModelControl::Model(_)));
-            if ends_expanded_group {
+            let ends_group = !matches!(controls.get(index + 1), Some(ModelControl::Model(_)));
+            if ends_group {
                 rows.push(None);
             }
         }
@@ -676,8 +680,8 @@ fn model_provider(id: &str) -> &str {
     id.split_once('/').map_or(id, |(provider, _)| provider)
 }
 
-/// Leading header columns (`┌─ ▾`) that fold/unfold a provider group on click.
-const MODEL_FOLD_ARROW_COLUMNS: u16 = 5;
+/// Leading header columns (`┌ ▾ `) that fold/unfold a provider group on click.
+const MODEL_FOLD_ARROW_COLUMNS: u16 = 4;
 
 impl SettingsEditor {
     pub fn mouse(

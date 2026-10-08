@@ -48,7 +48,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     let image = &s.tools.view_image;
     let mut fields = Vec::new();
     macro_rules! field {
-        ($tab:expr, $path:literal, $label:literal, $kind:expr, $value:expr, $help:literal $(, $heading:literal)?) => {{
+        ($tab:expr, $path:literal, $label:literal, $kind:expr, $value:expr, $help:literal $(, $heading:literal)? $(, subheading: $subheading:literal)?) => {{
             let value = json!($value);
             fields.push(SettingsField {
                 path: $path,
@@ -56,6 +56,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
                 help: $help,
                 tab: $tab,
                 section_heading: None $(.or(Some($heading)))?,
+                subsection_heading: None $(.or(Some($subheading)))?,
                 kind: $kind,
                 original: value.clone(),
                 value,
@@ -64,12 +65,30 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     }
     field!(
         0,
+        "agent.compaction.provider",
+        "Compaction provider",
+        Hidden,
+        s.compaction.provider,
+        ""
+    );
+    field!(
+        0,
+        "agent.compaction.model",
+        "Compaction model",
+        Model,
+        s.compaction.model,
+        "Choose an enabled model, or use the active conversation model. Required from another provider when Claude subscription compaction is off.",
+        "Compaction",
+        subheading: "General"
+    );
+    field!(
+        0,
         "agent.compaction.auto.enabled",
         "Automatic compaction",
         Boolean,
         s.compaction.auto.enabled,
         "Summarize older turns automatically.",
-        "Compaction"
+        subheading: "Auto-compaction"
     );
     field!(
         0,
@@ -96,33 +115,16 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Automatic compactions per run (including subagents). 0 removes the count cap; blank uses default 4."
     );
     field!(
-        1,
-        "agent.compaction.provider",
-        "Compaction provider",
-        Hidden,
-        s.compaction.provider,
-        ""
-    );
-    field!(
-        1,
-        "agent.compaction.model",
-        "Compaction model",
-        Model,
-        s.compaction.model,
-        "Choose an enabled model, or use the active conversation model. Required from another provider when Claude subscription compaction is off.",
-        "Compaction"
-    );
-    field!(
-        1,
+        0,
         "agent.compaction.claude_subscription.allow_compaction",
         "Allow Claude compaction",
         Boolean,
         s.compaction.claude_subscription.allow_compaction,
         "Allow claude-subscription models to compact. Off requires a Compaction model from another provider.",
-        "Claude subscription (202,000-token ceiling)"
+        subheading: "Claude subscription (202,000-token ceiling)"
     );
     field!(
-        1,
+        0,
         "agent.compaction.claude_subscription.reserve_tokens",
         "Compaction reserve (tokens)",
         Number,
@@ -130,7 +132,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "1–201999; default 16384. Subtracted from 202000 when the compaction provider is claude-subscription."
     );
     field!(
-        1,
+        0,
         "agent.compaction.claude_subscription.threshold_percent",
         "Claude compact threshold (%)",
         Number,
@@ -138,7 +140,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "1–100; default 100% of the reduced context limit. Blank disables this trigger; automatic compaction stays enabled."
     );
     field!(
-        1,
+        0,
         "agent.compaction.claude_subscription.threshold_tokens",
         "Claude compact threshold (tokens)",
         Number,
@@ -152,7 +154,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         Boolean,
         context.enabled,
         "Enable fallback context trimming.",
-        "Fallback context"
+        "Fallback Context"
     );
     field!(
         0,
@@ -671,7 +673,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         Paths,
         s.skills.additional_paths,
         "Separate paths with semicolons; blank clears the list.",
-        "Skill directories"
+        "Skill Directories"
     );
     field!(
         1,
