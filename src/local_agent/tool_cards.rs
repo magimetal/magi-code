@@ -174,6 +174,11 @@ pub(super) fn project_detail(
             },
             match omission.reason {
                 OmissionReason::Redacted => "redacted",
+                OmissionReason::MissingSource
+                    if projected.role == ToolCardRole::Bash && card["origin"] == "saved" =>
+                {
+                    "not_recorded"
+                }
                 OmissionReason::MissingSource => "missing_source",
                 OmissionReason::NotRecorded => "not_recorded",
                 OmissionReason::UnsupportedSource => "unsupported_source",
@@ -587,6 +592,7 @@ pub(super) fn make_core(card: &mut Value, reason: &str) {
             }
             let mut block = block.clone();
             if block["type"] == "command" {
+                shortened |= !block["command"].is_null();
                 block["command"] = Value::Null;
                 block["working_directory"] = Value::Null;
             } else {

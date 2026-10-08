@@ -141,7 +141,8 @@ pub(super) fn bash_execution_notices(detail: Option<&ToolActivityDetail>) -> Vec
             [Some(_), None] => "stdout; stderr unavailable",
             _ => "stderr; stdout unavailable",
         };
-        format!("{count} lines in retained sanitized {scope}; full output total unknown")
+        let unit = if count == 1 { "line" } else { "lines" };
+        format!("{count} {unit} in retained sanitized {scope}; full output total unknown")
     });
     let failure = (detail.status == super::ActivityStatus::Failed)
         .then(|| {

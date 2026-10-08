@@ -187,13 +187,15 @@ fn record_source_limits(input: &ToolCardInput<'_>, card: &mut ToolCard) {
     };
     if card.role == ToolCardRole::Bash {
         for key in ["cleanup_warning", "stderr"] {
-            if detail.metadata[key].as_str().is_some_and(|text| {
-                text.lines()
-                    .filter(|line| !line.trim().is_empty())
-                    .take(2)
-                    .count()
-                    > 1
-            }) {
+            if (key == "cleanup_warning" || detail.status == ActivityStatus::Failed)
+                && detail.metadata[key].as_str().is_some_and(|text| {
+                    text.lines()
+                        .filter(|line| !line.trim().is_empty())
+                        .take(2)
+                        .count()
+                        > 1
+                })
+            {
                 bounds::record_omission(
                     &mut card.omissions,
                     OmissionSubject::Text,
