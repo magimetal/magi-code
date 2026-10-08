@@ -60,6 +60,8 @@ Sanitized summary parts and nullable card fields are measured with the same chun
 
 [#871 execution-notice observations](../archive/bash-execution-871-observations.md) publish pinned backend-produced final frames and independently reopened pages for concurrent timeout/truncation/cleanup/failure, non-timeout limits, failed exit 0, empty success and exit 7. Exact Mission Control replay shows corresponding notices and outcome marks. Portable sanitized artifacts and supported no-generation history observation path accompany source/executable provenance. Ma-gi 320/default/larger rendering remains consumer acceptance, not a backend build claim.
 
+[#875 resource-fact observations](../archive/resource-facts-875-observations.md) include stage-pinned original live/saved envelopes and Mission Control excerpts for Read, Grep, AST Grep, Find and List Files. Counts, nulls, timeout intervention, synthetic legacy sources and tool/run outcome differences are recorded separately. Ma-gi resource-card acceptance remains separate.
+
 These bounded observations do not establish exhaustive races/corruption combinations, maximum-capacity exhaustion, uncertain filesystem append outcomes, Linux execution, live remote-provider assessment quality or Ma-gi frontend acceptance. Native #870 rendering and denial were observed only within recorded isolated scope. Ma-gi migration and existing session-concurrency work remain separate and untouched.
 
 Required checks: `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `git diff --check`. Regenerate site docs with `python3 scripts/build_site_docs.py`. Compilation is not runtime evidence; no correctness tests, test CI or retained replacement scripts.
