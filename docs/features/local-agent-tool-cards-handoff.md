@@ -28,12 +28,16 @@ Live metadata updates merge notices without replacing output blocks or terminal 
 
 Execution notices use shared typed `Results` rows separately from protection/tracking metadata. [Bash execution contract](local-agent-tool-cards.md#bash-execution-notices) defines timeout/truncation/cleanup independence, bounded failure selection, retained sanitized count scope and preserved safety/exit facts during core reduction. Live and exact saved projection normalize same result metadata; no display persistence or provider replay changes.
 
+### Resource-operation facts
+
+[Exact resource labels/count semantics](resource-operation-card-facts.md) reuse schema-1 Results/Resources for Read, Grep, AST Grep, Find and List Files. Shared selection preserves null versus zero and separates returned/seen/exact totals, scan completeness and retained display completeness. Selected display-only reports persist alongside required results; both history consumers restore them without replay or current-file lookup.
+
 ### Live ordering and budgets
 
 - One mapped UUID enhances each existing base activity. Explicit parent IDs resolve children arriving first; no slash parsing or guessed task attachment. Cycles/excess depth are omitted. Task IDs identify nearest observed delegated task.
 - Repeated starts/finishes do not duplicate lifecycle frames. Unknown pre-start detail is ignored. Pending detail cannot replace terminal detail. Failed finish without result detail waits for detail/drain before its first rich final, preserving observed cancellation without reversing an emitted outcome.
 - Input persistence and preceding assistant reconciliation precede activity/card delivery. Drain closes intake, reconciles assistant content, finalizes admitted cards from observed results or unknown outcome, then emits service-owned `run.finished`. No fabricated base finish or rollback.
-- Reserve 4096 initial and 4096 terminal cores: 8192 slots/16 MiB. Optional replacements use another 8192 slots/16 MiB. Retained selected cards total at most 8 MiB; unused identity cores remain reserved. One hash/card suppresses duplicates; no revision log or raw-detail retention.
+- Reserve 4096 initial and 4096 terminal delivery cores: 8192 slots/16 MiB. Optional replacements use another 8192 slots/16 MiB. Actual retained cards total at most 8 MiB; future identities reserve delivery, not nonexistent retained cards. Admission can release older optional detail before final replacement. One hash/card suppresses duplicates; no revision log or raw-detail retention.
 - At most 4096 projected identities and 4096 excluded source identities, each bounded in length. Select 32 child references and eight parent edges. Detail updates refresh only changed card and its parent; new identities also resolve earlier ancestry.
 - Subagent progress uses observed finished tasks and validated source totals. Code Mode uses host-owned execution counts/mutation evidence; unavailable telemetry stays absent. Unclassified previews/reasoning do not cross the boundary.
 - Every enqueued card uses existing critical delivery. Optional detail may reduce to explicit omissions; changed safety/effect facts must deliver or fail visibly. Existing 32-event/32-frame queues and 2000 ms absolute output/critical-delivery deadlines remain unchanged. Disconnect can prevent final delivery; unfinished client cards stay uncertain, never replayed.

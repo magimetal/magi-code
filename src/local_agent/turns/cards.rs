@@ -95,6 +95,7 @@ impl Cards {
                     card["title"] = json!(task.label);
                     tool_cards::bound_card(&mut card);
                 }
+                self.release_optional_detail(tool_cards::bytes(&card))?;
                 self.retained_bytes += tool_cards::bytes(&card);
                 self.entries.push(Entry {
                     id: public_id,
@@ -222,6 +223,7 @@ impl Cards {
                     status: ActivityStatus::Running,
                     output: "".into(),
                     applied_diff: None,
+                    resource_report: None,
                 };
                 let mut selected = tool_cards::initial_card(&entry.id, false);
                 tool_cards::project_detail(
@@ -284,6 +286,30 @@ impl Cards {
         let related = self.refresh_hierarchy(Some(index));
         self.emit(events, index, authoritative)?;
         self.emit_related(events, index, related)
+    }
+    fn release_optional_detail(&mut self, required_bytes: usize) -> anyhow::Result<()> {
+        // Future identities reserve delivery, not nonexistent retained cards.
+        // Release already-delivered optional detail before admitting another core.
+        for entry in &mut self.entries {
+            if self.retained_bytes + required_bytes <= RETAINED_BYTES {
+                return Ok(());
+            }
+            let previous = tool_cards::bytes(&entry.card);
+            let mut core = entry.card.clone();
+            tool_cards::make_core(&mut core, "budget_limit");
+            let size = tool_cards::bytes(&core);
+            if size > CORE_BYTES {
+                return Err(RunFailure("content_limit").into());
+            }
+            if size < previous {
+                entry.card = core;
+                self.retained_bytes -= previous - size;
+            }
+        }
+        if self.retained_bytes + required_bytes > RETAINED_BYTES {
+            return Err(RunFailure("content_limit").into());
+        }
+        Ok(())
     }
     fn base(&self, events: &Events, index: usize, state: &str) -> anyhow::Result<()> {
         let entry = &self.entries[index];
@@ -368,7 +394,6 @@ impl Cards {
                 .filter(|&&child| self.entries[child].finished)
                 .count();
             let parent_id = parents[index].map(|parent| self.entries[parent].id.clone());
-            let unused_cores = (CARDS_PER_RUN - self.entries.len()) * CORE_BYTES;
             let entry = &mut self.entries[index];
             let previous = tool_cards::bytes(&entry.card);
             entry.card["parent_activity_id"] = json!(parent_id);
@@ -425,9 +450,7 @@ impl Cards {
                 tool_cards::omit(&mut entry.card, "ancestry", reason, None);
             }
             tool_cards::bound_card(&mut entry.card);
-            if self.retained_bytes - previous + tool_cards::bytes(&entry.card) + unused_cores
-                > RETAINED_BYTES
-            {
+            if self.retained_bytes - previous + tool_cards::bytes(&entry.card) > RETAINED_BYTES {
                 tool_cards::make_core(&mut entry.card, "budget_limit");
             }
             self.retained_bytes = self.retained_bytes - previous + tool_cards::bytes(&entry.card);
@@ -449,7 +472,6 @@ impl Cards {
         Ok(())
     }
     fn emit(&mut self, events: &Events, index: usize, authoritative: bool) -> anyhow::Result<()> {
-        let unused_cores = (CARDS_PER_RUN - self.entries.len()) * CORE_BYTES;
         let entry = &mut self.entries[index];
         if entry.awaiting_detail {
             return Ok(());
@@ -468,8 +490,7 @@ impl Cards {
                 size
             }
         };
-        if self.retained_bytes - previous + tool_cards::bytes(&candidate) + unused_cores
-            > RETAINED_BYTES
+        if self.retained_bytes - previous + tool_cards::bytes(&candidate) > RETAINED_BYTES
             || self.optional_bytes + cost(tool_cards::bytes(&candidate)) > OPTIONAL_BYTES
             || (!reserved && self.optional_snapshots == OPTIONAL_SNAPSHOTS)
         {
@@ -499,7 +520,7 @@ impl Cards {
         if size > tool_cards::CARD_BYTES
             || tool_cards::bytes(&core) > CORE_BYTES
             || self.optional_bytes + cost(size) > OPTIONAL_BYTES
-            || self.retained_bytes - previous + size + unused_cores > RETAINED_BYTES
+            || self.retained_bytes - previous + size > RETAINED_BYTES
         {
             return Err(RunFailure("content_limit").into());
         }

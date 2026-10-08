@@ -15,6 +15,9 @@ pub(super) fn find_card(input: &ToolCardInput<'_>) -> CardDraft {
     let total = find_usize(detail, "total_matched");
     let incomplete = find_bool(detail, "truncated")
         || offset != 0
+        || detail.is_some_and(|detail| {
+            detail.metadata["scan_complete"] == false || detail.metadata["timed_out"] == true
+        })
         || returned
             .zip(total)
             .is_some_and(|(returned, total)| returned != total);
@@ -51,7 +54,12 @@ pub(super) fn find_card(input: &ToolCardInput<'_>) -> CardDraft {
             }
             if incomplete {
                 if let Some((total, returned)) = total.zip(returned) {
-                    if returned == 0 || offset >= total {
+                    if !detail.is_some_and(|detail| detail.metadata["total_matched_exact"] == true)
+                    {
+                        lines.push(format!(
+                            "… {returned} returned; {total} seen; full total unknown"
+                        ));
+                    } else if returned == 0 || offset >= total {
                         lines.push(format!("… showing 0 of {total} paths"));
                     } else {
                         let start = offset.saturating_add(1);

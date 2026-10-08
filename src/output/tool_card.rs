@@ -5,6 +5,7 @@ mod bounds;
 mod code_mode;
 mod model;
 mod protection;
+mod resource_facts;
 mod subagents;
 
 use crate::output::{
@@ -15,6 +16,7 @@ use crate::tools::ToolCapability;
 pub(crate) use bash_notices::bash_notices;
 pub(crate) use model::*;
 pub(crate) use protection::{PublicProtection, PublicProtectionDecision, public_decision_label};
+pub(crate) use resource_facts::ResourceReport;
 pub(crate) use subagents::{
     TaskActivityFacts, TaskFacts, project_task, project_task_activity, task_counts,
 };
@@ -75,7 +77,8 @@ pub(crate) fn project_tool_card(input: &ToolCardInput<'_>) -> ToolCard {
         draft.status = CardStatus::None;
     }
     let changes = change_state(input);
-    let blocks = model::blocks_from_draft(&draft, input, changes);
+    let mut blocks = model::blocks_from_draft(&draft, input, changes);
+    resource_facts::append_blocks(&mut blocks, input.detail);
     let public_protection = protection::public_protection(input, &draft.metadata);
     let mut card = ToolCard {
         role: draft.role,
@@ -167,6 +170,14 @@ pub(crate) fn project_tool_card(input: &ToolCardInput<'_>) -> ToolCard {
                 Some(input.children.len() - TOOL_PREVIEW_LINES),
             );
         }
+    }
+    if resource_facts::limited(input.detail) {
+        bounds::record_omission(
+            &mut card.omissions,
+            OmissionSubject::Text,
+            OmissionReason::SizeLimit,
+            None,
+        );
     }
     record_source_limits(input, &mut card);
     bounds::bound_card(&mut card);

@@ -167,7 +167,7 @@ pub(in crate::local_agent) fn project(
                             result.metadata["prompt_injection_protection"] = assessment.clone();
                         }
                         let label = crate::output::tool_display_label(&call);
-                        crate::output::tool_display::tool_activity_detail(
+                        let mut detail = crate::output::tool_display::tool_activity_detail(
                             &call,
                             &result,
                             label,
@@ -176,7 +176,12 @@ pub(in crate::local_agent) fn project(
                             } else {
                                 ActivityStatus::Failed
                             },
-                        )
+                        );
+                        crate::output::tool_card::ResourceReport::restore(
+                            &mut detail,
+                            &event.payload,
+                        );
+                        detail
                     })
             } else {
                 let label = crate::output::tool_display_label(&call);

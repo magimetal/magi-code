@@ -87,6 +87,10 @@ Each block has a `type` discriminator and exactly the fields specified here. No 
 
 Diff line exactly `{ "kind": "file_header"|"hunk_header"|"context"|"added"|"removed"|"no_newline", "text":string, "old_line":integer|null, "new_line":integer|null }`. Text excludes an added/removed/context prefix; kind is authoritative. Context uses both known line numbers, added uses only new, removed only old. Header and no-newline rows use null numbers. Unknown source numbers stay null. Hunk/file headers are data, not something clients parse to infer line kinds. Truncated content uses omissions, never fake context or invented lines. `application=applied` requires evidence of the actual applied operation; proposed input or rereading today's file cannot establish historical application.
 
+### Resource-operation facts
+
+Read, Grep, AST Grep, Find and List Files prepend supported Results/Resources with [exact labels, nullable values and count meanings](resource-operation-card-facts.md). Consumers preserve zero versus unknown and distinguish scan completeness from display completeness. Shared bounded selection and display-only persistence supply live/Mission Control/exact saved facts; no raw metadata endpoint or tool replay.
+
 ### Public Bash notices
 
 Bash cards prepend one supported `results` block with four rows in this exact order:

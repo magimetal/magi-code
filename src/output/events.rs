@@ -239,6 +239,7 @@ pub(crate) struct ToolActivityDetail {
     pub(crate) status: ActivityStatus,
     pub(crate) output: Arc<str>,
     pub(crate) applied_diff: Option<Arc<str>>,
+    pub(crate) resource_report: Option<super::tool_card::ResourceReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

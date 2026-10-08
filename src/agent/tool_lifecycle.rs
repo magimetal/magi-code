@@ -504,10 +504,35 @@ pub(crate) fn execute_tool_call(
         .edit_diff
         .as_ref()
         .map(|_| uuid::Uuid::new_v4().to_string());
+    let resource_display = matches!(
+        ToolCapability::from_dispatch_name(&call.name),
+        Some(
+            ToolCapability::Read
+                | ToolCapability::Grep
+                | ToolCapability::AstGrep
+                | ToolCapability::Find
+                | ToolCapability::ListFiles
+        )
+    )
+    .then(|| {
+        crate::output::tool_display::tool_activity_detail(
+            &call,
+            &result,
+            crate::output::tool_display_label(&call),
+            if result.success {
+                ActivityStatus::Success
+            } else {
+                ActivityStatus::Failed
+            },
+        )
+        .resource_report
+    })
+    .flatten()
+    .map(crate::output::tool_card::ResourceReport::into_value);
     // Persist execution evidence before network work, cancellation, or display.
     session_persistence.record_required(
         SessionEventKind::ToolResult,
-        json!({"call_id": call.id.clone(), "result": result.clone(), "display_id":display_id,
+        json!({"call_id": call.id.clone(), "result": result.clone(), "display_id":display_id, "resource_display":resource_display,
             "changed_paths": dispatch_outcome.changed_paths,
             "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
     )?;
