@@ -29,29 +29,24 @@ pub(super) fn bash_card(input: &ToolCardInput<'_>) -> CardDraft {
         body_rows.push(command);
     }
     let mut display_lines = Vec::new();
+    let notices = super::super::bash_notices::bash_execution_notices(detail);
+    body_rows.extend(notices.iter().map(|notice| {
+        format!(
+            "{} • {}",
+            notice.label,
+            notice.value.as_deref().unwrap_or("not reported")
+        )
+    }));
     let status_row = match status {
-        CardStatus::Running | CardStatus::None => None,
-        CardStatus::Success => bash_output_line_count(detail)
-            .map(|lines| format!("{lines} {}", if lines == 1 { "line" } else { "lines" })),
-        CardStatus::Failed if timed_out => Some(
-            detail
-                .and_then(|detail| detail.params.get("timeout"))
-                .and_then(serde_json::Value::as_u64)
-                .map_or_else(
-                    || "timed out".to_string(),
-                    |timeout| format!("timed out after {timeout}s"),
-                ),
-        ),
-        CardStatus::Failed => Some(
-            bash_failure_reason(detail)
-                .or_else(|| first_non_empty_line(input.preview))
-                .unwrap_or_else(|| "command failed".to_string()),
-        ),
-        CardStatus::Canceled => Some("canceled".to_string()),
+        CardStatus::Canceled => Some("canceled"),
+        CardStatus::Failed if notices.iter().all(|notice| notice.value.is_none()) => {
+            Some("command failed")
+        }
+        _ => None,
     };
     if let Some(status_row) = status_row {
-        display_lines.push(TextLine::plain(&status_row));
-        body_rows.push(status_row);
+        display_lines.push(TextLine::plain(status_row));
+        body_rows.push(status_row.to_owned());
     }
     CardDraft {
         role: ToolCardRole::Bash,
@@ -77,61 +72,4 @@ fn bash_title(status: CardStatus, timed_out: bool, exit_code: Option<i64>) -> St
     } else {
         "Bash".to_string()
     }
-}
-
-fn bash_output_line_count(detail: Option<&ToolActivityDetail>) -> Option<usize> {
-    let metadata = &detail?.metadata;
-    let streams = ["stdout", "stderr"].map(|key| metadata[key].as_str());
-    if streams.iter().all(Option::is_none) {
-        return None;
-    }
-    Some(
-        streams
-            .into_iter()
-            .flatten()
-            .map(|stream| stream.lines().count())
-            .sum(),
-    )
-}
-
-fn bash_failure_reason(detail: Option<&crate::output::ToolActivityDetail>) -> Option<String> {
-    let detail = detail?;
-    detail
-        .metadata
-        .get("cleanup_warning")
-        .and_then(serde_json::Value::as_str)
-        .and_then(first_non_empty_line)
-        .or_else(|| {
-            (detail
-                .metadata
-                .get("stdout_truncated")
-                .and_then(serde_json::Value::as_bool)
-                == Some(true)
-                || detail
-                    .metadata
-                    .get("stderr_truncated")
-                    .and_then(serde_json::Value::as_bool)
-                    == Some(true))
-            .then(|| "output truncated".to_string())
-        })
-        .or_else(|| {
-            detail
-                .metadata
-                .get("stderr")
-                .and_then(serde_json::Value::as_str)
-                .and_then(first_non_empty_line)
-        })
-        .or_else(|| bash_error_from_output(detail.output.as_ref()))
-}
-
-fn bash_error_from_output(output: &str) -> Option<String> {
-    output
-        .lines()
-        .map(str::trim)
-        .find(|line| {
-            !line.is_empty()
-                && !matches!(*line, "stdout:" | "stderr:")
-                && !line.starts_with("[output truncated:")
-        })
-        .map(|line| normalize_inline_separators(&redact_sensitive_text(line)))
 }

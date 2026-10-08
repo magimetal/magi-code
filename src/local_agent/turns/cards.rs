@@ -170,6 +170,7 @@ impl Cards {
                 let prior_bytes = tool_cards::bytes(&entry.card);
                 let previous_changes = entry.card["changes"].clone();
                 let previous_protection = entry.card["metadata"]["public_protection"].clone();
+                let previous_execution = tool_cards::execution_core_facts(&entry.card);
                 if entry.awaiting_detail {
                     entry.card["outcome"] = Value::Null;
                 }
@@ -201,7 +202,8 @@ impl Cards {
                 entry.awaiting_detail = false;
                 let authoritative = entry.card["changes"] != previous_changes
                     || entry.card["metadata"]["public_protection"]["decision"]
-                        != previous_protection["decision"];
+                        != previous_protection["decision"]
+                    || tool_cards::execution_core_facts(&entry.card) != previous_execution;
                 self.retained_bytes =
                     self.retained_bytes - prior_bytes + tool_cards::bytes(&entry.card);
                 (index, authoritative)

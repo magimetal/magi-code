@@ -138,6 +138,16 @@ fn render_block(block: &ToolBlock) -> Vec<DisplayLine> {
         ToolBlock::Text { lines } | ToolBlock::Diff { lines, .. } => {
             lines.iter().map(render_line).collect()
         }
+        ToolBlock::Results { rows } => rows
+            .iter()
+            .map(|row| {
+                DisplayLine::plain(format!(
+                    "{} • {}",
+                    row.label,
+                    row.value.as_deref().unwrap_or("not reported")
+                ))
+            })
+            .collect(),
         ToolBlock::Resources { rows } => rows.iter().map(|row| render_line(&row.line)).collect(),
         ToolBlock::Command {
             command: Some(command),

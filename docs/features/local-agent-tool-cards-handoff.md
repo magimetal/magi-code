@@ -26,6 +26,8 @@ Backend retains execution/authentication/tool ownership, approvals, cancellation
 
 Live metadata updates merge notices without replacing output blocks or terminal facts. Bounded per-entry state retains two allowlisted protection labels across core reduction and aggregate omission counts across partial updates, separate from ordinary output-row omissions. Saved projection uses recorded result metadata, not ephemeral-only facts or current files. No new persistence record or provider-facing output is added.
 
+Execution notices use shared typed `Results` rows separately from protection/tracking metadata. [Bash execution contract](local-agent-tool-cards.md#bash-execution-notices) defines timeout/truncation/cleanup independence, bounded failure selection, retained sanitized count scope and preserved safety/exit facts during core reduction. Live and exact saved projection normalize same result metadata; no display persistence or provider replay changes.
+
 ### Live ordering and budgets
 
 - One mapped UUID enhances each existing base activity. Explicit parent IDs resolve children arriving first; no slash parsing or guessed task attachment. Cycles/excess depth are omitted. Task IDs identify nearest observed delegated task.
@@ -52,6 +54,8 @@ Sanitized summary parts and nullable card fields are measured with the same chun
 
 [Recorded #870 saved/native observations](../archive/bash-notices-870-observations.md) publish actual `history.page` cards and corresponding Mission Control replay rows for nine sanitized sources, including limited/unsupported inference and legacy absence. [#870 live acceptance observations](../archive/bash-notices-870-live-observations.md) add normal-runner `tool.card` frames, independent exact reopen, actual completed/skipped/timed-out tracking, owning approvals/denial, cancellation, base-only compatibility, and live/replayed Mission Control. Source revision, executable hashes, limits and incidents are pinned; installed package version alone does not identify notice support.
 
-These bounded observations do not establish exhaustive races/corruption combinations, maximum-capacity exhaustion, uncertain filesystem append outcomes, Linux execution, live remote-provider assessment quality or Ma-gi frontend acceptance. Native #870 rendering and denial were observed only within the recorded isolated scope. Ma-gi migration, #871 outcome-warning work and existing session-concurrency work remain separate and untouched.
+[#871 execution-notice observations](../archive/bash-execution-871-observations.md) publish pinned backend-produced final frames and independently reopened pages for concurrent timeout/truncation/cleanup/failure, non-timeout limits, failed exit 0, empty success and exit 7. Exact Mission Control replay shows corresponding notices and outcome marks. Portable sanitized artifacts and supported no-generation history observation path accompany source/executable provenance. Ma-gi 320/default/larger rendering remains consumer acceptance, not a backend build claim.
+
+These bounded observations do not establish exhaustive races/corruption combinations, maximum-capacity exhaustion, uncertain filesystem append outcomes, Linux execution, live remote-provider assessment quality or Ma-gi frontend acceptance. Native #870 rendering and denial were observed only within recorded isolated scope. Ma-gi migration and existing session-concurrency work remain separate and untouched.
 
 Required checks: `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `git diff --check`. Regenerate site docs with `python3 scripts/build_site_docs.py`. Compilation is not runtime evidence; no correctness tests, test CI or retained replacement scripts.
