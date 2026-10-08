@@ -1,0 +1,1833 @@
+{
+  "kind": "actual backend saved projection and native replay captures from synthetic source records; not live tool execution",
+  "provenance": {
+    "base_revision": "c959e83496bca167eb1b83689697e586cb48ecde",
+    "rust_patch_sha256": "6674c870fd03e2f7d1f6d6723bf3ac4983a63e5a5591d76bc3aff4ec24287768",
+    "executable_sha256": "1334aa87f0186daa64af1a1f663e5979d74169e0dff1dc0467962765d6fe3f2f",
+    "package_version": "0.96.5 with unreleased #870 source changes",
+    "platform": "macOS 27.0.1 (26A434), arm64; Rust 1.98.1",
+    "isolation_root": "/tmp/magi-870-observation"
+  },
+  "sources": [
+    {
+      "case": "completed",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-completed",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: completed; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-completed",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-completed",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": true,
+              "content": "Synthetic result; command not executed",
+              "metadata": {
+                "humanize_protection": {
+                  "decision": "no added prose"
+                },
+                "bash_protection": {
+                  "decision": "allowed automatically"
+                },
+                "bash_file_tracking": {
+                  "status": "completed"
+                },
+                "inferred_file_activity": [
+                  {
+                    "path": "one.rs",
+                    "operation": "read"
+                  },
+                  {
+                    "path": "one.rs",
+                    "operation": "write"
+                  },
+                  {
+                    "path": "two.rs",
+                    "operation": "edit"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-completed",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "case": "skipped",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-skipped",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: skipped; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-skipped",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-skipped",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": true,
+              "content": "Synthetic result; command not executed",
+              "metadata": {
+                "bash_file_tracking": {
+                  "status": "command_limit"
+                }
+              }
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-skipped",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "case": "canceled",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-canceled",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: canceled; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-canceled",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-canceled",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": true,
+              "content": "Synthetic result; command not executed",
+              "metadata": {
+                "bash_file_tracking": {
+                  "status": "canceled"
+                }
+              }
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-canceled",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "case": "timed-out",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-timed-out",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: timed-out; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-timed-out",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-timed-out",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": true,
+              "content": "Synthetic result; command not executed",
+              "metadata": {
+                "bash_file_tracking": {
+                  "status": "timed_out"
+                }
+              }
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-timed-out",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "case": "denied",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-denied",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: denied; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-denied",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-denied",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": false,
+              "content": "Synthetic result; command not executed",
+              "metadata": {
+                "bash_protection": {
+                  "decision": "denied by user"
+                }
+              }
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-denied",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "case": "approval",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-approval",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: approval; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-approval",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-approval",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": false,
+              "content": "Synthetic result; command not executed",
+              "metadata": {
+                "bash_protection": {
+                  "decision": "approval required"
+                }
+              }
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-approval",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "case": "legacy",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-legacy",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: legacy; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-legacy",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-legacy",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": true,
+              "content": "Synthetic result; command not executed",
+              "metadata": {}
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-legacy",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "case": "limited",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-limited",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: limited; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-limited",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-limited",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": true,
+              "content": "Synthetic result; command not executed",
+              "metadata": {
+                "humanize_protection": {
+                  "decision": "no added prose"
+                },
+                "bash_protection": {
+                  "decision": "allowed automatically"
+                },
+                "bash_file_tracking": {
+                  "status": "completed"
+                },
+                "inferred_file_activity": [
+                  {
+                    "path": "selected-0.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-1.rs",
+                    "operation": "future-operation"
+                  },
+                  {
+                    "path": "selected-2.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-3.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-4.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-5.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-6.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-7.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-8.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-9.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-10.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-11.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-12.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-13.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-14.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-15.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-16.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-17.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-18.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-19.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-20.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-21.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-22.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-23.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-24.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-25.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-26.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-27.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-28.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-29.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-30.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-31.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-32.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-33.rs",
+                    "operation": "read_write"
+                  },
+                  {
+                    "path": "selected-34.rs",
+                    "operation": "read_write"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-limited",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    },
+    {
+      "case": "unsupported",
+      "events": [
+        {
+          "event_type": "user_input",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-unsupported",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "text": "Synthetic saved notice observation: unsupported; no execution"
+          }
+        },
+        {
+          "event_type": "tool_call",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-unsupported",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "id": "notice-call",
+            "name": "bash",
+            "arguments": {
+              "command": "printf public",
+              "intent": "Observe public notices"
+            }
+          }
+        },
+        {
+          "event_type": "tool_result",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-unsupported",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "call_id": "notice-call",
+            "result": {
+              "tool_name": "bash",
+              "success": true,
+              "content": "Synthetic result; command not executed",
+              "metadata": {
+                "bash_file_tracking": {
+                  "status": "future-status"
+                },
+                "inferred_file_activity": [
+                  {
+                    "path": "one.rs",
+                    "operation": "write"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "event_type": "turn_status",
+          "timestamp": "2026-10-07T12:00:00Z",
+          "session_id": "notice-unsupported",
+          "cwd": "/tmp/magi-870-observation/cwd",
+          "session_path": "/tmp/magi-870-observation/cwd",
+          "payload": {
+            "status": "complete"
+          }
+        }
+      ]
+    }
+  ],
+  "history_pages": [
+    {
+      "id": "page-0",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "4d43cab6-6b08-49b3-896d-ec84742b454d",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: completed; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "f0a17ca6-8a62-4ba0-bf8c-9b2f1ad435aa",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: completed",
+            "tool_card": {
+              "activity_id": "f0a17ca6-8a62-4ba0-bf8c-9b2f1ad435aa",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": "no added prose"
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": "allowed automatically"
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": "completed"
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": "2 files inferred in supported selection • R 1 / W 1 / E 1 • selected first 3 of 3 entries; 0 unsupported • complete selection • not verified effects"
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                }
+              ],
+              "card_id": "f0a17ca6-8a62-4ba0-bf8c-9b2f1ad435aa",
+              "changes": "unknown",
+              "detail": {
+                "availability": "complete",
+                "reason": null
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "allowed",
+                  "summary": "Humanize protection • no added prose • Bash protection • allowed automatically"
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [],
+              "origin": "saved",
+              "outcome": "success",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "d27f0522-43db-44cd-9018-b1dd6c15d69b",
+        "session_id": "notice-completed"
+      },
+      "seq": 3,
+      "type": "response",
+      "version": 1
+    },
+    {
+      "id": "page-1",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "051f191b-874c-40df-acfa-f9c3fb5e9030",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: skipped; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "767c8115-ee34-4a8e-90ef-b408378512a8",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: completed",
+            "tool_card": {
+              "activity_id": "767c8115-ee34-4a8e-90ef-b408378512a8",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": "skipped (command limit)"
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                }
+              ],
+              "card_id": "767c8115-ee34-4a8e-90ef-b408378512a8",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "not_recorded"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 3,
+                  "reason": "not_recorded",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "saved",
+              "outcome": "success",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "1d467259-3c88-4295-b41c-4615e70cc5cd",
+        "session_id": "notice-skipped"
+      },
+      "seq": 5,
+      "type": "response",
+      "version": 1
+    },
+    {
+      "id": "page-2",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "7c71529e-dfe1-4a88-a755-cc90cb511aaa",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: canceled; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "664048fd-bf8e-41d0-8867-34915bc8d586",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: completed",
+            "tool_card": {
+              "activity_id": "664048fd-bf8e-41d0-8867-34915bc8d586",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": "skipped (canceled)"
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                }
+              ],
+              "card_id": "664048fd-bf8e-41d0-8867-34915bc8d586",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "not_recorded"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 3,
+                  "reason": "not_recorded",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "saved",
+              "outcome": "success",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "04eaca15-ab2b-44f8-a166-2e62f9558c6a",
+        "session_id": "notice-canceled"
+      },
+      "seq": 7,
+      "type": "response",
+      "version": 1
+    },
+    {
+      "id": "page-3",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "93ed5d55-0b10-4105-92be-eed6d03908e7",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: timed-out; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "bbdae83e-4d30-4e01-baa6-6ffadae6e389",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: completed",
+            "tool_card": {
+              "activity_id": "bbdae83e-4d30-4e01-baa6-6ffadae6e389",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": "timed out"
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                }
+              ],
+              "card_id": "bbdae83e-4d30-4e01-baa6-6ffadae6e389",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "not_recorded"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 3,
+                  "reason": "not_recorded",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "saved",
+              "outcome": "success",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "d189b7d9-583d-4706-8ff9-e1d0a5fffc09",
+        "session_id": "notice-timed-out"
+      },
+      "seq": 9,
+      "type": "response",
+      "version": 1
+    },
+    {
+      "id": "page-4",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "64167668-c056-463a-bcc3-f4c342c2cf7f",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: denied; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "af04189b-03a9-47fe-aeb8-bf993fc80ad3",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: failed",
+            "tool_card": {
+              "activity_id": "af04189b-03a9-47fe-aeb8-bf993fc80ad3",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": "denied by user"
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Synthetic result; command not executed",
+                  "type": "text"
+                }
+              ],
+              "card_id": "af04189b-03a9-47fe-aeb8-bf993fc80ad3",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "not_recorded"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "denied",
+                  "summary": "Bash protection • denied by user"
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 3,
+                  "reason": "not_recorded",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "saved",
+              "outcome": "failure",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "f5c74f28-5960-4228-95b3-b5cf409a3f25",
+        "session_id": "notice-denied"
+      },
+      "seq": 11,
+      "type": "response",
+      "version": 1
+    },
+    {
+      "id": "page-5",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "9cb9c790-bd4d-40b5-9603-bb534126dfde",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: approval; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "bc8fc4a3-cf10-4c3c-82ef-39e535d66a04",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: failed",
+            "tool_card": {
+              "activity_id": "bc8fc4a3-cf10-4c3c-82ef-39e535d66a04",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": "approval required"
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Synthetic result; command not executed",
+                  "type": "text"
+                }
+              ],
+              "card_id": "bc8fc4a3-cf10-4c3c-82ef-39e535d66a04",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "not_recorded"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "approval_required",
+                  "summary": "Bash protection • approval required"
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 3,
+                  "reason": "not_recorded",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "saved",
+              "outcome": "failure",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "7f7c2686-779e-4b1c-805c-2f33a779ff0f",
+        "session_id": "notice-approval"
+      },
+      "seq": 13,
+      "type": "response",
+      "version": 1
+    },
+    {
+      "id": "page-6",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "234548da-0011-48cc-bf5f-1ef1f4a59bd1",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: legacy; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "6503edf0-22ba-46ef-8de6-b16514bbb61f",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: completed",
+            "tool_card": {
+              "activity_id": "6503edf0-22ba-46ef-8de6-b16514bbb61f",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                }
+              ],
+              "card_id": "6503edf0-22ba-46ef-8de6-b16514bbb61f",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "not_recorded"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": 4,
+                  "reason": "not_recorded",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "saved",
+              "outcome": "success",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "d27ad6f2-d8ca-43c4-b124-26f0e2ff1166",
+        "session_id": "notice-legacy"
+      },
+      "seq": 15,
+      "type": "response",
+      "version": 1
+    },
+    {
+      "id": "page-7",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "6ea35a9f-2529-41a6-833a-da1fb8bfb59a",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: limited; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "5f59f6f3-9fc4-45a5-8211-673ca1a6e959",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: completed",
+            "tool_card": {
+              "activity_id": "5f59f6f3-9fc4-45a5-8211-673ca1a6e959",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": "no added prose"
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": "allowed automatically"
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": "completed"
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": "31 files inferred in supported selection • R 31 / W 31 / E 0 • selected first 32 of 35 entries; 1 unsupported • full totals unknown • not verified effects"
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                }
+              ],
+              "card_id": "5f59f6f3-9fc4-45a5-8211-673ca1a6e959",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "unsupported_source"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "allowed",
+                  "summary": "Humanize protection • no added prose • Bash protection • allowed automatically"
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": null,
+                  "reason": "unsupported_source",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "saved",
+              "outcome": "success",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "32b397d8-c3a9-47f0-8723-4151ab140c70",
+        "session_id": "notice-limited"
+      },
+      "seq": 17,
+      "type": "response",
+      "version": 1
+    },
+    {
+      "id": "page-8",
+      "instance_id": "b1fcf906-071e-4184-b616-c0c8d2a31cc6",
+      "protocol": "magi-code.local-agent",
+      "result": {
+        "complete": true,
+        "entries": [
+          {
+            "kind": "user",
+            "last_part": true,
+            "message_id": "e128e0f0-092e-4cc8-9c2b-8ae4db816556",
+            "part": 0,
+            "partial": false,
+            "text": "Synthetic saved notice observation: unsupported; no execution"
+          },
+          {
+            "kind": "activity",
+            "last_part": true,
+            "message_id": "19ba8ede-6727-4b05-976c-ffe74e093ea3",
+            "part": 0,
+            "partial": false,
+            "text": "bash printf public: completed",
+            "tool_card": {
+              "activity_id": "19ba8ede-6727-4b05-976c-ffe74e093ea3",
+              "blocks": [
+                {
+                  "rows": [
+                    {
+                      "label": "Humanize protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Bash protection",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "File tracking",
+                      "outcome": "unknown",
+                      "value": null
+                    },
+                    {
+                      "label": "Inferred file activity",
+                      "outcome": "unknown",
+                      "value": null
+                    }
+                  ],
+                  "type": "results"
+                },
+                {
+                  "format": "plain",
+                  "language": null,
+                  "text": "Observe public notices",
+                  "type": "text"
+                },
+                {
+                  "command": "printf public",
+                  "exit_code": null,
+                  "signal": null,
+                  "type": "command",
+                  "working_directory": null
+                }
+              ],
+              "card_id": "19ba8ede-6727-4b05-976c-ffe74e093ea3",
+              "changes": "unknown",
+              "detail": {
+                "availability": "truncated",
+                "reason": "not_recorded"
+              },
+              "metadata": {
+                "public_protection": {
+                  "decision": "not_reported",
+                  "summary": null
+                },
+                "resource_path": null,
+                "tool_name": "bash",
+                "working_directory": null
+              },
+              "omissions": [
+                {
+                  "omitted_count": null,
+                  "reason": "not_recorded",
+                  "subject": "rows"
+                }
+              ],
+              "origin": "saved",
+              "outcome": "success",
+              "parent_activity_id": null,
+              "parent_state": "root",
+              "revision": 0,
+              "schema_version": 1,
+              "state": "finished",
+              "task_id": null,
+              "title": "Bash",
+              "tool_kind": "command"
+            }
+          }
+        ],
+        "next_cursor": null,
+        "revision": "5bf13bed-5eba-4036-be40-b099e7bb50f4",
+        "session_id": "notice-unsupported"
+      },
+      "seq": 19,
+      "type": "response",
+      "version": 1
+    }
+  ],
+  "mission_control": [
+    {
+      "case": "completed",
+      "pid": 52308,
+      "window_id": 11207,
+      "snapshot_id": "s000002b9",
+      "screenshot": "/private/tmp/magi-870-observation/final-completed.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • no added prose                                                                 │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • allowed automatically                                                              │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • completed                                                                            │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • 2 files inferred in supported selection • R 1 / W 1 / E 1 • selected first  │  ┃│▌    ",
+        "│ │ 3 of 3 entries; 0 unsupported • complete selection • not verified effects                                 │  ┃│─────",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  h  ",
+        "│   printf public                                                                                                ┃│  g  "
+      ]
+    },
+    {
+      "case": "skipped",
+      "pid": 54120,
+      "window_id": 11214,
+      "snapshot_id": "s000002ba",
+      "screenshot": "/private/tmp/magi-870-observation/final-skipped.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • not reported                                                                   │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • not reported                                                                       │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • skipped (command limit)                                                              │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • not reported                                                                │  ┃│▌    ",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  C  ",
+        "│   printf public                                                                                                ┃│  n  "
+      ]
+    },
+    {
+      "case": "canceled",
+      "pid": 55964,
+      "window_id": 11221,
+      "snapshot_id": "s000002bb",
+      "screenshot": "/private/tmp/magi-870-observation/final-canceled.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • not reported                                                                   │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • not reported                                                                       │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • skipped (canceled)                                                                   │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • not reported                                                                │  ┃│▌    ",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  C  ",
+        "│   printf public                                                                                                ┃│  n  "
+      ]
+    },
+    {
+      "case": "timed-out",
+      "pid": 57813,
+      "window_id": 11228,
+      "snapshot_id": "s000002bc",
+      "screenshot": "/private/tmp/magi-870-observation/final-timed-out.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • not reported                                                                   │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • not reported                                                                       │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • timed out                                                                            │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • not reported                                                                │  ┃│▌    ",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  C  ",
+        "│   printf public                                                                                                ┃│  n  "
+      ]
+    },
+    {
+      "case": "denied",
+      "pid": 59660,
+      "window_id": 11235,
+      "snapshot_id": "s000002bd",
+      "screenshot": "/private/tmp/magi-870-observation/final-denied.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • not reported                                                                   │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • denied by user                                                                     │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • not reported                                                                         │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • not reported                                                                │  ┃│▌    ",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  C  ",
+        "│   printf public                                                                                                ┃│  n  "
+      ]
+    },
+    {
+      "case": "approval",
+      "pid": 61537,
+      "window_id": 11242,
+      "snapshot_id": "s000002be",
+      "screenshot": "/private/tmp/magi-870-observation/final-approval.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • not reported                                                                   │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • approval required                                                                  │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • not reported                                                                         │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • not reported                                                                │  ┃│▌    ",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  C  ",
+        "│   printf public                                                                                                ┃│  n  "
+      ]
+    },
+    {
+      "case": "legacy",
+      "pid": 63463,
+      "window_id": 11249,
+      "snapshot_id": "s000002bf",
+      "screenshot": "/private/tmp/magi-870-observation/final-legacy.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • not reported                                                                   │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • not reported                                                                       │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • not reported                                                                         │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • not reported                                                                │  ┃│▌    ",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  C  ",
+        "│   printf public                                                                                                ┃│  n  "
+      ]
+    },
+    {
+      "case": "limited",
+      "pid": 65342,
+      "window_id": 11320,
+      "snapshot_id": "s000002c0",
+      "screenshot": "/private/tmp/magi-870-observation/final-limited.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • no added prose                                                                 │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • allowed automatically                                                              │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • completed                                                                            │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • 31 files inferred in supported selection • R 31 / W 31 / E 0 • selected fir │  ┃│▌    ",
+        "│ │ st 32 of 35 entries; 1 unsupported • full totals unknown • not verified effects                           │  ┃│─────",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  h  ",
+        "│   printf public                                                                                                ┃│  g  "
+      ]
+    },
+    {
+      "case": "unsupported",
+      "pid": 67337,
+      "window_id": 11331,
+      "snapshot_id": "s000002c1",
+      "screenshot": "/private/tmp/magi-870-observation/final-unsupported.png",
+      "rows": [
+        "│ │ Jev: Humanize protection • not reported                                                                   │  ┃│▌ i  ",
+        "│ │ Jev: Bash protection • not reported                                                                       │  ┃│▌ p  ",
+        "│ │ Jev: File tracking • not reported                                                                         │  ┃│▌ t  ",
+        "│ │ Jev: Inferred file activity • not reported                                                                │  ┃│▌    ",
+        "│ │ Intent: Observe public notices                                                                            │  ┃│  C  ",
+        "│   printf public                                                                                                ┃│  n  "
+      ]
+    }
+  ]
+}

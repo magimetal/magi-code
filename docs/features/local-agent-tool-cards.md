@@ -87,6 +87,43 @@ Each block has a `type` discriminator and exactly the fields specified here. No 
 
 Diff line exactly `{ "kind": "file_header"|"hunk_header"|"context"|"added"|"removed"|"no_newline", "text":string, "old_line":integer|null, "new_line":integer|null }`. Text excludes an added/removed/context prefix; kind is authoritative. Context uses both known line numbers, added uses only new, removed only old. Header and no-newline rows use null numbers. Unknown source numbers stay null. Hunk/file headers are data, not something clients parse to infer line kinds. Truncated content uses omissions, never fake context or invented lines. `application=applied` requires evidence of the actual applied operation; proposed input or rereading today's file cannot establish historical application.
 
+### Public Bash notices
+
+Bash cards prepend one supported `results` block with four rows in this exact order:
+
+| `label` | Selected `value` |
+| --- | --- |
+| `Humanize protection` | Allowlisted public `humanize_protection.decision` label, or null. |
+| `Bash protection` | Allowlisted public `bash_protection.decision` label, or null. |
+| `File tracking` | Fixed label for an allowlisted `bash_file_tracking.status`, or null. |
+| `Inferred file activity` | Bounded aggregate of selected source entries, or null. |
+
+Each row has `outcome:"unknown"`: these notices do not establish execution success or filesystem effects. Identify rows by exact labels, not their display prose. They are separate from intent, command, output counts and failure explanation. No additional fields, capability, block type or schema version is required.
+
+Public protection labels are `allowed`, `allowed automatically`, `allowed by user`, `allowed by API failure policy`, `denied by API failure policy`, `denied by user`, `denied; approval unavailable`, `denied; needs humanizing`, `approval required`, `no added prose`, and `no comments or documentation`. Unknown decision strings are unavailable, never copied. The combined `metadata.public_protection` decision selects the strongest known protection across both rows; an independent quarantine remains blocking. An update to one protection cannot erase the other protection's retained decision. Notices cannot answer an approval or authorize execution.
+
+| Tracking source status | Fixed public value |
+| --- | --- |
+| `completed` | `completed` |
+| `command_limit` | `skipped (command limit)` |
+| `canceled` | `skipped (canceled)` |
+| `busy` | `skipped (worker busy)` |
+| `unavailable` | `skipped (worker unavailable)` |
+| `timed_out` | `timed out` |
+| `error` | `assessment failed` |
+| `redacted` | `skipped (sensitive command)` |
+| `unsupported` | `skipped (unsupported command)` |
+| `no_candidates` | `skipped (no literal paths)` |
+| `command_failed` | `skipped (command did not succeed)` |
+
+Unknown tracking status suppresses new inferred activity selection and records `rows:unsupported_source`. A missing report is null, not completed or zero. Mission Control uses the same selected labels/values and displays null values as `not reported`.
+
+Aggregate selection examines only the first 32 source entries. Valid nonempty paths deduplicate internally; operations `read`, `write`, `edit`, and `read_write` contribute R/W/E bits per unique path. Paths and source rows never enter these notices. The aggregate states the supported selected file and R/W/E counts, selected first-entry count, source entry count, unsupported-entry count, and `not verified effects`. A shortened or partly unsupported selection explicitly says `full totals unknown`; zero supported files then means zero within supported selection, not zero full activity. An explicitly empty array has a complete zero selection; an absent array remains null even when tracking completed.
+
+Missing notice values record a `rows` omission with `missing_source` live or `not_recorded` saved. Excluded entries record `rows:size_limit`; malformed/unsupported selected entries record `rows:unsupported_source`. Counts are known excluded entries or missing notice values, merged under ordinary same-subject priority/unknown-count rules. Every string and the whole block still consume existing escaped card/run/history budgets. The notice block occupies one of 16 block slots; excluding other blocks reports `blocks:size_limit`. Core reduction may omit notices but preserves authoritative combined decision, outcome and effects.
+
+Late selected metadata merges only supplied notice values, retaining prior selected values and their selection-loss evidence. It does not replace command/output blocks, restart execution or change terminal outcome/effects. Saved cards reconstruct notices only from recorded call/result detail through the same selector. Ephemeral-only reports are not newly persisted and remain `not_recorded` after exact reopen; no current-file scan or history rewrite supplies missing facts.
+
 Hierarchy must be acyclic, at most eight parent edges deep, with references in the same identity scope. Missing parents render as explicitly unresolved, never attach to a guessed task. Excluded child identities receive a children omission; unknown totals remain null. Each child is enhanced at its existing activity position, not duplicated as another transcript card under every parent. Parent child rows are navigation/display summaries, not additional authoritative copies: never overwrite a separately received child card with a parent row. Pending saved references may resolve on later pages of the same revision; do not infer missing ancestry merely from page order.
 
 ## Live event and ordering

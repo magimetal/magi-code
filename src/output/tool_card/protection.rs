@@ -1,11 +1,11 @@
 use super::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum PublicProtectionDecision {
     NotReported,
     Allowed,
-    Blocked,
     ApprovalRequired,
+    Blocked,
     Denied,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +19,14 @@ pub(super) fn public_decision(
     detail: Option<&ToolActivityDetail>,
     key: &str,
 ) -> Option<(PublicProtectionDecision, &'static str)> {
+    public_decision_label(detail?.metadata[key]["decision"].as_str()?)
+}
+
+pub(crate) fn public_decision_label(
+    label: &str,
+) -> Option<(PublicProtectionDecision, &'static str)> {
     use PublicProtectionDecision::*;
-    Some(match detail?.metadata[key]["decision"].as_str()? {
+    Some(match label {
         "allowed" => (Allowed, "allowed"),
         "allowed automatically" => (Allowed, "allowed automatically"),
         "allowed by user" => (Allowed, "allowed by user"),
@@ -49,13 +55,7 @@ pub(super) fn public_protection(
             .into_iter()
             .filter_map(|key| public_decision(input.detail, key))
             .map(|(decision, _)| decision)
-            .max_by_key(|decision| match decision {
-                NotReported => 0,
-                Allowed => 1,
-                ApprovalRequired => 2,
-                Blocked => 3,
-                Denied => 4,
-            })
+            .max()
             .unwrap_or(NotReported);
         if let Some(detail) = input.detail
             && detail.metadata["prompt_injection_protection"]["enforced"].as_bool() == Some(true)
@@ -68,7 +68,13 @@ pub(super) fn public_protection(
     }
     let summary = summaries
         .iter()
-        .filter(|line| line.starts_with("Jev: ") && !line.starts_with("Jev: file tracking"))
+        .filter(|line| {
+            line.starts_with("Jev: ")
+                && !line.starts_with("Jev: file tracking")
+                && !line.starts_with("Jev: File tracking")
+                && !line.starts_with("Jev: Inferred file activity")
+                && !line.ends_with("• not reported")
+        })
         .cloned()
         .collect::<Vec<_>>()
         .join(" • ");

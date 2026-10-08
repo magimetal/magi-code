@@ -109,6 +109,7 @@ pub(in crate::local_agent) fn project(
                 })
             });
         let mut card = initial_card(&ids[index], source.task_index.is_some());
+        card["origin"] = json!("saved");
         if let Some(task_index) = source.task_index {
             card["omissions"] = json!([]);
             let args = source.call.and_then(|index| subagent_tasks(&events[index]));
@@ -186,7 +187,12 @@ pub(in crate::local_agent) fn project(
                 ))
             };
             if let Some(detail) = detail {
-                project_detail(&mut card, &detail, true);
+                project_detail(
+                    &mut card,
+                    &detail,
+                    true,
+                    &mut super::BashNoticeState::default(),
+                );
             }
             if let Some(call_index) = source.call {
                 let event = &events[call_index];

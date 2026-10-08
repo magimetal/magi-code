@@ -24,6 +24,7 @@ struct Entry {
     terminal_sent: bool,
     awaiting_detail: bool,
     protection_tool_name: Option<&'static str>,
+    bash_notice_state: tool_cards::BashNoticeState,
 }
 #[derive(Default)]
 pub(super) struct Cards {
@@ -109,6 +110,7 @@ impl Cards {
                     terminal_sent: false,
                     awaiting_detail: false,
                     protection_tool_name: None,
+                    bash_notice_state: tool_cards::BashNoticeState::default(),
                 });
                 self.base(events, index, "started")?;
                 // Resolve children that arrived first; never guess ancestry from slash paths.
@@ -184,7 +186,12 @@ impl Cards {
                         .filter(|tasks| tasks.len() <= crate::subagents::MAX_SUBAGENT_TASKS)
                         .map(Vec::len);
                 }
-                tool_cards::project_detail(&mut entry.card, &detail, !entry.terminal_sent);
+                tool_cards::project_detail(
+                    &mut entry.card,
+                    &detail,
+                    !entry.terminal_sent,
+                    &mut entry.bash_notice_state,
+                );
                 if !entry.finished {
                     if let Some(outcome) = entry.card["outcome"].as_str() {
                         entry.result_outcome = Some(outcome.to_owned());
@@ -204,7 +211,7 @@ impl Cards {
                     return Ok(());
                 };
                 let entry = &mut self.entries[index];
-                // Metadata is ephemeral. Project the public decision only; do not erase blocks.
+                // Metadata is ephemeral. Merge selected notices/decision without erasing result blocks.
                 let detail = ToolActivityDetail {
                     tool_name: entry.protection_tool_name.unwrap_or("tool").into(),
                     label: "Tool".into(),
@@ -215,15 +222,38 @@ impl Cards {
                     applied_diff: None,
                 };
                 let mut selected = tool_cards::initial_card(&entry.id, false);
-                tool_cards::project_detail(&mut selected, &detail, false);
+                tool_cards::project_detail(
+                    &mut selected,
+                    &detail,
+                    false,
+                    &mut tool_cards::BashNoticeState::default(),
+                );
                 let protection = &selected["metadata"]["public_protection"];
-                if protection["decision"] == "not_reported" {
+                let notices = crate::output::tool_card::bash_notices(Some(&detail));
+                let has_notices = entry.protection_tool_name == Some("bash")
+                    && (notices.rows.iter().any(|notice| notice.value.is_some())
+                        || notices.unsupported_notices > 0
+                        || protection["decision"] != "not_reported");
+                if protection["decision"] == "not_reported" && !has_notices {
                     return Ok(());
                 }
                 let previous = tool_cards::bytes(&entry.card);
+                let previous_protection = entry.card["metadata"]["public_protection"].clone();
+                if protection["decision"] != "not_reported"
+                    && (entry.protection_tool_name != Some("bash")
+                        || protection["decision"] == "blocked")
+                {
+                    entry.card["metadata"]["public_protection"] = protection.clone();
+                }
+                if has_notices {
+                    tool_cards::merge_bash_notices(
+                        &mut entry.card,
+                        &detail,
+                        &mut entry.bash_notice_state,
+                    );
+                }
                 let decision_changed = entry.card["metadata"]["public_protection"]["decision"]
-                    != protection["decision"];
-                entry.card["metadata"]["public_protection"] = protection.clone();
+                    != previous_protection["decision"];
                 if let Some(omission) = selected["omissions"]
                     .as_array()
                     .unwrap()
@@ -237,6 +267,7 @@ impl Cards {
                         None,
                     );
                 }
+                tool_cards::bound_card(&mut entry.card);
                 self.retained_bytes =
                     self.retained_bytes - previous + tool_cards::bytes(&entry.card);
                 (index, decision_changed)

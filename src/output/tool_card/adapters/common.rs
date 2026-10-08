@@ -28,56 +28,17 @@ pub(super) fn prompt_injection_protection_metadata(
 }
 
 pub(super) fn bash_jev_metadata(detail: Option<&ToolActivityDetail>) -> Vec<String> {
-    let mut lines = humanize_protection_metadata(detail);
-    if let Some((_, decision)) = public_decision(detail, "bash_protection") {
-        lines.push(format!("Jev: {decision}"));
-    }
-    if let Some(status) =
-        detail.and_then(|detail| detail.metadata["bash_file_tracking"]["status"].as_str())
-    {
-        let label = match status {
-            "completed" => "completed",
-            "command_limit" => "skipped (command limit)",
-            "canceled" => "skipped (canceled)",
-            "busy" => "skipped (worker busy)",
-            "unavailable" => "skipped (worker unavailable)",
-            "timed_out" => "timed out",
-            "error" => "assessment failed",
-            "redacted" => "skipped (sensitive command)",
-            "unsupported" => "skipped (unsupported command)",
-            "no_candidates" => "skipped (no literal paths)",
-            "command_failed" => "skipped (command did not succeed)",
-            _ => return lines,
-        };
-        lines.push(format!("Jev: file tracking • {label}"));
-    }
-    if let Some(activity) =
-        detail.and_then(|detail| detail.metadata["inferred_file_activity"].as_array())
-    {
-        let mut files = std::collections::BTreeMap::<&str, u8>::new();
-        for item in activity.iter().take(32) {
-            let Some(path) = item["path"].as_str().filter(|path| !path.is_empty()) else {
-                continue;
-            };
-            let bits = match item["operation"].as_str() {
-                Some("read") => 1,
-                Some("write") => 2,
-                Some("edit") => 4,
-                Some("read_write") => 3,
-                _ => continue,
-            };
-            *files.entry(path).or_default() |= bits;
-        }
-        let count = |bit| files.values().filter(|bits| **bits & bit != 0).count();
-        lines.push(format!(
-            "Jev: file tracking • {} files inferred • R {} / W {} / E {}",
-            files.len(),
-            count(1),
-            count(2),
-            count(4)
-        ));
-    }
-    lines
+    super::super::bash_notices(detail)
+        .rows
+        .into_iter()
+        .map(|notice| {
+            format!(
+                "Jev: {} • {}",
+                notice.label,
+                notice.value.as_deref().unwrap_or("not reported")
+            )
+        })
+        .collect()
 }
 
 pub(super) fn attempted_change_preview(value: Option<&serde_json::Value>) -> Vec<String> {
