@@ -88,7 +88,7 @@ impl<T> AnthropicProvider<T> {
             model: model.into(),
             api_key: api_key.into(),
             transport,
-            cache_ttl: None,
+            cache_ttl: Some(AnthropicCacheTtl::default()),
             max_output_tokens: None,
             thinking_level: ThinkingLevel::Default,
         }
