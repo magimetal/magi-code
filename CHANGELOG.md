@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.96.6] - 2026-10-08
+
+### Added
+
+- Organize settings into bordered category cards and provider groups; move compaction model and Claude subscription compaction controls into Context.
+
 ### Changed
 
 - Default Anthropic API prompt caching to one hour, including settings that omit the TTL; preserve explicit five-minute caching and `null` opt-out. Cache writes may increase provider charges.
