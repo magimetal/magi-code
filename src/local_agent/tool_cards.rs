@@ -215,6 +215,9 @@ fn block(block: &ToolBlock) -> Value {
         } => {
             json!({"type":"command","command":command,"working_directory":working_directory,"exit_code":exit_code.and_then(|code| i32::try_from(code).ok()),"signal":null})
         }
+        ToolBlock::Results { rows } => {
+            json!({"type":"results","rows":rows.iter().map(|row| json!({"label":row.label,"value":row.value,"outcome":"unknown"})).collect::<Vec<_>>()})
+        }
         ToolBlock::Resources { rows } => {
             json!({"type":"resources","rows":rows.iter().map(|row| json!({"kind":"resource","label":row.line.plain_text(),"location":row.location,"availability":"unknown"})).collect::<Vec<_>>()})
         }
@@ -506,12 +509,17 @@ pub(super) fn bound_card(card: &mut Value) {
     // Combined selected text/command previews never exceed the descriptor's source bound.
     let mut preview_bytes = 0;
     let mut preview_omitted = false;
-    card["blocks"].as_array_mut().unwrap().retain(|block| {
+    card["blocks"].as_array_mut().unwrap().retain_mut(|block| {
         let size = block["text"].as_str().map_or(0, str::len)
             + block["command"].as_str().map_or(0, str::len);
         if preview_bytes + size > 4096 {
             preview_omitted = true;
-            false
+            if block["type"] == "command" {
+                block["command"] = Value::Null;
+                true // Exit code is independent of an omitted command preview.
+            } else {
+                false
+            }
         } else {
             preview_bytes += size;
             true
@@ -520,8 +528,15 @@ pub(super) fn bound_card(card: &mut Value) {
     if preview_omitted {
         omit(card, "text", "size_limit", None);
     }
-    while bytes(card) > CARD_BYTES && !card["blocks"].as_array().unwrap().is_empty() {
-        let removed = card["blocks"].as_array_mut().unwrap().pop().unwrap();
+    while bytes(card) > CARD_BYTES {
+        let blocks = card["blocks"].as_array_mut().unwrap();
+        let Some(index) = blocks
+            .iter()
+            .rposition(|block| !is_execution_core_block(block))
+        else {
+            break;
+        };
+        let removed = blocks.remove(index);
         if removed["type"] == "children" {
             omit(card, "children", "size_limit", None);
         }
@@ -531,6 +546,28 @@ pub(super) fn bound_card(card: &mut Value) {
         make_core(card, "size_limit");
     }
     update_availability(card);
+}
+fn is_execution_core_block(block: &Value) -> bool {
+    block["type"] == "command"
+        || (block["type"] == "results"
+            && block["rows"].as_array().is_some_and(|rows| {
+                rows.iter().any(|row| {
+                    matches!(
+                        row["label"].as_str(),
+                        Some("Command timeout" | "Output truncation" | "Cleanup warning")
+                    )
+                })
+            }))
+}
+
+pub(super) fn execution_core_facts(card: &Value) -> Vec<Value> {
+    card["blocks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| is_execution_core_block(block))
+        .cloned()
+        .collect()
 }
 pub(super) fn make_core(card: &mut Value, reason: &str) {
     if !card["blocks"].as_array().unwrap().is_empty() {
@@ -542,8 +579,41 @@ pub(super) fn make_core(card: &mut Value, reason: &str) {
         {
             omit(card, "children", reason, None);
         }
-        card["blocks"] = json!([]);
+        let mut retained = Vec::new();
+        let mut shortened = false;
+        for block in card["blocks"].as_array().unwrap() {
+            if !is_execution_core_block(block) {
+                continue;
+            }
+            let mut block = block.clone();
+            if block["type"] == "command" {
+                block["command"] = Value::Null;
+                block["working_directory"] = Value::Null;
+            } else {
+                block["rows"].as_array_mut().unwrap().retain(|row| {
+                    matches!(
+                        row["label"].as_str(),
+                        Some("Command timeout" | "Output truncation" | "Cleanup warning")
+                    ) && !row["value"].is_null()
+                });
+                for row in block["rows"].as_array_mut().unwrap() {
+                    if let Some(value) = row["value"].as_str().filter(|value| value.len() > 128) {
+                        let mut end = 128 - "… [truncated]".len();
+                        while !value.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        row["value"] = json!(format!("{}… [truncated]", &value[..end]));
+                        shortened = true;
+                    }
+                }
+            }
+            retained.push(block);
+        }
+        card["blocks"] = json!(retained);
         omit(card, "blocks", reason, None);
+        if shortened {
+            omit(card, "text", reason, None);
+        }
     }
     if card["title"] != "Tool" {
         card["title"] = json!("Tool");

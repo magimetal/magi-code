@@ -26,7 +26,7 @@ Displayed counts come from source metadata or an explicitly complete child inven
 
 | Adapter | Selected display facts |
 | --- | --- |
-| Bash | Explicit command/intent, exit code, timeout, known output line count, cleanup/error text; public protection and inferred file-count summaries. |
+| Bash | Explicit command/intent, exit code, independent timeout/truncation/cleanup notices, retained sanitized stream line count and bounded failure explanation; public protection and inferred file-count summaries. |
 | Read | Requested resources, observed per-resource success/error, known line counts; no file contents in compact cards. |
 | Grep / AST Grep | Patterns, scope, language/rewrite hints, known match counts, selected literal results, fixed search-limit explanations and timeout/cancellation. |
 | Find / List Files | Scope/query/kind, known counts, selected paths and fixed traversal/output limits. |
@@ -40,6 +40,8 @@ Displayed counts come from source metadata or an explicitly complete child inven
 Public protection uses fixed decision labels. Scores, probabilities, confidence, assessments, evidence, prompts and arbitrary decision strings never enter shared cards. The typed public decision survives summary truncation. File tracking is inference, not proof a mutation occurred. Custom-tool metadata cannot impersonate backend protection facts.
 
 Bash public notices share one selector across terminal metadata and rich live/saved `results` rows: `Humanize protection`, `Bash protection`, `File tracking`, `Inferred file activity`. Missing values stay unavailable; terminal text says `not reported`. Aggregate inference selects first 32 entries, deduplicates valid paths internally and reports supported R/W/E counts, selection limits and unsupported entries without exporting paths. Limited/unsupported selection says full totals unknown; inference never establishes applied effects. [Exact wire semantics](local-agent-tool-cards.md#public-bash-notices).
+
+Bash terminal results also select separate typed `Results` rows for command timeout, each stream's truncation, cleanup warning, bounded failure explanation and retained sanitized output lines. Shared Mission Control/wire labels, null semantics, ordering and count provenance: [Bash execution notices](local-agent-tool-cards.md#bash-execution-notices). No numeric count claims complete raw process output; available empty streams report zero and absent streams remain unavailable. Independent notices survive timeout and exit-0 failed results; omitted explanation never suppresses safety facts.
 
 ## Selection bounds and wire handoff
 

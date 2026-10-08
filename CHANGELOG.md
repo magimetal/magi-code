@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Preserve concurrent Bash timeout, stream truncation, cleanup and bounded failure notices across Mission Control and negotiated live/saved cards; label counts as retained sanitized output, keep empty zero distinct from absent streams, and retain safety/exit facts under detail reduction (#871).
 - Export separately labeled public Bash protection, file-tracking status and bounded inferred-activity notices in negotiated live/saved tool cards; share Mission Control selection, retain late-update decisions and omission evidence, and keep absent or limited totals explicitly unavailable/unknown (#870).
 
 ## [0.96.5] - 2026-10-07

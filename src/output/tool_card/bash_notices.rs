@@ -84,3 +84,94 @@ pub(crate) fn bash_notices(detail: Option<&ToolActivityDetail>) -> BashNotices {
         unsupported_notices,
     }
 }
+
+/// Independent execution facts. Counts describe only normalized, retained streams.
+pub(super) fn bash_execution_notices(detail: Option<&ToolActivityDetail>) -> Vec<BashNotice> {
+    let Some(detail) = detail.filter(|detail| {
+        matches!(
+            detail.status,
+            super::ActivityStatus::Success
+                | super::ActivityStatus::Failed
+                | super::ActivityStatus::Canceled
+        )
+    }) else {
+        return Vec::new();
+    };
+    let metadata = &detail.metadata;
+    let timeout = metadata["timed_out"].as_bool().map(|timed_out| {
+        if timed_out {
+            detail.params["timeout"].as_u64().map_or_else(
+                || "timed out; timeout duration unavailable".to_owned(),
+                |seconds| format!("timed out after {seconds}s"),
+            )
+        } else {
+            "not timed out".to_owned()
+        }
+    });
+    let truncation = ["stdout_truncated", "stderr_truncated"].map(|key| metadata[key].as_bool());
+    let truncation = truncation.iter().any(Option::is_some).then(|| {
+        ["stdout", "stderr"]
+            .into_iter()
+            .zip(truncation)
+            .map(|(stream, truncated)| {
+                format!(
+                    "{stream} {}",
+                    match truncated {
+                        Some(true) => "truncated",
+                        Some(false) => "not truncated",
+                        None => "truncation unavailable",
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    });
+    let cleanup = metadata["cleanup_warning"]
+        .as_str()
+        .and_then(super::first_non_empty_line);
+    let streams = ["stdout", "stderr"].map(|key| metadata[key].as_str());
+    let output_lines = streams.iter().any(Option::is_some).then(|| {
+        let count: usize = streams
+            .iter()
+            .flatten()
+            .map(|stream| stream.lines().count())
+            .sum();
+        let scope = match streams {
+            [Some(_), Some(_)] => "stdout + stderr",
+            [Some(_), None] => "stdout; stderr unavailable",
+            _ => "stderr; stdout unavailable",
+        };
+        format!("{count} lines in retained sanitized {scope}; full output total unknown")
+    });
+    let failure = (detail.status == super::ActivityStatus::Failed)
+        .then(|| {
+            metadata["stderr"]
+                .as_str()
+                .and_then(super::first_non_empty_line)
+                .or_else(|| {
+                    // Only non-stream errors (for example, a denied command). Never inspect
+                    // formatted process output to invent a failure from successful stdout.
+                    streams
+                        .iter()
+                        .all(Option::is_none)
+                        .then(|| super::first_non_empty_line(&detail.output))
+                        .flatten()
+                })
+        })
+        .flatten()
+        .filter(|failure| {
+            cleanup.as_ref() != Some(failure)
+                && timeout.as_ref() != Some(failure)
+                && truncation.as_ref() != Some(failure)
+        });
+    [
+        ("Command timeout", timeout),
+        ("Output truncation", truncation),
+        ("Cleanup warning", cleanup),
+        ("Failure explanation", failure),
+        ("Output lines", output_lines),
+    ]
+    .into_iter()
+    .map(|(label, value)| BashNotice { label, value })
+    .collect()
+}

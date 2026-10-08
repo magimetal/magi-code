@@ -97,6 +97,11 @@ pub(crate) struct ResourceRow {
     pub(crate) location: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResultRow {
+    pub(crate) label: String,
+    pub(crate) value: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ToolBlock {
     Text {
         lines: Vec<TextLine>,
@@ -117,6 +122,9 @@ pub(crate) enum ToolBlock {
         label: String,
         completed: Option<u64>,
         total: Option<u64>,
+    },
+    Results {
+        rows: Vec<ResultRow>,
     },
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -207,6 +215,18 @@ pub(super) fn blocks_from_draft(
                 .detail
                 .and_then(|detail| detail.metadata["exit_code"].as_i64()),
         });
+        let rows = super::bash_notices::bash_execution_notices(input.detail);
+        if !rows.is_empty() {
+            blocks.push(ToolBlock::Results {
+                rows: rows
+                    .into_iter()
+                    .map(|notice| ResultRow {
+                        label: notice.label.to_owned(),
+                        value: notice.value,
+                    })
+                    .collect(),
+            });
+        }
     }
     let lines = if draft.body_lines.is_empty() && draft.role != ToolCardRole::Bash {
         draft.body.lines().map(TextLine::plain).collect()

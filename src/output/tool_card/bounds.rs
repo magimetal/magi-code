@@ -87,6 +87,34 @@ pub(super) fn bound_card(card: &mut ToolCard) {
                     );
                 }
             }
+            ToolBlock::Results { rows } => {
+                for row in rows {
+                    bound_string(
+                        &mut row.label,
+                        1024,
+                        OmissionSubject::Text,
+                        &mut card.omissions,
+                    );
+                    if let Some(value) = &mut row.value {
+                        bound_string(value, 1024, OmissionSubject::Text, &mut card.omissions);
+                        if value.contains("<redacted>") {
+                            record_omission(
+                                &mut card.omissions,
+                                OmissionSubject::Text,
+                                OmissionReason::Redacted,
+                                None,
+                            );
+                        }
+                    } else {
+                        record_omission(
+                            &mut card.omissions,
+                            OmissionSubject::Rows,
+                            OmissionReason::MissingSource,
+                            None,
+                        );
+                    }
+                }
+            }
             ToolBlock::Progress { label, .. } => {
                 bound_string(label, 1024, OmissionSubject::Text, &mut card.omissions)
             }

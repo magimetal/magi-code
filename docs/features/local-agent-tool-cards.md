@@ -124,6 +124,24 @@ Missing notice values record a `rows` omission with `missing_source` live or `no
 
 Late selected metadata merges only supplied notice values, retaining prior selected values and their selection-loss evidence. It does not replace command/output blocks, restart execution or change terminal outcome/effects. Saved cards reconstruct notices only from recorded call/result detail through the same selector. Ephemeral-only reports are not newly persisted and remain `not_recorded` after exact reopen; no current-file scan or history rewrite supplies missing facts.
 
+### Bash execution notices
+
+Terminal Bash result detail adds a separate supported `results` block, after intent and command, with these fixed labels in order. Protection/tracking notices remain separate and first. Consumers identify labels, not terminal prose; all row outcomes remain `unknown` and never override authoritative card outcome, exit code or effects.
+
+| `label` | Selected `value` |
+| --- | --- |
+| `Command timeout` | Reported `timed_out`: `not timed out`, `timed out after Ns` for an available recorded timeout argument, or `timed out; timeout duration unavailable`. Missing flag → null. Argument is configured timeout, not measured elapsed duration. |
+| `Output truncation` | Independent stdout/stderr flags: each `truncated`, `not truncated` or `truncation unavailable`. Both flags missing → null. |
+| `Cleanup warning` | First nonempty sanitized line of supplied cleanup warning, or null. No inferred cleanup completion or rollback. |
+| `Failure explanation` | First nonempty sanitized stderr line for a failed result; non-stream errors may use selected normalized error output when both streams are absent. Identical timeout/truncation/cleanup text is not repeated. Missing explanation → null. |
+| `Output lines` | Sum of `.lines()` in available **retained sanitized** stdout/stderr, with available stream names and `full output total unknown`. No available streams → null. Available empty streams → reported zero, not unavailable. |
+
+Count scope deliberately stays retained/sanitized even for success: normalization can redact/remove lines and source output can be bounded. No verified pre-normalization full-stream count is selected. A single available stream does not imply other stream empty; its unavailable counterpart is explicit. No client may relabel this count as complete raw process output. Exit 0 with authoritative failed truncation/cleanup remains failure.
+
+Timeout, truncation and cleanup selection is independent, including simultaneous facts. Failure explanation cannot suppress safety notices. Strings use existing 1024-byte limits; multiline explanations retain only first nonempty line with `text:size_limit` for omitted lines. Redacted selected text retains `text:redacted`. Null rows use ordinary missing-source/not-recorded omissions. Running/absent-result detail does not invent execution notices. Saved cards use the same normalized recorded call/result source; absent timeout arguments stay unavailable.
+
+Under card/run/history detail pressure, preserve command exit code in a command block with nullable omitted preview, and populated timeout/truncation/cleanup rows. Core cleanup text may shorten to 128 UTF-8 bytes with explicit omission. Optional failure/count/intent/protection-summary text can be omitted; authoritative outcome, effects and combined protection decision remain. If required escaped safety core exceeds reserved 2048 bytes, normal content-limit failure applies, not silent safety loss. No new wire field/type, capability, persistence record or provider-facing presentation is added.
+
 Hierarchy must be acyclic, at most eight parent edges deep, with references in the same identity scope. Missing parents render as explicitly unresolved, never attach to a guessed task. Excluded child identities receive a children omission; unknown totals remain null. Each child is enhanced at its existing activity position, not duplicated as another transcript card under every parent. Parent child rows are navigation/display summaries, not additional authoritative copies: never overwrite a separately received child card with a parent row. Pending saved references may resolve on later pages of the same revision; do not infer missing ancestry merely from page order.
 
 ## Live event and ordering
@@ -146,7 +164,7 @@ Every enqueued card snapshot is critical, using existing bounded delivery; no be
 
 All descriptor bounds are maxima, not allocations or permission to read extra source content. Bound source work before projection; reuse existing guarded file/tool-output readers and cancellation. Never read unrestricted raw output to fill a small card. Projection, sanitization and persistence stay on existing workers, not the protocol/UI thread.
 
-Measure compact UTF-8 JSON **after sanitization and JSON escaping**, with actual keys, nulls, numbers and arrays. `card_bytes=16384` applies to the serialized card object. `core_bytes=2048` applies to the same object with empty blocks, fixed fallback title, nullable display metadata and required omission indicators; known outcome/change/protection/identity facts remain. Raw string maxima alone do not prove fit: quotes, backslashes and escaped controls can expand JSON. Reduce strings only at Unicode boundaries, and report each reduction. If safe metadata/title cannot fit core, use nullable metadata/fixed title with explicit omissions; do not shorten IDs or safety enum values.
+Measure compact UTF-8 JSON **after sanitization and JSON escaping**, with actual keys, nulls, numbers and arrays. `card_bytes=16384` applies to serialized card object. `core_bytes=2048` applies to reduced object with fixed fallback title, nullable display metadata and required omissions; populated Bash execution safety rows and exit code remain in supported blocks. Known outcome/change/protection/identity facts remain. Raw string maxima alone do not prove fit: quotes, backslashes and escaped controls can expand JSON. Reduce strings only at Unicode boundaries, and report each reduction. If safe metadata/title cannot fit core, use nullable metadata/fixed title with explicit omissions; do not shorten IDs or safety enum values.
 
 Additional rules:
 
