@@ -1,3 +1,4 @@
+pub(crate) mod control;
 mod events;
 mod redaction;
 mod terminal_warnings;

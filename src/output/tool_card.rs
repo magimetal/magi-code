@@ -5,6 +5,7 @@ mod bounds;
 mod code_mode;
 mod model;
 mod protection;
+mod public_facts;
 mod resource_facts;
 mod subagents;
 
@@ -78,6 +79,7 @@ pub(crate) fn project_tool_card(input: &ToolCardInput<'_>) -> ToolCard {
     }
     let changes = change_state(input);
     let mut blocks = model::blocks_from_draft(&draft, input, changes);
+    public_facts::append_blocks(&mut blocks, input, draft.role);
     resource_facts::append_blocks(&mut blocks, input.detail);
     let public_protection = protection::public_protection(input, &draft.metadata);
     let mut card = ToolCard {
@@ -216,27 +218,15 @@ fn record_source_limits(input: &ToolCardInput<'_>, card: &mut ToolCard) {
             }
         }
     }
-    if (card.role == ToolCardRole::MagiControl
-        && detail.params["action"].as_str() == Some("compact")
-        && detail.params["context"]
-            .as_str()
-            .filter(|context| !context.trim().is_empty())
-            .is_some_and(|context| {
-                detail.output.lines().count()
-                    + context.lines().count()
-                    + usize::from(!detail.output.trim().is_empty())
-                    > TOOL_PREVIEW_LINES
-                    || preview_is_limited(context, TOOL_PREVIEW_LINES)
-            }))
-        || (matches!(card.role, ToolCardRole::Write | ToolCardRole::HashEdit)
-            && detail.metadata["humanize_protection_denied"].as_bool() == Some(true)
-            && detail.params[if card.role == ToolCardRole::Write {
-                "content"
-            } else {
-                "input"
-            }]
-            .as_str()
-            .is_some_and(|text| preview_is_limited(text, TOOL_PREVIEW_LINES)))
+    if matches!(card.role, ToolCardRole::Write | ToolCardRole::HashEdit)
+        && detail.metadata["humanize_protection_denied"].as_bool() == Some(true)
+        && detail.params[if card.role == ToolCardRole::Write {
+            "content"
+        } else {
+            "input"
+        }]
+        .as_str()
+        .is_some_and(|text| preview_is_limited(text, TOOL_PREVIEW_LINES))
     {
         bounds::record_omission(
             &mut card.omissions,
@@ -258,17 +248,20 @@ fn record_source_limits(input: &ToolCardInput<'_>, card: &mut ToolCard) {
     }
     let preview_lines = match card.role {
         ToolCardRole::Grep => Some(10),
-        ToolCardRole::AstGrep
-        | ToolCardRole::Find
-        | ToolCardRole::ListFiles
-        | ToolCardRole::Web
-        | ToolCardRole::ViewImage
-        | ToolCardRole::MagiControl => Some(TOOL_PREVIEW_LINES),
+        ToolCardRole::AstGrep | ToolCardRole::Find | ToolCardRole::ListFiles => {
+            Some(TOOL_PREVIEW_LINES)
+        }
         _ => None,
     };
-    if let Some(limit) = preview_lines
-        && (preview_is_limited(&detail.output, limit)
-            || detail.metadata["truncated"].as_bool() == Some(true))
+    let limited = if matches!(card.role, ToolCardRole::Web | ToolCardRole::ViewImage) {
+        public_facts::response_preview_limited(detail) == Some(true)
+    } else {
+        preview_lines.is_some_and(|limit| preview_is_limited(&detail.output, limit))
+    };
+    if limited
+        || (preview_lines.is_some()
+            || matches!(card.role, ToolCardRole::Web | ToolCardRole::ViewImage))
+            && detail.metadata["truncated"].as_bool() == Some(true)
     {
         bounds::record_omission(
             &mut card.omissions,

@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Publish fixed Web/Image/Control card facts with explicit unknown counts and truncation; exclude private compaction context and raw Control output from live, saved and Mission Control display (#880).
 - Report Codex client version `0.162.0` for model discovery and request headers; refresh cached catalogs on next launch to discover newly available Ultrafast tiers, including `gpt-6.1-sol` when advertised by the account catalog.
 - Publish shared schema-1 resource operation, per-resource Read outcomes, exact/seen/returned counts and scan-limit facts for live, saved and Mission Control cards; persist bounded display-only reports, preserve unknowns and fix retained-card accounting (#875).
 - Align Anthropic API thinking levels with Claude subscription model metadata instead of hardcoding `default|high|max`; support all explicit levels in manual-thinking budgets and refresh outdated Anthropic catalogs.

@@ -202,7 +202,9 @@ pub(super) fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, re
             push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
         }
         Some(ToolCapability::MagiControl) => {
-            push_arg_string(lines, "ACTION", &call.arguments, arg_key::ACTION);
+            if let Some(action) = crate::output::control::operation(&call.arguments) {
+                lines.push(format!("ACTION: {action}"));
+            }
         }
         None => append_safe_scalar_arguments(lines, &call.arguments),
     }
