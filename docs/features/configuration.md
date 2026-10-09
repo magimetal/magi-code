@@ -138,7 +138,8 @@ Thinking controls effort. It does not expose hidden reasoning, encrypted reasoni
 - `openai-codex/gpt-5.5`: `default|low|medium|high|xhigh`.
 - Other Codex `gpt-5*` and `o*` models: `default|low|medium|high`.
 - `zai/glm-5.2`: `default|high|max`.
-- Exact catalog `reasoning.efforts` metadata can provide custom-provider levels; boolean reasoning metadata gives generic `default|low|medium|high` only for otherwise unknown models. Anthropic `high`/`max` maps to Messages API thinking budgets; `default` omits thinking.
+- Anthropic API and `claude-subscription` use the same models.dev reasoning metadata: explicit efforts when listed, otherwise `default|low|medium|high` for reasoning-capable models, or `default` alone. Anthropic adaptive-thinking models send the selected effort; manual-thinking models map explicit levels to token budgets. `default` omits thinking.
+- Exact catalog `reasoning.efforts` metadata can provide custom-provider levels; boolean reasoning metadata gives generic `default|low|medium|high` only for otherwise unknown models.
 
 Verbosity changes visible detail, output size, latency, and cost. It does not change reasoning effort, tool calls, hard output-token limits, or exact length, and does not expose hidden or encrypted reasoning. See [Provider authentication](provider-authentication.md#fast-mode) for Fast tier selection and entitlement limits.
 

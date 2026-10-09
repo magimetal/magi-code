@@ -50,6 +50,10 @@ pub(crate) fn refresh_provider_catalog(
                 ReqwestHttpTransport,
             )
             .discover_model_catalog_cancellable(cancellation)
+            .and_then(|entries| {
+                cancellation.check()?;
+                models_dev::enrich_anthropic_catalog(entries)
+            })
         }
         providers::CLAUDE_SUBSCRIPTION_PROVIDER => SharedModelsDevLookup::default()
             .get()

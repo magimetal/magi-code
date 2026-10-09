@@ -511,6 +511,7 @@ fn fetch_live_anthropic_catalog(auth_state: &AuthState) -> Result<Vec<ModelCatal
         ReqwestHttpTransport,
     )
     .discover_model_catalog()
+    .and_then(models_dev::enrich_anthropic_catalog)
     .map_err(|error| error.to_string())
 }
 pub fn load_anthropic_catalog(

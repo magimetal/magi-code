@@ -97,6 +97,17 @@ pub(super) fn enrich_with_models_dev(
     Ok(enrich_with_models_dev_namespace(entries, &value, "openai"))
 }
 
+pub(super) fn enrich_anthropic_catalog(
+    entries: Vec<ModelCatalogEntry>,
+) -> anyhow::Result<Vec<ModelCatalogEntry>> {
+    let value = fetch_models_dev_catalog()?;
+    Ok(enrich_with_models_dev_namespace(
+        entries,
+        &value,
+        "anthropic",
+    ))
+}
+
 pub(super) fn enrich_custom_provider_catalog(
     entries: Vec<ModelCatalogEntry>,
     provider: &str,

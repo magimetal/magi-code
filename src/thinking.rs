@@ -150,10 +150,6 @@ pub(crate) fn built_in_thinking_levels(
     provider: &str,
     model: &str,
 ) -> Option<&'static [ThinkingLevel]> {
-    if provider == crate::providers::ANTHROPIC_PROVIDER {
-        return Some(&ThinkingLevel::HIGH_MAX);
-    }
-
     BUILT_IN_THINKING_PROFILES
         .iter()
         .find(|profile| {
