@@ -3,11 +3,13 @@ mod adapters;
 mod bash_notices;
 mod bounds;
 mod code_mode;
+mod execution_facts;
 mod model;
 mod protection;
 mod public_facts;
 mod resource_facts;
 mod subagents;
+mod task_telemetry;
 
 use crate::output::{
     ActivityStatus, ToolActivityDetail, redact_sensitive_text, sanitize_display_controls,
@@ -15,12 +17,14 @@ use crate::output::{
 };
 use crate::tools::ToolCapability;
 pub(crate) use bash_notices::bash_notices;
+pub(crate) use execution_facts::core_label as execution_core_label;
 pub(crate) use model::*;
 pub(crate) use protection::{PublicProtection, PublicProtectionDecision, public_decision_label};
 pub(crate) use resource_facts::ResourceReport;
 pub(crate) use subagents::{
     TaskActivityFacts, TaskFacts, project_task, project_task_activity, task_counts,
 };
+pub(crate) use task_telemetry::{TaskBatchTelemetry, TaskTelemetry};
 
 const TOOL_PREVIEW_LINES: usize = 4;
 // Source-content bound, not terminal columns. Terminal layout remains in the TUI.
@@ -80,6 +84,7 @@ pub(crate) fn project_tool_card(input: &ToolCardInput<'_>) -> ToolCard {
     let changes = change_state(input);
     let mut blocks = model::blocks_from_draft(&draft, input, changes);
     public_facts::append_blocks(&mut blocks, input, draft.role);
+    execution_facts::append_blocks(&mut blocks, input, draft.role, outcome);
     resource_facts::append_blocks(&mut blocks, input.detail);
     let public_protection = protection::public_protection(input, &draft.metadata);
     let mut card = ToolCard {

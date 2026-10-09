@@ -300,6 +300,71 @@ use crate::tui::activity::{self, ActivityNode, ActivityParentProvenance};
 use std::collections::HashSet;
 
 impl MissionControlState {
+    fn refresh_task_telemetry(&mut self, parent: &ActivityId) -> bool {
+        let Some(detail) = self
+            .nodes
+            .get(parent)
+            .and_then(|node| node.tool_detail.as_ref())
+        else {
+            return false;
+        };
+        if detail.tool_name.as_ref() != "subagents" {
+            return false;
+        }
+        let Some(report) = crate::output::tool_card::TaskBatchTelemetry::parse_for_tasks(
+            &detail.metadata["subagent_telemetry"],
+            &detail.params,
+        )
+        .filter(|report| report.matches_parent(parent)) else {
+            return false;
+        };
+        let persistence = match detail.metadata["telemetry_persistence"].as_str() {
+            Some("recorded") => "recorded",
+            Some("unavailable") => "unavailable",
+            _ => "not_confirmed",
+        };
+        let mut changed = false;
+        for task in report.tasks {
+            let child_id =
+                ActivityId::new(task.scoped_id.clone().expect("validated task identity"));
+            if let Some(child) = self.nodes.get_mut(&child_id)
+                && child.kind == ActivityKind::SubagentTask
+                && child.parent_id.as_ref() == Some(parent)
+            {
+                for (key, value) in [
+                    ("identity", &task.profile),
+                    ("agent", &task.agent),
+                    ("provider", &task.provider),
+                    ("model", &task.model),
+                ] {
+                    if let Some(value) = value {
+                        child.metadata.fields.retain(|(name, _)| name != key);
+                        child.metadata.fields.push((key.into(), value.clone()));
+                    }
+                }
+                child.status = match task.outcome.as_deref() {
+                    Some("success") => ActivityStatus::Success,
+                    Some("failure" | "unknown") => ActivityStatus::Failed,
+                    Some("cancelled") => ActivityStatus::Canceled,
+                    _ => child.status,
+                };
+                child.usage = task.usage.or(child.usage);
+                child
+                    .metadata
+                    .fields
+                    .retain(|(key, _)| key != "telemetry_persistence");
+                child
+                    .metadata
+                    .fields
+                    .push(("telemetry_persistence".into(), persistence.into()));
+                child.task_telemetry = Some(task);
+                child.refresh_transcript_data();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub(crate) fn apply_activity_event(&mut self, event: ActivityEvent) {
         self.apply_activity_event_with_live_time(event, Some(std::time::Instant::now()));
     }
@@ -475,6 +540,7 @@ impl MissionControlState {
                         preview,
                         preview_truncated,
                         tool_detail: self.nodes.get(&id).and_then(|n| n.tool_detail.clone()),
+                        task_telemetry: self.nodes.get(&id).and_then(|n| n.task_telemetry.clone()),
                         hash_edit_tree_summary: if matches!(&kind, ActivityKind::Tool) {
                             self.nodes
                                 .get(&id)
@@ -499,6 +565,10 @@ impl MissionControlState {
                     },
                 );
                 invalidate_visible_nodes |= self.reattach_waiting_children(&id);
+                invalidate_selected_detail |= self.refresh_task_telemetry(&id);
+                if let Some(parent) = parent_for_transcript.as_ref() {
+                    invalidate_selected_detail |= self.refresh_task_telemetry(parent);
+                }
                 if let Some(parent_id) = parent_for_transcript.as_ref() {
                     self.update_tool_transcript(parent_id, &format!("current: {metadata_label}"));
                 } else if let Some(root_activity) = root_activity {
@@ -534,6 +604,7 @@ impl MissionControlState {
                             preview: String::new(),
                             preview_truncated: false,
                             tool_detail: None,
+                            task_telemetry: None,
                             hash_edit_tree_summary: None,
                             subagent_display: Default::default(),
                             usage: None,
@@ -596,8 +667,15 @@ impl MissionControlState {
                     && let (Some(current), Some(update)) =
                         (detail.metadata.as_object_mut(), metadata.as_object())
                 {
-                    current.extend(update.clone());
+                    for (key, value) in update {
+                        if key != "subagent_telemetry"
+                            || !current.contains_key("telemetry_persistence")
+                        {
+                            current.insert(key.clone(), value.clone());
+                        }
+                    }
                 }
+                invalidate_selected_detail |= self.refresh_task_telemetry(&id);
             }
             ActivityEvent::ToolStartedDetail { id, detail }
             | ActivityEvent::ToolResultDetail { id, detail } => {
@@ -627,6 +705,7 @@ impl MissionControlState {
                             preview: String::new(),
                             preview_truncated: false,
                             tool_detail: Some(detail),
+                            task_telemetry: None,
                             hash_edit_tree_summary,
                             subagent_display: Default::default(),
                             usage: None,
@@ -644,6 +723,7 @@ impl MissionControlState {
                     node.status = detail.status;
                     node.tool_detail = Some(detail);
                 }
+                invalidate_selected_detail |= self.refresh_task_telemetry(&id);
             }
             ActivityEvent::FinalPreview {
                 id,
@@ -706,6 +786,7 @@ impl MissionControlState {
                             last_known_cache_percent: None,
                             last_known_latest_cache_percent: None,
                             tool_detail: None,
+                            task_telemetry: None,
                             hash_edit_tree_summary: None,
                         },
                     );

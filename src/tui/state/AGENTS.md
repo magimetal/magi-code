@@ -20,6 +20,7 @@ Display reducers, activity relationships, pane focus and derived render caches.
 - `apply_output_event` lives in `output_events.rs`, not facade. Final assistant/thinking events reconcile dropped previews. Finish redaction/control-sanitizer state at hard boundaries before unrelated rows; fragments cannot cross messages.
 - Preserve activity IDs for selection/transcript links/active-tool replacement. Explicit parent wins over inferred ancestry; reject cycles.
 - Source edits invalidate affected transcript/activity caches; normalize tool indices/selection/scroll after removals/replacements. `TranscriptEntries` owns and prunes row metadata; state owns selection/targeted cache eviction, activity ingestion refreshes typed cards.
+- Validated task reports reconcile from parent detail when either side arrives first. Select safe task fields through `output/tool_card/task_telemetry.rs`; raw reasoning/output never supplies telemetry.
 - Child viewer caches tabs/subtree cards/offsets. Reparenting invalidates old/new ancestry; retain visible-row rendering and bounded projection.
 - Modal previews summarize navigation; modal models hold input/selection affordances, not durable workflow ownership. Review reducer ordering when changing transitions.
 - `profiling_support.rs` stays outside production builds.

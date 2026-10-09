@@ -204,7 +204,46 @@ pub(super) fn project_detail(
     bound_card(card);
 }
 
-fn block(block: &ToolBlock) -> Value {
+pub(super) fn project_task_telemetry(
+    card: &mut Value,
+    task: &tool_card::TaskTelemetry,
+    persistence: &str,
+) {
+    if let Some(intent) = &task.intent {
+        card["title"] = json!(intent);
+    }
+    card["blocks"] = json!([block(&task.block(persistence))]);
+    if !task.activity.is_empty() {
+        let rows = task
+            .activity
+            .iter()
+            .map(|text| json!({"label":"Task activity","value":text,"outcome":"unknown"}))
+            .collect::<Vec<_>>();
+        card["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"results","rows":rows}));
+    }
+    card["omissions"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|omission| omission["subject"] != "blocks");
+    if task.text_limited || task.activity_omitted.is_some_and(|count| count > 0) {
+        omit(card, "text", "size_limit", None);
+    }
+    if task.changed_paths.is_some_and(|count| count > 0)
+        || task.calls_changed.is_some_and(|count| count > 0)
+    {
+        card["changes"] = json!(if task.outcome.as_deref() == Some("success") {
+            "applied"
+        } else {
+            "partial"
+        });
+    }
+    bound_card(card);
+}
+
+pub(super) fn block(block: &ToolBlock) -> Value {
     match block {
         ToolBlock::Text { lines } => {
             json!({"type":"text","text":lines.iter().map(|line| line.plain_text()).collect::<Vec<_>>().join("\n"),"format":"plain","language":null})
@@ -501,7 +540,106 @@ fn bound_strings(
 pub(super) fn bytes(card: &Value) -> usize {
     serde_json::to_vec(card).expect("wire card").len()
 }
+fn refresh_collection_facts(card: &mut Value) {
+    let blocks = card["blocks"].as_array_mut().unwrap();
+    let shown_children = blocks
+        .iter()
+        .filter_map(|block| block["children"].as_array())
+        .map(Vec::len)
+        .sum::<usize>();
+    let shown_warnings = blocks
+        .iter()
+        .filter_map(|block| block["rows"].as_array())
+        .flatten()
+        .filter(|row| row["label"] == "Warning")
+        .count();
+    let shown_paths = blocks
+        .iter()
+        .filter_map(|block| block["rows"].as_array())
+        .flatten()
+        .filter(|row| row["label"] == "Changed path")
+        .count();
+    let shown_activity = blocks
+        .iter()
+        .filter_map(|block| block["rows"].as_array())
+        .flatten()
+        .filter(|row| row["label"] == "Task activity")
+        .count();
+    for rows in blocks
+        .iter_mut()
+        .filter_map(|block| block["rows"].as_array_mut())
+    {
+        let count = |label: &str| {
+            rows.iter()
+                .find(|row| row["label"] == label)
+                .and_then(|row| row["value"].as_str())
+                .and_then(|value| value.parse::<u64>().ok())
+        };
+        let total = count("Total calls").or_else(|| count("Tasks total"));
+        let warnings = count("Warnings");
+        let paths = count("Changed paths");
+        let activity = count("Task activity count");
+        let aggregate = rows
+            .iter()
+            .any(|row| row["label"] == "Total calls" || row["label"] == "Tasks total");
+        if aggregate {
+            for (label, value) in [
+                (
+                    "Child references complete",
+                    total
+                        .filter(|total| *total >= shown_children as u64)
+                        .map(|total| (total == shown_children as u64).to_string()),
+                ),
+                (
+                    "Child references omitted",
+                    total
+                        .and_then(|total| total.checked_sub(shown_children as u64))
+                        .map(|value| value.to_string()),
+                ),
+            ] {
+                if let Some(row) = rows.iter_mut().find(|row| row["label"] == label) {
+                    row["value"] = json!(value);
+                } else {
+                    rows.push(json!({"label":label,"value":value,"outcome":"unknown"}));
+                }
+            }
+        }
+        for row in rows {
+            let value = match row["label"].as_str() {
+                Some("Task activity omitted") => {
+                    activity.and_then(|total| total.checked_sub(shown_activity as u64))
+                }
+                Some("Warnings omitted") => {
+                    warnings.and_then(|total| total.checked_sub(shown_warnings as u64))
+                }
+                Some("Changed paths omitted") => {
+                    paths.and_then(|total| total.checked_sub(shown_paths as u64))
+                }
+                _ => continue,
+            };
+            row["value"] = json!(value.map(|value| value.to_string()));
+        }
+    }
+}
+
 pub(super) fn bound_card(card: &mut Value) {
+    refresh_collection_facts(card);
+    if card["tool_kind"] == "code_mode" && card["state"] == "finished" {
+        let outcome = card["outcome"].clone();
+        for row in card["blocks"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .filter_map(|block| block["rows"].as_array_mut())
+            .flatten()
+        {
+            if row["label"] == "Script outcome" {
+                row["value"] = outcome.clone();
+            } else if row["label"] == "Completed with warnings" && outcome != "success" {
+                row["value"] = Value::Null;
+            }
+        }
+    }
     let mut losses = Vec::new();
     bound_strings(card, "", &mut losses);
     for (subject, reason, count) in losses {
@@ -543,6 +681,7 @@ pub(super) fn bound_card(card: &mut Value) {
         }
         omit(card, "blocks", "size_limit", None);
     }
+    refresh_collection_facts(card);
     if bytes(card) > CARD_BYTES {
         make_core(card, "size_limit");
     }
@@ -556,7 +695,9 @@ fn is_execution_core_block(block: &Value) -> bool {
                     matches!(
                         row["label"].as_str(),
                         Some("Command timeout" | "Output truncation" | "Cleanup warning")
-                    )
+                    ) || row["label"]
+                        .as_str()
+                        .is_some_and(tool_card::execution_core_label)
                 })
             }))
 }
@@ -593,10 +734,13 @@ pub(super) fn make_core(card: &mut Value, reason: &str) {
                 block["working_directory"] = Value::Null;
             } else {
                 block["rows"].as_array_mut().unwrap().retain(|row| {
-                    matches!(
+                    (matches!(
                         row["label"].as_str(),
                         Some("Command timeout" | "Output truncation" | "Cleanup warning")
-                    ) && !row["value"].is_null()
+                    ) && !row["value"].is_null())
+                        || row["label"]
+                            .as_str()
+                            .is_some_and(tool_card::execution_core_label)
                 });
                 for row in block["rows"].as_array_mut().unwrap() {
                     if let Some(value) = row["value"].as_str().filter(|value| value.len() > 128) {
@@ -631,5 +775,6 @@ pub(super) fn make_core(card: &mut Value, reason: &str) {
         card["metadata"]["public_protection"]["summary"] = Value::Null;
         omit(card, "metadata", reason, None);
     }
+    refresh_collection_facts(card);
     update_availability(card);
 }

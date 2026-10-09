@@ -13,6 +13,7 @@ Bounded child runs with separate cwd/session/activity state and bounded results.
 | Child runner/setup/results/compaction/schema | `worker.rs`, `worker/{child_agent,setup,results,compaction,schema}.rs` |
 | Selected-child steering/cancellation/recall | `control.rs`, `worker.rs`, `../agent/steering.rs` |
 | Activity tree and structured serialization | `activity.rs`, `output_schema.rs` |
+| Host-owned task facts before delivery/truncation | `telemetry.rs`; schema/selection: `../output/tool_card/task_telemetry.rs` |
 
 ## Local contracts
 

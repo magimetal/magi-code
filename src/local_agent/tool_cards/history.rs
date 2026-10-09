@@ -71,6 +71,7 @@ pub(in crate::local_agent) fn project(
 ) -> Result<Vec<Option<Value>>, &'static str> {
     let previews = crate::sessions::tool_display::RecordedPreviews::new(events);
     let assessments = crate::protection::prompt_injection::RecordedAssessments::new(events);
+    let execution_summaries = crate::code_mode::audit::recorded_summaries(events);
     let mut calls = HashMap::<(usize, &str), Option<usize>>::new();
     let mut by_event = HashMap::new();
     for (index, message) in messages.iter().enumerate() {
@@ -114,11 +115,32 @@ pub(in crate::local_agent) fn project(
             card["omissions"] = json!([]);
             let args = source.call.and_then(|index| subagent_tasks(&events[index]));
             let task = args.as_ref().and_then(|args| args.tasks.get(task_index));
+            let report = source.result.and_then(|index| {
+                crate::output::tool_card::TaskBatchTelemetry::parse_for_tasks(
+                    &events[index].payload["result"]["metadata"]["subagent_telemetry"],
+                    &events[source.call?].payload["arguments"],
+                )
+            });
+            let recorded_task = report
+                .as_ref()
+                .and_then(|report| report.tasks.get(task_index));
             if let Some(task) = task {
                 card["title"] = json!(crate::output::sanitize_display_text(&task.intent));
             }
             card["task_id"] = json!(ids[index]);
             parents[index] = source.call.and_then(|call| by_event.get(&call).copied());
+            let mut legacy = crate::output::tool_card::TaskTelemetry::new(task_index);
+            if let Some(task) = task {
+                legacy.set_intent(&task.intent);
+                let mut metadata = crate::output::ActivityMetadata::new("");
+                if let Some(profile) = &task.identity {
+                    metadata.fields.push(("identity".into(), profile.clone()));
+                }
+                if let Some(agent) = &task.agent {
+                    metadata.fields.push(("agent".into(), agent.clone()));
+                }
+                legacy.metadata(&metadata);
+            }
             if let Some(result_index) = source.result {
                 let content = events[result_index].payload["result"]["content"]
                     .as_str()
@@ -140,6 +162,9 @@ pub(in crate::local_agent) fn project(
                             crate::subagents::SubagentStatus::Completed => "success",
                             crate::subagents::SubagentStatus::Failed => "failure",
                         });
+                        legacy.outcome = card["outcome"].as_str().map(str::to_owned);
+                        legacy.usage = result.usage;
+                        legacy.changed_paths = Some(result.changed_files.len() as u64);
                         if !result.changed_files.is_empty() {
                             card["changes"] = json!(if result.status
                                 == crate::subagents::SubagentStatus::Completed
@@ -152,7 +177,22 @@ pub(in crate::local_agent) fn project(
                     }
                 }
             }
-            omit(&mut card, "blocks", "not_recorded", None);
+            let selected = recorded_task.unwrap_or(&legacy);
+            if let Some(outcome) = &selected.outcome {
+                card["outcome"] = json!(outcome);
+            }
+            super::project_task_telemetry(
+                &mut card,
+                selected,
+                if recorded_task.is_some() {
+                    "recorded"
+                } else {
+                    "not_recorded"
+                },
+            );
+            if recorded_task.is_none() {
+                omit(&mut card, "rows", "not_recorded", None);
+            }
         } else if let Some(call) = call {
             let detail = if let Some(result_index) = source.result {
                 let event = &events[result_index];
@@ -181,6 +221,9 @@ pub(in crate::local_agent) fn project(
                             &mut detail,
                             &event.payload,
                         );
+                        if matches!(call.name.as_str(), "code_mode" | "subagents") {
+                            detail.metadata["telemetry_persistence"] = json!("recorded");
+                        }
                         detail
                     })
             } else {
@@ -191,7 +234,15 @@ pub(in crate::local_agent) fn project(
                     ActivityStatus::Running,
                 ))
             };
-            if let Some(detail) = detail {
+            if let Some(mut detail) = detail {
+                if source.result.is_none()
+                    && let Some(summary) = source
+                        .call
+                        .and_then(|index| execution_summaries.get(&index))
+                {
+                    detail.metadata["code_mode_execution"] = summary.clone();
+                    detail.metadata["telemetry_persistence"] = json!("recorded");
+                }
                 project_detail(
                     &mut card,
                     &detail,

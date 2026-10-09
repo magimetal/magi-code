@@ -95,6 +95,10 @@ Read, Grep, AST Grep, Find and List Files prepend supported Results/Resources wi
 
 Web, View Image and Magi Control prepend Results rows with [fixed labels, units and null semantics](web-image-control-card-facts.md). Control exposes only public operation, recorded usage and request status; private compaction context and raw output never enter display. Image text is a recorded report, not a new visual observation.
 
+### Code Mode and subagent facts
+
+Code Mode and subagents expose [fixed execution/task labels, units, null semantics and persistence](execution-task-card-facts.md). Batch totals come from host-owned telemetry, not visible child rows. Warning/path/activity omissions reflect current selection; safety facts survive detail reduction. Missing legacy telemetry remains unavailable.
+
 ### Public Bash notices
 
 Bash cards prepend one supported `results` block with four rows in this exact order:

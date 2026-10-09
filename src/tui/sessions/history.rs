@@ -47,6 +47,7 @@ pub(crate) fn hydrate_session_history(
     }
     let assessments = crate::protection::prompt_injection::RecordedAssessments::new(events);
     let previews = crate::sessions::tool_display::RecordedPreviews::new(events);
+    let execution_summaries = crate::code_mode::audit::recorded_summaries(events);
     // Read accounting first so legacy tool-result projections cannot duplicate journals.
     let mut primary_usage_since_output = false;
     let mut recorded_primary_outputs = std::collections::HashSet::new();
@@ -342,6 +343,19 @@ pub(crate) fn hydrate_session_history(
                     },
                     Some(event.timestamp),
                 );
+                if let Some(summary) = execution_summaries.get(&event_index) {
+                    let mut detail = crate::output::tool_display::tool_activity_detail_pending(
+                        &call,
+                        crate::output::tool_display_label(&call),
+                        crate::output::pending_activity_status(&call),
+                    );
+                    detail.metadata["code_mode_execution"] = summary.clone();
+                    detail.metadata["telemetry_persistence"] = serde_json::json!("recorded");
+                    ui_state.apply_historical_activity_event(ActivityEvent::ToolStartedDetail {
+                        id: activity_id.clone(),
+                        detail,
+                    });
+                }
                 hydrate_subagent_tool_call(&mut *ui_state, &activity_id, &call);
             }
             Some(
@@ -394,6 +408,10 @@ pub(crate) fn hydrate_session_history(
                             &mut detail,
                             &event.payload,
                         );
+                        if matches!(call.name.as_str(), "code_mode" | "subagents") {
+                            detail.metadata["telemetry_persistence"] =
+                                serde_json::json!("recorded");
+                        }
                         if event.kind() == Some(SessionEventKind::CodeModeToolResult) {
                             ui_state.apply_historical_activity_event(
                                 ActivityEvent::ToolResultDetail {
