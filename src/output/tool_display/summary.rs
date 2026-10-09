@@ -476,7 +476,11 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
         Some(ToolCapability::MagiControl) => {}
         None => {}
     }
-    if let Some(summary) = prompt_injection_protection_summary(&result.metadata) {
+    let control_metadata = is_tool(&call.name, ToolCapability::MagiControl)
+        .then(|| crate::output::control::metadata(&result.metadata));
+    if let Some(summary) =
+        prompt_injection_protection_summary(control_metadata.as_ref().unwrap_or(&result.metadata))
+    {
         metadata.push(("jev injection".to_string(), summary));
     }
     metadata

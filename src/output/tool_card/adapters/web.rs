@@ -44,7 +44,12 @@ pub(super) fn web_card(input: &ToolCardInput<'_>) -> CardDraft {
                 .map(|detail| detail.output.as_ref())
                 .unwrap_or("web request failed"),
         )),
-        CardStatus::Canceled => lines.push("canceled".to_string()),
+        CardStatus::Canceled => lines.push(bounded_error_line(
+            detail
+                .map(|detail| detail.output.as_ref())
+                .filter(|output| !output.trim().is_empty())
+                .unwrap_or("canceled"),
+        )),
         CardStatus::Running | CardStatus::None => {}
     }
     CardDraft {

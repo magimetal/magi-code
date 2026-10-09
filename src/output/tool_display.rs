@@ -71,7 +71,11 @@ pub(crate) fn tool_activity_detail_pending(
     };
     ToolActivityDetail {
         tool_name: Arc::from(sanitize_display_text(&call.name)),
-        label: Arc::from(sanitize_tool_label(call, &label.into())),
+        label: Arc::from(if is_tool(&call.name, ToolCapability::MagiControl) {
+            tool_display_label(call)
+        } else {
+            sanitize_tool_label(call, &label.into())
+        }),
         params: sanitize_tool_params(call),
         metadata,
         status,
@@ -88,7 +92,10 @@ pub(crate) fn tool_activity_detail(
     status: ActivityStatus,
 ) -> ToolActivityDetail {
     let read = is_tool(&call.name, ToolCapability::Read);
-    let mut metadata = if read {
+    let control = is_tool(&call.name, ToolCapability::MagiControl);
+    let mut metadata = if control {
+        crate::output::control::metadata(&result.metadata)
+    } else if read {
         sanitize_read_metadata(&result.metadata)
     } else {
         sanitize_detail_json(&result.metadata)
@@ -108,23 +115,34 @@ pub(crate) fn tool_activity_detail(
         metadata["code_mode_response_token_estimate"] =
             serde_json::json!(crate::context::estimate_text_tokens(&response));
     }
+    let output = if control {
+        crate::output::control::summary(&call.arguments, &metadata, status)
+    } else if read && !result.success {
+        sanitize_read_target(&result.content)
+    } else {
+        sanitize_detail_output(&result.content)
+    };
     let mut detail = ToolActivityDetail {
         tool_name: Arc::from(sanitize_display_text(&call.name)),
-        label: Arc::from(sanitize_tool_label(call, &label.into())),
+        label: Arc::from(if control {
+            tool_display_label(call)
+        } else {
+            sanitize_tool_label(call, &label.into())
+        }),
         params: sanitize_tool_params(call),
         metadata,
         status,
-        output: Arc::from(if read && !result.success {
-            sanitize_read_target(&result.content)
-        } else {
-            sanitize_detail_output(&result.content)
-        }),
-        applied_diff: result
-            .display
-            .edit_diff
-            .as_deref()
-            .map(sanitize_detail_output)
-            .map(Arc::from),
+        output: Arc::from(output),
+        applied_diff: (!control)
+            .then(|| {
+                result
+                    .display
+                    .edit_diff
+                    .as_deref()
+                    .map(sanitize_detail_output)
+                    .map(Arc::from)
+            })
+            .flatten(),
         resource_report: None,
     };
     detail.resource_report = super::tool_card::ResourceReport::select(&detail);
@@ -154,7 +172,17 @@ fn format_tool_block_with_options(call: &ToolCall, result: &ToolResult) -> Strin
     let mut block = lines.join("\n");
     block.push('\n');
     if should_display_output(&call.name, result) {
-        let display_content = if use_subagents_safe_output {
+        let display_content = if is_tool(tool_name, ToolCapability::MagiControl) {
+            crate::output::control::summary(
+                &call.arguments,
+                &result.metadata,
+                if result.success {
+                    ActivityStatus::Success
+                } else {
+                    ActivityStatus::Failed
+                },
+            )
+        } else if use_subagents_safe_output {
             subagents_safe_output(result)
         } else if is_tool(tool_name, ToolCapability::Read) {
             sanitize_read_block_output(result)
@@ -227,9 +255,9 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::Web) => string_arg(&call.arguments, arg_key::QUERY)
             .map(|query| format!("{} {query}", call.name))
             .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::MagiControl) => string_arg(&call.arguments, arg_key::ACTION)
-            .map(|action| format!("{} {action}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::MagiControl) => crate::output::control::operation(&call.arguments)
+            .map(|action| format!("magi_control {action}"))
+            .unwrap_or_else(|| "magi_control".into()),
         None => call.name.clone(),
     }
 }

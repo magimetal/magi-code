@@ -91,6 +91,10 @@ Diff line exactly `{ "kind": "file_header"|"hunk_header"|"context"|"added"|"remo
 
 Read, Grep, AST Grep, Find and List Files prepend supported Results/Resources with [exact labels, nullable values and count meanings](resource-operation-card-facts.md). Consumers preserve zero versus unknown and distinguish scan completeness from display completeness. Shared bounded selection and display-only persistence supply live/Mission Control/exact saved facts; no raw metadata endpoint or tool replay.
 
+### Web, Image and Control facts
+
+Web, View Image and Magi Control prepend Results rows with [fixed labels, units and null semantics](web-image-control-card-facts.md). Control exposes only public operation, recorded usage and request status; private compaction context and raw output never enter display. Image text is a recorded report, not a new visual observation.
+
 ### Public Bash notices
 
 Bash cards prepend one supported `results` block with four rows in this exact order:
