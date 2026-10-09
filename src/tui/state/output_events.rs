@@ -870,6 +870,7 @@ impl MissionControlState {
                     last_known_cache_percent: None,
                     last_known_latest_cache_percent: None,
                     tool_detail: None,
+                    task_telemetry: None,
                     hash_edit_tree_summary: None,
                 },
             );

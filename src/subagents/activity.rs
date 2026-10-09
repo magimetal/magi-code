@@ -24,6 +24,7 @@ pub(super) fn subagent_task_activity_metadata(
     metadata
         .fields
         .push(("depth".to_string(), depth.to_string()));
+    metadata.fields.push(("intent".into(), task.intent.clone()));
     if let Some(identity) = &task.identity {
         metadata
             .fields

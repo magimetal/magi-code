@@ -126,6 +126,7 @@ pub(crate) struct ActivityNode {
     pub(crate) preview: String,
     pub(crate) preview_truncated: bool,
     pub(crate) tool_detail: Option<crate::output::ToolActivityDetail>,
+    pub(crate) task_telemetry: Option<crate::output::tool_card::TaskTelemetry>,
     pub(crate) hash_edit_tree_summary: Option<HashEditActivityTreeSummary>,
     pub(crate) metadata: ActivityMetadata,
     pub(crate) subagent_display: SubagentDisplayState,
@@ -348,7 +349,47 @@ fn subagent_task_detail_lines(node: &ActivityNode) -> ActivityDetailLines {
             ));
         }
     }
+    let mut telemetry = node.task_telemetry.clone().unwrap_or_else(|| {
+        let mut task = crate::output::tool_card::TaskTelemetry::new(0);
+        task.scoped_id = Some(node.id.0.clone());
+        task.outcome = Some(
+            match node.status {
+                ActivityStatus::Success => "success",
+                ActivityStatus::Failed => "failure",
+                ActivityStatus::Canceled => "cancelled",
+                ActivityStatus::Running | ActivityStatus::Writing | ActivityStatus::Queued => {
+                    "running"
+                }
+            }
+            .into(),
+        );
+        task.metadata(&node.metadata);
+        task.usage = node.usage;
+        task
+    });
+    telemetry.usage = node.usage.or(telemetry.usage);
+    let persistence = node
+        .metadata
+        .fields
+        .iter()
+        .find(|(key, _)| key == "telemetry_persistence")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("not_confirmed");
+    if let crate::output::tool_card::ToolBlock::Results { rows } = telemetry.block(persistence) {
+        summary.extend(rows.into_iter().map(|row| {
+            field_line(
+                &row.label,
+                row.value.unwrap_or_else(|| "unavailable".into()),
+            )
+        }));
+    }
     let mut body = Vec::new();
+    body.extend(
+        telemetry
+            .activity
+            .iter()
+            .map(|line| DisplayLine::plain(line.clone())),
+    );
     if !node.preview.is_empty() {
         body.push(section_line("Sanitized output preview"));
         body.extend(render_activity_preview_lines(&redact_sensitive_text(

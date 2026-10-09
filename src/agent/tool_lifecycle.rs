@@ -536,6 +536,13 @@ pub(crate) fn execute_tool_call(
             "changed_paths": dispatch_outcome.changed_paths,
             "execution_effects": crate::sessions::effects::mutation_evidence(&dispatch_outcome.changed_paths)}),
     )?;
+    if matches!(call.name.as_str(), "code_mode" | "subagents") {
+        result.metadata["telemetry_persistence"] = json!(if session_persistence.has_session() {
+            "recorded"
+        } else {
+            "unavailable"
+        });
+    }
     if let Some(display_id) = &display_id {
         session_persistence.record_applied_preview(display_id, &mut result, output_sink)?;
     }

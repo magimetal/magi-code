@@ -10,6 +10,21 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 
+struct PendingTaskTelemetry {
+    parent: String,
+    task: crate::output::tool_card::TaskTelemetry,
+    persistence: String,
+}
+impl PendingTaskTelemetry {
+    fn bytes(&self) -> usize {
+        self.parent.len()
+            + self.persistence.len()
+            + serde_json::to_vec(&self.task)
+                .expect("task telemetry")
+                .len()
+    }
+}
+
 struct Entry {
     id: String,
     kind: &'static str,
@@ -17,6 +32,7 @@ struct Entry {
     parent: Option<String>,
     task: bool,
     task_total: Option<usize>,
+    task_telemetry: Option<crate::output::tool_card::TaskTelemetry>,
     finished: bool,
     result_outcome: Option<String>,
     card: Value,
@@ -31,6 +47,7 @@ pub(super) struct Cards {
     entries: Vec<Entry>,
     indices: HashMap<String, usize>,
     excluded: HashSet<String>,
+    pending_tasks: HashMap<String, PendingTaskTelemetry>,
     optional_bytes: usize,
     optional_snapshots: usize,
     retained_bytes: usize,
@@ -50,7 +67,21 @@ impl Cards {
                 metadata,
                 ..
             } => {
-                if self.indices.contains_key(id.as_str()) || self.excluded.contains(id.as_str()) {
+                if let Some(&index) = self.indices.get(id.as_str()) {
+                    let entry = &mut self.entries[index];
+                    if !entry.finished
+                        && let Some(task) = &mut entry.task_telemetry
+                    {
+                        task.metadata(&metadata);
+                        let previous = tool_cards::bytes(&entry.card);
+                        tool_cards::project_task_telemetry(&mut entry.card, task, "not_confirmed");
+                        self.retained_bytes =
+                            self.retained_bytes - previous + tool_cards::bytes(&entry.card);
+                        self.emit(events, index, false)?;
+                    }
+                    return Ok(());
+                }
+                if self.excluded.contains(id.as_str()) {
                     return Ok(());
                 }
                 if id.as_str().len() > 1024
@@ -78,6 +109,14 @@ impl Cards {
                 }
                 let index = self.entries.len();
                 let public_id = uuid::Uuid::new_v4().to_string();
+                let task_telemetry = (kind == ActivityKind::SubagentTask).then(|| {
+                    let mut task = crate::output::tool_card::TaskTelemetry::new(0);
+                    task.scoped_id = Some(id.0.clone());
+                    task.metadata(&metadata);
+                    task.outcome = Some("running".into());
+                    task
+                });
+                let internal_id = id.0.clone();
                 self.indices.insert(id.0, index);
                 let mut card = tool_cards::initial_card(&public_id, kind_name == "subagent");
                 if kind_name == "subagent" {
@@ -95,6 +134,9 @@ impl Cards {
                     card["title"] = json!(task.label);
                     tool_cards::bound_card(&mut card);
                 }
+                if let Some(task) = &task_telemetry {
+                    tool_cards::project_task_telemetry(&mut card, task, "not_confirmed");
+                }
                 self.release_optional_detail(tool_cards::bytes(&card))?;
                 self.retained_bytes += tool_cards::bytes(&card);
                 self.entries.push(Entry {
@@ -104,6 +146,7 @@ impl Cards {
                     parent: parent_id.map(|id| id.0),
                     task: kind == ActivityKind::SubagentTask,
                     task_total: None,
+                    task_telemetry,
                     finished: false,
                     result_outcome: None,
                     card,
@@ -113,6 +156,14 @@ impl Cards {
                     protection_tool_name: None,
                     bash_notice_state: tool_cards::BashNoticeState::default(),
                 });
+                if let Some(pending) = self.pending_tasks.remove(&internal_id) {
+                    self.retained_bytes -= internal_id.len() + pending.bytes();
+                    if self.entries[index].task
+                        && self.entries[index].parent.as_deref() == Some(&pending.parent)
+                    {
+                        self.apply_task_telemetry(index, &pending.task, &pending.persistence);
+                    }
+                }
                 self.base(events, index, "started")?;
                 // Resolve children that arrived first; never guess ancestry from slash paths.
                 let related = self.refresh_hierarchy(None);
@@ -120,7 +171,11 @@ impl Cards {
                 self.emit_related(events, index, related)?;
                 return Ok(());
             }
-            ActivityEvent::Finished { id, status, .. } => {
+            ActivityEvent::Finished {
+                id,
+                status,
+                metadata,
+            } => {
                 let Some(&index) = self.indices.get(id.as_str()) else {
                     return Ok(());
                 };
@@ -143,6 +198,16 @@ impl Cards {
                         .or_else(|| tool_cards::outcome(status))
                         .unwrap_or("unknown")
                 );
+                if let Some(mut task) = entry.task_telemetry.take() {
+                    task.outcome = entry.card["outcome"].as_str().map(str::to_owned);
+                    if let Some(metadata) = metadata {
+                        task.metadata(&metadata);
+                    }
+                    if task.outcome.as_deref() == Some("unknown") {
+                        entry.card["outcome"] = json!("unknown");
+                    }
+                    tool_cards::project_task_telemetry(&mut entry.card, &task, "not_confirmed");
+                }
                 self.retained_bytes =
                     self.retained_bytes - previous + tool_cards::bytes(&entry.card);
                 self.base(
@@ -207,12 +272,83 @@ impl Cards {
                     || tool_cards::execution_core_facts(&entry.card) != previous_execution;
                 self.retained_bytes =
                     self.retained_bytes - prior_bytes + tool_cards::bytes(&entry.card);
+                if detail.tool_name.as_ref() == "subagents"
+                    && let Some(report) =
+                        crate::output::tool_card::TaskBatchTelemetry::parse_for_tasks(
+                            &detail.metadata["subagent_telemetry"],
+                            &detail.params,
+                        )
+                        .filter(|report| report.matches_parent(&id))
+                {
+                    let persistence = match detail.metadata["telemetry_persistence"].as_str() {
+                        Some("recorded") => "recorded",
+                        Some("unavailable") => "unavailable",
+                        _ => "not_confirmed",
+                    };
+                    for task in report.tasks {
+                        let task_id = task.scoped_id.clone().expect("validated task identity");
+                        if let Some(&child) = self.indices.get(&task_id) {
+                            if self.entries[child].task
+                                && self.entries[child].parent.as_deref() == Some(id.as_str())
+                            {
+                                self.apply_task_telemetry(child, &task, persistence);
+                                self.emit(events, child, true)?;
+                            }
+                        } else {
+                            let pending = PendingTaskTelemetry {
+                                parent: id.0.clone(),
+                                task,
+                                persistence: persistence.into(),
+                            };
+                            if let Some(previous) = self.pending_tasks.remove(&task_id) {
+                                self.retained_bytes -= task_id.len() + previous.bytes();
+                            }
+                            if self.pending_tasks.len() == CARDS_PER_RUN {
+                                return Err(RunFailure("content_limit").into());
+                            }
+                            let bytes = task_id.len() + pending.bytes();
+                            self.release_optional_detail(bytes)?;
+                            self.retained_bytes += bytes;
+                            self.pending_tasks.insert(task_id, pending);
+                        }
+                    }
+                }
                 (index, authoritative)
             }
             ActivityEvent::ToolMetadata { id, metadata } => {
                 let Some(&index) = self.indices.get(id.as_str()) else {
                     return Ok(());
                 };
+                if self.entries[index].protection_tool_name == Some("subagents")
+                    && !self.entries[index].finished
+                    && let Some(report) = crate::output::tool_card::TaskBatchTelemetry::parse(
+                        &metadata["subagent_telemetry"],
+                    )
+                    .filter(|report| {
+                        report.matches_parent(&id)
+                            && Some(report.tasks.len()) == self.entries[index].task_total
+                    })
+                {
+                    let entry = &mut self.entries[index];
+                    let previous = tool_cards::bytes(&entry.card);
+                    entry.card["blocks"]
+                        .as_array_mut()
+                        .unwrap()
+                        .retain(|block| {
+                            !block["rows"].as_array().is_some_and(|rows| {
+                                rows.iter().any(|row| row["label"] == "Tasks total")
+                            })
+                        });
+                    entry.card["blocks"]
+                        .as_array_mut()
+                        .unwrap()
+                        .insert(0, tool_cards::block(&report.block()));
+                    tool_cards::bound_card(&mut entry.card);
+                    self.retained_bytes =
+                        self.retained_bytes - previous + tool_cards::bytes(&entry.card);
+                    self.emit(events, index, true)?;
+                    return Ok(());
+                }
                 let entry = &mut self.entries[index];
                 // Metadata is ephemeral. Merge selected notices/decision without erasing result blocks.
                 let detail = ToolActivityDetail {
@@ -276,10 +412,24 @@ impl Cards {
                     self.retained_bytes - previous + tool_cards::bytes(&entry.card);
                 (index, decision_changed)
             }
-            // Unclassified previews can include reasoning; only normalized tool detail crosses.
+            ActivityEvent::UsageSnapshot { id, usage, .. } => {
+                let Some(&index) = self.indices.get(id.as_str()) else {
+                    return Ok(());
+                };
+                let entry = &mut self.entries[index];
+                let Some(task) = &mut entry.task_telemetry else {
+                    return Ok(());
+                };
+                task.usage = Some(usage);
+                let previous = tool_cards::bytes(&entry.card);
+                tool_cards::project_task_telemetry(&mut entry.card, task, "not_confirmed");
+                self.retained_bytes =
+                    self.retained_bytes - previous + tool_cards::bytes(&entry.card);
+                (index, false)
+            }
+            // Unclassified previews can include reasoning; never export their text.
             ActivityEvent::Delta { .. }
             | ActivityEvent::FinalPreview { .. }
-            | ActivityEvent::UsageSnapshot { .. }
             | ActivityEvent::UsageUpdate { .. }
             | ActivityEvent::FastObservation { .. } => return Ok(()),
         };
@@ -287,6 +437,30 @@ impl Cards {
         self.emit(events, index, authoritative)?;
         self.emit_related(events, index, related)
     }
+    fn apply_task_telemetry(
+        &mut self,
+        index: usize,
+        task: &crate::output::tool_card::TaskTelemetry,
+        persistence: &str,
+    ) {
+        let entry = &mut self.entries[index];
+        let previous = tool_cards::bytes(&entry.card);
+        if let Some(outcome) = task
+            .outcome
+            .as_deref()
+            .filter(|outcome| *outcome != "running")
+        {
+            entry.finished = true;
+            entry.awaiting_detail = false;
+            entry.result_outcome = Some(outcome.into());
+            entry.card["state"] = json!("finished");
+            entry.card["outcome"] = json!(outcome);
+        }
+        tool_cards::project_task_telemetry(&mut entry.card, task, persistence);
+        entry.task_telemetry = (!entry.finished).then(|| task.clone());
+        self.retained_bytes = self.retained_bytes - previous + tool_cards::bytes(&entry.card);
+    }
+
     fn release_optional_detail(&mut self, required_bytes: usize) -> anyhow::Result<()> {
         // Future identities reserve delivery, not nonexistent retained cards.
         // Release already-delivered optional detail before admitting another core.
@@ -553,6 +727,16 @@ impl Cards {
                         .as_deref()
                         .unwrap_or("unknown")
                 );
+                if let Some(mut task) = self.entries[index].task_telemetry.take() {
+                    task.outcome = self.entries[index].card["outcome"]
+                        .as_str()
+                        .map(str::to_owned);
+                    tool_cards::project_task_telemetry(
+                        &mut self.entries[index].card,
+                        &task,
+                        "not_confirmed",
+                    );
+                }
                 self.retained_bytes =
                     self.retained_bytes - previous + tool_cards::bytes(&self.entries[index].card);
                 // Run completion/requested cancellation does not prove tool completion or rollback.

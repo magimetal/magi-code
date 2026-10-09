@@ -158,6 +158,22 @@ fn finish_hydrated_subagent_task(
     let status = result
         .map(subagent_result_activity_status)
         .unwrap_or(fallback_status);
+    if let Some(node) = ui_state.nodes.get_mut(&id) {
+        let mut task = crate::output::tool_card::TaskTelemetry::new(0);
+        task.scoped_id = Some(id.0.clone());
+        task.metadata(&node.metadata);
+        task.outcome = Some(
+            result
+                .map_or("unknown", |result| match result.status {
+                    SubagentStatus::Completed => "success",
+                    SubagentStatus::Failed => "failure",
+                })
+                .into(),
+        );
+        task.usage = result.and_then(|result| result.usage);
+        task.changed_paths = result.map(|result| result.changed_files.len() as u64);
+        node.task_telemetry = Some(task);
+    }
     if let Some(result) = result {
         if let Some(usage) = result.usage {
             let request_sequence = usage.latest_request_sequence.unwrap_or_default();
@@ -245,6 +261,10 @@ fn hydrated_subagent_metadata(
     };
     let label = format!("{task_id} · depth {HYDRATED_SUBAGENT_DEPTH} · {intent}");
     let mut metadata = ActivityMetadata::new(bounded_subagent_metadata_value(&label));
+    metadata.fields.push(("intent".into(), intent.into()));
+    metadata
+        .fields
+        .push(("telemetry_persistence".into(), "not_recorded".into()));
     metadata
         .fields
         .push(("depth".to_string(), HYDRATED_SUBAGENT_DEPTH.to_string()));

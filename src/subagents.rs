@@ -6,6 +6,7 @@ pub(super) mod dto;
 pub(super) mod output_schema;
 pub(crate) mod profiles;
 pub(super) mod scheduler;
+mod telemetry;
 pub(super) mod worker;
 
 pub use config::SubagentRunConfig;
@@ -29,11 +30,22 @@ use scheduler::{SchedulerWaitConfig, SubagentScheduler};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-pub fn dispatch_subagents(arguments: Value, config: SubagentRunConfig) -> ToolResult {
-    match serde_json::from_value::<SubagentsArgs>(arguments)
+pub fn dispatch_subagents(arguments: Value, mut config: SubagentRunConfig) -> ToolResult {
+    let mut capture = None;
+    let result = serde_json::from_value::<SubagentsArgs>(arguments)
         .map_err(anyhow::Error::from)
-        .and_then(|args| run_subagents(args, config))
-    {
+        .and_then(|args| {
+            args.validated_concurrency()?;
+            capture = Some(telemetry::TaskTelemetryCapture::install(&args, &mut config));
+            run_subagents(args, config)
+        });
+    let telemetry = capture.map(|capture| {
+        capture
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .finish(result.as_ref().ok())
+    });
+    match result {
         Ok(mut output) => {
             worker::truncate_subagents_output(&mut output);
             let serializable_output = SerializableSubagentsOutput::from(&output);
@@ -42,14 +54,14 @@ pub fn dispatch_subagents(arguments: Value, config: SubagentRunConfig) -> ToolRe
                     tool_name: tool_name::SUBAGENTS.to_string(),
                     success: output.summary.failed == 0,
                     content,
-                    metadata: json!({(meta::SUMMARY): output.summary}),
+                    metadata: json!({(meta::SUMMARY): output.summary, "subagent_telemetry": telemetry}),
                     display: ToolResultDisplay::default(),
                 },
                 Err(error) => ToolResult {
                     tool_name: tool_name::SUBAGENTS.to_string(),
                     success: false,
                     content: format!("subagents output serialization failed: {error}"),
-                    metadata: json!({}),
+                    metadata: json!({"subagent_telemetry": telemetry}),
                     display: ToolResultDisplay::default(),
                 },
             }
@@ -58,7 +70,7 @@ pub fn dispatch_subagents(arguments: Value, config: SubagentRunConfig) -> ToolRe
             tool_name: tool_name::SUBAGENTS.to_string(),
             success: false,
             content: error.to_string(),
-            metadata: json!({}),
+            metadata: json!({"subagent_telemetry": telemetry}),
             display: ToolResultDisplay::default(),
         },
     }

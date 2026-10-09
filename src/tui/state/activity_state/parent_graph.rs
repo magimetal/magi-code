@@ -153,6 +153,11 @@ impl MissionControlState {
             if failed
                 && let Some(node) = self.nodes.get_mut(&parent_id)
                 && !is_active_status(node.status)
+                // Owned execution outcomes are independent of descendant failures.
+                && node.kind != ActivityKind::SubagentTask
+                && node.tool_detail.as_ref().is_none_or(|detail| {
+                    !matches!(detail.tool_name.as_ref(), "code_mode" | "subagents")
+                })
             {
                 node.status = ActivityStatus::Failed;
             }

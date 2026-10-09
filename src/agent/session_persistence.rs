@@ -25,6 +25,9 @@ pub(super) struct SessionPersistence<'a> {
 }
 
 impl<'a> SessionPersistence<'a> {
+    pub(super) fn has_session(&self) -> bool {
+        self.session.is_some()
+    }
     pub(super) fn new(session: Option<&'a Session>, cwd: &'a Path) -> Self {
         Self {
             session,

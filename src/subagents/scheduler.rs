@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     cancellation::{AgentCancellation, AgentCancellationHandle},
-    output::{ActivityEvent, ActivityId, ActivityKind, ActivityStatus},
+    output::{ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivityStatus},
 };
 use std::{
     path::PathBuf,
@@ -113,6 +113,16 @@ impl TaskActivityFinisher {
         id: ActivityId,
         status: ActivityStatus,
     ) {
+        self.finish_with_metadata(config, id, status, None);
+    }
+
+    fn finish_with_metadata(
+        &self,
+        config: &SubagentRunConfig,
+        id: ActivityId,
+        status: ActivityStatus,
+        metadata: Option<ActivityMetadata>,
+    ) {
         let _gate = self
             .lifecycle_gate
             .lock()
@@ -141,7 +151,7 @@ impl TaskActivityFinisher {
                 ActivityEvent::Finished {
                     id,
                     status,
-                    metadata: None,
+                    metadata,
                 },
             );
         }
@@ -700,9 +710,14 @@ impl SubagentScheduler {
         state.completed = true;
         state.cancel_handle.cancel();
         let task_activity_id = batch_id.child(&state.prepared.id);
-        state
-            .finisher
-            .finish(&config, task_activity_id, ActivityStatus::Failed);
+        let mut metadata = ActivityMetadata::new("Task outcome unavailable");
+        metadata.fields.push(("outcome".into(), "unknown".into()));
+        state.finisher.finish_with_metadata(
+            &config,
+            task_activity_id,
+            ActivityStatus::Failed,
+            Some(metadata),
+        );
         results[index] = Some(failed_result_with_session(
             state.prepared.id.clone(),
             state.prepared.task.clone(),
