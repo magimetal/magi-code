@@ -278,9 +278,12 @@ fn anthropic_model_version_at_least(
 
 fn anthropic_thinking_budget_tokens(level: ThinkingLevel, max_tokens: u64) -> Option<u64> {
     let budget = match level {
+        ThinkingLevel::Default => return None,
+        ThinkingLevel::Low => 1_024,
+        ThinkingLevel::Medium => 8_192,
         ThinkingLevel::High => 16_384,
+        ThinkingLevel::XHigh => 24_576,
         ThinkingLevel::Max => 32_768,
-        _ => return None,
     };
     (max_tokens > 1).then_some(budget.min(max_tokens.saturating_sub(1)))
 }
@@ -548,10 +551,6 @@ pub(crate) fn parse_anthropic_model_catalog_response(
             continue;
         };
         let mut entry = ModelCatalogEntry::new(ANTHROPIC_PROVIDER, model);
-        // Anthropic's models endpoint lists accessible models but does not include
-        // thinking capabilities. The first-party Anthropic provider contract does.
-        entry.reasoning_efforts = Some(ThinkingLevel::HIGH_MAX.to_vec());
-        entry.supports_reasoning = Some(true);
         entry.display_name = item
             .get("display_name")
             .and_then(Value::as_str)

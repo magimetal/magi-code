@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Publish shared schema-1 resource operation, per-resource Read outcomes, exact/seen/returned counts and scan-limit facts for live, saved and Mission Control cards; persist bounded display-only reports, preserve unknowns and fix retained-card accounting (#875).
+- Align Anthropic API thinking levels with Claude subscription model metadata instead of hardcoding `default|high|max`; support all explicit levels in manual-thinking budgets and refresh outdated Anthropic catalogs.
 
 ## [0.96.6] - 2026-10-08
 
