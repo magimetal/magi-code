@@ -77,14 +77,9 @@ pub(super) fn run_child_turn_with_auto_compaction(
     let Some(compaction) = run.compaction else {
         return run_child_agent_once(&mut run, &initial_prompt, initial_origin, None);
     };
-    let auto = compaction
-        .settings
-        .compaction
-        .auto_for_provider(run.agent.provider_id(), run.agent.context_max_tokens());
+    let auto = &compaction.settings.compaction.auto;
     let Some(auto_policy) = (auto.is_enabled() && run.agent.context_enabled())
-        .then(|| {
-            crate::agent::runner::auto_compaction_policy(&auto, run.agent.context_max_tokens())
-        })
+        .then(|| crate::agent::runner::auto_compaction_policy(auto, run.agent.context_max_tokens()))
         .flatten()
     else {
         return run_child_agent_once(&mut run, &initial_prompt, initial_origin, None);

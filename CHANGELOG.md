@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Simplify Claude subscription requests to installed CLI plus one-admission relay, without an SDK dependency or manual history replay. Preserve signed host history, tool validation, process-group cleanup and CLI-owned login. Qualify explicit `[1m]` selections for Opus 5.5 and Fable 5.1 at 850,000 input tokens, and Opus 4.6 at 900,000; other selections retain 202,000. Use shared compaction settings, active-model inheritance, context reserve and prompt-border display; remove Claude-specific controls and required alternative compaction models (#885).
+
 ## [0.96.7] - 2026-10-11
 
 ### Fixed

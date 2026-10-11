@@ -234,14 +234,9 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 | `agent.compaction.auto.threshold_percent` | Default `80`; `1..=100`, projected next-request tokens as a percentage of the active model maximum, not `max_tokens - reserve_tokens`. `null` disables this trigger. |
 | `agent.compaction.auto.threshold_tokens` | Default `null` (unset); accepts a positive fixed projected-token count. With both triggers, the first reached wins and continuation uses the lower effective cutoff. |
 | `agent.compaction.auto.max_compactions_per_run` | Default `4`; `1..=255` sets a finite primary/child run limit; `0` removes only this count cap, not provider/tool/context/cancellation bounds. |
-| `agent.compaction.claude_subscription.allow_compaction` | Default `true`. When `false`, requires an explicit `agent.compaction.provider`/`.model` from another provider. Applies to manual and automatic compaction. |
-| `agent.compaction.claude_subscription.reserve_tokens` | Default `16384`; `1..=201999`. Reduces conversation capacity below 202,000 when the compaction provider is `claude-subscription`, including inherited active selection. |
-| `agent.compaction.claude_subscription.threshold_percent` | Default `100`; `1..=100`, measured against the reduced conversation maximum. `null` disables this trigger. |
-| `agent.compaction.claude_subscription.threshold_tokens` | Default `202000`; positive fixed trigger, capped at the reduced conversation maximum. `null` uses that maximum. First percentage or token trigger reached wins. |
 
-Claude subscription automatic compaction has no per-run count cap; `agent.compaction.auto.max_compactions_per_run` does not apply to it.
 
-Configure Claude subscription compaction and the compaction model under `/settings` → **Agent settings**. Claude subscription always enables context checks and automatic compaction for eligible sessions, independently of `agent.compaction.auto`. Published context windows do not determine its capacity. The CLI ceiling is 202,000 input tokens; default compaction reserve reduces conversation capacity to 185,616 tokens when Claude subscription also compacts. Another compaction provider restores 202,000 tokens. Lower model overrides still apply. `Current Ctx` and `Compact` use these effective limits. See [context limits](sessions-context-cache.md#handle-context-limits).
+All providers, including Claude subscription, use the same automatic compaction settings and active-model inheritance. Choose a different compaction model only when needed; it is never required for Claude subscription. Context checks and reserve use `agent.context`; `Current Ctx` and `Auto` display the shared policy. Claude subscription still enforces its qualified model input ceiling. See [context limits](sessions-context-cache.md#handle-context-limits).
 
 ```json
 {

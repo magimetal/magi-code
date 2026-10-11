@@ -43,17 +43,11 @@ pub(super) fn draw_prompt_footer(frame: &mut Frame<'_>, area: Rect, state: &Miss
 }
 
 fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
-    let auto = state.compaction_settings.auto_for_provider(
-        &state.provider,
-        state
-            .context_usage
-            .map_or(usize::MAX, |usage| usage.max_tokens),
-    );
+    let auto = &state.compaction_settings.auto;
     let policy = state
         .context_usage
-        .and_then(|usage| crate::agent::runner::auto_compaction_policy(&auto, usage.max_tokens));
-    let auto_label =
-        auto_compaction_label(&auto, state.context_usage.map(|usage| usage.max_tokens));
+        .and_then(|usage| crate::agent::runner::auto_compaction_policy(auto, usage.max_tokens));
+    let auto_label = auto_compaction_label(auto, state.context_usage.map(|usage| usage.max_tokens));
     let usage = state.context_usage;
     let context = usage.map_or_else(
         || "—%".to_string(),

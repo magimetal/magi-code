@@ -1,5 +1,5 @@
-//! Claude CLI request projection. The host's current conversation, not native session
-//! persistence, is the source of truth after edits and compaction.
+//! Claude subscription request projection. The host's current conversation, not
+//! native session persistence, is the source of truth after edits and compaction.
 use super::{
     ProviderConversationItem, ProviderRequest, anthropic::anthropic_messages_body_with_cache_ttl,
 };
@@ -12,7 +12,7 @@ const TOOL_PREFIX: &str = "mcp__magi__";
 
 pub(super) struct ClaudeProjection {
     pub(super) system: String,
-    pub(super) frames: Vec<Value>,
+    pub(super) messages: Vec<Value>,
     pub(super) manifest: Vec<Value>,
     pub(super) extra_body: Value,
 }
@@ -44,12 +44,12 @@ impl ClaudeProjection {
                 _ => None,
             })
             .collect();
-        let messages = body
+        let source_messages = body
             .get("messages")
             .and_then(Value::as_array)
             .context("Claude conversation missing messages")?;
-        let mut frames: Vec<Value> = Vec::new();
-        for message in messages {
+        let mut messages: Vec<Value> = Vec::new();
+        for message in source_messages {
             let role = message
                 .get("role")
                 .and_then(Value::as_str)
@@ -103,41 +103,24 @@ impl ClaudeProjection {
             if content.is_empty() {
                 continue;
             }
-            if frames
-                .last()
-                .and_then(|frame| frame.get("type"))
-                .and_then(Value::as_str)
-                == Some(role)
-            {
-                if let Some(parts) = frames
+            if messages.last().and_then(|message| message["role"].as_str()) == Some(role) {
+                if let Some(parts) = messages
                     .last_mut()
-                    .and_then(|frame| frame.pointer_mut("/message/content"))
-                    .and_then(Value::as_array_mut)
+                    .and_then(|message| message["content"].as_array_mut())
                 {
                     parts.extend(content);
                 }
             } else {
-                frames.push(json!({"type":role,"message":{"role":role,"content":content}}));
+                messages.push(json!({"role":role,"content":content}));
             }
         }
-        if frames
-            .last()
-            .and_then(|frame| frame.get("type"))
-            .and_then(Value::as_str)
-            != Some("user")
-            || frames
+        if messages.last().and_then(|message| message["role"].as_str()) != Some("user")
+            || messages
                 .last()
-                .and_then(|frame| frame.pointer("/message/content"))
-                .and_then(Value::as_array)
+                .and_then(|message| message["content"].as_array())
                 .is_none_or(Vec::is_empty)
         {
             bail!("Claude conversation must end with a nonempty user or tool result message");
-        }
-        let replay_count = frames.len().saturating_sub(1);
-        for frame in frames.iter_mut().take(replay_count) {
-            if frame["type"] == "user" {
-                frame["shouldQuery"] = json!(false);
-            }
         }
 
         let mut names = HashSet::new();
@@ -184,7 +167,7 @@ impl ClaudeProjection {
         let extra_body = json!({"tools":body["tools"]});
         Ok(Self {
             system,
-            frames,
+            messages,
             manifest,
             extra_body,
         })

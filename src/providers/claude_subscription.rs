@@ -1,4 +1,4 @@
-//! Claude subscription adapter. No host tools run inside Claude CLI.
+//! Claude CLI subscription adapter. No host tools run inside Claude Code.
 use super::{
     Provider, ProviderEvent, ProviderRequest,
     anthropic::{AnthropicStreamParser, parse_captured_sse},
@@ -13,7 +13,7 @@ use crate::{cancellation::AgentCancellation, tools::process::terminate_child_tre
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Read},
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
@@ -44,12 +44,6 @@ fn configure_subscription_auth(command: &mut Command) {
     }
 }
 
-fn configure_cli_effort(command: &mut Command, thinking_level: crate::thinking::ThinkingLevel) {
-    if let Some(effort) = thinking_level.explicit_effort() {
-        command.args(["--effort", effort]);
-    }
-}
-
 fn claude_loopback_no_proxy(existing: &str) -> String {
     if existing.is_empty() {
         "127.0.0.1,localhost".to_string()
@@ -70,13 +64,19 @@ pub(crate) fn cli_subscription_status() -> Option<Value> {
 /// `claude` from `PATH`, else native installer default `~/.local/bin/claude`
 /// (installer does not always put it on `PATH`, e.g. non-login shells or WSL).
 fn claude_cli_program() -> std::path::PathBuf {
-    let on_path = std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("claude").is_file()));
-    let native_install = dirs::home_dir().map(|home| home.join(".local/bin/claude"));
-    match native_install {
-        Some(path) if !on_path && path.is_file() => path,
-        _ => "claude".into(),
-    }
+    std::env::var_os("PATH")
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("claude"))
+                .find(|path| path.is_file())
+        })
+        .or_else(|| {
+            dirs::home_dir()
+                .map(|home| home.join(".local/bin/claude"))
+                .filter(|path| path.is_file())
+        })
+        .and_then(|path| std::fs::canonicalize(path).ok())
+        .unwrap_or_else(|| "claude".into())
 }
 
 /// Explains why Claude subscription is unavailable so users can fix setup.
@@ -156,34 +156,30 @@ impl Provider for ClaudeSubscriptionProvider {
             &request,
         )
         .tokens;
-        let ceiling = super::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS;
+        let ceiling = super::claude_subscription_prompt_limit(&request.model);
         if estimated_tokens > ceiling {
-            bail!(
-                "Claude CLI prompt is estimated at {estimated_tokens} tokens, exceeding its {ceiling}-token limit; compact the session, shorten the input, or use another provider; no CLI request was sent"
-            );
+            return Err(super::error::ProviderError::prompt_too_long(format!(
+                "Claude CLI prompt is estimated at {estimated_tokens} tokens, exceeding its {ceiling}-token limit; no CLI request was sent"
+            ))
+            .into());
         }
         let projection = ClaudeProjection::from_request(&request)?;
         let root = tempfile::tempdir().context("creating Claude request directory")?;
-        let system = root.path().join("system.md");
         let manifest = root.path().join("tools.json");
+        let system = root.path().join("system.md");
         let settings = root.path().join("settings.json");
         std::fs::write(&system, &projection.system)?;
         std::fs::write(&manifest, serde_json::to_vec(&projection.manifest)?)?;
         std::fs::write(
             &settings,
-            serde_json::to_vec(&json!({"env":{
+            serde_json::to_vec(&json!({"env": {
                 "CLAUDE_CODE_EXTRA_BODY": serde_json::to_string(&projection.extra_body)?
             }}))?,
         )?;
-        let host_messages = projection
-            .frames
-            .iter()
-            .map(|frame| frame["message"].clone())
-            .collect();
-        let relay = ClaudeAdmission::start(cancellation, host_messages)?;
+        let relay = ClaudeAdmission::start(cancellation, projection.messages)?;
         let executable = std::env::current_exe()?;
-        let mcp = json!({"mcpServers":{"magi":{"command":executable,"env":{
-            "MAGI_CLAUDE_INERT_MCP_INVENTORY":manifest
+        let mcp = json!({"mcpServers": {"magi": {"command": executable, "env": {
+            "MAGI_CLAUDE_INERT_MCP_INVENTORY": manifest
         }}}});
         let no_proxy = std::env::var("NO_PROXY")
             .or_else(|_| std::env::var("no_proxy"))
@@ -192,10 +188,9 @@ impl Provider for ClaudeSubscriptionProvider {
         command
             .args([
                 "-p",
+                "Continue the supplied conversation.",
                 "--model",
                 &request.model,
-                "--input-format",
-                "stream-json",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -205,7 +200,7 @@ impl Provider for ClaudeSubscriptionProvider {
                 "--system-prompt-file",
             ])
             .arg(&system)
-            .args(["--settings"])
+            .arg("--settings")
             .arg(&settings)
             .args([
                 "--setting-sources",
@@ -221,25 +216,28 @@ impl Provider for ClaudeSubscriptionProvider {
                 &mcp.to_string(),
             ])
             .current_dir(&self.cwd)
-            .stdin(Stdio::piped())
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .env("ANTHROPIC_BASE_URL", &relay.url)
             .env("NO_PROXY", claude_loopback_no_proxy(&no_proxy))
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             .env("CLAUDE_CODE_MAX_RETRIES", "0")
+            .env("CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK", "1")
             .env("DISABLE_AUTO_COMPACT", "1")
             .env("DISABLE_COMPACT", "1")
             .env("ENABLE_TOOL_SEARCH", "false")
             .env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER", "off")
             .env_remove("CLAUDE_CODE_EXTRA_BODY");
         configure_subscription_auth(&mut command);
+        if let Some(effort) = request.thinking_level.explicit_effort() {
+            command.args(["--effort", effort]);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        configure_cli_effort(&mut command, request.thinking_level);
         let child = command
             .spawn()
             .context("Claude CLI not installed; install and sign in to Claude Code")?;
@@ -334,19 +332,13 @@ impl Provider for ClaudeSubscriptionProvider {
                 .unwrap_or(NATIVE_PROGRESS_TIMEOUT),
             CLAUDE_MAX_REQUEST_DURATION,
         );
-        let outcome = run_native(
-            child.0.as_mut().context("Claude child missing")?,
-            &receiver,
-            &projection.frames,
-            cancellation,
-            &mut deadline,
-            &mut stream_progress,
-        )
-        .map_err(|error| {
-            // Capture the live state before process cleanup changes the relay phase.
-            let diagnostic = format!("{error}; {}; {}", deadline.diagnostic(), relay.diagnostic());
-            error.context(diagnostic)
-        });
+        let outcome = run_native(&receiver, cancellation, &mut deadline, &mut stream_progress)
+            .map_err(|error| {
+                // Capture the live state before process cleanup changes the relay phase.
+                let diagnostic =
+                    format!("{error}; {}; {}", deadline.diagnostic(), relay.diagnostic());
+                error.context(diagnostic)
+            });
         // Always terminate descendants before checking relay status, even on successful CLI exit.
         let cleanup = child
             .0
@@ -553,9 +545,6 @@ impl NativeDeadline {
     }
 
     fn observe_native_event(&mut self, event: &Value) {
-        if self.phase == "waiting for replay" {
-            return;
-        }
         match event.get("type").and_then(Value::as_str) {
             Some("assistant") => self.assistant = true,
             Some("result") => self.result = true,
@@ -682,27 +671,6 @@ fn receive(
     }
 }
 
-fn replay_acknowledged(event: &Value) -> Result<bool> {
-    if event.get("type").and_then(Value::as_str) != Some("result") {
-        return Ok(false);
-    }
-    if event.get("num_turns").and_then(Value::as_u64) != Some(0)
-        || event.get("is_error").and_then(Value::as_bool) == Some(true)
-    {
-        let hint = event
-            .get("result")
-            .and_then(Value::as_str)
-            .and_then(|message| claude_error_hint(message.as_bytes()));
-        return Err(claude_error_with_hint(
-            anyhow::anyhow!(
-                "Claude CLI does not support zero-turn history replay; check Claude CLI version"
-            ),
-            hint,
-        ));
-    }
-    Ok(true)
-}
-
 struct NativeCompletion {
     assistant: bool,
     result: bool,
@@ -713,48 +681,11 @@ struct NativeCompletion {
 }
 
 fn run_native(
-    child: &mut Child,
     receiver: &mpsc::Receiver<Option<Vec<u8>>>,
-    frames: &[Value],
     cancellation: &AgentCancellation,
     deadline: &mut NativeDeadline,
     on_poll: &mut dyn FnMut(&mut NativeDeadline) -> Result<()>,
 ) -> Result<NativeCompletion> {
-    let mut stdin = child.stdin.take().context("Claude CLI missing stdin")?;
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        crate::tools::process::set_nonblocking(stdin.as_raw_fd())?;
-    }
-    for frame in frames {
-        deadline.phase = "writing input";
-        let mut encoded = serde_json::to_vec(frame)?;
-        encoded.push(b'\n');
-        let mut remaining = encoded.as_slice();
-        while !remaining.is_empty() {
-            cancellation.check()?;
-            deadline.check().context("writing Claude CLI stdin")?;
-            match stdin.write(remaining) {
-                Ok(0) => bail!("Claude CLI stdin closed"),
-                Ok(count) => remaining = &remaining[count..],
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(10));
-                }
-                Err(_) => bail!("Claude CLI stdin write failed"),
-            }
-        }
-        if frame.get("shouldQuery") == Some(&Value::Bool(false)) {
-            deadline.phase = "waiting for replay";
-            loop {
-                let event = receive(receiver, cancellation, deadline, on_poll)?
-                    .context("Claude CLI exited before replay acknowledgment")?;
-                if replay_acknowledged(&event)? {
-                    break;
-                }
-            }
-        }
-    }
-    drop(stdin);
     deadline.phase = "waiting for generation";
     let mut completion = NativeCompletion {
         assistant: false,

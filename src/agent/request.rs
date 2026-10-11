@@ -26,11 +26,8 @@ impl AgentSession {
                 .request_projection_cache
                 .project_deterministic_turn_items(state.turn_state.request_items_slice(), &[])
         };
-        if self.provider_id == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
-            // The CLI transport also checks a local estimate. Surface that
-            // overflow here so the runner can compact before starting it.
-            self.ensure_request_context_fits(projection, ContextBudgetPhase::Continuation)?;
-        }
+        // Transport and compaction fit checks still use the local estimate.
+        self.ensure_request_context_fits(projection, ContextBudgetPhase::Continuation)?;
         let calibrated = state
             .request_projection_cache
             .apply_usage_calibration(projection);

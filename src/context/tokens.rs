@@ -78,7 +78,7 @@ impl ContextBudget {
     pub(crate) fn apply_model_limits(&mut self, provider: &str, model: &str) {
         if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
             // CLI capacity replaces published windows and the generic fallback.
-            self.max_tokens = crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS;
+            self.max_tokens = crate::providers::claude_subscription_prompt_limit(model);
         }
         let key = format!("{provider}/{model}");
         if let Some(model_override) = self.model_overrides.get(&key) {
@@ -94,13 +94,9 @@ impl ContextBudget {
         }
         // Catalog metadata and user overrides cannot raise the CLI transport limit.
         if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
-            self.enabled = true;
-            // This is an input-only ceiling, not a published input + output window.
-            // Conversation headroom is reserved separately by CompactionSettings.
-            self.reserve_tokens = 0;
             self.max_tokens = self
                 .max_tokens
-                .min(crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS);
+                .min(crate::providers::claude_subscription_prompt_limit(model));
         }
     }
 }
