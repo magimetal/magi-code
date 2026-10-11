@@ -6,6 +6,9 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
     let detail = input.detail;
     let status = input_status(input);
     let running = status == CardStatus::Running;
+    let interrupted = input.interrupted
+        || input.status.or_else(|| detail.map(|detail| detail.status))
+            == Some(ActivityStatus::Interrupted);
     let execution = detail
         .and_then(|detail| detail.metadata.get("code_mode_execution"))
         .filter(|value| value.is_object());
@@ -127,6 +130,7 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
             }
             CardStatus::Success => format!("✓ {succeeded} succeeded"),
             CardStatus::Canceled => format!("⊘ Script canceled · {succeeded} succeeded"),
+            CardStatus::None if interrupted => "Script interrupted".into(),
             CardStatus::None => "Script outcome unavailable".into(),
             _ => format!("✗ Script failed · {succeeded} succeeded"),
         }
@@ -150,6 +154,7 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
             CardStatus::Running => "Call counts unavailable",
             CardStatus::Success => "Script completed • call counts unavailable",
             CardStatus::Canceled => "Script canceled • call counts unavailable",
+            CardStatus::None if interrupted => "Script interrupted • call counts unavailable",
             CardStatus::None => "Script outcome and call counts unavailable",
             _ => "Script failed • call counts unavailable",
         }

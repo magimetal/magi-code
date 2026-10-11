@@ -471,7 +471,7 @@ impl MissionControlTheme {
             ActivityStatus::Writing => self.activity.writing,
             ActivityStatus::Success => self.activity.success,
             ActivityStatus::Failed => self.activity.failed,
-            ActivityStatus::Canceled => self.activity.canceled,
+            ActivityStatus::Canceled | ActivityStatus::Interrupted => self.activity.canceled,
         }
     }
 
@@ -721,7 +721,9 @@ impl MissionControlTheme {
             ActivityStatus::Running | ActivityStatus::Writing | ActivityStatus::Failed => {
                 style = style.add_modifier(Modifier::BOLD)
             }
-            ActivityStatus::Canceled => style = style.add_modifier(Modifier::DIM),
+            ActivityStatus::Canceled | ActivityStatus::Interrupted => {
+                style = style.add_modifier(Modifier::DIM)
+            }
             ActivityStatus::Queued | ActivityStatus::Success => {}
         }
         style

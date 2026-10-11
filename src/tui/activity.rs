@@ -106,7 +106,10 @@ impl SubagentDisplayState {
         }
         self.finished = matches!(
             status,
-            ActivityStatus::Success | ActivityStatus::Failed | ActivityStatus::Canceled
+            ActivityStatus::Success
+                | ActivityStatus::Failed
+                | ActivityStatus::Canceled
+                | ActivityStatus::Interrupted
         );
     }
 }
@@ -357,6 +360,7 @@ fn subagent_task_detail_lines(node: &ActivityNode) -> ActivityDetailLines {
                 ActivityStatus::Success => "success",
                 ActivityStatus::Failed => "failure",
                 ActivityStatus::Canceled => "cancelled",
+                ActivityStatus::Interrupted => "unknown",
                 ActivityStatus::Running | ActivityStatus::Writing | ActivityStatus::Queued => {
                     "running"
                 }
@@ -516,6 +520,7 @@ pub(crate) fn activity_status_mark(status: ActivityStatus) -> &'static str {
         ActivityStatus::Success => "✓",
         ActivityStatus::Failed => "✗",
         ActivityStatus::Canceled => "⊘",
+        ActivityStatus::Interrupted => "?",
     }
 }
 
@@ -527,6 +532,7 @@ fn activity_status_label(status: ActivityStatus) -> &'static str {
         ActivityStatus::Success => "SUCCESS",
         ActivityStatus::Failed => "FAILED",
         ActivityStatus::Canceled => "CANCELED",
+        ActivityStatus::Interrupted => "INTERRUPTED",
     }
 }
 

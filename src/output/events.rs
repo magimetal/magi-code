@@ -309,6 +309,7 @@ pub(crate) enum ActivityStatus {
     Success,
     Failed,
     Canceled,
+    Interrupted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

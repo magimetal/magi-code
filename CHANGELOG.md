@@ -13,7 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Count parsed upstream Claude relay progress even when CLI output lags; bound finalization and local writes, add sanitized pre-cleanup timeout diagnostics, and retain the 202,000-token guard and single-generation policy.
 - Add Claude subscription-only tool-prefix instructions and return rejected tool calls as failed results so the model can correct them without ending the run; preserve native tool names during replay and never execute rejected calls.
 - Publish structured Code Mode execution and subagent telemetry across live, saved and Mission Control cards; preserve unknown outcomes, bounded previews, authoritative task counts and explicit persistence (#882).
-
+- Mark unfinished replayed tools as interrupted in Mission Control rather than running; preserve completed outcomes and recorded partial effects.
 - Publish fixed Web/Image/Control card facts with explicit unknown counts and truncation; exclude private compaction context and raw Control output from live, saved and Mission Control display (#880).
 - Report Codex client version `0.162.0` for model discovery and request headers; refresh cached catalogs on next launch to discover newly available Ultrafast tiers, including `gpt-6.1-sol` when advertised by the account catalog.
 - Publish shared schema-1 resource operation, per-resource Read outcomes, exact/seen/returned counts and scan-limit facts for live, saved and Mission Control cards; persist bounded display-only reports, preserve unknowns and fix retained-card accounting (#875).

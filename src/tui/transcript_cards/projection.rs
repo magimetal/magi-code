@@ -506,6 +506,7 @@ pub(super) fn transcript_status_from_activity(status: ActivityStatus) -> Transcr
         ActivityStatus::Success => TranscriptCardStatus::Success,
         ActivityStatus::Failed => TranscriptCardStatus::Failed,
         ActivityStatus::Canceled => TranscriptCardStatus::Canceled,
+        ActivityStatus::Interrupted => TranscriptCardStatus::None,
     }
 }
 

@@ -112,6 +112,7 @@ pub(crate) fn project_task_activity(facts: &TaskActivityFacts<'_>) -> Vec<String
             ActivityStatus::Success => "✓",
             ActivityStatus::Failed => "✗",
             ActivityStatus::Canceled => "⊘",
+            ActivityStatus::Interrupted => "?",
         };
         let target = (ToolCapability::from_dispatch_name(name).is_some()
             || name == crate::code_mode::TOOL_NAME)

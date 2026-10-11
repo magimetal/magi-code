@@ -279,6 +279,7 @@ pub(super) fn activity_status_text(status: ActivityStatus) -> &'static str {
         ActivityStatus::Success => "completed",
         ActivityStatus::Failed => "failed",
         ActivityStatus::Canceled => "canceled",
+        ActivityStatus::Interrupted => "interrupted",
     }
 }
 

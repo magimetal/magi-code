@@ -118,6 +118,12 @@ pub(crate) fn hydrate_session_history(
     let mut reasoning_turn_sequence = 0usize;
 
     for (event_index, event) in events.iter().enumerate() {
+        if matches!(
+            event.kind(),
+            Some(SessionEventKind::UserInput | SessionEventKind::Compaction)
+        ) {
+            finish_interrupted_tools(ui_state, &mut tool_calls, &tool_activity_ids);
+        }
         match event.kind() {
             Some(SessionEventKind::SessionUsage) => {}
             Some(SessionEventKind::Compaction) => {
@@ -561,8 +567,30 @@ pub(crate) fn hydrate_session_history(
         &mut projected_assistant_chunk_text,
         &mut pending_assistant_timestamp,
     );
+    finish_interrupted_tools(ui_state, &mut tool_calls, &tool_activity_ids);
     ui_state.finish_assistant_streaming();
     ui_state.session_usage.fold_completed_run();
+}
+
+/// Replayed calls without results are no longer running in this process.
+fn finish_interrupted_tools(
+    ui_state: &mut state::MissionControlState,
+    tool_calls: &mut std::collections::HashMap<String, ToolCall>,
+    tool_activity_ids: &std::collections::HashMap<String, ActivityId>,
+) {
+    for (call_id, call) in tool_calls.drain() {
+        let Some(id) = tool_activity_ids.get(&call_id) else {
+            continue;
+        };
+        if call.name == tool_name::SUBAGENTS {
+            finish_outstanding_subagent_tasks(ui_state, id, ActivityStatus::Interrupted);
+        }
+        ui_state.apply_historical_activity_event(ActivityEvent::Finished {
+            id: id.clone(),
+            status: ActivityStatus::Interrupted,
+            metadata: None,
+        });
+    }
 }
 
 fn flush_pending_assistant_history(

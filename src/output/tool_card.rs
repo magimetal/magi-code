@@ -71,6 +71,7 @@ pub(crate) fn project_tool_card(input: &ToolCardInput<'_>) -> ToolCard {
             Some(ToolOutcome::Cancelled)
         }
         Some(ActivityStatus::Failed) => Some(ToolOutcome::Failure),
+        Some(ActivityStatus::Interrupted) => Some(ToolOutcome::Interrupted),
         _ if input.interrupted => Some(ToolOutcome::Interrupted),
         Some(ActivityStatus::Queued | ActivityStatus::Running | ActivityStatus::Writing) => None,
         None => Some(ToolOutcome::Unknown),
@@ -414,6 +415,7 @@ fn card_status_from_activity(status: ActivityStatus) -> CardStatus {
         ActivityStatus::Success => CardStatus::Success,
         ActivityStatus::Failed => CardStatus::Failed,
         ActivityStatus::Canceled => CardStatus::Canceled,
+        ActivityStatus::Interrupted => CardStatus::None,
     }
 }
 

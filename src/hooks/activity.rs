@@ -118,6 +118,7 @@ pub(super) fn hook_activity_metadata(
         ActivityStatus::Success => "success",
         ActivityStatus::Failed => "failed",
         ActivityStatus::Canceled => "canceled",
+        ActivityStatus::Interrupted => "interrupted",
     };
     let mut fields = vec![
         ("phase".to_string(), phase.as_str().to_string()),

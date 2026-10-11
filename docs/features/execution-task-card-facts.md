@@ -35,6 +35,8 @@ Warning storage retains at most 32 sanitized messages of 512 UTF-8 bytes each, w
 
 Interrupted saved Code Mode calls use host-owned nested call/result/warning records attached to an unambiguous preceding parent in the same turn. Duplicate parent IDs suppress reconstructed facts. Missing measurements remain null. Reopening never reruns a script or scans current files to invent prior effects.
 
+Mission Control marks unfinished replayed tools as interrupted, not running. Completed child outcomes and recorded effects remain unchanged, including when another turn follows the interruption.
+
 ## Subagent batches
 
 | Label | Meaning |
