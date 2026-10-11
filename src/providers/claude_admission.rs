@@ -29,6 +29,11 @@ struct AdmissionState {
     failed: bool,
     failure_reason: Option<&'static str>,
     phase: &'static str,
+    last_upstream_bytes: Option<Instant>,
+    // Payload bytes in fully forwarded chunks; a partial local write is not credited.
+    forwarded_bytes: usize,
+    last_forwarded_bytes: Option<Instant>,
+    upstream_eof: bool,
 }
 
 pub(super) struct RelayResult {
@@ -133,6 +138,28 @@ impl ClaudeAdmission {
         Ok(bytes)
     }
 
+    /// Fixed fields only; capture before cleanup so a stalled local write stays visible.
+    pub(super) fn diagnostic(&self) -> String {
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let age = |time: Option<Instant>| {
+            time.map(|time| time.elapsed().as_millis().to_string())
+                .unwrap_or_else(|| "none".to_owned())
+        };
+        format!(
+            "Claude relay state (phase={}, claimed={}, failed={}, additional_requests={}, status={}, upstream_bytes={}, forwarded_bytes={}, upstream_byte_age_ms={}, forwarded_byte_age_ms={}, upstream_eof={})",
+            state.phase,
+            state.claimed,
+            state.failed,
+            state.denied,
+            state.result.as_ref().map_or(0, |result| result.status),
+            state.result.as_ref().map_or(0, |result| result.body.len()),
+            state.forwarded_bytes,
+            age(state.last_upstream_bytes),
+            age(state.last_forwarded_bytes),
+            state.upstream_eof,
+        )
+    }
+
     pub(super) fn finish(mut self) -> Result<RelayResult> {
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
@@ -210,6 +237,11 @@ fn relay_failure_reason(error: &anyhow::Error) -> &'static str {
         } else {
             "upstream transport failed"
         }
+    } else if error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::TimedOut)
+    {
+        "local response write timed out"
     } else {
         "local relay I/O or protocol failed"
     }
@@ -550,12 +582,23 @@ fn serve(
                         bail!("Claude upstream response too large");
                     }
                     result.body.extend_from_slice(&chunk);
+                    state.last_upstream_bytes = Some(Instant::now());
+                    state.phase = "forwarding upstream";
                 }
                 if !socket_started {
                     write_stream_headers(&mut socket, status, cancel)?;
                     socket_started = true;
                 }
                 write_chunk(&mut socket, &chunk, cancel)?;
+                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                state.forwarded_bytes += chunk.len();
+                state.last_forwarded_bytes = Some(Instant::now());
+                state.phase = "streaming upstream";
+            }
+            {
+                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                state.upstream_eof = true;
+                state.phase = "finishing local response";
             }
             if !socket_started {
                 write_stream_headers(&mut socket, status, cancel)?;
@@ -578,8 +621,16 @@ fn write_all_cancellable(
     mut bytes: &[u8],
     cancel: &AgentCancellation,
 ) -> Result<()> {
+    let deadline = Instant::now() + CLAUDE_STARTUP_TIMEOUT;
     while !bytes.is_empty() {
         cancel.check()?;
+        if Instant::now() >= deadline {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "Claude relay socket write timed out",
+            )
+            .into());
+        }
         match socket.write(bytes) {
             Ok(0) => bail!("Claude relay socket closed"),
             Ok(count) => bytes = &bytes[count..],

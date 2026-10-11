@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Count parsed upstream Claude relay progress even when CLI output lags; bound finalization and local writes, add sanitized pre-cleanup timeout diagnostics, and retain the 202,000-token guard and single-generation policy.
 - Add Claude subscription-only tool-prefix instructions and return rejected tool calls as failed results so the model can correct them without ending the run; preserve native tool names during replay and never execute rejected calls.
 - Publish structured Code Mode execution and subagent telemetry across live, saved and Mission Control cards; preserve unknown outcomes, bounded previews, authoritative task counts and explicit persistence (#882).
 
