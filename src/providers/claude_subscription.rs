@@ -295,7 +295,7 @@ impl Provider for ClaudeSubscriptionProvider {
         let mut read_bytes = 0;
         let mut streamed_events = 0;
         let mut tools_pending = false;
-        let mut stream_progress = || {
+        let mut stream_progress = |deadline: &mut NativeDeadline| {
             let bytes = relay.stream_bytes(&mut read_bytes)?;
             dispatch_utf8_bytes(&mut pending_utf8, &bytes, &mut |chunk| {
                 let parsed = parser.push_chunk_outcome(chunk).map_err(|error| {
@@ -304,7 +304,13 @@ impl Provider for ClaudeSubscriptionProvider {
                         claude_error_hint(error.to_string().as_bytes()),
                     )
                 })?;
+                if parsed.semantic_progress {
+                    deadline.observe_upstream_progress();
+                }
                 for event in parsed.events {
+                    if matches!(event, ProviderEvent::Done) {
+                        deadline.observe_upstream_completion();
+                    }
                     // Keep host replay in upstream order. Once a tool appears, defer
                     // the entire suffix until terminal, usage and CLI validation.
                     tools_pending |=
@@ -320,20 +326,26 @@ impl Provider for ClaudeSubscriptionProvider {
                 Ok(())
             })
         };
+        let mut deadline = NativeDeadline::new(
+            CLAUDE_STARTUP_TIMEOUT,
+            request
+                .semantic_progress_timeout()
+                .unwrap_or(NATIVE_PROGRESS_TIMEOUT),
+            CLAUDE_MAX_REQUEST_DURATION,
+        );
         let outcome = run_native(
             child.0.as_mut().context("Claude child missing")?,
             &receiver,
             &projection.frames,
             cancellation,
-            NativeDeadline::new(
-                CLAUDE_STARTUP_TIMEOUT,
-                request
-                    .semantic_progress_timeout()
-                    .unwrap_or(NATIVE_PROGRESS_TIMEOUT),
-                CLAUDE_MAX_REQUEST_DURATION,
-            ),
+            &mut deadline,
             &mut stream_progress,
-        );
+        )
+        .map_err(|error| {
+            // Capture the live state before process cleanup changes the relay phase.
+            let diagnostic = format!("{error}; {}; {}", deadline.diagnostic(), relay.diagnostic());
+            error.context(diagnostic)
+        });
         // Always terminate descendants before checking relay status, even on successful CLI exit.
         let cleanup = child
             .0
@@ -455,29 +467,59 @@ impl Drop for OwnedChild {
 }
 
 struct NativeDeadline {
+    started: Instant,
     startup_deadline: Instant,
     progress_deadline: Option<Instant>,
+    completion_deadline: Option<Instant>,
     overall_deadline: Instant,
     progress_timeout: Duration,
+    last_upstream_progress: Option<Instant>,
+    last_native_progress: Option<Instant>,
+    phase: &'static str,
+    assistant: bool,
+    result: bool,
+    stop: bool,
 }
 
 impl NativeDeadline {
     fn new(startup: Duration, progress: Duration, overall: Duration) -> Self {
         let now = Instant::now();
         Self {
+            started: now,
             startup_deadline: now + startup,
             progress_deadline: None,
+            completion_deadline: None,
             overall_deadline: now + overall,
             progress_timeout: progress,
+            last_upstream_progress: None,
+            last_native_progress: None,
+            phase: "writing input",
+            assistant: false,
+            result: false,
+            stop: false,
         }
     }
 
-    fn check(&self) -> Result<()> {
-        let now = Instant::now();
-        if now >= self.overall_deadline {
+    fn next_deadline(&self) -> Instant {
+        self.completion_deadline
+            .or(self.progress_deadline)
+            .unwrap_or(self.startup_deadline)
+            .min(self.overall_deadline)
+    }
+
+    fn check_overall(&self) -> Result<()> {
+        if Instant::now() >= self.overall_deadline {
             bail!("Claude CLI exceeded overall time limit");
         }
-        if now >= self.progress_deadline.unwrap_or(self.startup_deadline) {
+        Ok(())
+    }
+
+    fn check(&self) -> Result<()> {
+        self.check_overall()?;
+        if Instant::now() >= self.next_deadline() {
+            if self.completion_deadline.is_some() {
+                bail!("Claude CLI timed out finalizing completed upstream response");
+            }
             if self.progress_deadline.is_some() {
                 bail!("Claude CLI timed out waiting for progress");
             }
@@ -486,10 +528,64 @@ impl NativeDeadline {
         Ok(())
     }
 
-    fn observe(&mut self, event: &Value) {
-        if native_event_has_progress(event) {
-            self.progress_deadline = Some(Instant::now() + self.progress_timeout);
+    fn observe_upstream_progress(&mut self) {
+        let now = Instant::now();
+        self.last_upstream_progress = Some(now);
+        self.progress_deadline = Some(now + self.progress_timeout);
+    }
+
+    fn observe_upstream_completion(&mut self) {
+        // Terminal CLI events must arrive within one fixed grace period. Neither
+        // late native output nor repeated upstream metadata can extend it.
+        self.completion_deadline
+            .get_or_insert_with(|| Instant::now() + self.progress_timeout);
+        self.phase = "finalizing CLI";
+    }
+
+    fn observe_native_event(&mut self, event: &Value) {
+        if self.phase == "waiting for replay" {
+            return;
         }
+        match event.get("type").and_then(Value::as_str) {
+            Some("assistant") => self.assistant = true,
+            Some("result") => self.result = true,
+            Some("stream_event")
+                if event.pointer("/event/type").and_then(Value::as_str) == Some("message_stop") =>
+            {
+                self.stop = true;
+            }
+            _ => {}
+        }
+        if native_event_has_progress(event) {
+            let now = Instant::now();
+            self.last_native_progress = Some(now);
+            self.progress_deadline = Some(now + self.progress_timeout);
+        }
+    }
+
+    fn diagnostic(&self) -> String {
+        let age = |time: Option<Instant>| {
+            time.map(|time| time.elapsed().as_millis().to_string())
+                .unwrap_or_else(|| "none".to_owned())
+        };
+        format!(
+            "Claude timing (phase={}, elapsed_ms={}, startup_timeout_ms={}, progress_timeout_ms={}, overall_timeout_ms={}, upstream_progress_age_ms={}, native_progress_age_ms={}, upstream_complete={}, assistant={}, result={}, message_stop={})",
+            self.phase,
+            self.started.elapsed().as_millis(),
+            self.startup_deadline
+                .duration_since(self.started)
+                .as_millis(),
+            self.progress_timeout.as_millis(),
+            self.overall_deadline
+                .duration_since(self.started)
+                .as_millis(),
+            age(self.last_upstream_progress),
+            age(self.last_native_progress),
+            self.completion_deadline.is_some(),
+            self.assistant,
+            self.result,
+            self.stop,
+        )
     }
 }
 
@@ -537,33 +633,41 @@ fn native_event_has_progress(event: &Value) -> bool {
 fn receive(
     receiver: &mpsc::Receiver<Option<Vec<u8>>>,
     cancel: &AgentCancellation,
-    deadline: &NativeDeadline,
-    on_poll: &mut dyn FnMut() -> Result<()>,
+    deadline: &mut NativeDeadline,
+    on_poll: &mut dyn FnMut(&mut NativeDeadline) -> Result<()>,
 ) -> Result<Option<Value>> {
     loop {
         cancel.check()?;
-        deadline.check()?;
-        on_poll()?;
-        let wait = deadline
-            .progress_deadline
-            .unwrap_or(deadline.startup_deadline)
-            .min(deadline.overall_deadline)
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_millis(100));
-        let received = receiver.recv_timeout(wait);
+        deadline.check_overall()?;
+        on_poll(deadline)?;
+        // Drain already-queued native output before deciding that progress expired.
+        let received = match receiver.try_recv() {
+            Ok(line) => Ok(line),
+            Err(mpsc::TryRecvError::Disconnected) => Err(mpsc::RecvTimeoutError::Disconnected),
+            Err(mpsc::TryRecvError::Empty) => {
+                deadline.check()?;
+                let wait = deadline
+                    .next_deadline()
+                    .saturating_duration_since(Instant::now())
+                    .min(Duration::from_millis(100));
+                receiver.recv_timeout(wait)
+            }
+        };
         cancel.check()?;
-        deadline.check()?;
+        deadline.check_overall()?;
+        // Progress may have reached the relay while the native receiver was waiting.
+        on_poll(deadline)?;
+        deadline.check_overall()?;
         match received {
             Ok(Some(line)) => {
-                return serde_json::from_slice(&line)
-                    .map(Some)
-                    .context("invalid Claude CLI stream-json output");
+                let event = serde_json::from_slice(&line)
+                    .context("invalid Claude CLI stream-json output")?;
+                deadline.observe_native_event(&event);
+                deadline.check()?;
+                return Ok(Some(event));
             }
-            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                on_poll()?;
-                return Ok(None);
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) => deadline.check()?,
         }
     }
 }
@@ -603,8 +707,8 @@ fn run_native(
     receiver: &mpsc::Receiver<Option<Vec<u8>>>,
     frames: &[Value],
     cancellation: &AgentCancellation,
-    mut deadline: NativeDeadline,
-    on_poll: &mut dyn FnMut() -> Result<()>,
+    deadline: &mut NativeDeadline,
+    on_poll: &mut dyn FnMut(&mut NativeDeadline) -> Result<()>,
 ) -> Result<NativeCompletion> {
     let mut stdin = child.stdin.take().context("Claude CLI missing stdin")?;
     #[cfg(unix)]
@@ -613,6 +717,7 @@ fn run_native(
         crate::tools::process::set_nonblocking(stdin.as_raw_fd())?;
     }
     for frame in frames {
+        deadline.phase = "writing input";
         let mut encoded = serde_json::to_vec(frame)?;
         encoded.push(b'\n');
         let mut remaining = encoded.as_slice();
@@ -629,8 +734,9 @@ fn run_native(
             }
         }
         if frame.get("shouldQuery") == Some(&Value::Bool(false)) {
+            deadline.phase = "waiting for replay";
             loop {
-                let event = receive(receiver, cancellation, &deadline, on_poll)?
+                let event = receive(receiver, cancellation, deadline, on_poll)?
                     .context("Claude CLI exited before replay acknowledgment")?;
                 if replay_acknowledged(&event)? {
                     break;
@@ -639,6 +745,7 @@ fn run_native(
         }
     }
     drop(stdin);
+    deadline.phase = "waiting for generation";
     let mut completion = NativeCompletion {
         assistant: false,
         result: false,
@@ -647,8 +754,7 @@ fn run_native(
         is_error: false,
         error_hint: None,
     };
-    while let Some(event) = receive(receiver, cancellation, &deadline, on_poll)? {
-        deadline.observe(&event);
+    while let Some(event) = receive(receiver, cancellation, deadline, on_poll)? {
         match event.get("type").and_then(Value::as_str) {
             Some("assistant") => {
                 if event.get("error").is_some() || event.pointer("/message/error").is_some() {

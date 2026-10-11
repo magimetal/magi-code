@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Count parsed upstream Claude relay progress even when CLI output lags; bound finalization and local writes, add sanitized pre-cleanup timeout diagnostics, and retain the 202,000-token guard and single-generation policy.
 - Publish structured Code Mode execution and subagent telemetry across live, saved and Mission Control cards; preserve unknown outcomes, bounded previews, authoritative task counts and explicit persistence (#882).
 
 - Publish fixed Web/Image/Control card facts with explicit unknown counts and truncation; exclude private compaction context and raw Control output from live, saved and Mission Control display (#880).
