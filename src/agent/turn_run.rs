@@ -479,10 +479,12 @@ impl AgentSession {
                 .request_projection_cache
                 .project_deterministic_turn_items(turn_items, temporary_suffix)
         };
-        let projection = state
+        let calibrated = state
             .request_projection_cache
             .apply_usage_calibration(projection);
-        if projection.tokens < soft_threshold {
+        // Preserve compaction headroom even when reported usage is lower.
+        let estimated_tokens = projection.tokens.max(calibrated.tokens);
+        if estimated_tokens < soft_threshold {
             return Ok(());
         }
         let _ = state.session_persistence.record_terminal_status(
@@ -493,7 +495,7 @@ impl AgentSession {
         state.output.persistence_degraded = state.session_persistence.is_degraded();
         Err(ContextBudgetError::new(
             ContextBudgetPhase::Continuation,
-            projection.tokens,
+            estimated_tokens,
             soft_threshold,
             self.context_budget.max_tokens,
             self.context_budget.reserve_tokens,
