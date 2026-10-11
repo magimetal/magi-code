@@ -36,7 +36,7 @@ Connect a provider from Mission Control:
 /login
 ```
 
-Choose Codex browser login, a Claude subscription via installed Claude Code CLI, an Anthropic API key, or a configured OpenAI-compatible provider. Then ask a question or describe a change. To queue the first prompt at launch:
+Choose Codex browser login, a [Claude subscription](docs/features/provider-authentication.md#claude-subscription) through installed Claude Code and the Agent SDK, an Anthropic API key, or a configured OpenAI-compatible provider. Then ask a question or describe a change. To queue the first prompt at launch:
 
 ```sh
 magi-code --prompt "Summarize this repository."

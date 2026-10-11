@@ -11,7 +11,7 @@ Provider construction, request serialization, HTTP transport, catalogs and strea
 | Codex/compatible endpoints | `openai/codex.rs`, `openai/compatible.rs` |
 | Bodies/headers/catalogs | `openai/{bodies,headers,catalog}.rs` |
 | Anthropic Messages | `anthropic.rs`, `anthropic/stream.rs` |
-| Claude CLI relay/admission/inert MCP/replay | `claude_subscription.rs`, `claude_admission.rs`, `claude_inert.rs`, `claude_projection.rs` |
+| Claude subscription SDK/relay/admission/inert MCP/replay | `claude_subscription.rs`, `claude_sdk.mjs`, `claude_admission.rs`, `claude_inert.rs`, `claude_projection.rs` |
 | Attempts/semantic timeout vs byte-idle transport | `openai_stream.rs` / `transport.rs` |
 | SSE and Chat/Responses assembly | `sse.rs`, `stream.rs`, `stream/` |
 | Duplicate-skill overlay / turn routing / live quota | `skill_projection.rs` / `codex_session.rs` / `codex_usage.rs` |
@@ -19,7 +19,7 @@ Provider construction, request serialization, HTTP transport, catalogs and strea
 ## Local contracts
 
 - Preparation selects provider; factory validates/builds it. Keep provider-family auth headers separate and Chat Completions/Responses body builders distinct.
-- Claude subscription authenticates only through installed `claude` CLI, separate from Anthropic API keys. Relay admits one official Messages request; native headers stay memory-only. Cancellation closes sockets/process tree; inert native MCP never executes tools. Stream the non-tool upstream prefix in order; validate complete upstream stop/usage and CLI completion before releasing any tool or remaining event. Preserve signed reasoning and ordered host replay. Relay errors use fixed categories, never raw transport errors or credential-bearing URLs.
+- Claude subscription uses one request-scoped Node Agent SDK sidecar and installed `claude` CLI, separate from Anthropic API keys. Pin SDK version in sidecar/setup guidance together; never load workspace packages. SDK owns CLI protocol, not host execution/history. Keep CLI in Rust's process group; require SDK result, native exit and complete upstream validation before tool release. Relay admits one official Messages request; headers stay memory-only. Disable retry/nonstreaming fallback, but retain relay enforcement. No mirrored sessions, API-key fallback or increased context limit from `modelUsage`. See `docs/features/claude-agent-sdk.md`.
 - `prompts/claude-cli.md` appends subscription-only tool instructions; include it in request token estimates. Complete rejected tool calls become failed host tool results without dispatch. Preserve native call names for Claude replay, and strip Claude-only replay metadata from other providers' wire items.
 - Codex web search uses `openai/codex/web_search.rs` and existing transport/auth refresh. Bound raw SSE, require `response.completed`, retain citations and distinguish synthesis from page content. No experimental endpoint or Exa fallback.
 - Codex replay replaces null role content with space, removes role `tool_calls` and reasoning/function-call `id`/`status` while retaining calls/outputs and identity.
@@ -29,5 +29,6 @@ Provider construction, request serialization, HTTP transport, catalogs and strea
 - Distinguish byte-idle from semantic-progress failure; honor workload-specific configured timeouts. Redact catalog/wire diagnostics; terminal streaming boundaries belong to output owners.
 - Codex routing is turn-scoped: conversation session ID stays stable, children distinct, server turn state private/bounded and unchanged across retries. Reset on turn/account changes; never persist state or salts. Prefix diagnostics are local-only.
 - Quota uses stored Codex OAuth, bounded direct HTTP and one refresh on 401; never substitute cached quota after failure.
+- Rust embeds `claude_sdk.mjs`; Cargo does not check JavaScript syntax. Run `node --check src/providers/claude_sdk.mjs` after sidecar edits.
 
 Request-body profiling: `openai/profiling.rs`; shared parser workload: `../profiling/profile_harness/cpu.rs`. Neither establishes live auth/stream behavior.

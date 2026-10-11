@@ -29,7 +29,7 @@ Connect a provider in Mission Control:
 /login openai-codex
 ```
 
-Use ChatGPT/Codex OAuth, a claude.ai subscription through the installed Claude Code CLI, an Anthropic API key, or a configured OpenAI-compatible provider. See [Provider authentication](provider-authentication.md).
+Use ChatGPT/Codex OAuth, a claude.ai subscription through installed Claude Code and the Agent SDK (requires Node.js and npm), an Anthropic API key, or a configured OpenAI-compatible provider. See [Provider authentication](provider-authentication.md).
 
 Mission Control starts by default and requires TTY stdin/stdout. To queue its first prompt:
 
