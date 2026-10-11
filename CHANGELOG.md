@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.96.7] - 2026-10-11
+
 ### Fixed
 
 - Count parsed upstream Claude relay progress even when CLI output lags; bound finalization and local writes, add sanitized pre-cleanup timeout diagnostics, and retain the 202,000-token guard and single-generation policy.
