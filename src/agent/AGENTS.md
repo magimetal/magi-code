@@ -30,4 +30,4 @@ Owns preparation, prompt/replay projection, provider turns, tool lifecycle and c
 - Code Mode reuses guarded tools, hooks, cancellation and nested persistence; sandbox limits/evidence belong to its sibling guide, not a second dispatch path.
 - Keep raw tool output local and redact through storage. Provider overlays include validated duplicate-skill references, prompt-injection protection and empty failed grep/ffgrep diagnostics (stderr before stdout); never rewrite stored results.
 - Persist protected results as pending before network assessment; append `ToolResultAssessment` with the same unique result ID before delivery. Background events may intervene.
-- Skill-read provenance requires whole projected-request token counts before budget checks. Anthropic calibration compares projections, not raw suffixes; Claude subscription also enforces uncalibrated estimate so overflow reaches auto-compaction.
+- Skill-read provenance requires whole projected-request token counts before budget checks. Anthropic calibration compares projections, not raw suffixes. Provider input-limit rejections use shared bounded compaction recovery.

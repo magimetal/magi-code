@@ -427,15 +427,6 @@ impl MissionControlState {
 
     pub(crate) fn refresh_compaction_settings(&mut self, settings: &crate::config::Settings) {
         self.compaction_settings = settings.compaction.clone();
-        if self.provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
-            // Claude capacity is local policy; no catalog or settings I/O on the UI thread.
-            let mut budget = settings.context.clone().unwrap_or_default();
-            budget.apply_model_limits(&self.provider, &self.model);
-            settings
-                .compaction
-                .apply_conversation_limit(&mut budget, &self.provider);
-            self.update_context_window(budget.max_tokens);
-        }
     }
 
     pub(crate) fn update_context_window(&mut self, max_tokens: usize) {

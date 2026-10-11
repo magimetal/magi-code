@@ -34,14 +34,14 @@ Native lines are capped at 1 MiB and cross a bounded 16-message channel. Startup
 
 ## Context capacity
 
-| Explicit model selection | Estimated input ceiling | Default conversation capacity |
-| --- | ---: | ---: |
-| `claude-opus-5-5[1m]` | 850,000 | 833,616 |
-| `claude-fable-5-1[1m]` | 850,000 | 833,616 |
-| `claude-opus-4-6[1m]` | 900,000 | 883,616 |
-| All other selections, including aliases | 202,000 | 185,616 |
+| Explicit model selection | Estimated input ceiling |
+| --- | ---: |
+| `claude-opus-5-5[1m]` | 850,000 |
+| `claude-fable-5-1[1m]` | 850,000 |
+| `claude-opus-4-6[1m]` | 900,000 |
+| All other selections, including aliases | 202,000 |
 
-The 16,384-token difference reserves room for host compaction when Claude subscription also compacts. Null token thresholds follow the selected usable capacity; explicit lower thresholds and model overrides still apply. Catalog windows and native `modelUsage` cannot raise these limits. Refresh the catalog to show qualified extended-context variants, or select one explicitly. No suffix is added automatically.
+Compaction uses the same settings, context reserve, model inheritance and prompt-border display as every other provider. Defaults are an 80% automatic trigger and four compactions per run; no separate Claude controls or required alternative model. Catalog windows and native `modelUsage` cannot raise transport limits. Refresh the catalog to show qualified extended-context variants, or select one explicitly. No suffix is added automatically.
 
 The explicit suffix matters when `ANTHROPIC_BASE_URL` points at a relay: native gateway defaults can differ from direct subscription defaults. See [Claude model configuration](https://code.claude.com/docs/en/model-config). Account entitlements still decide acceptance. Estimates are not provider token counts; token-dense input can exceed them substantially. Keep headroom. Oversize rejection uses host compaction, not a hidden model or billing fallback.
 

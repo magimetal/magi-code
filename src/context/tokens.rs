@@ -94,10 +94,6 @@ impl ContextBudget {
         }
         // Catalog metadata and user overrides cannot raise the CLI transport limit.
         if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
-            self.enabled = true;
-            // This is an input-only ceiling, not a published input + output window.
-            // Conversation headroom is reserved separately by CompactionSettings.
-            self.reserve_tokens = 0;
             self.max_tokens = self
                 .max_tokens
                 .min(crate::providers::claude_subscription_prompt_limit(model));

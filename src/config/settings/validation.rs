@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, net::IpAddr};
 
 use super::{
     agent::{
-        AutoCompactionSettings, CompactionSettings, MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES,
+        AutoCompactionSettings, MAX_SUBAGENT_SCHEMA_VALIDATION_MAX_RETRIES,
         MAX_TUI_SUBAGENT_CARD_ROWS, MIN_TUI_SUBAGENT_CARD_ROWS, SubagentsSettings, TuiSettings,
     },
     core::Settings,
@@ -20,7 +20,7 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
     validate_lsp_settings(&settings.lsp)?;
-    settings.compaction.validate()?;
+    settings.compaction.auto.validate()?;
     settings.summarizer.validate()?;
     settings.side.validate()?;
     settings.provider_stream.validate()?;
@@ -395,31 +395,6 @@ impl AutoCompactionSettings {
             && tokens == 0
         {
             anyhow::bail!("compaction.auto.threshold_tokens must be greater than 0");
-        }
-        Ok(())
-    }
-}
-
-impl CompactionSettings {
-    fn validate(&self) -> anyhow::Result<()> {
-        self.auto.validate()?;
-        self.auto_for_provider(crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER, usize::MAX)
-            .validate()
-            .map_err(|error| {
-                anyhow::anyhow!(
-                    error
-                        .to_string()
-                        .replace("compaction.auto", "compaction.claude_subscription")
-                )
-            })?;
-        anyhow::ensure!(
-            (1..crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS)
-                .contains(&self.claude_subscription.reserve_tokens),
-            "compaction.claude_subscription.reserve_tokens must be between 1 and 201999"
-        );
-        if !self.claude_subscription.allow_compaction {
-            self.resolve_config(crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER, "default")
-                .map_err(anyhow::Error::msg)?;
         }
         Ok(())
     }

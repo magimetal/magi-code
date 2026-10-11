@@ -358,42 +358,11 @@
       },
       "additionalProperties": false
     },
-    "ClaudeSubscriptionCompactionSettings": {
-      "type": "object",
-      "properties": {
-        "allow_compaction": {
-          "type": "boolean",
-          "default": true
-        },
-        "reserve_tokens": {
-          "type": "integer",
-          "format": "uint",
-          "default": 16384,
-          "minimum": 0
-        },
-        "threshold_percent": {
-          "type": ["integer", "null"],
-          "format": "uint8",
-          "default": 100,
-          "maximum": 255,
-          "minimum": 0
-        },
-        "threshold_tokens": {
-          "type": ["integer", "null"],
-          "format": "uint64",
-          "default": null,
-          "minimum": 0
-        }
-      }
-    },
     "CompactionSettings": {
       "type": "object",
       "properties": {
         "auto": {
           "$ref": "#/$defs/AutoCompactionSettings"
-        },
-        "claude_subscription": {
-          "$ref": "#/$defs/ClaudeSubscriptionCompactionSettings"
         },
         "model": {
           "type": [

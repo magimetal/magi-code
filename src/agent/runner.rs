@@ -169,9 +169,6 @@ pub(crate) fn context_budget_for_selection(
         selection,
         selected_custom_provider,
     );
-    settings
-        .compaction
-        .apply_conversation_limit(&mut context_budget, &selection.provider);
     context_budget
 }
 

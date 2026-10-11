@@ -158,9 +158,10 @@ impl Provider for ClaudeSubscriptionProvider {
         .tokens;
         let ceiling = super::claude_subscription_prompt_limit(&request.model);
         if estimated_tokens > ceiling {
-            bail!(
-                "Claude CLI prompt is estimated at {estimated_tokens} tokens, exceeding its {ceiling}-token limit; compact the session, shorten the input, or use another provider; no CLI request was sent"
-            );
+            return Err(super::error::ProviderError::prompt_too_long(format!(
+                "Claude CLI prompt is estimated at {estimated_tokens} tokens, exceeding its {ceiling}-token limit; no CLI request was sent"
+            ))
+            .into());
         }
         let projection = ClaudeProjection::from_request(&request)?;
         let root = tempfile::tempdir().context("creating Claude request directory")?;
