@@ -742,8 +742,13 @@ fn maybe_append_lsp_diagnostics(
     }
 }
 
+pub(super) struct PendingToolCall {
+    pub(super) call: ToolCall,
+    pub(super) rejection: Option<String>,
+}
+
 pub(super) struct ToolLifecycleRun<'a, 'sink, 'session, 'run> {
-    pub(super) tool_calls: Vec<ToolCall>,
+    pub(super) tool_calls: Vec<PendingToolCall>,
     pub(super) tools: Option<&'run ToolRuntime>,
     pub(super) hooks: Option<&'run HookRuntime>,
     pub(super) herdr_reporter: Option<&'run HerdrReporter>,
@@ -769,11 +774,11 @@ fn herdr_tool_name(provider_name: &str) -> &'static str {
 
 pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyhow::Result<()> {
     let reject_control_batch = run.tool_calls.len() > 1
-        && run
-            .tool_calls
-            .iter()
-            .any(|call| call.name == tool_name::MAGI_CONTROL);
-    for (tool_index, call) in run.tool_calls.into_iter().enumerate() {
+        && run.tool_calls.iter().any(|pending| {
+            pending.rejection.is_none() && pending.call.name == tool_name::MAGI_CONTROL
+        });
+    for (tool_index, PendingToolCall { call, rejection }) in run.tool_calls.into_iter().enumerate()
+    {
         run.cancellation.check()?;
         run.turn_state.register_tool_call(&call)?;
         let call_payload = json!({"id":call.id,"name":call.name,"arguments":call.arguments});
@@ -804,13 +809,19 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
         if let Some(usage) = run.context_window_usage {
             dispatch_context = dispatch_context.with_context_window_usage(usage);
         }
-        let outcome = if reject_control_batch {
+        let provider_rejected = rejection.is_some();
+        let rejection = rejection.or_else(|| {
+            reject_control_batch.then(|| {
+                "magi_control must be called alone; no tools in this batch were executed"
+                    .to_string()
+            })
+        });
+        let outcome = if let Some(reason) = rejection {
             let result = ToolResult {
                 tool_name: call.name.clone(),
                 success: false,
-                content: "magi_control must be called alone; no tools in this batch were executed"
-                    .to_string(),
-                metadata: json!({"call_id": call.id.clone(), "batch_rejected": true}),
+                content: reason,
+                metadata: json!({"call_id": call.id.clone(), "batch_rejected": reject_control_batch, "provider_rejected": provider_rejected}),
                 display: ToolResultDisplay::default(),
             };
             run.session_persistence.record_required(

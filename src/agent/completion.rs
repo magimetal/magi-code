@@ -229,21 +229,24 @@ impl AgentSession {
 
     pub(super) fn run_tool_turn_and_maybe_emit_assistant_complete<'run, 'sink>(
         &self,
-        tool_calls: Vec<ToolCall>,
+        tool_calls: Vec<super::tool_lifecycle::PendingToolCall>,
         context_window_usage: crate::output::ContextWindowUsage,
         state: &mut PrintTurnState<'run>,
         run: &mut AgentRunRequest<'run, 'sink>,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<()> {
         let manual_compaction_request = (tool_calls.len() == 1
-            && tool_calls[0].name == crate::tools::contract::tool_name::MAGI_CONTROL
+            && tool_calls[0].rejection.is_none()
+            && tool_calls[0].call.name == crate::tools::contract::tool_name::MAGI_CONTROL
             && tool_calls[0]
+                .call
                 .arguments
                 .get("action")
                 .and_then(serde_json::Value::as_str)
                 == Some("compact"))
         .then(|| ManualCompactionRequest {
             context: tool_calls[0]
+                .call
                 .arguments
                 .get("context")
                 .and_then(serde_json::Value::as_str)
