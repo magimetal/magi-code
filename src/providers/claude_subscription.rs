@@ -22,6 +22,7 @@ use std::{
 
 const MAX_NATIVE_LINE: u64 = 1024 * 1024;
 const NATIVE_PROGRESS_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const CLAUDE_CLI_PROMPT: &str = include_str!("../../prompts/claude-cli.md");
 
 /// `cwd` is the host workspace; Claude CLI reports it as its working directory.
 pub(super) struct ClaudeSubscriptionProvider {
@@ -371,7 +372,7 @@ impl Provider for ClaudeSubscriptionProvider {
             ));
         }
         let _ = response.denied;
-        let mut events = parse_captured_sse(&response.body)?;
+        let events = parse_captured_sse(&response.body)?;
         let tool_boundary = completion.subtype == "error_max_turns"
             && events
                 .iter()
@@ -396,22 +397,31 @@ impl Provider for ClaudeSubscriptionProvider {
             .iter()
             .filter_map(|tool| tool.get("name").and_then(Value::as_str))
             .collect();
-        for event in &mut events {
-            match event {
-                ProviderEvent::ToolCall(call) => {
-                    call.name = host_tool_name(&call.name, &names)?.to_owned();
-                }
-                ProviderEvent::ResponseItem(item)
-                    if item.get("type").and_then(Value::as_str) == Some("function_call") =>
-                {
-                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
-                    item["name"] = json!(host_tool_name(name, &names)?);
-                }
-                _ => {}
-            }
-        }
         for event in events.into_iter().skip(streamed_events) {
             cancellation.check()?;
+            let event = match event {
+                ProviderEvent::ToolCall(mut call) => match host_tool_name(&call.name, &names) {
+                    Ok(name) => {
+                        call.name = name.to_owned();
+                        ProviderEvent::ToolCall(call)
+                    }
+                    Err(error) => ProviderEvent::ToolCallRejected {
+                        call,
+                        reason: error.to_string(),
+                    },
+                },
+                ProviderEvent::ResponseItem(mut item)
+                    if item.get("type").and_then(Value::as_str) == Some("function_call") =>
+                {
+                    item["claude_tool_name"] = item["name"].clone();
+                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+                    if let Ok(name) = host_tool_name(name, &names) {
+                        item["name"] = json!(name);
+                    }
+                    ProviderEvent::ResponseItem(item)
+                }
+                event => event,
+            };
             on_event(event)?;
         }
         Ok(())
