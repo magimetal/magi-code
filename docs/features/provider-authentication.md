@@ -83,15 +83,9 @@ The TUI's session input total includes uncached input, cache reads, and cache wr
 
 ### Claude subscription
 
-This provider uses your claude.ai subscription through the official Claude Agent SDK and your installed Claude Code CLI. It doesn't need an Anthropic API key. The separate `anthropic` provider still does.
+This provider uses your claude.ai subscription through installed Claude Code. It needs no separate Agent SDK package or Anthropic API key. The separate `anthropic` provider still requires an API key.
 
-Install Node.js 18 or newer, npm, and the pinned SDK:
-
-```sh
-npm install --global @anthropic-ai/claude-agent-sdk@0.3.293
-```
-
-Install Claude Code and run `claude auth login`. Opus 5.5 needs Claude Code 2.1.280 or newer. Then select `/model claude-subscription/claude-opus-5-5`, or launch with `--provider claude-subscription --model claude-opus-5-5`. Readiness runs `claude auth status --json` and expects a signed-in `claude.ai` account. Each generation checks the globally installed SDK version; missing or mismatched dependencies stop the request with setup instructions. Magi-code never installs dependencies, copies OAuth tokens, or uses `--bare`. To sign out, run `claude auth logout`.
+Install Claude Code and run `claude auth login`. Opus 5.5 needs Claude Code 2.1.280 or newer. Then select `/model claude-subscription/claude-opus-5-5`, or launch with `--provider claude-subscription --model claude-opus-5-5`. Readiness runs `claude auth status --json` and expects a signed-in `claude.ai` account. Magi-code never installs dependencies, copies OAuth tokens, or uses `--bare`. To sign out, run `claude auth logout`.
 
 Readiness checks and requests remove `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_FOUNDRY_API_KEY`, and the `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, and `CLAUDE_CODE_USE_FOUNDRY` backend selectors from the Claude child environment. The parent environment stays unchanged, so Anthropic API and Claude subscription models can be enabled together without sending an API key through the subscription provider.
 
@@ -99,29 +93,31 @@ Readiness checks and requests remove `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`
 
 Refreshing the catalog lists Anthropic models from models.dev, using their names and metadata. These are candidates. They aren't confirmed for your account, and the CLI and your plan decide what you can actually use. API token prices are left out. If a models.dev refresh fails and the CLI is ready, magi-code keeps showing the cached candidates. Loading from cache alone never runs the CLI or touches the network, but sending a request still requires a ready CLI.
 
-Claude subscription uses a 202,000-token input ceiling instead of published model windows. Model overrides cannot raise it. When Claude subscription also handles compaction, a configurable reserve reduces conversation capacity (default 16,384 reserved, 185,616 usable). `/settings` → **Agent settings** has separate Claude thresholds and a toggle requiring another compaction provider when disabled. Automatic compaction and context checks stay enabled. See [context limits](sessions-context-cache.md#handle-context-limits) for budgeting and recovery.
+Claude subscription normally uses a 202,000-token input ceiling. Explicit `claude-opus-4-6[1m]` selection uses 900,000, qualified with CLI 2.1.283 and a Max account; refresh the catalog to show this variant. No model is switched automatically. Model overrides can lower, not raise, these ceilings. When Claude subscription also compacts, the default 16,384-token reserve leaves 185,616 or 883,616 tokens respectively. `/settings` → **Agent settings** controls separate Claude thresholds and requires another compaction provider when Claude compaction is disabled. See [context limits](sessions-context-cache.md#handle-context-limits).
 
 #### How requests run
 
-Each request starts a Node sidecar, one SDK-managed Claude CLI process, and a temporary local relay. The relay lets exactly one request through to `https://api.anthropic.com/v1/messages` and refuses any further generations. It forwards the CLI's own authorization headers and keeps them in memory only. When you cancel, magi-code stops the sidecar, CLI, and inert MCP server in one process group. That cleanup is why this provider requires Unix. See [SDK runtime boundary and verification](claude-agent-sdk.md).
+Each request starts one installed CLI and a temporary local relay. The relay admits one generation to `https://api.anthropic.com/v1/messages` and refuses further generations. It forwards the CLI's own authorization headers in memory only. Cancellation stops the CLI and inert MCP server in one process group; this requires Unix. See [runtime boundary and verification](claude-subscription.md).
 
 Magi-code still runs tools, handles approvals, and owns session history and compaction. Claude sees the tool definitions and can request tool calls, but the CLI cannot execute them; magi-code does. Text, reasoning blocks and partial usage stream from the upstream response in order. Tool calls and the remaining response wait until the complete response, stop reason, token usage and CLI result have been validated. Signed thinking and redacted reasoning blocks remain intact during history replay.
 
-The relay supplies the complete ordered host conversation. SDK queries do not resume or persist Claude sessions. No mirrored transcript or private assistant-input replay protocol is used. SDK result `modelUsage` is not evidence of usable context capacity; the 202,000-token ceiling remains unchanged.
+An ordinary placeholder prompt starts the CLI. The relay replaces it with complete ordered host history and rejects unexpected request shapes rather than sending the placeholder. No mirrored transcript, persistent Claude session, or private assistant-input replay protocol is used. Native `modelUsage` metadata alone never raises capacity.
 
 Magi-code sets `CLAUDE_CODE_MAX_RETRIES=0` and `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1`. The relay remains the final protection against another generation, including CLI retries that ignore those settings. There is no automatic switch to API-key billing or another model after failure.
 
+Removing API-key overrides does not prevent subscription extra-usage charges. Existing account usage credits may be billed by Claude Code, including non-interactive requests. Magi-code does not enable credits or change your billing settings; check them before selecting an extended-context model. Subscription limits and model access still apply.
+
 The compiled `prompts/claude-cli.md` section is appended only for Claude subscription requests and requires tool names prefixed with `mcp__magi__`. A complete call with a missing prefix or a name outside the request's tool inventory never executes. Magi-code displays and records the rejection as a failed tool result, then returns it to Claude so the model can correct the call and continue. Transport failures and incomplete or invalid streams still stop the request.
 
-Reasoning levels other than default map to the SDK's `effort` option. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The relay respects your proxy environment settings.
+Reasoning levels other than default map to the CLI's `--effort` option. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The relay respects your proxy environment settings.
 
-Requests allow five minutes for startup and the first upstream or SDK progress. After progress begins, the configured inactivity timeout applies: **60 seconds for primary turns and compaction**, **120 seconds for subagents**, unless changed through `providers.streaming.semantic_progress_timeout_seconds` or `providers.streaming.subagent_semantic_progress_timeout_seconds` (1–600 seconds). Internal callers without an override use five minutes.
+Requests allow five minutes for startup and the first upstream or native progress. After progress begins, the configured inactivity timeout applies: **60 seconds for primary turns and compaction**, **120 seconds for subagents**, unless changed through `providers.streaming.semantic_progress_timeout_seconds` or `providers.streaming.subagent_semantic_progress_timeout_seconds` (1–600 seconds). Internal callers without an override use five minutes.
 
-Parsed upstream progress resets inactivity even when SDK output is delayed. This includes text, reasoning, tool arguments and usage; pings, arbitrary bytes and startup metadata do not reset it. Tool calls still wait for full validation. After upstream `message_stop`, the SDK has one fixed inactivity-timeout interval to finish; late progress cannot extend this finalization wait. A separate 30-minute overall limit bounds each generation, and each local socket write is bounded to five minutes. Timeouts stop the process group and relay. Accepted partial text remains in session history; incomplete tool calls are never released. No extra generation is admitted to recover a partial response.
+Parsed upstream progress resets inactivity even when CLI output is delayed. This includes text, reasoning, tool arguments and usage; pings, arbitrary bytes and startup metadata do not reset it. Tool calls still wait for full validation. After upstream `message_stop`, the CLI has one fixed inactivity-timeout interval to finish; late progress cannot extend this wait. A separate 30-minute overall limit bounds each generation, and each local socket write is bounded to five minutes. Timeouts stop the process group and relay. Accepted partial text remains durable; incomplete tool calls are never released. No extra generation is admitted to recover a partial response.
 
 Timeout and native-stream failure diagnostics capture the phase and timing before cleanup, including effective limits, ages of upstream and CLI progress, received bytes, payload bytes in fully forwarded chunks, HTTP status and completion flags. These help distinguish upstream inactivity, stalled forwarding and delayed CLI finalization. When a request is rejected, magi-code shows the HTTP status and a short error category. It never logs raw upstream responses, credential-bearing URLs or CLI stderr.
 
-The 202,000-token guard protects against observed CLI size rejections, including history replay failures. A model's advertised larger window does not establish that the installed CLI, account and replay path accept it; model metadata alone never raises this guard.
+The model-specific input guard protects against oversized requests. A model's advertised window does not establish that the installed CLI, account and replay path accept it. Token estimates can differ from provider usage; keep headroom and use host compaction on size rejection.
 
 ### Custom OpenAI-compatible providers
 

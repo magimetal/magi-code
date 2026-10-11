@@ -267,6 +267,18 @@ pub(super) fn claude_subscription_candidates(
         })
         .collect();
     let mut entries = enrich_with_models_dev_namespace(entries, value, "anthropic");
+    if let Some(mut entry) = entries
+        .iter()
+        .find(|entry| entry.model == "claude-opus-4-6")
+        .cloned()
+    {
+        entry.model = "claude-opus-4-6[1m]".into();
+        entry.id = format!("{provider}/{}", entry.model);
+        entry.display_name = Some("Claude Opus 4.6 (extended context)".into());
+        entry.context_window =
+            Some(crate::providers::claude_subscription_prompt_limit(&entry.model) as u64);
+        entries.push(entry);
+    }
     for entry in &mut entries {
         // API token prices do not represent subscription billing.
         entry.input_cost = None;

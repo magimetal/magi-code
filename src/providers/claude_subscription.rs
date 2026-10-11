@@ -1,4 +1,4 @@
-//! Claude Agent SDK subscription adapter. No host tools run inside Claude Code.
+//! Claude CLI subscription adapter. No host tools run inside Claude Code.
 use super::{
     Provider, ProviderEvent, ProviderRequest,
     anthropic::{AnthropicStreamParser, parse_captured_sse},
@@ -23,8 +23,6 @@ use std::{
 const MAX_NATIVE_LINE: u64 = 1024 * 1024;
 const NATIVE_PROGRESS_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const CLAUDE_CLI_PROMPT: &str = include_str!("../../prompts/claude-cli.md");
-const CLAUDE_SDK_SIDECAR: &str = include_str!("claude_sdk.mjs");
-const CLAUDE_SDK_SETUP: &str = "Claude Agent SDK unavailable; install Node.js 18+ and npm install -g @anthropic-ai/claude-agent-sdk@0.3.293";
 
 /// `cwd` is the host workspace; Claude CLI reports it as its working directory.
 pub(super) struct ClaudeSubscriptionProvider {
@@ -44,13 +42,6 @@ fn configure_subscription_auth(command: &mut Command) {
     ] {
         command.env_remove(key);
     }
-}
-
-fn sdk_command() -> Command {
-    let mut command = Command::new("node");
-    command.args(["--input-type=module", "--eval", CLAUDE_SDK_SIDECAR, "--"]);
-    configure_subscription_auth(&mut command);
-    command
 }
 
 fn claude_loopback_no_proxy(existing: &str) -> String {
@@ -165,7 +156,7 @@ impl Provider for ClaudeSubscriptionProvider {
             &request,
         )
         .tokens;
-        let ceiling = super::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS;
+        let ceiling = super::claude_subscription_prompt_limit(&request.model);
         if estimated_tokens > ceiling {
             bail!(
                 "Claude CLI prompt is estimated at {estimated_tokens} tokens, exceeding its {ceiling}-token limit; compact the session, shorten the input, or use another provider; no CLI request was sent"
@@ -174,40 +165,55 @@ impl Provider for ClaudeSubscriptionProvider {
         let projection = ClaudeProjection::from_request(&request)?;
         let root = tempfile::tempdir().context("creating Claude request directory")?;
         let manifest = root.path().join("tools.json");
-        let options = root.path().join("options.json");
+        let system = root.path().join("system.md");
+        let settings = root.path().join("settings.json");
+        std::fs::write(&system, &projection.system)?;
         std::fs::write(&manifest, serde_json::to_vec(&projection.manifest)?)?;
+        std::fs::write(
+            &settings,
+            serde_json::to_vec(&json!({"env": {
+                "CLAUDE_CODE_EXTRA_BODY": serde_json::to_string(&projection.extra_body)?
+            }}))?,
+        )?;
         let relay = ClaudeAdmission::start(cancellation, projection.messages)?;
         let executable = std::env::current_exe()?;
-        let mut sdk_options = json!({
-            "cwd": self.cwd,
-            "pathToClaudeCodeExecutable": claude_cli_program(),
-            "model": request.model,
-            "systemPrompt": projection.system,
-            "tools": [],
-            "skills": [],
-            "settingSources": [],
-            "strictMcpConfig": true,
-            "persistSession": false,
-            "includePartialMessages": true,
-            "maxTurns": 1,
-            "permissionMode": "dontAsk",
-            "mcpServers": {"magi": {"command": executable, "env": {
-                "MAGI_CLAUDE_INERT_MCP_INVENTORY": manifest
-            }}},
-            "settings": {"env": {
-                "CLAUDE_CODE_EXTRA_BODY": serde_json::to_string(&projection.extra_body)?
-            }}
-        });
-        if let Some(effort) = request.thinking_level.explicit_effort() {
-            sdk_options["effort"] = json!(effort);
-        }
-        std::fs::write(&options, serde_json::to_vec(&sdk_options)?)?;
+        let mcp = json!({"mcpServers": {"magi": {"command": executable, "env": {
+            "MAGI_CLAUDE_INERT_MCP_INVENTORY": manifest
+        }}}});
         let no_proxy = std::env::var("NO_PROXY")
             .or_else(|_| std::env::var("no_proxy"))
             .unwrap_or_default();
-        let mut command = sdk_command();
+        let mut command = Command::new(claude_cli_program());
         command
-            .arg(&options)
+            .args([
+                "-p",
+                "Continue the supplied conversation.",
+                "--model",
+                &request.model,
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--tools",
+                "",
+                "--system-prompt-file",
+            ])
+            .arg(&system)
+            .arg("--settings")
+            .arg(&settings)
+            .args([
+                "--setting-sources",
+                "",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+                "--max-turns",
+                "1",
+                "--permission-mode",
+                "dontAsk",
+                "--no-session-persistence",
+                "--mcp-config",
+                &mcp.to_string(),
+            ])
             .current_dir(&self.cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -222,12 +228,18 @@ impl Provider for ClaudeSubscriptionProvider {
             .env("ENABLE_TOOL_SEARCH", "false")
             .env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER", "off")
             .env_remove("CLAUDE_CODE_EXTRA_BODY");
+        configure_subscription_auth(&mut command);
+        if let Some(effort) = request.thinking_level.explicit_effort() {
+            command.args(["--effort", effort]);
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
-        let child = command.spawn().context(CLAUDE_SDK_SETUP)?;
+        let child = command
+            .spawn()
+            .context("Claude CLI not installed; install and sign in to Claude Code")?;
         let mut child = OwnedChild(Some(child));
         let stdout = child
             .0
@@ -368,9 +380,6 @@ impl Provider for ClaudeSubscriptionProvider {
             && events
                 .iter()
                 .any(|event| matches!(event, ProviderEvent::ToolCall(_)));
-        if completion.sdk_error && !(tool_boundary && completion.native_exit == Some(1)) {
-            bail!("Claude Agent SDK query failed; check Claude CLI version and login");
-        }
         if completion.is_error && !tool_boundary {
             return Err(claude_error_with_hint(
                 anyhow::anyhow!("Claude CLI returned an error; check Claude CLI version and login"),
@@ -379,12 +388,6 @@ impl Provider for ClaudeSubscriptionProvider {
         }
         if completion.subtype != "success" && !tool_boundary {
             bail!("Claude CLI did not complete successfully");
-        }
-        if !completion
-            .native_exit
-            .is_some_and(|code| code == 0 || (tool_boundary && code == 1))
-        {
-            bail!("Claude Agent SDK child exited unsuccessfully");
         }
         if !cleanup
             .status
@@ -673,8 +676,6 @@ struct NativeCompletion {
     stop: bool,
     subtype: String,
     is_error: bool,
-    sdk_error: bool,
-    native_exit: Option<i64>,
     error_hint: Option<&'static str>,
 }
 
@@ -691,24 +692,10 @@ fn run_native(
         stop: false,
         subtype: String::new(),
         is_error: false,
-        sdk_error: false,
-        native_exit: None,
         error_hint: None,
     };
     while let Some(event) = receive(receiver, cancellation, deadline, on_poll)? {
         match event.get("type").and_then(Value::as_str) {
-            Some("sdk_error") => {
-                if event.get("stage").and_then(Value::as_str) == Some("setup") {
-                    bail!(CLAUDE_SDK_SETUP);
-                }
-                completion.sdk_error = true;
-            }
-            Some("sdk_exit") => {
-                if completion.native_exit.is_some() {
-                    bail!("Claude Agent SDK returned multiple child exits");
-                }
-                completion.native_exit = event.get("code").and_then(Value::as_i64);
-            }
             Some("assistant") => {
                 if event.get("error").is_some() || event.pointer("/message/error").is_some() {
                     completion.is_error = true;

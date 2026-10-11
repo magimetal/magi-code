@@ -273,7 +273,7 @@ impl Default for ClaudeSubscriptionCompactionSettings {
             allow_compaction: true,
             reserve_tokens: 16_384,
             threshold_percent: Some(100),
-            threshold_tokens: Some(crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS as u64),
+            threshold_tokens: None,
         }
     }
 }
@@ -321,11 +321,6 @@ impl CompactionSettings {
         }
     }
 
-    pub(crate) fn claude_subscription_context_limit(&self) -> usize {
-        crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS
-            .saturating_sub(self.claude_subscription_compaction_reserve())
-    }
-
     pub(crate) fn apply_conversation_limit(
         &self,
         budget: &mut crate::context::ContextBudget,
@@ -334,7 +329,6 @@ impl CompactionSettings {
         if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
             budget.max_tokens = budget
                 .max_tokens
-                .min(crate::providers::CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS)
                 .saturating_sub(self.claude_subscription_compaction_reserve());
         }
     }
@@ -348,7 +342,7 @@ impl CompactionSettings {
             return self.auto.clone();
         }
         let subscription = &self.claude_subscription;
-        let ceiling = self.claude_subscription_context_limit().min(max_tokens) as u64;
+        let ceiling = max_tokens as u64;
         AutoCompactionSettings {
             enabled: true,
             threshold_percent: subscription.threshold_percent,

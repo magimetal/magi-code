@@ -42,8 +42,17 @@ pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";
 pub const CLAUDE_SUBSCRIPTION_PROVIDER: &str = "claude-subscription";
 
-/// Claude CLI prompt ceiling, independent of the selected model's context window.
+/// Conservative input ceiling for unqualified Claude CLI model selections.
 pub(crate) const CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS: usize = 202_000;
+
+/// Explicit extended-context route qualified with CLI 2.1.283 and 908,158 input
+/// tokens on a Max account. Aliases and published windows are not qualification.
+pub(crate) fn claude_subscription_prompt_limit(model: &str) -> usize {
+    match model {
+        "claude-opus-4-6[1m]" => 900_000,
+        _ => CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS,
+    }
+}
 
 /// Providers whose usage follows Anthropic semantics: `input_tokens` excludes cache reads/writes.
 pub(crate) fn reports_anthropic_usage(provider_id: &str) -> bool {

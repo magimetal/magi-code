@@ -121,7 +121,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         Boolean,
         s.compaction.claude_subscription.allow_compaction,
         "Allow claude-subscription models to compact. Off requires a Compaction model from another provider.",
-        subheading: "Claude subscription (202,000-token ceiling)"
+        subheading: "Claude subscription"
     );
     field!(
         0,
@@ -129,7 +129,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Compaction reserve (tokens)",
         Number,
         s.compaction.claude_subscription.reserve_tokens,
-        "1–201999; default 16384. Subtracted from 202000 when the compaction provider is claude-subscription."
+        "1–201999; default 16384. Subtracted from the selected model's input ceiling when Claude subscription also compacts."
     );
     field!(
         0,
@@ -145,7 +145,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Claude compact threshold (tokens)",
         Number,
         s.compaction.claude_subscription.threshold_tokens,
-        "Default 202000; capped at the reduced context limit. First token or percent threshold reached wins."
+        "Blank uses the reduced context limit. First token or percent threshold reached wins."
     );
     field!(
         0,

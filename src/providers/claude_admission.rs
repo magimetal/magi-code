@@ -51,7 +51,7 @@ pub(super) struct ClaudeAdmission {
 }
 
 impl ClaudeAdmission {
-    /// `host_messages`: magi's ordered history; replaces CLI's reordered replay. Empty = passthrough.
+    /// `host_messages` is the complete ordered host conversation, never a CLI session replay.
     pub(super) fn start(
         cancellation: &AgentCancellation,
         host_messages: Vec<serde_json::Value>,
@@ -321,10 +321,8 @@ fn upstream_error_diagnostic(status: u16, body: &[u8]) -> anyhow::Error {
     )
 }
 
-/// Claude CLI merges replayed `shouldQuery:false` user text into its final user message,
-/// reordering history -> prompt prefix changes every turn -> history never hits cache.
-/// Restore host order, keep CLI reminders first and CLI system messages last, and mark
-/// end of host history as a cache breakpoint. Any unexpected shape -> forward unchanged.
+/// Replace the CLI placeholder with ordered host history. Retain native reminders
+/// and cache boundaries; reject unexpected shapes before any upstream request.
 fn restore_host_conversation(
     payload: &[u8],
     host_messages: &[serde_json::Value],
@@ -526,7 +524,11 @@ fn serve(
             Err(_) => bail!("Claude relay request body read failed"),
         }
     }
-    let payload = restore_host_conversation(&payload, host_messages).unwrap_or(payload);
+    let payload = restore_host_conversation(&payload, host_messages)
+        .context("Claude request could not restore host conversation; no upstream request sent")?;
+    if payload.len() > MAX_REQUEST {
+        bail!("Claude restored request too large");
+    }
     state.lock().unwrap_or_else(|p| p.into_inner()).phase = "connecting upstream";
     headers.insert(
         reqwest::header::ACCEPT_ENCODING,

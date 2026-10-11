@@ -8,7 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
-- Run Claude subscription requests through the official Agent SDK with a pinned Node sidecar, replacing manual CLI history replay. Preserve one-generation relay enforcement, signed host history, tool validation, process-group cleanup, CLI-owned login and the 202,000-token ceiling. Requires Node.js 18+, npm and global `@anthropic-ai/claude-agent-sdk@0.3.293` (#885).
+- Simplify Claude subscription requests to installed CLI plus one-admission relay, without an SDK dependency or manual history replay. Preserve signed host history, tool validation, process-group cleanup and CLI-owned login. Qualify explicit `claude-opus-4-6[1m]` selection for a 900,000-token input ceiling; other selections retain 202,000. Default compaction thresholds follow the selected model's usable capacity (#885).
 
 ## [0.96.7] - 2026-10-11
 

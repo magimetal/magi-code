@@ -381,7 +381,7 @@
         "threshold_tokens": {
           "type": ["integer", "null"],
           "format": "uint64",
-          "default": 202000,
+          "default": null,
           "minimum": 0
         }
       }
