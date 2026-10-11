@@ -45,11 +45,12 @@ pub const CLAUDE_SUBSCRIPTION_PROVIDER: &str = "claude-subscription";
 /// Conservative input ceiling for unqualified Claude CLI model selections.
 pub(crate) const CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS: usize = 202_000;
 
-/// Explicit extended-context route qualified with CLI 2.1.283 and 908,158 input
-/// tokens on a Max account. Aliases and published windows are not qualification.
+/// Explicit routes qualified with CLI 2.1.283 on a Max account; see
+/// docs/features/claude-subscription.md. Metadata alone never raises capacity.
 pub(crate) fn claude_subscription_prompt_limit(model: &str) -> usize {
     match model {
         "claude-opus-4-6[1m]" => 900_000,
+        "claude-opus-5-5[1m]" | "claude-fable-5-1[1m]" => 850_000,
         _ => CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS,
     }
 }

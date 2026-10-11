@@ -36,16 +36,36 @@ Native lines are capped at 1 MiB and cross a bounded 16-message channel. Startup
 
 | Explicit model selection | Estimated input ceiling | Default conversation capacity |
 | --- | ---: | ---: |
+| `claude-opus-5-5[1m]` | 850,000 | 833,616 |
+| `claude-fable-5-1[1m]` | 850,000 | 833,616 |
 | `claude-opus-4-6[1m]` | 900,000 | 883,616 |
 | All other selections, including aliases | 202,000 | 185,616 |
 
-The 16,384-token difference reserves room for host compaction when Claude subscription also compacts. Null token thresholds follow the selected usable capacity; explicit lower thresholds and model overrides still apply. Catalog windows and native `modelUsage` cannot raise these limits. Refresh the catalog to show the qualified extended-context variant, or select it explicitly. No suffix is added automatically.
+The 16,384-token difference reserves room for host compaction when Claude subscription also compacts. Null token thresholds follow the selected usable capacity; explicit lower thresholds and model overrides still apply. Catalog windows and native `modelUsage` cannot raise these limits. Refresh the catalog to show qualified extended-context variants, or select one explicitly. No suffix is added automatically.
 
 The explicit suffix matters when `ANTHROPIC_BASE_URL` points at a relay: native gateway defaults can differ from direct subscription defaults. See [Claude model configuration](https://code.claude.com/docs/en/model-config). Account entitlements still decide acceptance. Estimates are not provider token counts; token-dense input can exceed them substantially. Keep headroom. Oversize rejection uses host compaction, not a hidden model or billing fallback.
 
 ## Native observations
 
 Observed on macOS with installed CLI **2.1.283** and a Claude Max account, using isolated host settings and workspace directories. No credentials were copied. Synthetic histories contained complete prior user/assistant turns and markers at separated positions.
+
+### Opus 5.5 and Fable 5.1
+
+Both unsuffixed selections completed a small one-write host-tool round trip: Opus 5.5 in 3.709 seconds and Fable 5.1 in 3.361 seconds. Explicit `[1m]` selections then used complete synthetic prior turns through the same host projection and one-admission relay:
+
+| Selection | Successful observation |
+| --- | --- |
+| `claude-opus-5-5[1m]` | Three separated markers recovered at **868,895** input tokens (32.072s). A later turn wrote all markers once and completed fresh-query continuation, at **868,984** and **869,106** input tokens (9.502s total). |
+| `claude-fable-5-1[1m]` | Wrote all three markers once and completed fresh-query continuation, at **868,951** and **869,073** input tokens (38.354s total). Signed thinking preceded the durable function call and host tool events. |
+
+Failed observations remain part of qualification:
+
+- Fable's first large recall and a later approximately 911K-input attempt caused the CLI to request two additional generations. The relay refused both and failed the runs without releasing tools. Native metadata from the latter named canonical `claude-fable-5-1`, reported a 1M window and zero output tokens; that is not a successful 1M workflow.
+- Opus's approximately 911K-input attempt and a later small replay received HTTP 429. The user confirmed the subscription's five-hour limit and stopped further live validation.
+
+The newer models therefore use **850K**, below their successful approximately 869K observations. Near-1M capacity and further model-specific compaction/cancellation runs remain unqualified. The native model-identity probe was a temporary pass-through script that recorded only model/usage metadata, not prompts, reasoning or credentials. Its list-price `costUSD` field does not establish subscription charges. No billing settings were changed or usage credits enabled.
+
+### Earlier Opus 4.6 and shared lifecycle observations
 
 | Workflow | Observation |
 | --- | --- |
