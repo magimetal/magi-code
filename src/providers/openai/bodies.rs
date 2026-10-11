@@ -552,6 +552,7 @@ fn sanitize_codex_replayed_response_item(item: &Value) -> Value {
     {
         fields.remove("id");
         fields.remove("status");
+        fields.remove("claude_tool_name");
     }
     mark_assistant_response_message(&mut item);
     item
@@ -566,6 +567,7 @@ fn sanitize_custom_stateless_response_item(item: &Value) -> Value {
     {
         fields.remove("id");
         fields.remove("status");
+        fields.remove("claude_tool_name");
     }
     mark_assistant_response_message(&mut item);
     item

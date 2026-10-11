@@ -1,10 +1,12 @@
 //! Claude CLI request projection. The host's current conversation, not native session
 //! persistence, is the source of truth after edits and compaction.
-use super::{ProviderRequest, anthropic::anthropic_messages_body_with_cache_ttl};
+use super::{
+    ProviderConversationItem, ProviderRequest, anthropic::anthropic_messages_body_with_cache_ttl,
+};
 use crate::thinking::ThinkingLevel;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const TOOL_PREFIX: &str = "mcp__magi__";
 
@@ -24,11 +26,24 @@ impl ClaudeProjection {
             None,
             ThinkingLevel::Default,
         );
-        let system = body
+        let mut system = body
             .get("system")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
+        system.push_str("\n\n");
+        system.push_str(super::claude_subscription::CLAUDE_CLI_PROMPT.trim());
+        // Preserve native names, including rejected calls, across host replay.
+        let native_tool_names: HashMap<&str, &str> = request
+            .conversation_items_iter()
+            .filter_map(|item| match item {
+                ProviderConversationItem::ResponseItem(item) => Some((
+                    item.get("call_id")?.as_str()?,
+                    item.get("claude_tool_name")?.as_str()?,
+                )),
+                _ => None,
+            })
+            .collect();
         let messages = body
             .get("messages")
             .and_then(Value::as_array)
@@ -62,6 +77,14 @@ impl ClaudeProjection {
             });
             for block in &mut content {
                 if block.get("type").and_then(Value::as_str) == Some("tool_use") {
+                    if let Some(name) = block
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .and_then(|id| native_tool_names.get(id))
+                    {
+                        block["name"] = json!(name);
+                        continue;
+                    }
                     let name = block
                         .get("name")
                         .and_then(Value::as_str)

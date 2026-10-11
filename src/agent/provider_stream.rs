@@ -3,14 +3,13 @@ use context_projection::ContextProjectionTracker;
 
 use super::{
     AgentOutputSink, AgentRunOutput, session_persistence::SessionPersistence,
-    turn_state::AgentTurnState, util::AssistantChunkBatch,
+    tool_lifecycle::PendingToolCall, turn_state::AgentTurnState, util::AssistantChunkBatch,
 };
 use crate::{
     cancellation::{AgentCancellation, AgentRunCanceled, is_run_canceled},
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text, sanitize_display_text},
     providers::{
-        Provider, ProviderEvent, ProviderRequest, ReasoningSummary, ToolCall, Usage,
-        UsageObservation,
+        Provider, ProviderEvent, ProviderRequest, ReasoningSummary, Usage, UsageObservation,
         error::{ProviderStreamTrace, incomplete_stream_error, provider_stream_trace_from_error},
     },
     sessions::SessionEventKind,
@@ -55,7 +54,7 @@ pub(super) struct ProviderEventCollector<'a, 'sink, 'run> {
 }
 
 pub(super) struct ProviderStreamResult {
-    pub(super) tool_calls: Vec<ToolCall>,
+    pub(super) tool_calls: Vec<PendingToolCall>,
     pub(super) reasoning_summaries: Vec<String>,
     pub(super) provider_input_tokens: Option<usize>,
 }
@@ -539,7 +538,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         provider_summary,
                     )?;
                 }
-                ProviderEvent::ToolCall(call) => {
+                event @ (ProviderEvent::ToolCall(_) | ProviderEvent::ToolCallRejected { .. }) => {
                     if let Some(event) = projection_tracker.force_event_if_changed()
                         && let Some(sink) = collector.output_sink.as_deref_mut()
                         && let Err(error) = sink.output_event(event)
@@ -551,7 +550,12 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                         }
                         return Err(error);
                     }
-                    tool_calls.push(call);
+                    let (call, rejection) = match event {
+                        ProviderEvent::ToolCall(call) => (call, None),
+                        ProviderEvent::ToolCallRejected { call, reason } => (call, Some(reason)),
+                        _ => unreachable!("matched tool call event"),
+                    };
+                    tool_calls.push(PendingToolCall { call, rejection });
                 }
                 ProviderEvent::ResponseItem(item) => {
                     if item.get("type").and_then(serde_json::Value::as_str) == Some("function_call")

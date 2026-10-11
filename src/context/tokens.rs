@@ -133,6 +133,16 @@ pub(crate) fn project_provider_request_input_tokens(
             };
         projection.tokens = projection.tokens.saturating_add(tool_tokens);
     }
+    if provider_id == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+        projection.tokens = projection.tokens.saturating_add(
+            project_text_tokens(
+                provider_id,
+                &request.model,
+                crate::providers::claude_subscription::CLAUDE_CLI_PROMPT,
+            )
+            .tokens,
+        );
+    }
     projection
 }
 

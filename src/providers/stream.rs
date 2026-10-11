@@ -71,6 +71,11 @@ pub enum ProviderEvent {
     ReasoningSummaryComplete(String),
     ReasoningSummaryCompleteIdentified(ReasoningSummary),
     ToolCall(ToolCall),
+    /// Complete provider call rejected before dispatch; return its error as a tool result.
+    ToolCallRejected {
+        call: ToolCall,
+        reason: String,
+    },
     ResponseItem(Value),
     Usage(Usage),
     UsagePartial(Usage),
@@ -87,6 +92,7 @@ pub(crate) fn is_semantic_progress_event(event: &ProviderEvent) -> bool {
         | ProviderEvent::ReasoningSummaryComplete(_)
         | ProviderEvent::ReasoningSummaryCompleteIdentified(_)
         | ProviderEvent::ToolCall(_)
+        | ProviderEvent::ToolCallRejected { .. }
         | ProviderEvent::Usage(_)
         | ProviderEvent::UsagePartial(_)
         | ProviderEvent::UsageObserved(_)
