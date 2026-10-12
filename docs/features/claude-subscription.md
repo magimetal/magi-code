@@ -34,14 +34,13 @@ Native lines are capped at 1 MiB and cross a bounded 16-message channel. Startup
 
 ## Context capacity
 
-| Explicit model selection | Estimated input ceiling |
+| Explicit model selection | Input ceiling |
 | --- | ---: |
-| `claude-opus-5-5[1m]` | 850,000 |
-| `claude-fable-5-1[1m]` | 850,000 |
-| `claude-opus-4-6[1m]` | 900,000 |
+| Opus 4.6 and newer with `[1m]`, including `claude-opus-5-5[1m]` | 1,000,000 |
+| Fable 5 and newer with `[1m]`, including `claude-fable-5[1m]` and `claude-fable-5-1[1m]` | 1,000,000 |
 | All other selections, including aliases | 202,000 |
 
-Compaction uses the same settings, context reserve, model inheritance and prompt-border display as every other provider. Defaults are an 80% automatic trigger and four compactions per run; no separate Claude controls or required alternative model. Catalog windows and native `modelUsage` cannot raise transport limits. Refresh the catalog to show qualified extended-context variants, or select one explicitly. No suffix is added automatically.
+Compaction uses the same settings, context reserve, model inheritance and prompt-border display as every other provider. Defaults are an 80% automatic trigger and four compactions per run; no separate Claude controls or required alternative model. Catalog windows and native `modelUsage` cannot raise transport limits. Refresh the catalog to show extended-context variants of eligible listed models, or select one explicitly. No suffix is added automatically.
 
 The explicit suffix matters when `ANTHROPIC_BASE_URL` points at a relay: native gateway defaults can differ from direct subscription defaults. See [Claude model configuration](https://code.claude.com/docs/en/model-config). Account entitlements still decide acceptance. Estimates are not provider token counts; token-dense input can exceed them substantially. Keep headroom. Oversize rejection uses host compaction, not a hidden model or billing fallback.
 
@@ -58,12 +57,12 @@ Both unsuffixed selections completed a small one-write host-tool round trip: Opu
 | `claude-opus-5-5[1m]` | Three separated markers recovered at **868,895** input tokens (32.072s). A later turn wrote all markers once and completed fresh-query continuation, at **868,984** and **869,106** input tokens (9.502s total). |
 | `claude-fable-5-1[1m]` | Wrote all three markers once and completed fresh-query continuation, at **868,951** and **869,073** input tokens (38.354s total). Signed thinking preceded the durable function call and host tool events. |
 
-Failed observations remain part of qualification:
+Failed observations remain part of the verification record:
 
 - Fable's first large recall and a later approximately 911K-input attempt caused the CLI to request two additional generations. The relay refused both and failed the runs without releasing tools. Native metadata from the latter named canonical `claude-fable-5-1`, reported a 1M window and zero output tokens; that is not a successful 1M workflow.
 - Opus's approximately 911K-input attempt and a later small replay received HTTP 429. The user confirmed the subscription's five-hour limit and stopped further live validation.
 
-The newer models therefore use **850K**, below their successful approximately 869K observations. Near-1M capacity and further model-specific compaction/cancellation runs remain unqualified. The native model-identity probe was a temporary pass-through script that recorded only model/usage metadata, not prompts, reasoning or credentials. Its list-price `costUSD` field does not establish subscription charges. No billing settings were changed or usage credits enabled.
+The configured one-million-token ceiling is a model policy, not a measured successful full-window workflow. Near-1M capacity and further model-specific compaction/cancellation runs remain unverified. The native model-identity probe was a temporary pass-through script that recorded only model/usage metadata, not prompts, reasoning or credentials. Its list-price `costUSD` field does not establish subscription charges. No billing settings were changed or usage credits enabled.
 
 ### Earlier Opus 4.6 and shared lifecycle observations
 
@@ -80,7 +79,7 @@ The newer models therefore use **850K**, below their successful approximately 86
 | Forced native failure | Killing CLI after first delta retained durable partial failure; both observed descendants exited, no tool released |
 | Controlled HTTP failures | Direct CLI made one request for local 401 and 429 responses, but two for truncated SSE despite retry flags; all returned error results and exit 1 |
 
-These observations qualify the explicit model's larger input policy, not every account, runtime version or model. The rate-limited run did not complete automatically; subsequent reopened continuation succeeded. Controlled HTTP failures are local simulations, not live authentication or quota failures. Account billing attribution was not independently measured.
+These observations cover the explicit model's larger input workflow, not every account, runtime version or model, and do not establish successful full-window use. The rate-limited run did not complete automatically; subsequent reopened continuation succeeded. Controlled HTTP failures are local simulations, not live authentication or quota failures. Account billing attribution was not independently measured.
 
 ## Why direct CLI, not an SDK sidecar
 

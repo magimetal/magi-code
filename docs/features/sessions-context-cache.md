@@ -86,7 +86,7 @@ Budget resolution starts with global/default context settings, uses cached model
 
 Claude subscription uses the same `agent.compaction.auto` settings as every other provider: enabled by default, an 80% trigger, and at most four automatic compactions per run. `/compact` and automatic compaction inherit the active model unless both `agent.compaction.provider` and `.model` select another one. There is no separate Claude compaction policy or required alternative provider. Context checks honor `agent.context.enabled`; the shared `reserve_tokens` applies to hard-budget checks, not a separate displayed capacity.
 
-Claude subscription retains transport input ceilings: 202,000 normally, 850,000 for explicit `claude-opus-5-5[1m]` or `claude-fable-5-1[1m]`, and 900,000 for `claude-opus-4-6[1m]`. Catalog metadata cannot raise these limits; lower model overrides still apply. The prompt border and `magi_control` use the selected model maximum and shared compaction threshold, without provider-specific display logic.
+Claude subscription retains transport input ceilings: 202,000 normally and 1,000,000 for explicit `[1m]` selections of Opus 4.6 and newer or Fable 5 and newer. Catalog metadata cannot raise these limits; lower model overrides still apply. The prompt border and `magi_control` use the selected model maximum and shared compaction threshold, without provider-specific display logic.
 
 Provider input-limit rejection uses shared recovery: eligible persisted runs compact once and resume with saved input and completed tool work retained. A repeated rejection stops the run. If compaction itself cannot fit, session history is not replaced. Estimates can differ from actual usage; leave headroom for provider-added content and request growth.
 

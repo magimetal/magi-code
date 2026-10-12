@@ -267,20 +267,25 @@ pub(super) fn claude_subscription_candidates(
         })
         .collect();
     let mut entries = enrich_with_models_dev_namespace(entries, value, "anthropic");
-    for (model, display_name) in [
-        ("claude-opus-4-6", "Claude Opus 4.6"),
-        ("claude-opus-5-5", "Claude Opus 5.5"),
-        ("claude-fable-5-1", "Claude Fable 5.1"),
-    ] {
-        if let Some(mut entry) = entries.iter().find(|entry| entry.model == model).cloned() {
-            entry.model = format!("{model}[1m]");
-            entry.id = format!("{provider}/{}", entry.model);
-            entry.display_name = Some(format!("{display_name} (extended context)"));
-            entry.context_window =
-                Some(crate::providers::claude_subscription_prompt_limit(&entry.model) as u64);
-            entries.push(entry);
-        }
-    }
+    let extended_entries = entries
+        .iter()
+        .filter(|entry| {
+            crate::providers::claude_subscription_supports_extended_context(&entry.model)
+        })
+        .map(|entry| {
+            let mut extended = entry.clone();
+            extended.model = format!("{}[1m]", entry.model);
+            extended.id = format!("{provider}/{}", extended.model);
+            extended.display_name = Some(format!(
+                "{} (extended context)",
+                entry.display_name.as_deref().unwrap_or(&entry.model)
+            ));
+            extended.context_window =
+                Some(crate::providers::claude_subscription_prompt_limit(&extended.model) as u64);
+            extended
+        })
+        .collect::<Vec<_>>();
+    entries.extend(extended_entries);
     for entry in &mut entries {
         // API token prices do not represent subscription billing.
         entry.input_cost = None;

@@ -15,6 +15,8 @@ use std::path::PathBuf;
 pub(super) const CACHE_SCHEMA_VERSION: u32 = 9;
 pub(super) const ENRICHMENT_VERSION: u32 = 3;
 const ANTHROPIC_ENRICHMENT_VERSION: u32 = 4;
+// Version 4 refreshes Claude subscription variants and their one-million-token windows.
+const CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub(super) struct CatalogCacheFingerprint {
@@ -56,10 +58,12 @@ pub(crate) fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<Path
 
 pub(super) fn built_in_catalog_cache_fingerprint(provider: &str) -> CatalogCacheFingerprint {
     CatalogCacheFingerprint {
-        enrichment_version: Some(if provider == crate::providers::ANTHROPIC_PROVIDER {
-            ANTHROPIC_ENRICHMENT_VERSION
-        } else {
-            ENRICHMENT_VERSION
+        enrichment_version: Some(match provider {
+            crate::providers::ANTHROPIC_PROVIDER => ANTHROPIC_ENRICHMENT_VERSION,
+            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER => {
+                CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION
+            }
+            _ => ENRICHMENT_VERSION,
         }),
         codex_client_version: (provider == crate::providers::OPENAI_CODEX_PROVIDER)
             .then(|| crate::providers::CODEX_MODEL_CATALOG_CLIENT_VERSION.to_string()),

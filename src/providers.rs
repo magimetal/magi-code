@@ -42,16 +42,45 @@ pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
 pub const ANTHROPIC_PROVIDER: &str = "anthropic";
 pub const CLAUDE_SUBSCRIPTION_PROVIDER: &str = "claude-subscription";
 
-/// Conservative input ceiling for unqualified Claude CLI model selections.
+/// Conservative input ceiling for Claude CLI selections without extended context.
 pub(crate) const CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS: usize = 202_000;
 
-/// Explicit routes qualified with CLI 2.1.283 on a Max account; see
-/// docs/features/claude-subscription.md. Metadata alone never raises capacity.
+/// Versioned Opus 4.6+ and Fable 5+ models support explicit extended context.
+pub(crate) fn claude_subscription_supports_extended_context(model: &str) -> bool {
+    let (version, minimum) = if let Some(version) = model.strip_prefix("claude-opus-") {
+        (version, (4, 6))
+    } else if let Some(version) = model.strip_prefix("claude-fable-") {
+        (version, (5, 0))
+    } else {
+        return false;
+    };
+    let mut components = version.split('-');
+    let Some(major) = components
+        .next()
+        .and_then(|value| value.parse::<u32>().ok())
+    else {
+        return false;
+    };
+    let minor = match components.next() {
+        Some(value) => match value.parse::<u32>() {
+            Ok(minor) => minor,
+            Err(_) => return false,
+        },
+        None => 0,
+    };
+    (major, minor) >= minimum
+        && components.all(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Explicit eligible `[1m]` selections use a one-million-token input ceiling.
 pub(crate) fn claude_subscription_prompt_limit(model: &str) -> usize {
-    match model {
-        "claude-opus-4-6[1m]" => 900_000,
-        "claude-opus-5-5[1m]" | "claude-fable-5-1[1m]" => 850_000,
-        _ => CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS,
+    if model
+        .strip_suffix("[1m]")
+        .is_some_and(claude_subscription_supports_extended_context)
+    {
+        1_000_000
+    } else {
+        CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS
     }
 }
 

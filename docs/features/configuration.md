@@ -236,7 +236,7 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 | `agent.compaction.auto.max_compactions_per_run` | Default `4`; `1..=255` sets a finite primary/child run limit; `0` removes only this count cap, not provider/tool/context/cancellation bounds. |
 
 
-All providers, including Claude subscription, use the same automatic compaction settings and active-model inheritance. Choose a different compaction model only when needed; it is never required for Claude subscription. Context checks and reserve use `agent.context`; `Current Ctx` and `Auto` display the shared policy. Claude subscription still enforces its qualified model input ceiling. See [context limits](sessions-context-cache.md#handle-context-limits).
+All providers, including Claude subscription, use the same automatic compaction settings and active-model inheritance. Choose a different compaction model only when needed; it is never required for Claude subscription. Context checks and reserve use `agent.context`; `Current Ctx` and `Auto` display the shared policy. Claude subscription still enforces its model input ceiling. See [context limits](sessions-context-cache.md#handle-context-limits).
 
 ```json
 {
