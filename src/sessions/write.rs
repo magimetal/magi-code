@@ -603,7 +603,13 @@ fn ensure_directory(path: &Path) -> anyhow::Result<()> {
 
 fn ensure_directory_or_create(path: &Path) -> anyhow::Result<()> {
     if !path.exists() {
-        fs::create_dir(path)?;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(super::store::SESSION_ROOT_MODE);
+        }
+        builder.create(path)?;
         if let Some(parent) = path.parent() {
             sync_session_parent_dir(parent)?;
         }

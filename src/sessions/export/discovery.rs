@@ -245,11 +245,11 @@ pub(super) fn collect_history(
     if !history_parent_exists {
         return Ok(discovered);
     }
-    if validate_session_root(&history_parent).is_err() {
+    if let Err(error) = validate_session_root(&history_parent) {
         return history_failure(
             fatal,
             &mut manifest.warnings,
-            format!("session {session_id} history is unsafe"),
+            format!("session {session_id} history is unsafe: {error}"),
         );
     }
     let history_root = history_parent.join(session_id);
