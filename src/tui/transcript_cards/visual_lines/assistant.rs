@@ -126,9 +126,7 @@ fn assistant_code_gutter_width(spans: &[AssistantVisualSpan]) -> u16 {
     )
 }
 
-pub(super) fn display_width_to_u16(width: usize) -> u16 {
-    width.min(usize::from(u16::MAX)) as u16
-}
+pub(super) use crate::tui::transcript::usize_to_u16_saturating as display_width_to_u16;
 
 pub(super) fn wide_body_line(
     content_spans: Vec<Span<'static>>,

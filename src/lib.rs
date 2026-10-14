@@ -2,6 +2,7 @@ mod agent;
 mod appearance;
 mod auth;
 mod bash_mode;
+mod browser;
 mod cancellation;
 mod checkpoints;
 mod cli;

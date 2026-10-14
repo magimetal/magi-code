@@ -107,9 +107,11 @@ const OAUTH_REDIRECT_HELP: &str =
     "copy the url you are redirected back to so you can paste it below";
 
 fn oauth_help_height(width: u16) -> u16 {
-    Paragraph::new(OAUTH_REDIRECT_HELP)
-        .wrap(Wrap { trim: false })
-        .line_count(width.max(1)) as u16
+    super::super::usize_to_u16_saturating(
+        Paragraph::new(OAUTH_REDIRECT_HELP)
+            .wrap(Wrap { trim: false })
+            .line_count(width.max(1)),
+    )
 }
 
 fn oauth_button_areas(text_area: Rect) -> Option<[Rect; 2]> {

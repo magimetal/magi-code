@@ -585,11 +585,15 @@ impl SettingsEditor {
         match key.code {
             KeyCode::Esc => self.choice_picker = None,
             KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
-            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.choices.len() - 1),
+            KeyCode::Down => {
+                picker.selected = (picker.selected + 1).min(picker.choices.len().saturating_sub(1));
+            }
             KeyCode::Home => picker.selected = 0,
-            KeyCode::End => picker.selected = picker.choices.len() - 1,
+            KeyCode::End => picker.selected = picker.choices.len().saturating_sub(1),
             KeyCode::Enter => {
-                let value = picker.choices[picker.selected];
+                let Some(&value) = picker.choices.get(picker.selected) else {
+                    return;
+                };
                 self.fields[picker.field_index].value = if value == "default" {
                     Value::Null
                 } else {
@@ -617,11 +621,15 @@ impl SettingsEditor {
         match key.code {
             KeyCode::Esc => self.multi_choice_picker = None,
             KeyCode::Up => picker.selected = picker.selected.saturating_sub(1),
-            KeyCode::Down => picker.selected = (picker.selected + 1).min(picker.choices.len() - 1),
+            KeyCode::Down => {
+                picker.selected = (picker.selected + 1).min(picker.choices.len().saturating_sub(1));
+            }
             KeyCode::Home => picker.selected = 0,
-            KeyCode::End => picker.selected = picker.choices.len() - 1,
+            KeyCode::End => picker.selected = picker.choices.len().saturating_sub(1),
             KeyCode::Enter | KeyCode::Char(' ') => {
-                let choice = picker.choices[picker.selected];
+                let Some(&choice) = picker.choices.get(picker.selected) else {
+                    return;
+                };
                 let values = self.fields[picker.field_index]
                     .value
                     .as_array_mut()

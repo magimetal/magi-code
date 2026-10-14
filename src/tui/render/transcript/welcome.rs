@@ -169,11 +169,13 @@ fn draw_welcome_body(frame: &mut Frame<'_>, area: Rect, state: &MissionControlSt
         };
         let mut lines = welcome_lines(width, compact, welcome_height, state);
         let height = if state.transcript_only_layout {
-            Paragraph::new(lines.clone())
-                .wrap(Wrap { trim: true })
-                .line_count(width) as u16
+            crate::tui::transcript::usize_to_u16_saturating(
+                Paragraph::new(lines.clone())
+                    .wrap(Wrap { trim: true })
+                    .line_count(width),
+            )
         } else {
-            lines.len() as u16
+            crate::tui::transcript::usize_to_u16_saturating(lines.len())
         }
         .min(welcome_height);
         let logo_height = if compact { 1 } else { LOGO.len() as u16 };

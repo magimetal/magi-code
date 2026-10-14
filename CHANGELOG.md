@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Open OAuth URLs outside the Mission Control UI thread, retain launch errors, and prevent overlapping browser launches. Share HTTP(S) URL validation with `mcp login`.
+- Preserve activity-delivery errors when the UI event queue is full, and block `/update` while additional background writes or clipboard work remain pending.
+- Saturate terminal geometry conversions to prevent large row counts from wrapping. Replace unchecked UI lookups with explicit state handling.
+
 ## [0.97.2] - 2026-10-14
 
 ### Fixed

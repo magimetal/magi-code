@@ -1,4 +1,4 @@
-use super::DiffPage;
+use super::{DiffFocus, DiffPage};
 use crate::{
     diff_review::{ReviewComment, ReviewFileChange, ReviewLineKind, ReviewSide},
     output::sanitize_display_text,
@@ -51,7 +51,8 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
         } else {
             ["Files", "Original", "Diff (old → new)"][index].to_owned()
         };
-        let border_style = theme.border(!state.is_prompt_focused() && page.focus == index + 1);
+        let border_style =
+            theme.border(!state.is_prompt_focused() && page.focus == DiffFocus::from_column(index));
         frame.render_widget(
             Block::default()
                 .borders(Borders::ALL)
@@ -168,7 +169,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
                     Some(text),
                     (marker, format!("{:>original_digits$} ", index + 1)),
                     display.removed[index].then_some(DisplayRole::DiffRemoved),
-                    page.focus == 2 && index == page.original_row,
+                    page.focus == DiffFocus::Original && index == page.original_row,
                 )
             })
             .collect();
@@ -215,7 +216,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
                         ),
                     ),
                     role,
-                    page.focus == 3 && index == page.diff_row,
+                    page.focus == DiffFocus::Diff && index == page.diff_row,
                 )
             })
             .collect();
@@ -328,7 +329,7 @@ fn comment_style(theme: MissionControlTheme, comment: &ReviewComment) -> ratatui
 }
 
 pub(super) fn marker_width(page: &DiffPage, pane: usize) -> usize {
-    let has_marker = page.focus == pane
+    let has_marker = page.focus.pane() == pane
         || page.snapshot.as_ref().is_some_and(|snapshot| {
             snapshot.files.get(page.selected).is_some_and(|file| {
                 snapshot.comments.iter().any(|comment| {
@@ -370,7 +371,7 @@ fn line_marker(
     };
     let reserve_marker = marker_width(page, pane) > 0;
     Span::styled(
-        if page.focus == pane && row == selected_row {
+        if page.focus.pane() == pane && row == selected_row {
             "[+]"
         } else if reserve_marker {
             "   "

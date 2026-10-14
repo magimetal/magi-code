@@ -545,6 +545,7 @@ impl MissionControlApp {
             || self.system_prompt.is_pending()
             || self.footer_git_branch_worker.is_some()
             || self.preference_save_worker.is_some()
+            || self.browser_open_worker.is_some()
             || self.side.is_pending()
             || state.images.borrow().is_pending()
         {

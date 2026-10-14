@@ -138,6 +138,7 @@ pub(super) struct WorkerOutcomeState {
     worker_id: u64,
     final_event: Mutex<Option<WorkerFinalEvent>>,
     completion_delivery: AtomicU8,
+    first_activity_delivery_error: Mutex<Option<String>>,
     pub(crate) usage: Arc<Mutex<super::session_usage::SessionUsageLedger>>,
 }
 const COMPLETION_DELIVERY_PENDING: u8 = 0;
@@ -152,6 +153,7 @@ impl Default for WorkerOutcomeState {
             worker_id: NEXT_WORKER_ID.fetch_add(1, Ordering::Relaxed),
             final_event: Mutex::new(None),
             completion_delivery: AtomicU8::new(COMPLETION_DELIVERY_PENDING),
+            first_activity_delivery_error: Mutex::new(None),
             usage: Default::default(),
         }
     }
@@ -225,6 +227,22 @@ impl WorkerOutcomeState {
 
     pub(super) fn completion_delivery_failed(&self) -> bool {
         self.completion_delivery.load(Ordering::SeqCst) == COMPLETION_DELIVERY_FAILED
+    }
+
+    /// Keeps the first activity error the event channel could not deliver, so
+    /// worker reconciliation reports it without growing per failed event.
+    pub(super) fn record_activity_delivery_error(&self, error: String) {
+        self.first_activity_delivery_error
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .get_or_insert(error);
+    }
+
+    pub(super) fn take_activity_delivery_error(&self) -> Option<String> {
+        self.first_activity_delivery_error
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
     }
 }
 

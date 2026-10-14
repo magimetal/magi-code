@@ -459,21 +459,31 @@ impl MissionControlApp {
             let sender = sender.clone();
             let activity_namespace = activity_namespace.clone();
             let usage_recorder = Arc::clone(&usage_recorder);
+            let error_sender = sender.clone();
+            let outcome = Arc::clone(&outcome);
+            // Never block the worker on a saturated channel; an undelivered error
+            // stays on the outcome so worker reconciliation still reports it.
+            let report_activity_error = move |error: anyhow::Error| {
+                let message = error.to_string();
+                if error_sender
+                    .try_send(TuiEvent::Error(message.clone()))
+                    .is_err()
+                {
+                    outcome.record_activity_delivery_error(message);
+                }
+            };
             move |event| {
-                match usage_recorder.record_activity(&event).and_then(|event| {
+                if let Err(error) = usage_recorder.record_activity(&event).and_then(|event| {
                     if let Some(event) = event {
                         send_tui_event(&sender, TuiEvent::Activity(event))?;
                     }
                     Ok(())
                 }) {
-                    Ok(()) => {}
-                    Err(error) => {
-                        let _ = sender.try_send(TuiEvent::Error(error.to_string()));
-                    }
+                    report_activity_error(error);
                 }
                 let event = events::namespace_activity_event(event, &activity_namespace);
                 if let Err(error) = send_tui_event(&sender, TuiEvent::Activity(event)) {
-                    let _ = sender.try_send(TuiEvent::Error(error.to_string()));
+                    report_activity_error(error);
                 }
             }
         });

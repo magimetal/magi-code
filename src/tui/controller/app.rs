@@ -276,6 +276,7 @@ pub(crate) struct MissionControlApp {
     theme_picker_runtime: Option<ThemePickerRuntime>,
     theme_workers: Vec<ThemeWorker>,
     auth_worker: Option<auth::AuthWorker>,
+    browser_open_worker: Option<auth::BrowserOpenWorker>,
     pending_theme_save: Option<PendingThemeSave>,
     next_theme_request_id: u64,
     theme_revision: u64,
@@ -445,6 +446,7 @@ impl MissionControlApp {
             theme_picker_runtime: None,
             theme_workers: Vec::new(),
             auth_worker: None,
+            browser_open_worker: None,
             pending_theme_save: None,
             next_theme_request_id: 0,
             theme_revision: 0,
@@ -500,8 +502,10 @@ impl MissionControlApp {
                     Err(_) => self.pending_footer_git_branch_request_id = None,
                 }
             }
-            if worker.ready_to_reap() {
-                let _ = self.footer_git_branch_worker.take().unwrap().join();
+            if worker.ready_to_reap()
+                && let Some(worker) = self.footer_git_branch_worker.take()
+            {
+                let _ = worker.join();
             }
         }
         for (request_id, branch) in owned

@@ -235,13 +235,13 @@ pub(super) fn scrollback_visual_lines(
     anchor_viewport: bool,
 ) -> VisibleTranscriptVisualLines {
     let width = width.max(1);
+    let viewport_rows = visible_rows;
     let visible_rows = usize::from(visible_rows);
     let anchor = state
-        .transcript_scroll_anchor
-        .get()
+        .transcript_scroll_anchor()
         .filter(|_| anchor_viewport && scrollback_rows > 0);
     if state.transcript.is_empty() {
-        return visible_visual_lines_windowed(state, width, 0, visible_rows as u16);
+        return visible_visual_lines_windowed(state, width, 0, viewport_rows);
     }
 
     let mut index = {
@@ -330,21 +330,19 @@ pub(super) fn scrollback_visual_lines(
         let stored_scrollback = scrollback_rows.max(usize::from(
             anchor.is_some_and(|anchor| anchor.scrollback_rows > 0),
         ));
-        state.transcript_tail_distance.set(stored_scrollback);
         let top_from_tail = visible_rows.saturating_add(scrollback_rows);
         let block_index = index
             .cumulative_rows
             .partition_point(|&rows| rows < top_from_tail)
             .min(index.blocks.len().saturating_sub(1));
-        state
-            .transcript_scroll_anchor
-            .set(index.entry_indices.get(block_index).and_then(|&entry| {
-                Some(transcript::TranscriptScrollAnchor {
-                    entry_index: state.transcript_absolute_index(entry)?,
-                    row: index.cumulative_rows[block_index].saturating_sub(top_from_tail),
-                    scrollback_rows: stored_scrollback,
-                })
-            }));
+        let viewport_anchor = index.entry_indices.get(block_index).and_then(|&entry| {
+            Some(transcript::TranscriptScrollAnchor {
+                entry_index: state.transcript_absolute_index(entry)?,
+                row: index.cumulative_rows[block_index].saturating_sub(top_from_tail),
+                scrollback_rows: stored_scrollback,
+            })
+        });
+        state.set_transcript_viewport_anchor(stored_scrollback, viewport_anchor);
     }
     state
         .transcript_cache
@@ -393,7 +391,7 @@ pub(super) fn scrollback_visual_lines(
         blocks,
         transcript_bottom_padding_visual_line(width, state.theme),
         visible_start,
-        visible_rows as u16,
+        viewport_rows,
     );
     #[cfg(test)]
     {
