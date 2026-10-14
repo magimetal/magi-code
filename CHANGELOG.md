@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.97.3] - 2026-10-14
+
+### Changed
+
+- Add core prompt guidance for focused file reads, bounded tool output, explicit partial results, and context management. Point configuration help at the current release documentation.
+
 ### Fixed
 
 - Open OAuth URLs outside the Mission Control UI thread, retain launch errors, and prevent overlapping browser launches. Share HTTP(S) URL validation with `mcp login`.
