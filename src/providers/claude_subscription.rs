@@ -6,27 +6,39 @@ use super::{
         CLAUDE_MAX_REQUEST_DURATION, CLAUDE_STARTUP_TIMEOUT, ClaudeAdmission, claude_error_hint,
         claude_error_with_hint,
     },
-    claude_projection::ClaudeProjection,
+    claude_projection::{CLAUDE_TOOL_PREFIX, ClaudeProjection, is_valid_host_tool_name},
     transport::dispatch_utf8_bytes,
 };
-use crate::{cancellation::AgentCancellation, tools::process::terminate_child_tree_and_wait};
+use crate::{
+    cancellation::AgentCancellation,
+    tools::process::{PIPE_READER_JOIN_TIMEOUT, terminate_child_tree_and_wait},
+};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
+    ffi::OsString,
     io::{BufRead, BufReader, Read},
-    process::{Child, Command, Stdio},
-    sync::mpsc,
+    path::{Path, PathBuf},
+    process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio},
+    sync::{Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
 const MAX_NATIVE_LINE: u64 = 1024 * 1024;
+const MAX_CAPTURED_STDERR: usize = 4096;
 const NATIVE_PROGRESS_TIMEOUT: Duration = Duration::from_secs(300);
+// One successful auth probe serves provider builds, readiness checks and catalog
+// loads within this window instead of starting a Node process for each.
+const CLI_STATUS_CACHE_TTL: Duration = Duration::from_secs(5);
 pub(crate) const CLAUDE_CLI_PROMPT: &str = include_str!("../../prompts/claude-cli.md");
+
+static CLI_STATUS_CACHE: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
 
 /// `cwd` is the host workspace; Claude CLI reports it as its working directory.
 pub(super) struct ClaudeSubscriptionProvider {
-    pub(super) cwd: std::path::PathBuf,
+    pub(super) cwd: PathBuf,
 }
 
 // Keep API billing and alternate backends out of subscription-only child processes.
@@ -44,43 +56,90 @@ fn configure_subscription_auth(command: &mut Command) {
     }
 }
 
-fn claude_loopback_no_proxy(existing: &str) -> String {
-    if existing.is_empty() {
-        "127.0.0.1,localhost".to_string()
-    } else {
-        format!("127.0.0.1,localhost,{existing}")
+/// Loopback first, then the user's entries from both spellings, kept as raw OS strings.
+fn claude_loopback_no_proxy() -> OsString {
+    let mut merged = OsString::from("127.0.0.1,localhost");
+    let mut seen = Vec::new();
+    for key in ["NO_PROXY", "no_proxy"] {
+        if let Some(value) = std::env::var_os(key).filter(|value| !value.is_empty())
+            && !seen.contains(&value)
+        {
+            merged.push(",");
+            merged.push(&value);
+            seen.push(value);
+        }
     }
+    merged
 }
 
 pub(crate) fn cli_subscription_ready() -> bool {
-    cli_subscription_status().is_some()
+    probe_cli_subscription().is_ok()
 }
 
-/// Returns `claude auth status --json` only when signed in with a claude.ai subscription.
-pub(crate) fn cli_subscription_status() -> Option<Value> {
-    probe_cli_subscription().ok()
+/// Bypasses the status cache; periodic account checks must observe sign-outs and switches.
+pub(crate) fn refresh_cli_subscription_status() -> Option<Value> {
+    probe_and_cache_cli_subscription().ok()
+}
+
+/// Explains why Claude subscription is unavailable so users can fix setup.
+/// Reuses a recent successful probe so one launch does not start a Node process per caller.
+pub(crate) fn probe_cli_subscription() -> Result<Value, String> {
+    let cached = CLI_STATUS_CACHE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|(probed_at, _)| probed_at.elapsed() < CLI_STATUS_CACHE_TTL)
+        .map(|(_, status)| status.clone());
+    match cached {
+        Some(status) => Ok(status),
+        None => probe_and_cache_cli_subscription(),
+    }
+}
+
+// Only successes are cached: a fresh `claude auth login` is noticed immediately.
+// The lock is never held across the probe, so a slow or failing CLI cannot queue callers.
+fn probe_and_cache_cli_subscription() -> Result<Value, String> {
+    let status = probe_cli_subscription_uncached();
+    *CLI_STATUS_CACHE.lock().unwrap_or_else(|p| p.into_inner()) = status
+        .as_ref()
+        .ok()
+        .map(|status| (Instant::now(), status.clone()));
+    status
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
 }
 
 /// `claude` from `PATH`, else native installer default `~/.local/bin/claude`
 /// (installer does not always put it on `PATH`, e.g. non-login shells or WSL).
-fn claude_cli_program() -> std::path::PathBuf {
+/// Non-executable entries are skipped, matching shell lookup.
+fn claude_cli_program() -> PathBuf {
     std::env::var_os("PATH")
         .and_then(|path| {
             std::env::split_paths(&path)
                 .map(|dir| dir.join("claude"))
-                .find(|path| path.is_file())
+                .find(|path| is_executable_file(path))
         })
         .or_else(|| {
             dirs::home_dir()
                 .map(|home| home.join(".local/bin/claude"))
-                .filter(|path| path.is_file())
+                .filter(|path| is_executable_file(path))
         })
         .and_then(|path| std::fs::canonicalize(path).ok())
         .unwrap_or_else(|| "claude".into())
 }
 
-/// Explains why Claude subscription is unavailable so users can fix setup.
-pub(crate) fn probe_cli_subscription() -> Result<Value, String> {
+fn probe_cli_subscription_uncached() -> Result<Value, String> {
     if !cfg!(unix) {
         return Err("Claude subscription requires Unix (macOS, Linux, or WSL)".into());
     }
@@ -165,134 +224,20 @@ impl Provider for ClaudeSubscriptionProvider {
         }
         let projection = ClaudeProjection::from_request(&request)?;
         let root = tempfile::tempdir().context("creating Claude request directory")?;
-        let manifest = root.path().join("tools.json");
-        let system = root.path().join("system.md");
-        let settings = root.path().join("settings.json");
-        std::fs::write(&system, &projection.system)?;
-        std::fs::write(&manifest, serde_json::to_vec(&projection.manifest)?)?;
-        std::fs::write(
-            &settings,
-            serde_json::to_vec(&json!({"env": {
-                "CLAUDE_CODE_EXTRA_BODY": serde_json::to_string(&projection.extra_body)?
-            }}))?,
-        )?;
+        let files = ClaudeRequestFiles::write(root.path(), &projection)?;
         let relay = ClaudeAdmission::start(cancellation, projection.messages)?;
-        let executable = std::env::current_exe()?;
-        let mcp = json!({"mcpServers": {"magi": {"command": executable, "env": {
-            "MAGI_CLAUDE_INERT_MCP_INVENTORY": manifest
-        }}}});
-        let no_proxy = std::env::var("NO_PROXY")
-            .or_else(|_| std::env::var("no_proxy"))
-            .unwrap_or_default();
-        let mut command = Command::new(claude_cli_program());
-        command
-            .args([
-                "-p",
-                "Continue the supplied conversation.",
-                "--model",
-                &request.model,
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--include-partial-messages",
-                "--tools",
-                "",
-                "--system-prompt-file",
-            ])
-            .arg(&system)
-            .arg("--settings")
-            .arg(&settings)
-            .args([
-                "--setting-sources",
-                "",
-                "--strict-mcp-config",
-                "--disable-slash-commands",
-                "--max-turns",
-                "1",
-                "--permission-mode",
-                "dontAsk",
-                "--no-session-persistence",
-                "--mcp-config",
-                &mcp.to_string(),
-            ])
-            .current_dir(&self.cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env("ANTHROPIC_BASE_URL", &relay.url)
-            .env("NO_PROXY", claude_loopback_no_proxy(&no_proxy))
-            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
-            .env("CLAUDE_CODE_MAX_RETRIES", "0")
-            .env("CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK", "1")
-            .env("DISABLE_AUTO_COMPACT", "1")
-            .env("DISABLE_COMPACT", "1")
-            .env("ENABLE_TOOL_SEARCH", "false")
-            .env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER", "off")
-            .env_remove("CLAUDE_CODE_EXTRA_BODY");
-        configure_subscription_auth(&mut command);
-        if let Some(effort) = request.thinking_level.explicit_effort() {
-            command.args(["--effort", effort]);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
+        let mut command = claude_cli_command(&self.cwd, &request, &files, &relay.url)?;
         let child = command
             .spawn()
             .context("Claude CLI not installed; install and sign in to Claude Code")?;
         let mut child = OwnedChild(Some(child));
-        let stdout = child
-            .0
-            .as_mut()
-            .context("Claude child missing")?
-            .stdout
-            .take()
-            .context("Claude CLI missing stdout")?;
-        let stderr = child
-            .0
-            .as_mut()
-            .context("Claude child missing")?
-            .stderr
-            .take()
-            .context("Claude CLI missing stderr")?;
-        let stderr_reader = thread::spawn(move || {
-            let mut source = stderr;
-            let mut captured = Vec::new();
-            let mut buffer = [0u8; 4096];
-            while let Ok(count) = source.read(&mut buffer) {
-                if count == 0 {
-                    break;
-                }
-                let remaining = 4096usize.saturating_sub(captured.len());
-                captured.extend_from_slice(&buffer[..count.min(remaining)]);
-            }
-            captured
-        });
-        let (sender, receiver) = mpsc::sync_channel(16);
-        let reader = thread::spawn(move || {
-            let mut source = BufReader::new(stdout);
-            loop {
-                let mut line = Vec::new();
-                let next = source
-                    .by_ref()
-                    .take(MAX_NATIVE_LINE + 1)
-                    .read_until(b'\n', &mut line);
-                let finished =
-                    matches!(next, Ok(0) | Err(_)) || line.len() as u64 > MAX_NATIVE_LINE;
-                if sender
-                    .send(if finished { None } else { Some(line) })
-                    .is_err()
-                    || finished
-                {
-                    break;
-                }
-            }
-        });
+        let (receiver, stdout_reader, stderr_reader) =
+            spawn_claude_pipe_readers(child.0.as_mut().context("Claude child missing")?)?;
         let mut parser = AnthropicStreamParser::default();
         let mut pending_utf8 = Vec::new();
         let mut read_bytes = 0;
-        let mut streamed_events = 0;
+        // Delivered events are kept to prove the captured replay starts with them.
+        let mut streamed_events = Vec::new();
         let mut tools_pending = false;
         let mut stream_progress = |deadline: &mut NativeDeadline| {
             let bytes = relay.stream_bytes(&mut read_bytes)?;
@@ -318,8 +263,8 @@ impl Provider for ClaudeSubscriptionProvider {
                             if item.get("type").and_then(Value::as_str) == Some("function_call"));
                     if !tools_pending {
                         cancellation.check()?;
-                        on_event(event)?;
-                        streamed_events += 1;
+                        on_event(event.clone())?;
+                        streamed_events.push(event);
                     }
                 }
                 Ok(())
@@ -346,8 +291,8 @@ impl Provider for ClaudeSubscriptionProvider {
             .map(|mut process| terminate_child_tree_and_wait(&mut process))
             .context("Claude child missing")?;
         drop(receiver);
-        let _ = reader.join();
-        let stderr = stderr_reader.join().unwrap_or_default();
+        join_pipe_reader(stdout_reader);
+        let stderr = join_pipe_reader(stderr_reader);
         let stderr_hint = claude_error_hint(&stderr);
         cancellation.check()?;
         let cleanup = cleanup?;
@@ -367,88 +312,285 @@ impl Provider for ClaudeSubscriptionProvider {
         })?;
         let hint = completion.error_hint.or(stderr_hint);
         let response = response.map_err(|error| claude_error_with_hint(error, hint))?;
-        if !(completion.assistant && completion.result && completion.stop) {
-            return Err(claude_error_with_hint(
-                anyhow::anyhow!(
-                    "Claude CLI missing assistant, result, or message_stop; check Claude CLI version and login"
-                ),
-                hint,
-            ));
+        let events = validate_native_completion(&completion, cleanup.status, &response.body, hint)?;
+        if events.get(..streamed_events.len()) != Some(streamed_events.as_slice()) {
+            bail!(
+                "Claude captured response diverged from streamed events; deferred events were not delivered"
+            );
         }
-        let _ = response.denied;
-        let events = parse_captured_sse(&response.body)?;
-        let tool_boundary = completion.subtype == "error_max_turns"
-            && events
-                .iter()
-                .any(|event| matches!(event, ProviderEvent::ToolCall(_)));
-        if completion.is_error && !tool_boundary {
-            return Err(claude_error_with_hint(
-                anyhow::anyhow!("Claude CLI returned an error; check Claude CLI version and login"),
-                hint,
-            ));
-        }
-        if completion.subtype != "success" && !tool_boundary {
-            bail!("Claude CLI did not complete successfully");
-        }
-        if !cleanup
-            .status
-            .is_some_and(|status| status.success() || (tool_boundary && status.code() == Some(1)))
-        {
-            bail!("Claude CLI exited unsuccessfully");
-        }
-        let names: std::collections::HashSet<&str> = projection
+        let names: HashSet<&str> = projection
             .manifest
             .iter()
             .filter_map(|tool| tool.get("name").and_then(Value::as_str))
             .collect();
-        for event in events.into_iter().skip(streamed_events) {
+        for event in events.into_iter().skip(streamed_events.len()) {
             cancellation.check()?;
-            let event = match event {
-                ProviderEvent::ToolCall(mut call) => match host_tool_name(&call.name, &names) {
-                    Ok(name) => {
-                        call.name = name.to_owned();
-                        ProviderEvent::ToolCall(call)
-                    }
-                    Err(error) => ProviderEvent::ToolCallRejected {
-                        call,
-                        reason: error.to_string(),
-                    },
-                },
-                ProviderEvent::ResponseItem(mut item)
-                    if item.get("type").and_then(Value::as_str) == Some("function_call") =>
-                {
-                    item["claude_tool_name"] = item["name"].clone();
-                    let name = item.get("name").and_then(Value::as_str).unwrap_or("");
-                    if let Ok(name) = host_tool_name(name, &names) {
-                        item["name"] = json!(name);
-                    }
-                    ProviderEvent::ResponseItem(item)
-                }
-                event => event,
-            };
-            on_event(event)?;
+            on_event(remap_claude_tool_event(event, &names))?;
         }
         Ok(())
     }
 }
 
-fn host_tool_name<'a>(
-    name: &'a str,
-    inventory: &std::collections::HashSet<&str>,
-) -> Result<&'a str> {
-    const PREFIX: &str = "mcp__magi__";
-    let printable = if name.len() <= PREFIX.len() + 50
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+/// Request-scoped inputs Claude CLI reads from disk; the temporary root owns cleanup.
+struct ClaudeRequestFiles {
+    system: PathBuf,
+    settings: PathBuf,
+    manifest: PathBuf,
+}
+
+impl ClaudeRequestFiles {
+    fn write(root: &Path, projection: &ClaudeProjection) -> Result<Self> {
+        let files = Self {
+            system: root.join("system.md"),
+            settings: root.join("settings.json"),
+            manifest: root.join("tools.json"),
+        };
+        std::fs::write(&files.system, &projection.system)
+            .context("writing Claude system prompt file")?;
+        std::fs::write(&files.manifest, serde_json::to_vec(&projection.manifest)?)
+            .context("writing Claude tool inventory file")?;
+        let settings = json!({"env": {
+            "CLAUDE_CODE_EXTRA_BODY": serde_json::to_string(&projection.extra_body)?
+        }});
+        std::fs::write(&files.settings, serde_json::to_vec(&settings)?)
+            .context("writing Claude settings file")?;
+        Ok(files)
+    }
+}
+
+fn claude_cli_command(
+    cwd: &Path,
+    request: &ProviderRequest,
+    files: &ClaudeRequestFiles,
+    relay_url: &str,
+) -> Result<Command> {
+    let executable = std::env::current_exe()
+        .context("locating magi-code executable for Claude tool inventory server")?;
+    let executable = executable
+        .to_str()
+        .context("magi-code executable path is not UTF-8")?;
+    let manifest = files
+        .manifest
+        .to_str()
+        .context("Claude tool inventory path is not UTF-8")?;
+    let mcp = json!({"mcpServers": {"magi": {"command": executable, "env": {
+        "MAGI_CLAUDE_INERT_MCP_INVENTORY": manifest
+    }}}});
+    let no_proxy = claude_loopback_no_proxy();
+    let mut command = Command::new(claude_cli_program());
+    command
+        .args([
+            "-p",
+            "Continue the supplied conversation.",
+            "--model",
+            &request.model,
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--tools",
+            "",
+            "--system-prompt-file",
+        ])
+        .arg(&files.system)
+        .arg("--settings")
+        .arg(&files.settings)
+        .args([
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--max-turns",
+            "1",
+            "--permission-mode",
+            "dontAsk",
+            "--no-session-persistence",
+            "--mcp-config",
+            &mcp.to_string(),
+        ])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("ANTHROPIC_BASE_URL", relay_url)
+        // The relay is plain HTTP on loopback and receives the subscription
+        // Authorization header: keep it off every proxy. Runtimes disagree on
+        // which spelling wins, so set both; the CLI's only plain-HTTP target is
+        // the relay, so HTTP proxies are dropped while HTTPS proxies stay.
+        .env("NO_PROXY", &no_proxy)
+        .env("no_proxy", &no_proxy)
+        .env_remove("HTTP_PROXY")
+        .env_remove("http_proxy")
+        .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .env("CLAUDE_CODE_MAX_RETRIES", "0")
+        .env("CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK", "1")
+        .env("DISABLE_AUTO_COMPACT", "1")
+        .env("DISABLE_COMPACT", "1")
+        .env("ENABLE_TOOL_SEARCH", "false")
+        .env("CLAUDE_CODE_TOTAL_TOKENS_REMINDER", "off")
+        .env_remove("CLAUDE_CODE_EXTRA_BODY");
+    configure_subscription_auth(&mut command);
+    if let Some(effort) = request.thinking_level.explicit_effort() {
+        command.args(["--effort", effort]);
+    }
+    #[cfg(unix)]
     {
-        name
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    Ok(command)
+}
+
+/// One message per native stdout line; non-`Line` variants end the stream.
+enum NativeLine {
+    Line(Vec<u8>),
+    End,
+    TooLong,
+    ReadFailed,
+}
+
+type ClaudePipeReaders = (
+    mpsc::Receiver<NativeLine>,
+    thread::JoinHandle<()>,
+    thread::JoinHandle<Vec<u8>>,
+);
+
+fn spawn_claude_pipe_readers(child: &mut Child) -> Result<ClaudePipeReaders> {
+    let stdout = child.stdout.take().context("Claude CLI missing stdout")?;
+    let stderr = child.stderr.take().context("Claude CLI missing stderr")?;
+    let stderr_reader = thread::spawn(move || capture_stderr_prefix(stderr));
+    let (sender, receiver) = mpsc::sync_channel(16);
+    let stdout_reader = thread::spawn(move || forward_native_lines(stdout, &sender));
+    Ok((receiver, stdout_reader, stderr_reader))
+}
+
+/// Drains stderr so the CLI never blocks on it; keeps only a bounded prefix for hints.
+fn capture_stderr_prefix(mut source: ChildStderr) -> Vec<u8> {
+    let mut captured = Vec::new();
+    let mut buffer = [0u8; 4096];
+    while let Ok(count) = source.read(&mut buffer) {
+        if count == 0 {
+            break;
+        }
+        let remaining = MAX_CAPTURED_STDERR.saturating_sub(captured.len());
+        captured.extend_from_slice(&buffer[..count.min(remaining)]);
+    }
+    captured
+}
+
+fn forward_native_lines(stdout: ChildStdout, sender: &mpsc::SyncSender<NativeLine>) {
+    let mut source = BufReader::new(stdout);
+    loop {
+        let mut line = Vec::new();
+        let message = match source
+            .by_ref()
+            .take(MAX_NATIVE_LINE + 1)
+            .read_until(b'\n', &mut line)
+        {
+            Ok(0) => NativeLine::End,
+            Ok(_) if line.len() as u64 > MAX_NATIVE_LINE => NativeLine::TooLong,
+            Ok(_) => NativeLine::Line(line),
+            Err(_) => NativeLine::ReadFailed,
+        };
+        let finished = !matches!(message, NativeLine::Line(_));
+        if sender.send(message).is_err() || finished {
+            break;
+        }
+    }
+}
+
+/// Bounded join: a descendant that left the process group can hold a pipe open
+/// indefinitely, so its reader is detached (counted and reported) instead of
+/// blocking the agent worker. The thread exits once that descendant closes the pipe.
+fn join_pipe_reader<T: Default>(reader: thread::JoinHandle<T>) -> T {
+    let deadline = Instant::now() + PIPE_READER_JOIN_TIMEOUT;
+    while !reader.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    if reader.is_finished() {
+        reader.join().unwrap_or_default()
     } else {
-        "[invalid tool name]"
-    };
-    let Some(host_name) = name.strip_prefix(PREFIX) else {
+        crate::tools::process::warn_detached_pipe_reader();
+        T::default()
+    }
+}
+
+/// Accepts a clean finish, or the `--max-turns 1` tool boundary (`error_max_turns`,
+/// exit code 1) only when the captured upstream response really contains a tool call.
+fn validate_native_completion(
+    completion: &NativeCompletion,
+    exit_status: Option<ExitStatus>,
+    captured_body: &[u8],
+    hint: Option<&'static str>,
+) -> Result<Vec<ProviderEvent>> {
+    if !(completion.assistant && completion.result && completion.stop) {
+        return Err(claude_error_with_hint(
+            anyhow::anyhow!(
+                "Claude CLI missing assistant, result, or message_stop; check Claude CLI version and login"
+            ),
+            hint,
+        ));
+    }
+    let events = parse_captured_sse(captured_body)?;
+    let tool_boundary = completion.subtype == "error_max_turns"
+        && events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::ToolCall(_)));
+    if completion.is_error && !tool_boundary {
+        return Err(claude_error_with_hint(
+            anyhow::anyhow!("Claude CLI returned an error; check Claude CLI version and login"),
+            hint,
+        ));
+    }
+    if completion.subtype != "success" && !tool_boundary {
+        bail!("Claude CLI did not complete successfully");
+    }
+    if !exit_status
+        .is_some_and(|status| status.success() || (tool_boundary && status.code() == Some(1)))
+    {
+        bail!("Claude CLI exited unsuccessfully");
+    }
+    Ok(events)
+}
+
+/// Maps prefixed native tool names back to host names; unknown names become rejected
+/// calls. Function-call items keep the native name for Claude replay.
+fn remap_claude_tool_event(event: ProviderEvent, inventory: &HashSet<&str>) -> ProviderEvent {
+    match event {
+        ProviderEvent::ToolCall(mut call) => match host_tool_name(&call.name, inventory) {
+            Ok(name) => {
+                call.name = name.to_owned();
+                ProviderEvent::ToolCall(call)
+            }
+            Err(error) => ProviderEvent::ToolCallRejected {
+                call,
+                reason: error.to_string(),
+            },
+        },
+        ProviderEvent::ResponseItem(mut item)
+            if item.get("type").and_then(Value::as_str) == Some("function_call") =>
+        {
+            item["claude_tool_name"] = item["name"].clone();
+            let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+            if let Ok(name) = host_tool_name(name, inventory) {
+                item["name"] = json!(name);
+            }
+            ProviderEvent::ResponseItem(item)
+        }
+        event => event,
+    }
+}
+
+fn host_tool_name<'a>(name: &'a str, inventory: &HashSet<&str>) -> Result<&'a str> {
+    let printable =
+        if is_valid_host_tool_name(name.strip_prefix(CLAUDE_TOOL_PREFIX).unwrap_or(name)) {
+            name
+        } else {
+            "[invalid tool name]"
+        };
+    let Some(host_name) = name.strip_prefix(CLAUDE_TOOL_PREFIX) else {
         bail!(
-            "Claude CLI returned tool with unexpected name `{printable}` (expected {PREFIX} prefix)"
+            "Claude CLI returned tool with unexpected name `{printable}` (expected {CLAUDE_TOOL_PREFIX} prefix)"
         );
     };
     if !inventory.contains(host_name) {
@@ -589,7 +731,8 @@ impl NativeDeadline {
 }
 
 // Count generated content, not pings, startup metadata, or history replay acknowledgments.
-// Output remains withheld until the complete upstream response has been validated.
+// Text streams live; tool calls and everything after them stay withheld until the
+// complete upstream response has been validated.
 fn native_event_has_progress(event: &Value) -> bool {
     if event.get("type").and_then(Value::as_str) != Some("stream_event") {
         return false;
@@ -630,7 +773,7 @@ fn native_event_has_progress(event: &Value) -> bool {
 }
 
 fn receive(
-    receiver: &mpsc::Receiver<Option<Vec<u8>>>,
+    receiver: &mpsc::Receiver<NativeLine>,
     cancel: &AgentCancellation,
     deadline: &mut NativeDeadline,
     on_poll: &mut dyn FnMut(&mut NativeDeadline) -> Result<()>,
@@ -658,14 +801,18 @@ fn receive(
         on_poll(deadline)?;
         deadline.check_overall()?;
         match received {
-            Ok(Some(line)) => {
+            Ok(NativeLine::Line(line)) => {
                 let event = serde_json::from_slice(&line)
                     .context("invalid Claude CLI stream-json output")?;
                 deadline.observe_native_event(&event);
                 deadline.check()?;
                 return Ok(Some(event));
             }
-            Ok(None) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
+            Ok(NativeLine::TooLong) => {
+                bail!("Claude CLI stream-json line exceeded {MAX_NATIVE_LINE} bytes")
+            }
+            Ok(NativeLine::ReadFailed) => bail!("reading Claude CLI stream-json output failed"),
+            Ok(NativeLine::End) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(None),
             Err(mpsc::RecvTimeoutError::Timeout) => deadline.check()?,
         }
     }
@@ -681,7 +828,7 @@ struct NativeCompletion {
 }
 
 fn run_native(
-    receiver: &mpsc::Receiver<Option<Vec<u8>>>,
+    receiver: &mpsc::Receiver<NativeLine>,
     cancellation: &AgentCancellation,
     deadline: &mut NativeDeadline,
     on_poll: &mut dyn FnMut(&mut NativeDeadline) -> Result<()>,

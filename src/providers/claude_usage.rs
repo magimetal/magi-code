@@ -6,13 +6,11 @@ use std::time::Duration;
 use reqwest::{blocking::Client, redirect::Policy};
 use serde::Deserialize;
 
+use crate::http_body::read_bounded_response_text;
 #[cfg(target_os = "macos")]
 use crate::{
     cancellation::AgentCancellation,
     tools::process::{BoundedChildProcessLimits, run_bounded_child_process},
-};
-use crate::{
-    http_body::read_bounded_response_text, providers::claude_subscription::cli_subscription_status,
 };
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -43,9 +41,9 @@ pub(crate) struct ClaudeWindow {
 }
 
 /// Hash the CLI-reported account, not its rotating OAuth token.
-pub(crate) fn connected_account() -> Option<[u8; 32]> {
+/// `status` is a signed-in `claude auth status --json` result.
+pub(crate) fn connected_account(status: &serde_json::Value) -> Option<[u8; 32]> {
     use sha2::{Digest, Sha256};
-    let status = cli_subscription_status()?;
     let email = status.get("email")?.as_str()?.trim();
     let org = status
         .get("orgId")
@@ -58,9 +56,9 @@ pub(crate) fn connected_account() -> Option<[u8; 32]> {
 }
 
 /// Blocking: call only on a worker. Read credentials from CLI-owned storage, never magi-code auth.
-pub(crate) fn load_claude_usage() -> Result<ClaudeUsage, String> {
-    let status = cli_subscription_status().ok_or(AUTH_ERROR)?;
-    let token = read_cli_token(&status)?;
+/// `status` is the caller's signed-in probe; it is not re-probed here.
+pub(crate) fn load_claude_usage(status: &serde_json::Value) -> Result<ClaudeUsage, String> {
+    let token = read_cli_token(status)?;
     let client = Client::builder()
         .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(15))
@@ -160,18 +158,40 @@ fn read_cli_token(status: &serde_json::Value) -> Result<String, String> {
         .filter(|path| !path.is_empty())
         .ok_or(AUTH_ERROR)?;
     let path = std::path::Path::new(directory).join(".credentials.json");
-    let metadata = std::fs::symlink_metadata(&path).map_err(|_| AUTH_ERROR.to_owned())?;
-    if !metadata.is_file() || metadata.len() > 64 * 1024 {
-        return Err(AUTH_ERROR.into());
+    parse_token(&read_private_credentials_file(&path).ok_or(AUTH_ERROR)?)
+}
+
+/// Opens once without following symlinks, then validates and reads that same handle,
+/// so a swapped path cannot bypass the type, size and permission checks.
+fn read_private_credentials_file(path: &std::path::Path) -> Option<String> {
+    use std::io::Read;
+    const MAX_CREDENTIALS_BYTES: u64 = 64 * 1024;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NONBLOCK keeps a FIFO planted at this path from blocking open before the
+        // regular-file check; it does not change reads of regular files.
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path).ok()?;
+    let metadata = file.metadata().ok()?;
+    if !metadata.is_file() || metadata.len() > MAX_CREDENTIALS_BYTES {
+        return None;
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if metadata.permissions().mode() & 0o077 != 0 {
-            return Err(AUTH_ERROR.into());
+            return None;
         }
     }
-    parse_token(&std::fs::read_to_string(path).map_err(|_| AUTH_ERROR.to_owned())?)
+    let mut text = String::new();
+    file.take(MAX_CREDENTIALS_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    (text.len() as u64 <= MAX_CREDENTIALS_BYTES).then_some(text)
 }
 
 fn parse_token(text: &str) -> Result<String, String> {

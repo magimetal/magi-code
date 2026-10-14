@@ -5,77 +5,16 @@ fn usage_error(message: impl Into<String>) -> AppError {
     AppError::usage(anyhow::anyhow!(message.into()))
 }
 
-pub(super) fn validate_update_launch(args: &CliArgs) -> AppResult<()> {
-    if args.command.is_some()
-        || args.initial_prompt.is_some()
-        || args.provider.is_some()
-        || args.model.is_some()
-        || args.api_key.is_some()
-        || args.theme.is_some()
-        || args.no_session
-        || args.continue_session
-        || args.resume.is_some()
-        || args.update_restart
-    {
-        return Err(usage_error("--update must be used alone"));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
-    if args.update_restart {
-        return Err(usage_error(
-            "subcommands cannot be combined with --update-restart",
-        ));
-    }
-    if args.initial_prompt.is_some() {
-        return Err(usage_error(
-            "subcommands cannot be combined with --prompt; use one mode per invocation",
-        ));
-    }
-    if args.theme.is_some() {
-        return Err(usage_error(
-            "subcommands cannot be combined with --theme; appearance is only used by normal startup",
-        ));
-    }
-    if args.continue_session {
-        return Err(usage_error(
-            "subcommands cannot be combined with --continue; diagnostics do not attach to sessions",
-        ));
-    }
-    if args.resume.is_some() {
-        return Err(usage_error(
-            "subcommands cannot be combined with --resume; diagnostics do not attach to sessions",
-        ));
-    }
-    if args.no_session {
-        return Err(usage_error(
-            "subcommands cannot be combined with --no-session; diagnostics never create sessions",
-        ));
-    }
-    if args.provider.is_some() {
-        return Err(usage_error(
-            "subcommands cannot be combined with --provider; diagnostics do not use provider auth",
-        ));
-    }
-    if args.model.is_some() {
-        return Err(usage_error(
-            "subcommands cannot be combined with --model; diagnostics do not use provider models",
-        ));
-    }
-    if args.api_key.is_some() {
-        return Err(usage_error(
-            "subcommands cannot be combined with --api-key; diagnostics do not authenticate",
-        ));
-    }
-    if let Some(CliCommand::Sessions {
+/// Validates subcommand values clap cannot express; flag conflicts are declared on `CliArgs`.
+pub(super) fn validate_subcommand_launch(command: &CliCommand) -> AppResult<()> {
+    if let CliCommand::Sessions {
         command:
             SessionsCommand::MeasureCompression {
                 model,
                 max_files,
                 max_bytes,
             },
-    }) = args.command.as_ref()
+    } = command
     {
         if !crate::tool_output_measurement::is_valid_measurement_model(model) {
             return Err(usage_error(
@@ -94,20 +33,6 @@ pub(super) fn validate_subcommand_launch(args: &CliArgs) -> AppResult<()> {
         }
     }
 
-    Ok(())
-}
-
-pub(super) fn validate_session_launch(args: &CliArgs) -> AppResult<()> {
-    if args.no_session && (args.continue_session || args.resume.is_some()) {
-        return Err(usage_error(
-            "--no-session cannot be combined with --continue or --resume",
-        ));
-    }
-    if args.continue_session && args.resume.is_some() {
-        return Err(usage_error(
-            "--continue cannot be combined with --resume; choose one session target",
-        ));
-    }
     Ok(())
 }
 

@@ -5,7 +5,10 @@ use std::{
 
 use super::MissionControlApp;
 use crate::{
-    providers::claude_usage::{ClaudeUsage, connected_account, load_claude_usage, quota_label},
+    providers::{
+        claude_subscription::refresh_cli_subscription_status,
+        claude_usage::{ClaudeUsage, connected_account, load_claude_usage, quota_label},
+    },
     tui::{TuiEvent, state::MissionControlState},
 };
 
@@ -138,18 +141,26 @@ impl MissionControlApp {
             quota.last_check = Some(now);
             let sender = self.events.clone();
             quota.worker = Some(std::thread::spawn(move || {
-                let account = connected_account();
+                // Periodic checks must observe sign-outs and account switches, so they
+                // bypass the shared status cache; usage reuses this same probe.
+                let status = refresh_cli_subscription_status();
+                let account = status.as_ref().and_then(connected_account);
                 let mut check = QuotaCheck {
                     account,
                     usage: None,
                     attempted_at: None,
                 };
-                if account.is_some() && (force || previous != account) {
+                if let Some(status) = status.as_ref().filter(|_| account.is_some())
+                    && (force || previous != account)
+                {
                     check.attempted_at = Some(Instant::now());
-                    let usage = load_claude_usage();
+                    let usage = load_claude_usage(status);
                     // Drop usage only when a different account signed in mid-request;
                     // a transiently failed re-probe keeps the loaded quota.
-                    match connected_account() {
+                    match refresh_cli_subscription_status()
+                        .as_ref()
+                        .and_then(connected_account)
+                    {
                         Some(after) if Some(after) != account => check.account = Some(after),
                         _ => check.usage = usage.ok(),
                     }

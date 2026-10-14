@@ -18,17 +18,46 @@ const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 // cancellation by at most one write timeout because `write_all_cancellable`
 // re-checks cancellation. Revisit if admission latency is measured as material.
 const SOCKET_POLL: Duration = Duration::from_millis(100);
+const ADMISSION_HEAD_TIMEOUT: Duration = Duration::from_secs(15);
 pub(super) const CLAUDE_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
 pub(super) const CLAUDE_MAX_REQUEST_DURATION: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RelayPhase {
+    #[default]
+    AwaitingRequest,
+    ReadingRequestBody,
+    ConnectingUpstream,
+    StreamingUpstream,
+    ForwardingUpstream,
+    FinishingLocalResponse,
+    ResponseComplete,
+}
+
+impl std::fmt::Display for RelayPhase {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::AwaitingRequest => "awaiting request",
+            Self::ReadingRequestBody => "reading request body",
+            Self::ConnectingUpstream => "connecting upstream",
+            Self::StreamingUpstream => "streaming upstream",
+            Self::ForwardingUpstream => "forwarding upstream",
+            Self::FinishingLocalResponse => "finishing local response",
+            Self::ResponseComplete => "response complete",
+        })
+    }
+}
 
 #[derive(Default)]
 struct AdmissionState {
     claimed: bool,
     denied: u32,
+    // Connections dropped before admission (wrong route, malformed or stalled head).
+    // They never fail the generation; only the admitted request can.
+    ignored_connections: u32,
     result: Option<RelayResult>,
-    failed: bool,
     failure_reason: Option<&'static str>,
-    phase: &'static str,
+    phase: RelayPhase,
     last_upstream_bytes: Option<Instant>,
     // Payload bytes in fully forwarded chunks; a partial local write is not credited.
     forwarded_bytes: usize,
@@ -36,10 +65,16 @@ struct AdmissionState {
     upstream_eof: bool,
 }
 
+impl AdmissionState {
+    /// Keeps the first failure; later failures are usually its consequences.
+    fn record_failure(&mut self, reason: &'static str) {
+        self.failure_reason.get_or_insert(reason);
+    }
+}
+
 pub(super) struct RelayResult {
     pub(super) status: u16,
     pub(super) body: Vec<u8>,
-    pub(super) denied: u32,
 }
 
 pub(super) struct ClaudeAdmission {
@@ -94,22 +129,20 @@ impl ClaudeAdmission {
                             &worker_cancel,
                         ) && !worker_cancel.is_canceled()
                         {
-                            let mut state = worker_state.lock().unwrap_or_else(|p| p.into_inner());
-                            state.failed = true;
-                            state
-                                .failure_reason
-                                .get_or_insert(relay_failure_reason(&error));
+                            worker_state
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .record_failure(relay_failure_reason(&error));
                         }
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(SOCKET_POLL);
                     }
                     Err(_) => {
-                        let mut state = worker_state.lock().unwrap_or_else(|p| p.into_inner());
-                        state.failed = true;
-                        state
-                            .failure_reason
-                            .get_or_insert("local connection accept failed");
+                        worker_state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .record_failure("local connection accept failed");
                         break;
                     }
                 }
@@ -146,11 +179,12 @@ impl ClaudeAdmission {
                 .unwrap_or_else(|| "none".to_owned())
         };
         format!(
-            "Claude relay state (phase={}, claimed={}, failed={}, additional_requests={}, status={}, upstream_bytes={}, forwarded_bytes={}, upstream_byte_age_ms={}, forwarded_byte_age_ms={}, upstream_eof={})",
+            "Claude relay state (phase={}, claimed={}, failed={}, additional_requests={}, ignored_connections={}, status={}, upstream_bytes={}, forwarded_bytes={}, upstream_byte_age_ms={}, forwarded_byte_age_ms={}, upstream_eof={})",
             state.phase,
             state.claimed,
-            state.failed,
+            state.failure_reason.is_some(),
             state.denied,
+            state.ignored_connections,
             state.result.as_ref().map_or(0, |result| result.status),
             state.result.as_ref().map_or(0, |result| result.body.len()),
             state.forwarded_bytes,
@@ -165,7 +199,7 @@ impl ClaudeAdmission {
         while Instant::now() < deadline {
             self.cancellation.check()?;
             let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
-            if state.failed || state.phase == "response complete" {
+            if state.failure_reason.is_some() || state.phase == RelayPhase::ResponseComplete {
                 break;
             }
             drop(state);
@@ -188,27 +222,21 @@ impl ClaudeAdmission {
         }
         if state.denied != 0 {
             bail!(
-                "Claude CLI attempted {} additional model requests; magi-code admits one request per generation (claimed={}, failed={}, phase={})",
+                "Claude CLI attempted {} additional model requests; magi-code admits one request per generation (claimed={}, phase={})",
                 state.denied,
                 state.claimed,
-                state.failed,
                 state.phase
             );
         }
-        if !state.claimed || state.failed || state.phase != "response complete" {
+        if !state.claimed || state.phase != RelayPhase::ResponseComplete {
             bail!(
-                "Claude relay incomplete (claimed={}, failed={}, phase={})",
+                "Claude relay incomplete (claimed={}, phase={}, ignored_connections={})",
                 state.claimed,
-                state.failed,
-                state.phase
+                state.phase,
+                state.ignored_connections
             );
         }
-        let mut result = state
-            .result
-            .take()
-            .context("Claude relay missing response")?;
-        result.denied = state.denied;
-        Ok(result)
+        state.result.take().context("Claude relay missing response")
     }
 
     fn shutdown(&mut self) {
@@ -391,6 +419,14 @@ fn restore_host_conversation(
     serde_json::to_vec(&body).ok()
 }
 
+/// Admission candidate: route matched and headers parsed, body not yet read.
+struct AdmissionRequest {
+    query: String,
+    headers: reqwest::header::HeaderMap,
+    content_length: Option<usize>,
+    body_prefix: Vec<u8>,
+}
+
 fn serve(
     mut socket: TcpStream,
     route: &str,
@@ -401,13 +437,169 @@ fn serve(
 ) -> Result<()> {
     socket.set_read_timeout(Some(SOCKET_POLL))?;
     socket.set_write_timeout(Some(SOCKET_POLL))?;
+    // Stray, malformed or misrouted connections are dropped without failing the
+    // generation; only the admitted request can fail it.
+    let request = match read_admission_request(&mut socket, route, cancel) {
+        Ok(Some(request)) => request,
+        Ok(None) | Err(_) => {
+            cancel.check()?;
+            let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+            state.ignored_connections = state.ignored_connections.saturating_add(1);
+            return Ok(());
+        }
+    };
+    let AdmissionRequest {
+        query,
+        mut headers,
+        content_length,
+        body_prefix: mut payload,
+    } = request;
+    // Claim before reading request body or attempting any upstream I/O.
+    {
+        let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.claimed {
+            state.denied = state.denied.saturating_add(1);
+            drop(state);
+            write_response(&mut socket, 400, br#"{"type":"error","error":{"type":"invalid_request_error","message":"MODEL_ADMISSION_CONSUMED"}}"#, cancel)?;
+            return Ok(());
+        }
+        state.claimed = true;
+        state.phase = RelayPhase::ReadingRequestBody;
+    }
+    let length = content_length.context("missing Claude relay content length")?;
+    if length > MAX_REQUEST {
+        bail!("Claude relay request too large");
+    }
+    if payload.len() > length {
+        bail!("Claude relay request exceeds content length");
+    }
     let deadline = Instant::now() + CLAUDE_STARTUP_TIMEOUT;
+    let mut buffer = [0u8; 8192];
+    while payload.len() < length {
+        cancel.check()?;
+        if Instant::now() >= deadline {
+            bail!("Claude relay request timed out");
+        }
+        let count = buffer.len().min(length - payload.len());
+        match socket.read(&mut buffer[..count]) {
+            Ok(0) => bail!("Claude relay request body ended early"),
+            Ok(count) => payload.extend_from_slice(&buffer[..count]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => bail!("Claude relay request body read failed"),
+        }
+    }
+    let payload = restore_host_conversation(&payload, host_messages)
+        .context("Claude request could not restore host conversation; no upstream request sent")?;
+    if payload.len() > MAX_REQUEST {
+        bail!("Claude restored request too large");
+    }
+    state.lock().unwrap_or_else(|p| p.into_inner()).phase = RelayPhase::ConnectingUpstream;
+    headers.insert(
+        reqwest::header::ACCEPT_ENCODING,
+        reqwest::header::HeaderValue::from_static("identity"),
+    );
+    // Blocking only on local socket reads with short timeouts; upstream request can be
+    // dropped immediately by select! when cancellation is observed.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let canceled = async {
+        while !cancel.is_canceled() {
+            tokio::time::sleep(SOCKET_POLL).await;
+        }
+    };
+    let relay = runtime.block_on(async {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CLAUDE_STARTUP_TIMEOUT)
+            // The native reader owns the progress deadline and drops this relay on timeout.
+            .timeout(CLAUDE_MAX_REQUEST_DURATION)
+            .build()?;
+        let request = client
+            .post(format!("{upstream}/v1/messages{query}"))
+            .headers(headers)
+            .body(payload);
+        let upstream = async {
+            let mut response = request.send().await?;
+            let status = response.status().as_u16();
+            {
+                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                state.phase = RelayPhase::StreamingUpstream;
+                state.result = Some(RelayResult {
+                    status,
+                    body: Vec::new(),
+                });
+            }
+            let mut socket_started = false;
+            while let Some(chunk) = response.chunk().await? {
+                {
+                    let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                    let result = state
+                        .result
+                        .as_mut()
+                        .context("Claude relay missing response")?;
+                    if result.body.len().saturating_add(chunk.len()) > MAX_RESPONSE {
+                        state.record_failure("upstream response exceeded size limit");
+                        bail!("Claude upstream response too large");
+                    }
+                    result.body.extend_from_slice(&chunk);
+                    state.last_upstream_bytes = Some(Instant::now());
+                    state.phase = RelayPhase::ForwardingUpstream;
+                }
+                if !socket_started {
+                    write_stream_headers(&mut socket, status, cancel)?;
+                    socket_started = true;
+                }
+                write_chunk(&mut socket, &chunk, cancel)?;
+                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                state.forwarded_bytes += chunk.len();
+                state.last_forwarded_bytes = Some(Instant::now());
+                state.phase = RelayPhase::StreamingUpstream;
+            }
+            {
+                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                state.upstream_eof = true;
+                state.phase = RelayPhase::FinishingLocalResponse;
+            }
+            if !socket_started {
+                write_stream_headers(&mut socket, status, cancel)?;
+            }
+            write_all_cancellable(&mut socket, b"0\r\n\r\n", cancel)?;
+            state.lock().unwrap_or_else(|p| p.into_inner()).phase = RelayPhase::ResponseComplete;
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::select! {
+            result = upstream => result,
+            _ = canceled => bail!("Claude relay canceled"),
+        }
+    });
+    relay?;
+    Ok(())
+}
+
+/// Reads one request head. `Ok(None)` means the connection is not an admission
+/// candidate (wrong method or route) and has been answered with 404.
+fn read_admission_request(
+    socket: &mut TcpStream,
+    route: &str,
+    cancel: &AgentCancellation,
+) -> Result<Option<AdmissionRequest>> {
+    // Claude CLI writes its request head immediately after connecting; a short
+    // bound keeps an idle stray connection from holding the serial accept loop.
+    let deadline = Instant::now() + ADMISSION_HEAD_TIMEOUT;
     let mut data = Vec::new();
     let mut buffer = [0u8; 8192];
     let end = loop {
         cancel.check()?;
         if Instant::now() >= deadline {
-            bail!("Claude relay request timed out");
+            bail!("Claude relay request head timed out");
         }
         if data.len() > MAX_HEADERS {
             bail!("Claude relay request headers too large");
@@ -435,20 +627,23 @@ fn serve(
     let header_text = std::str::from_utf8(&data[..end]).context("invalid Claude relay headers")?;
     let mut lines = header_text.split("\r\n");
     let requested = lines.next().context("missing Claude relay request line")?;
-    let Some(path) = requested
+    let expected = format!("{route}/v1/messages");
+    let Some((_, query)) = requested
         .strip_prefix("POST ")
         .and_then(|rest| rest.strip_suffix(" HTTP/1.1"))
+        .map(|target| target.split_once('?').unwrap_or((target, "")))
+        .filter(|(path, _)| *path == expected)
     else {
-        write_response(&mut socket, 404, b"", cancel)?;
-        return Ok(());
+        write_response(socket, 404, b"", cancel)?;
+        return Ok(None);
     };
-    let expected = format!("{route}/v1/messages");
-    if path.split('?').next() != Some(expected.as_str()) {
-        write_response(&mut socket, 404, b"", cancel)?;
-        return Ok(());
-    }
+    let query = if query.is_empty() {
+        String::new()
+    } else {
+        format!("?{query}")
+    };
     let mut headers = reqwest::header::HeaderMap::new();
-    let mut length = None;
+    let mut content_length = None;
     for line in lines.filter(|line| !line.is_empty()) {
         let (key, value) = line
             .split_once(':')
@@ -458,10 +653,10 @@ fn serve(
         let value = reqwest::header::HeaderValue::from_str(value.trim())
             .context("invalid Claude relay header value")?;
         if key == reqwest::header::CONTENT_LENGTH {
-            if length.is_some() {
+            if content_length.is_some() {
                 bail!("duplicate Claude relay content length");
             }
-            length = Some(
+            content_length = Some(
                 value
                     .to_str()?
                     .parse::<usize>()
@@ -484,138 +679,12 @@ fn serve(
             headers.append(key, value);
         }
     }
-    // Claim before reading request body or attempting any upstream I/O.
-    {
-        let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-        if state.claimed {
-            state.denied = state.denied.saturating_add(1);
-            drop(state);
-            write_response(&mut socket, 400, br#"{"type":"error","error":{"type":"invalid_request_error","message":"MODEL_ADMISSION_CONSUMED"}}"#, cancel)?;
-            return Ok(());
-        }
-        state.claimed = true;
-        state.phase = "reading request body";
-    }
-    let length = length.context("missing Claude relay content length")?;
-    if length > MAX_REQUEST {
-        bail!("Claude relay request too large");
-    }
-    let mut payload = data[end..].to_vec();
-    if payload.len() > length {
-        bail!("Claude relay request exceeds content length");
-    }
-    while payload.len() < length {
-        cancel.check()?;
-        if Instant::now() >= deadline {
-            bail!("Claude relay request timed out");
-        }
-        let count = buffer.len().min(length - payload.len());
-        match socket.read(&mut buffer[..count]) {
-            Ok(0) => bail!("Claude relay request body ended early"),
-            Ok(count) => payload.extend_from_slice(&buffer[..count]),
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-                ) =>
-            {
-                continue;
-            }
-            Err(_) => bail!("Claude relay request body read failed"),
-        }
-    }
-    let payload = restore_host_conversation(&payload, host_messages)
-        .context("Claude request could not restore host conversation; no upstream request sent")?;
-    if payload.len() > MAX_REQUEST {
-        bail!("Claude restored request too large");
-    }
-    state.lock().unwrap_or_else(|p| p.into_inner()).phase = "connecting upstream";
-    headers.insert(
-        reqwest::header::ACCEPT_ENCODING,
-        reqwest::header::HeaderValue::from_static("identity"),
-    );
-    let query = path
-        .split_once('?')
-        .map(|(_, value)| format!("?{value}"))
-        .unwrap_or_default();
-    // Blocking only on local socket reads with short timeouts; upstream request can be
-    // dropped immediately by select! when cancellation is observed.
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let canceled = async {
-        while !cancel.is_canceled() {
-            tokio::time::sleep(SOCKET_POLL).await;
-        }
-    };
-    let relay = runtime.block_on(async {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(CLAUDE_STARTUP_TIMEOUT)
-            // The native reader owns the progress deadline and drops this relay on timeout.
-            .timeout(CLAUDE_MAX_REQUEST_DURATION)
-            .build()?;
-        let request = client
-            .post(format!("{upstream}/v1/messages{query}"))
-            .headers(headers)
-            .body(payload);
-        let upstream = async {
-            let mut response = request.send().await?;
-            let status = response.status().as_u16();
-            {
-                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-                state.phase = "streaming upstream";
-                state.result = Some(RelayResult {
-                    status,
-                    body: Vec::new(),
-                    denied: 0,
-                });
-            }
-            let mut socket_started = false;
-            while let Some(chunk) = response.chunk().await? {
-                {
-                    let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-                    let result = state
-                        .result
-                        .as_mut()
-                        .context("Claude relay missing response")?;
-                    if result.body.len().saturating_add(chunk.len()) > MAX_RESPONSE {
-                        state.failure_reason = Some("upstream response exceeded size limit");
-                        bail!("Claude upstream response too large");
-                    }
-                    result.body.extend_from_slice(&chunk);
-                    state.last_upstream_bytes = Some(Instant::now());
-                    state.phase = "forwarding upstream";
-                }
-                if !socket_started {
-                    write_stream_headers(&mut socket, status, cancel)?;
-                    socket_started = true;
-                }
-                write_chunk(&mut socket, &chunk, cancel)?;
-                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-                state.forwarded_bytes += chunk.len();
-                state.last_forwarded_bytes = Some(Instant::now());
-                state.phase = "streaming upstream";
-            }
-            {
-                let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
-                state.upstream_eof = true;
-                state.phase = "finishing local response";
-            }
-            if !socket_started {
-                write_stream_headers(&mut socket, status, cancel)?;
-            }
-            write_all_cancellable(&mut socket, b"0\r\n\r\n", cancel)?;
-            state.lock().unwrap_or_else(|p| p.into_inner()).phase = "response complete";
-            Ok::<_, anyhow::Error>(())
-        };
-        tokio::select! {
-            result = upstream => result,
-            _ = canceled => bail!("Claude relay canceled"),
-        }
-    });
-    relay?;
-    Ok(())
+    Ok(Some(AdmissionRequest {
+        query,
+        headers,
+        content_length,
+        body_prefix: data[end..].to_vec(),
+    }))
 }
 
 fn write_all_cancellable(

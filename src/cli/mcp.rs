@@ -1,8 +1,6 @@
 use crate::output::sanitize_display_text;
 use crate::{
-    config::{
-        McPaths, McpServerConfig, McpServersSettings, read_settings, validate_mcp_server_name,
-    },
+    config::{McPaths, McpServerConfig, read_settings, validate_mcp_server_name},
     mcp::{
         McpClient,
         manager::{McpManager, McpServerStatus},
@@ -66,7 +64,11 @@ fn run_list_with_paths(
                     stdout,
                     "  {name} ({server_type}{auth}): failed during {phase}"
                 )?;
-                writeln!(stderr, "mcp {name}: {phase} failed: {error}")?;
+                writeln!(
+                    stderr,
+                    "mcp {name}: {phase} failed: {}",
+                    sanitize_display_text(error)
+                )?;
             }
             None => {
                 writeln!(
@@ -106,10 +108,9 @@ pub(crate) fn run_login(
                 .unwrap_or(crate::config::DEFAULT_MCP_TIMEOUT_SECONDS),
         ))
         .build()?;
-    let (listener, redirect_uri) =
-        oauth::bind_callback_listener().map_err(|e| anyhow::anyhow!(e))?;
+    let (listener, redirect_uri) = oauth::bind_callback_listener().map_err(sanitized_error)?;
     let login = oauth::prepare_login(&http.url, oauth_config, &redirect_uri, &client)
-        .map_err(|e| anyhow::anyhow!(e))?;
+        .map_err(sanitized_error)?;
     writeln!(
         stderr,
         "Open this URL in your browser:\n{}",
@@ -117,7 +118,8 @@ pub(crate) fn run_login(
     )?;
     let _ = open_browser(&login.authorization_url);
     let cancel = Arc::new(AtomicBool::new(false));
-    let (tx, rx) = std::sync::mpsc::channel();
+    // One manual code is accepted; capacity 1 keeps the reader from blocking on send.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut line = String::new();
         if std::io::stdin().read_line(&mut line).is_ok() && !line.trim().is_empty() {
@@ -131,7 +133,7 @@ pub(crate) fn run_login(
         &cancel,
         Some(&rx),
     )
-    .map_err(|e| anyhow::anyhow!(e))?;
+    .map_err(sanitized_error)?;
     let response = oauth::exchange_code(
         &login.metadata.token_endpoint,
         &code,
@@ -142,7 +144,7 @@ pub(crate) fn run_login(
         login.client_secret.as_deref(),
         &client,
     )
-    .map_err(|e| anyhow::anyhow!(e))?;
+    .map_err(sanitized_error)?;
     let token = oauth::stored_token_from_response(
         response,
         &login.client_id,
@@ -153,8 +155,8 @@ pub(crate) fn run_login(
         Some(login.metadata.token_endpoint),
         Some(login.resource),
     )
-    .map_err(|e| anyhow::anyhow!(e))?;
-    oauth::write_token(&paths.root, server, &token).map_err(|e| anyhow::anyhow!(e))?;
+    .map_err(sanitized_error)?;
+    oauth::write_token(&paths.root, server, &token).map_err(sanitized_error)?;
     writeln!(stdout, "Authenticated with {server}. Token stored.")?;
     Ok(())
 }
@@ -166,7 +168,7 @@ pub(crate) fn run_logout(
 ) -> Result<()> {
     validate_mcp_server_name(server)?;
     let paths = McPaths::resolve()?;
-    oauth::delete_token(&paths.root, server).map_err(|e| anyhow::anyhow!(e))?;
+    oauth::delete_token(&paths.root, server).map_err(sanitized_error)?;
     writeln!(stdout, "Logged out from {server}")?;
     Ok(())
 }
@@ -174,7 +176,7 @@ pub(crate) fn run_logout(
 pub(crate) fn run_test(
     server: &str,
     stdout: &mut impl Write,
-    stderr: &mut impl Write,
+    _stderr: &mut impl Write,
 ) -> Result<()> {
     validate_mcp_server_name(server)?;
     let paths = McPaths::resolve()?;
@@ -191,19 +193,36 @@ pub(crate) fn run_test(
     if let McpServerConfig::Http(http) = config {
         writeln!(stdout, "  endpoint: {}", sanitized_url(&http.url))?;
     }
-    let mut client = connect_selected(server, &settings.mcp_servers, &paths, stderr)?;
-    let init = client.initialize().map_err(|error| {
-        let _ = writeln!(stderr, "mcp {server}: initialize failed: {error}");
-        anyhow::anyhow!(error)
-    })?;
-    let tools = client.list_tools().map_err(|error| {
-        let _ = writeln!(stderr, "mcp {server}: tools/list failed: {error}");
-        anyhow::anyhow!(error)
-    })?;
+    let connect_phase = match config {
+        McpServerConfig::Stdio(_) => "spawn",
+        McpServerConfig::Http(_) => "connect",
+    };
+    let mut client = McpClient::connect_named(Some(server), config, Some(&paths.root))
+        .map_err(|error| server_phase_error(server, connect_phase, &error))?;
+    let init = client
+        .initialize()
+        .map_err(|error| server_phase_error(server, "initialize", &error))?;
+    let tools = client
+        .list_tools()
+        .map_err(|error| server_phase_error(server, "tools/list", &error))?;
 
     let result = write_connected_diagnostics(stdout, &init, &tools);
     client.shutdown();
     result
+}
+
+/// Builds one returned error for a failed MCP phase; server-controlled text is display-sanitized
+/// because the top-level error printer writes it directly to the terminal.
+fn server_phase_error(server: &str, phase: &str, error: &impl std::fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!(
+        "mcp {server}: {phase} failed: {}",
+        sanitize_display_text(&error.to_string())
+    )
+}
+
+/// Converts an OAuth error that may embed server-returned text into a display-safe error.
+fn sanitized_error(error: impl std::fmt::Display) -> anyhow::Error {
+    anyhow::anyhow!(sanitize_display_text(&error.to_string()))
 }
 
 fn write_connected_diagnostics(
@@ -240,26 +259,6 @@ fn write_connected_diagnostics(
     Ok(())
 }
 
-fn connect_selected(
-    server: &str,
-    settings: &McpServersSettings,
-    paths: &McPaths,
-    stderr: &mut impl Write,
-) -> Result<McpClient> {
-    validate_mcp_server_name(server)?;
-    let config = settings
-        .get(server)
-        .expect("server presence validated before connect");
-    McpClient::connect_named(Some(server), config, Some(&paths.root)).map_err(|error| {
-        let phase = match config {
-            McpServerConfig::Stdio(_) => "spawn",
-            McpServerConfig::Http(_) => "connect",
-        };
-        let _ = writeln!(stderr, "mcp {server}: {phase} failed: {error}");
-        anyhow::anyhow!(error)
-    })
-}
-
 fn oauth_status_label(
     paths: &McPaths,
     name: &str,
@@ -275,7 +274,11 @@ fn oauth_status_label(
     match oauth::auth_status(&paths.root, name, &http.url) {
         Ok(status) => format!(", auth: {status}"),
         Err(error) => {
-            let _ = writeln!(stderr, "mcp {name}: auth status failed: {error}");
+            let _ = writeln!(
+                stderr,
+                "mcp {name}: auth status failed: {}",
+                sanitize_display_text(&error.to_string())
+            );
             ", auth: invalid (needs login)".to_string()
         }
     }

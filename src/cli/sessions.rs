@@ -64,6 +64,7 @@ fn run_with_io<R: BufRead, W: Write, E: Write>(
             root.display()
         );
     }
+    // SAFETY: `geteuid` has no preconditions, touches no memory, and cannot fail.
     if metadata.uid() != unsafe { libc::geteuid() } {
         anyhow::bail!("session root owner is not current user: {}", root.display());
     }
@@ -94,7 +95,7 @@ fn run_with_io<R: BufRead, W: Write, E: Write>(
     }
     if !yes {
         writeln!(
-            stdout,
+            stderr,
             "Found {count} recognized session objects under {}.",
             root.display()
         )?;
@@ -107,14 +108,10 @@ fn run_with_io<R: BufRead, W: Write, E: Write>(
             return Ok(());
         }
     }
-    match apply_repair_plan(&plan) {
-        Ok(changed) => {
-            writeln!(
-                stdout,
-                "Repaired permissions for {changed} recognized session objects."
-            )?;
-            Ok(())
-        }
-        Err(error) => Err(error),
-    }
+    let changed = apply_repair_plan(&plan)?;
+    writeln!(
+        stdout,
+        "Repaired permissions for {changed} recognized session objects."
+    )?;
+    Ok(())
 }

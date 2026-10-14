@@ -509,10 +509,7 @@ pub(crate) fn recv_pipe_reader_with_timeout(handle: PipeReaderHandle) -> PipeRea
                     completed_pipe_reader(handle, empty_pipe_completion())
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let detached_count = DETACHED_PIPE_READERS.fetch_add(1, Ordering::Relaxed) + 1;
-                    eprintln!(
-                        "magi-code warning: pipe reader thread did not exit after cleanup; detaching reader (detached pipe readers: {detached_count})"
-                    );
+                    warn_detached_pipe_reader();
                     // ponytail: generic/non-Unix Read implementations may remain blocking; production Unix child pipes are nonblocking and honor `stop`.
                     PipeReaderResult {
                         output: String::new(),
@@ -524,6 +521,14 @@ pub(crate) fn recv_pipe_reader_with_timeout(handle: PipeReaderHandle) -> PipeRea
             }
         }
     }
+}
+
+/// Counts and reports a reader thread left blocked on a pipe an escaped descendant still holds.
+pub(crate) fn warn_detached_pipe_reader() {
+    let detached_count = DETACHED_PIPE_READERS.fetch_add(1, Ordering::Relaxed) + 1;
+    eprintln!(
+        "magi-code warning: pipe reader thread did not exit after cleanup; detaching reader (detached pipe readers: {detached_count})"
+    );
 }
 
 fn completed_pipe_reader(handle: PipeReaderHandle, completion: PipeReadOutput) -> PipeReaderResult {

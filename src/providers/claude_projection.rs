@@ -8,7 +8,17 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-const TOOL_PREFIX: &str = "mcp__magi__";
+pub(super) const CLAUDE_TOOL_PREFIX: &str = "mcp__magi__";
+const MAX_HOST_TOOL_NAME: usize = 50;
+
+/// Host tool names Claude may see: nonempty ASCII identifiers of at most 50 bytes.
+pub(super) fn is_valid_host_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_HOST_TOOL_NAME
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
 
 pub(super) struct ClaudeProjection {
     pub(super) system: String,
@@ -89,15 +99,10 @@ impl ClaudeProjection {
                         .get("name")
                         .and_then(Value::as_str)
                         .context("Claude replayed tool call missing name")?;
-                    if name.is_empty()
-                        || name.len() > 50
-                        || !name.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
-                        })
-                    {
+                    if !is_valid_host_tool_name(name) {
                         bail!("Claude replayed tool has invalid name");
                     }
-                    block["name"] = json!(format!("{TOOL_PREFIX}{name}"));
+                    block["name"] = json!(format!("{CLAUDE_TOOL_PREFIX}{name}"));
                 }
             }
             if content.is_empty() {
@@ -136,13 +141,7 @@ impl ClaudeProjection {
                 .get("name")
                 .and_then(Value::as_str)
                 .context("Claude tool missing name")?;
-            if name.is_empty()
-                || name.len() > 50
-                || !name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-                || !names.insert(name)
-            {
+            if !is_valid_host_tool_name(name) || !names.insert(name) {
                 bail!("Claude tool names must be distinct ASCII identifiers (maximum 50 bytes)");
             }
             let schema = tool
@@ -160,7 +159,7 @@ impl ClaudeProjection {
                 .and_then(Value::as_str)
                 .unwrap_or("");
             manifest.push(json!({"name":name,"description":description,"inputSchema":schema}));
-            tools.push(json!({"name":format!("{TOOL_PREFIX}{name}"),"description":description,"input_schema":schema}));
+            tools.push(json!({"name":format!("{CLAUDE_TOOL_PREFIX}{name}"),"description":description,"input_schema":schema}));
         }
         body["tools"] = json!(tools);
         // CLI owns its output limit; builder's 4096-token fallback is not a subscription limit.

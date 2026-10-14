@@ -14,10 +14,7 @@ mod mcp;
 mod sessions;
 mod validation;
 
-use validation::{
-    validate_initial_prompt_launch, validate_session_launch, validate_subcommand_launch,
-    validate_tui_launch,
-};
+use validation::{validate_initial_prompt_launch, validate_subcommand_launch, validate_tui_launch};
 pub(crate) type AppResult<T> = std::result::Result<T, AppError>;
 
 #[derive(Debug)]
@@ -127,23 +124,41 @@ fn run_with_herdr_lifecycle<T>(
     mode_result
 }
 
+/// Busy sessions get a specific message; other failures keep their cause chain.
+fn session_attach_error(action: &str, error: Error) -> AppError {
+    if error
+        .downcast_ref::<crate::sessions::SessionWriterBusy>()
+        .is_some()
+    {
+        return AppError::runtime(anyhow::anyhow!(
+            "cannot {action} session: another magi-code process is using it; close that process or start a new session"
+        ));
+    }
+    AppError::runtime(error.context(format!(
+        "cannot {action} session: session is missing, unreadable, or unsafe; start a new session"
+    )))
+}
+
 fn prepare_session_for_launch(
     session: crate::sessions::Session,
+    action: &str,
 ) -> AppResult<crate::sessions::Session> {
-    let session = runtime(session.admit_standalone_writer())?;
+    let session = session
+        .admit_standalone_writer()
+        .map_err(|error| session_attach_error(action, error))?;
     let replay = session
         .read_events_tolerant_bounded(
             crate::context::REPLAY_JSONL_MAX_LINES,
             crate::context::REPLAY_JSONL_MAX_BYTES,
         )
-        .map_err(|_| {
-            AppError::runtime(anyhow::anyhow!(
-                "cannot attach session: history is unreadable or exceeds bounded replay limits; use --compact or start a new session"
-            ))
+        .map_err(|error| {
+            AppError::runtime(error.context(format!(
+                "cannot {action} session: history is unreadable or exceeds bounded replay limits; use --compact or start a new session"
+            )))
         })?;
     if !replay.diagnostics.is_empty() {
         return Err(AppError::runtime(anyhow::anyhow!(
-            "cannot attach session: history contains unreadable events; use --compact or start a new session"
+            "cannot {action} session: history contains unreadable events; use --compact or start a new session"
         )));
     }
     Ok(session)
@@ -154,13 +169,18 @@ fn prepare_session_for_launch(
     name = "magi-code",
     about = "Coding agent with Mission Control",
     version,
+    args_conflicts_with_subcommands = true,
     after_long_help = "Mission Control slash commands: /help, /update, /login, /logout, /model, /settings, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /ultrafast [on|off|status], /prune-sessions, /sessions, /skills, /subagents, /mcp, /system-prompt, /quit"
 )]
 pub struct CliArgs {
-    #[arg(long, help = "Update this Cargo installation from crates.io")]
+    #[arg(
+        long,
+        exclusive = true,
+        help = "Update this Cargo installation from crates.io"
+    )]
     pub update: bool,
 
-    #[arg(long, hide = true, conflicts_with = "update")]
+    #[arg(long, hide = true)]
     pub update_restart: bool,
 
     #[arg(
@@ -189,10 +209,18 @@ pub struct CliArgs {
     )]
     pub theme: Option<String>,
 
-    #[arg(long, help = "Do not create or attach to a session")]
+    #[arg(
+        long,
+        conflicts_with_all = ["continue_session", "resume"],
+        help = "Do not create or attach to a session"
+    )]
     pub no_session: bool,
 
-    #[arg(long = "continue", help = "Continue the most recent session")]
+    #[arg(
+        long = "continue",
+        conflicts_with = "resume",
+        help = "Continue the most recent session"
+    )]
     pub continue_session: bool,
 
     #[arg(long, value_name = "SESSION_ID", help = "Resume a specific session")]
@@ -277,16 +305,14 @@ pub enum McpCommand {
 
 pub fn run(args: CliArgs) -> AppResult<()> {
     if args.update {
-        validation::validate_update_launch(&args)?;
         return runtime(crate::updates::run_update().map(|_| ()));
     }
     validate_initial_prompt_launch(&args)?;
     if let Some(command) = &args.command {
-        validate_subcommand_launch(&args)?;
+        validate_subcommand_launch(command)?;
         return runtime(run_subcommand(command));
     }
 
-    validate_session_launch(&args)?;
     validate_tui_launch()?;
     let cwd = env::current_dir().map_err(AppError::runtime)?;
     if args.api_key.is_some() {
@@ -345,22 +371,15 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         let id = crate::sessions::validate_session_id(id).map_err(AppError::usage)?;
         let session = manager
             .open_existing(id)
-            .and_then(crate::sessions::Session::admit_standalone_writer)
-            .map_err(|_| {
-                AppError::runtime(anyhow::anyhow!(
-                    "cannot resume session: session is missing, unreadable, unsafe, or active elsewhere; use --continue or start a new session"
-                ))
-            })?;
+            .map_err(|error| session_attach_error("resume", error))?;
         (
-            Some(prepare_session_for_launch(session)?),
+            Some(prepare_session_for_launch(session, "resume")?),
             Some(HerdrSessionStartSource::Resume),
         )
     } else if args.continue_session {
         match manager.most_recent() {
             Ok(Some(session)) => (
-                Some(prepare_session_for_launch(runtime(
-                    session.admit_standalone_writer(),
-                )?)?),
+                Some(prepare_session_for_launch(session, "continue")?),
                 Some(HerdrSessionStartSource::Resume),
             ),
             Ok(None) => (
@@ -369,9 +388,9 @@ pub fn run(args: CliArgs) -> AppResult<()> {
                 )?),
                 Some(HerdrSessionStartSource::Startup),
             ),
-            Err(_) => {
-                return Err(AppError::runtime(anyhow::anyhow!(
-                    "cannot continue session: history discovery failed; use --resume with a valid session or start a new session"
+            Err(error) => {
+                return Err(AppError::runtime(error.context(
+                    "cannot continue session: history discovery failed; use --resume with a valid session or start a new session",
                 )));
             }
         }
