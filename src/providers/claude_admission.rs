@@ -5,7 +5,10 @@ use anyhow::{Context, Result, bail};
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -19,6 +22,8 @@ const MAX_RESPONSE: usize = 16 * 1024 * 1024;
 // re-checks cancellation. Revisit if admission latency is measured as material.
 const SOCKET_POLL: Duration = Duration::from_millis(100);
 const ADMISSION_HEAD_TIMEOUT: Duration = Duration::from_secs(15);
+// Concurrent local connections; extras are closed so stray clients cannot pile up threads.
+const MAX_RELAY_CONNECTIONS: usize = 8;
 pub(super) const CLAUDE_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
 pub(super) const CLAUDE_MAX_REQUEST_DURATION: Duration = Duration::from_secs(30 * 60);
 
@@ -114,39 +119,60 @@ impl ClaudeAdmission {
         let state = Arc::new(Mutex::new(AdmissionState::default()));
         let worker_state = Arc::clone(&state);
         let worker = thread::spawn(move || {
-            while !worker_cancel.is_canceled() {
-                match listener.accept() {
-                    Ok((socket, _)) => {
-                        if worker_cancel.is_canceled() {
-                            break;
+            let active_handlers = AtomicUsize::new(0);
+            // Scoped handlers borrow request data; leaving the scope waits for every
+            // handler, each of which re-checks cancellation within one socket poll.
+            thread::scope(|scope| {
+                while !worker_cancel.is_canceled() {
+                    match listener.accept() {
+                        Ok((socket, _)) => {
+                            if worker_cancel.is_canceled() {
+                                break;
+                            }
+                            if active_handlers.fetch_add(1, Ordering::AcqRel)
+                                >= MAX_RELAY_CONNECTIONS
+                            {
+                                active_handlers.fetch_sub(1, Ordering::AcqRel);
+                                let mut state =
+                                    worker_state.lock().unwrap_or_else(|p| p.into_inner());
+                                state.ignored_connections =
+                                    state.ignored_connections.saturating_add(1);
+                                continue;
+                            }
+                            let (route, upstream, host_messages, state, cancel, active) = (
+                                &route,
+                                &upstream,
+                                &host_messages,
+                                &*worker_state,
+                                &worker_cancel,
+                                &active_handlers,
+                            );
+                            scope.spawn(move || {
+                                if let Err(error) =
+                                    serve(socket, route, upstream, host_messages, state, cancel)
+                                    && !cancel.is_canceled()
+                                {
+                                    state
+                                        .lock()
+                                        .unwrap_or_else(|p| p.into_inner())
+                                        .record_failure(relay_failure_reason(&error));
+                                }
+                                active.fetch_sub(1, Ordering::AcqRel);
+                            });
                         }
-                        if let Err(error) = serve(
-                            socket,
-                            &route,
-                            &upstream,
-                            &host_messages,
-                            &worker_state,
-                            &worker_cancel,
-                        ) && !worker_cancel.is_canceled()
-                        {
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            thread::sleep(SOCKET_POLL);
+                        }
+                        Err(_) => {
                             worker_state
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
-                                .record_failure(relay_failure_reason(&error));
+                                .record_failure("local connection accept failed");
+                            break;
                         }
                     }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(SOCKET_POLL);
-                    }
-                    Err(_) => {
-                        worker_state
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .record_failure("local connection accept failed");
-                        break;
-                    }
                 }
-            }
+            });
         });
         Ok(Self {
             url,
@@ -435,6 +461,9 @@ fn serve(
     state: &Mutex<AdmissionState>,
     cancel: &AgentCancellation,
 ) -> Result<()> {
+    // Accepted sockets can inherit the listener's nonblocking mode (BSD/macOS); reads and
+    // writes rely on blocking timeouts so each handler waits instead of spinning.
+    socket.set_nonblocking(false)?;
     socket.set_read_timeout(Some(SOCKET_POLL))?;
     socket.set_write_timeout(Some(SOCKET_POLL))?;
     // Stray, malformed or misrouted connections are dropped without failing the
