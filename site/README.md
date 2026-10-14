@@ -1,98 +1,79 @@
 # magi-code.app
 
-A static feature showcase for magi-code. Plain HTML and CSS, with optional local JavaScript for decorative motion and clipboard copying. No framework, package dependencies, or build step.
+Static website with local CSS and JavaScript. No framework, package dependencies, analytics, remote fonts, or deployment build step.
 
-## Preview
+## Preview and generate
 
-From the repository root:
+From repository root:
 
 ```sh
+python3 scripts/build_site_docs.py
 python3 -m http.server 4173 --bind 127.0.0.1 --directory site
 ```
 
-Open <http://localhost:4173>. Serve `site/` as the web root; root-relative asset URLs are intentional.
+Open <http://localhost:4173>. Serve `site/` as the web root; asset URLs are root-relative. Edit technical references in `docs/features/`, not generated `site/docs/` pages. Commit regenerated output and `sitemap.xml`. Add new references to the generator's category map; unassigned pages stop generation.
 
-## Cloudflare Pages
+## Deployment
 
-Live at <https://magi-code.app>, hosted by the `magi-code-app` Pages project. Git integration uses these settings:
+Cloudflare Pages project `magi-code-app` serves <https://magi-code.app> from `magimetal/magi-code`:
 
 | Setting | Value |
 | --- | --- |
-| Repository | `magimetal/magi-code` |
 | Production branch | `main` |
 | Framework preset | None |
-| Root directory | Leave empty (repository root) |
+| Root directory | Repository root |
 | Build command | `exit 0` |
-| Build output directory | `site` |
+| Build output | `site` |
 | Build watch paths | `site/*` |
 | Preview deployments | Disabled |
 
-Push changes under `site/` to `main` to deploy automatically. Generate and commit documentation output before pushing changes to `docs/features/`. Pages serves <https://magi-code-app.pages.dev>; the custom domain uses a proxied CNAME from `magi-code.app` to `magi-code-app.pages.dev`, with HTTPS active. Manage project settings and DNS in Cloudflare.
+Push generated `site/` changes to `main` to deploy. The custom domain uses a proxied CNAME to `magi-code-app.pages.dev`; manage DNS and deployment settings in Cloudflare.
 
-`_headers` supplies the Content Security Policy, security headers, and image caching. The policy permits same-origin scripts, styles, fonts, and images; it does not allow inline scripts or remote services. `404.html` supplies a real not-found page instead of Pages' implicit SPA fallback. Python's preview server does not apply Pages headers or its custom 404 handling; verify those on the Pages preview deployment.
+`_headers` supplies CSP, security headers, and image caching. Scripts, styles, fonts, and images must stay local; inline scripts and remote services are not allowed. `404.html` prevents the implicit SPA fallback. Python's preview server does not apply these headers or custom error routing; verify them separately on Pages.
 
-## Current scope
+## File ownership
 
-- `index.html`: hero, HTML Mission Control replica, six feature chapters (Code Mode first, then Visibility, Agents, Sessions, Customization, Jev), tools/integrations, providers/search, FAQ, and installation. Activity Tree leads Visibility with an always-visible selection/detail walkthrough and a direct hero link. Feature excerpts are labeled static/synthetic; only FAQ uses native `<details>`.
-- `features/index.html`: a dedicated, self-contained practical guide for Mission Control, providers, tools, sessions, review, customization, delegation, integrations, appearance, configuration, and troubleshooting. Each section covers use, configuration, examples, important boundaries, and a path to exact technical contracts.
-- `docs/`: generated, committed technical documentation pages sourced from `docs/features/**/*.md`. `scripts/build_site_docs.py` owns rendering, navigation, metadata, cross-links, and sitemap entries. `docs.css` owns documentation layout; `docs.js` progressively enhances index filtering.
-- `styles.css`: shared semantic color roles and responsive layout. `theme.js` applies every built-in magi-code theme plus Matrix Green, saves selection locally, and keeps that selection across homepage, feature guide, documentation, and 404 routes.
-- `landing.js`: optional page-wide WebGL2 galaxy with scroll-driven camera, one-shot section entrances, install-command copying, and hero session simulation. Galaxy follows selected theme and remains outside HTML terminal. No Three.js, external scripts, or network API calls.
-- `mission-control.css`: HTML/CSS Mission Control replica: three-row header (session + `[Alt+1-3]` panel toggles + `[Alt-A] Pin`, branch + `[Shift-Tab] Cycle Tabs`, rule), bordered Transcript, stacked header panels (Activity Tree, Session Files, Summary), and a 5-column Transcript/Changes rail. Starts pinned with Activity Tree and Session Files open. Theme selector above replica changes whole site and all terminal examples; replica content is DOM text with no image or canvas rendering. With JavaScript, header toggles, Pin, panel `Hide [X]` controls, and rail tabs become buttons: toggles stack panels in opening order, Pin narrows Transcript (pinning with none open opens all three; unpinning closes them), and pinned panels hide on Changes. `landing.js` plays a synthetic session once: prompt typing, transcript cards, Activity Tree rows, Session Files, status, and usage. Edits and writes populate a Changes view mirroring the TUI (Files / Original / Diff columns, whole-file rows); the Changes tab shows accent `●` until opened. The simulation runs only while the terminal is on screen, the tab is visible, motion is allowed, and Pause motion is off. Welcome content keeps its size so layout does not move. Body text uses responsive scale minus 1pt, with a `calc(1rem - 1pt)` floor; only decorative 75-column logo scales with container.
-- `tui-examples.css`: source-backed tool, Code Mode, Bash file tracking, Activity, Session Files, subagent, Summary, and diff/comment excerpts. Excerpts follow selected theme. Wide excerpts preserve columns in keyboard-scrollable containers rather than shrinking or stacking TUI panes.
-- `assets/jetbrains-mono-*.woff2`: locally hosted, unmodified JetBrains Mono regular and bold fonts from [JetBrains/JetBrainsMono](https://github.com/JetBrains/JetBrainsMono/tree/master/fonts/webfonts), distributed under the included `assets/jetbrains-mono-OFL.txt`. Glyph height and width are calibrated separately for the seamless block logo.
-- `assets/mission-control-mocha.png`: original reference and social-preview image only. It is not displayed or fetched by the homepage. EXIF/text metadata is stripped; image data and color profiles are preserved.
-- `assets/favicon.svg`: a compact M mark.
-- `robots.txt`, `sitemap.xml`: production-domain discovery metadata.
+| Files | Purpose |
+| --- | --- |
+| `index.html`, `styles.css` | Homepage, feature chapters, FAQ, shared responsive layout |
+| `features/index.html` | Practical feature workflows and links to exact contracts |
+| `docs/`, `docs.css`, `docs.js` | Generated references, navigation, filtering, highlighting, copy controls |
+| `theme.js` | Shared theme selection and local persistence |
+| `landing.js` | Galaxy, entrances, install copying, synthetic hero session |
+| `mission-control.css`, `tui-examples.css` | HTML terminal replica and labeled feature excerpts |
+| `assets/jetbrains-mono-*.woff2` | Bundled JetBrains Mono fonts; retain `jetbrains-mono-OFL.txt` |
+| `assets/mission-control-mocha.png` | Reference/social image; never load it as the hero |
+| `robots.txt`, `sitemap.xml` | Production-domain discovery |
 
-**Features** links to `/features/`, a practical guide with section deep links. **Documentation** links to `/docs/`, a searchable static rendering of every published technical reference and release note. Run `python3 scripts/build_site_docs.py` after changing `docs/features/`; generated pages stay committed because Pages serves `site/` without a build step.
+## Terminal examples
 
-The replica shows `MAGI-CODE v0.91.0` and sample provider/model text; it is not a statement about model availability. Product behavior and installation requirements come from the repository README and feature docs. The install command uses Cargo's latest published release rather than pinning the website to the repository's development version.
+Examples use synthetic content, not captured sessions. The hero is selectable DOM text. Its version and model labels are illustrative, not availability claims. Only hero header toggles, Pin, panel close controls, rail tabs, and Changes file rows are interactive. Other mock controls stay static.
 
-The initial screenshot hero was replaced after the user clarified that every part of the terminal should be HTML. The source artwork and sampled Mocha colors are verified; JetBrains Mono is a self-hosted visual match, not a confirmed identification of the original terminal font. Browser font rasterization can differ from Ghostty. By user request, header toggles, Pin, panel close controls, rail tabs, and Changes file rows are interactive; other mock controls stay static.
+Match current source rather than old screenshots:
 
-Following readability feedback, the screenshot's fixed aspect ratio is no longer enforced. Desktop keeps the header, Transcript, pinned panels, vertical rail, and prompt chrome at larger type sizes. Below a 68rem terminal width the panels move below Transcript; below 40rem they stack, rail labels become horizontal, and command descriptions/status text wrap. No panels or copy are hidden to make them fit. On narrow phones, the installation code block scrolls independently and is keyboard-focusable.
+| Example | Source |
+| --- | --- |
+| Tool and Code Mode cards | `src/tui/transcript_cards/visual_lines.rs`, `src/tui/transcript_cards/projection/tool_adapters.rs` |
+| Activity and detail | `src/tui/render/activity.rs`, `src/tui/activity.rs`, `src/tui/modal_container.rs` |
+| Session Files and Summary | `src/tui/render.rs`, `src/tui/state/session_files.rs`, `src/tui/state/summary.rs` |
+| Diff and comments | `src/tui/diff/render.rs`, `src/tui/modal_container.rs` |
+| Header and panel layout | `src/tui/render/header.rs`, `src/tui/layout.rs`, `src/tui/render/modals.rs` |
 
-## TUI example fidelity
+Activity selection and detail show sequential states together. Metadata starts collapsed in the app; the excerpt shows it expanded. Conceptual diagrams and explanatory cards are not UI replicas. Browser fonts, dim text, and strokes approximate terminal output; never change Rust rendering to fit the website.
 
-Feature examples use synthetic paths, timestamps, tasks, source code, and summary text. They are hand-authored HTML excerpts checked against the current renderer, not captured runtime sessions or generated Ratatui buffers. Website captions, Activity walkthrough instructions, scroll containers, and contrast checkbox are outside the mock. Activity selection and detail are sequential states shown together, not simultaneous TUI panes; the shortened detail excerpt shows Metadata / Params expanded, although it starts collapsed in the app. Conceptual agent topology, command map, and default-directory diagram are explicitly distinguished from TUI screens. Side/context/provider cards are explanatory copy, not UI replicas.
+Readability takes priority over screenshot proportions. Keep terminal body text at least `calc(1rem - 1pt)`. Reflow narrow panels and status text; let fixed-column excerpts scroll in keyboard-focusable containers. Higher-contrast examples and `prefers-contrast: more` lift dim roles without claiming the source palette meets web contrast requirements.
 
-| Excerpt | Renderer evidence | Visual contract |
-| --- | --- | --- |
-| Read / Hash Edit | `src/tui/transcript_cards/visual_lines.rs`, `projection/tool_adapters.rs`, `tests/read.rs`, `tests/hash_edit.rs` (last three under `src/tui/transcript_cards/`) | Flat header/body bands, status at left, timestamp at right, blank padded body rows. Read shows target and line count, not source or Params; Hash Edit includes its changed-line preview. |
-| Code Mode | `src/tui/transcript_cards/projection/code_mode.rs`, `tests/code_mode.rs` (under `src/tui/transcript_cards/`) | `Code Mode • N calls` header (`● ` running, `✓`/`⚠`/`✗`/`⊘` settled, elapsed time when done); rounded Intent box; live `N calls completed` over rounded nested-call feed; completed cards show `Model response: ≈N tokens` (estimate, not billing), `tool ×N` counts, outcome line, and tracked changed paths. |
-| Bash file tracking | `src/tui/transcript_cards/tests/bash.rs`, `src/tui/state/session_files.rs` | Rounded `Jev: file tracking · N files inferred · R / W / E · min confidence N%` row above Intent; outcomes such as `no files inferred`, `skipped (worker busy)`, `timed out`, or `local`. Session Files marks entries `(inferred)`. |
-| Activity Tree / Selected Activity Detail | `src/tui/render/activity.rs`, `src/tui/activity.rs`, `src/tui/modal_container.rs` | Plain tree border, timestamp/disclosure/status/label rows, selected row. Click or Enter opens a separate square detail modal with border shortcuts, Status, tool identity, Metadata / Params, and Sanitized Output. Metadata starts collapsed; the synthetic excerpt shows it expanded. |
-| Session Files | `src/tui/render.rs::draw_session_files`, `src/tui/state/session_files.rs` | Unicode branches, reason suffixes in R/W/E order, whole-row color with E > W > R precedence, `R read  W written  E edited` legend row; inferred Bash entries carry `(inferred)`. |
-| Subagents | `src/tui/transcript_cards/visual_lines.rs::append_subagent_card_lines`, `tests/subagent_tail.rs` | Batch settled/RUN header without leading glyph, status chips with reversed selected chip, task intent, rounded inset feed, right-aligned `[View Subagent ↗]`. Completed chips use accent, not the tool-success green. |
-| Summary | `src/tui/render.rs::draw_summary`, `src/tui/state/summary.rs` | Plain pane, `[ Stop ] Waiting · Enter`, numbered/latest entry heading, plain text; no timestamp. |
-| Diff / comment | `src/tui/diff/render.rs`, `src/tui/modal_container.rs` | 20/40/40 Files/Original/Diff panes; line-number gutters, added/removed rows, `[•]` comment marker, underlined selection. Centered square comment editor with black surround and border shortcuts; no avatar or inline bubble. The prompt/rail are outside the excerpt. |
+## Copy and behavior boundaries
 
-Colors follow `src/appearance.rs`, `src/tui/theme.rs`, and the locked Opaline Catppuccin Mocha palette. Browser font metrics, DIM rendering, CSS strokes, and cropped viewport dimensions remain approximations—not a pixel-identical physical-terminal capture. Do not change the Rust renderer to accommodate the website.
+Use current feature references for claims. In particular:
 
-The source palette has low-contrast dim timestamps and line numbers. **Higher-contrast examples** provides CSS-only overrides for those roles; `prefers-contrast: more` requests the same overrides. This is an explicit website accommodation, not a claim that the source palette meets web contrast requirements. It leaves layouts and the welcome replica unchanged.
+- Code Mode is enabled by default, keeps normal tool protections, and cannot roll back completed actions. Its token display estimates returned context, not billed usage.
+- Session Files is not a filesystem audit. Optional Bash entries are inferred, not confirmed mutations.
+- `#diff-changes` sends unresolved review comments and anchors, not a full diff. Rewind restores only captured file-tool changes.
+- Local storage does not mean offline inference. Providers receive selected context; optional summaries and Jev checks make additional requests.
+- Web search uses Codex's backend when active, otherwise Exa with its key. Public URL opening and explicit shell HTTP requests are separate paths.
 
-## Progressive enhancement and motion
-
-Content is visible before JavaScript runs. Navigation, installation text, FAQ, the Activity selection/detail walkthrough, and preview contrast control work with scripts disabled or blocked. The copy button appears only when a secure Clipboard API is available, copies only `cargo install magi-code --locked`, and announces success or a manual-selection fallback in a status region.
-
-The **Pause motion** checkbox below the terminal freezes the galaxy, logo shimmer, and decorative CSS orbits, and suppresses section entrances. CSS effects obey it even without JavaScript. Reduced-motion preference renders one still hero frame; forced colors hides the galaxy. Both hide the unneeded pause control.
-
-The galaxy draws 48,000 stars (18,000 on narrow or touch screens) at display refresh rate, caps device pixel ratio at 2, and stops while the document is hidden. Sustained frames slower than ~42fps shed stars down to 8,000, then drop to 1× resolution. Without WebGL2 the canvas stays empty; static styling and the rest of the page remain usable.
-
-The logo's CSS-only shimmer shifts its seven-column lavender palette left in 83ms steps, matching `fast_mode_rainbow_spans` in `src/tui/render/prompt.rs` and the timer in `src/tui/controller/pacing.rs`. Both parts of the Unicode logo share one animation; text and layout stay fixed. No analytics, remote fonts, cookies, or third-party requests are needed to render the site.
-
-## Product-copy boundaries
-
-Use `docs/features/` as the claim source, not illustrative screenshots:
-
-- **Prompt size:** `prompt-construction.md`. The assembled prompt grows with repository instructions, skills, and profiles. Native tool schemas are separate; `/system-prompt` is not a total-request token measurement. No universal sub-1,000-token or comparative efficiency claim is established.
-- **Search/providers:** `tools-and-safety.md` and `provider-authentication.md`. Active Codex search uses its backend; other providers use Exa with `EXA_API_KEY`. Direct public URL opening needs no search key. Explicit shell `curl` is a distinct path, not an automatic fallback. Codex access depends on account eligibility; quota displays are not exact billing.
-- **Visibility/review:** `mission-control-tui.md`, `session-summarizer.md`, and `diff-review.md`. Tool displays are captured and bounded. Session Files reflect dedicated file tools plus, when enabled, inferred Bash activity; neither is a full filesystem audit, and inferred entries are never confirmed mutations. `#diff-changes` sends unresolved review feedback, not automatically the changed code.
-- **Code Mode:** `code-mode.md`. Enabled by default unless explicitly disabled in settings; changes require restart. Nested calls use normal approvals, hooks, cancellation, and records; not a transaction. Card token counts are estimates, not billed usage.
-- **Agents/context:** `parallel-subagents.md`, `side-agent.md`, and `sessions-context-cache.md`. Summary observation is optional, off by default, and makes additional provider calls without tools. Side conversations share the working directory. Compaction is bounded; rewind is not a worktree backup and file restore covers captured `write`/`hash_edit` changes.
-- **Jev:** `jev-and-internal-tooling.md`. All Jev features are optional and disabled by default. Enabled assessments send bounded state to TypeSafe. Current features are Bash and prose protection, prompt injection protection, completion verification, Bash file tracking, and a local response cache. There is no Jev agent tool.
-- **Local storage/integrations:** `configuration.md`. Runtime files default to `~/.magi-code`, with an absolute `MC_HOME` override and working-directory project settings. Provider inference still sends selected content. Herdr reporting is opt-in pane-state reporting, not native session restoration.
+Without JavaScript, navigation, copyable installation text, FAQ, Activity walkthrough, and contrast controls remain usable. Clipboard buttons appear only with secure Clipboard API support and must offer manual-selection feedback on denial. Pause motion freezes decorative effects and suppresses entrances. Reduced motion keeps a still view; forced colors hides the galaxy. Hidden tabs stop animation.
 
 ## Verification
 
@@ -101,25 +82,10 @@ python3 scripts/build_site_docs.py
 python3 -m py_compile scripts/build_site_docs.py
 node --check site/landing.js
 node --check site/docs.js
+node --check site/theme.js
 git diff --check
 ```
 
-Exercise the homepage at desktop and narrow mobile widths, keyboard-tab through navigation and calls to action, and follow the section anchors. Check that terminal body text never shrinks below `calc(1rem - 1pt)`, all panel text remains visible, and text enlargement reflows the layout. The terminal must contain selectable text, no image/canvas/SVG elements, no focusable mock controls other than the hero replica buttons listed below, and no reference-PNG network request. The installation code block may scroll independently and must be keyboard-scrollable. Keep the welcome screen faithful without restoring unreadable scaled typography.
+Also inspect desktop and mobile, enlarged text, dark/light themes, keyboard navigation, filtering, scrollable code/tables, clipboard success/denial, pause/resume, reduced motion, forced colors, and disabled/failed JavaScript. Check browser errors and requests: no external rendering assets or reference-PNG request. Apply `_headers` separately to verify CSP and Pages routing. Rust compilation does not verify website behavior.
 
-Activity walkthrough checks with `dev-browser --headless` against the local preview:
-
-- Tree and detail remain visible at 320, 390, 768, 1024, 1440, and 1920px, at default and 200% root font size, without page-wide horizontal overflow. Desktop, mobile, and forced-colors screenshots reviewed.
-- Hero link works by keyboard; both Activity excerpt containers accept keyboard focus, show focus outlines, and scroll horizontally. Excerpt mock controls remain noninteractive; only the hero replica's header toggles, Pin, panel close controls, rail tabs, and Changes file rows are buttons.
-- Contrast checkbox and `prefers-contrast: more` lift dim text; forced colors preserve the selected row. Reduced-motion rendering and script-disabled mobile content checked. No external resources or reference-PNG requests observed.
-- `node --check site/landing.js` and `git diff --check` pass. No new automated accessibility scan, Pages deployment/header check, cross-browser test, or native browser-zoom test performed for this update.
-
-Previous checks observed in headless Chromium 145 (before the always-visible Activity walkthrough replaced the disclosure):
-
-- No page-wide horizontal overflow at 320, 390, 768, 1024, 1200, 1440, and 1920px, at both default and 200% root font size. Desktop/mobile screenshots reviewed, including enlarged mobile agent cards.
-- Keyboard skip link, chapter anchors, FAQ/Activity disclosure, installation-code scrolling, and pause/resume worked. All six TUI excerpt containers are keyboard-scrollable at 320px; internal mock actions remain noninteractive. Clipboard success and denied-copy fallback worked.
-- Canvas movement, frozen pause/resume, offscreen suspension, simulated document-hidden suspension, reduced motion, and forced colors checked. Disabled JavaScript, blocked script, unavailable canvas/observers, and unavailable clipboard preserved content and native controls.
-- No runtime errors, CSP violations, external render requests, or reference-PNG requests with a local server applying `_headers` to responses.
-- Axe reports source-palette contrast findings on dim timestamps and diff line numbers. With **Higher-contrast examples** enabled, no automatic violations were reported at 320/1440px with details expanded. The 404 document also had no automatic violations. Gradients, pseudo-elements, and decorative glyphs still require manual contrast review; this is not an accessibility certification.
-- The 404 document reflowed and its return-home link worked. Actual Pages header/routing behavior, deployment/DNS, Safari/Firefox, physical-terminal font matching, screen-reader announcements, and native browser zoom remain unverified. Root-font enlargement is not a browser-zoom test.
-
-There are no committed site test dependencies or package build. The standard-library documentation generator produces committed static output. Rust checks do not exercise this website.
+[Prior browser observations](../docs/archive/website-verification-observations.md) are historical, not current acceptance evidence. Automated accessibility scans do not replace manual contrast, keyboard, or screen-reader checks.

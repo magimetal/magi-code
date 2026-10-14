@@ -2,9 +2,7 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
-
-Explain how `magi-code` builds provider-visible prompt context: static templates, runtime facts, `AGENTS.md` files, tools, skills, subagents, provider request mapping, and customization points.
+Magi-code assembles provider instructions from prompt templates, runtime facts, repository instructions, and available skills and agent profiles. Tool definitions travel separately from this text.
 
 ## Prompt assembly
 
@@ -114,7 +112,7 @@ Tool names, descriptions, and schemas come from `src/tools/capability.rs` for pr
 
 ## Skills
 
-Skill discovery loads `SKILL.md` frontmatter and bodies locally, but the normal system prompt includes only enabled skill names and non-empty `description` frontmatter:
+Skill discovery reads local frontmatter but retains no body. The normal system prompt includes only enabled skill names and non-empty descriptions:
 
 ```text
 - review: Review code changes for correctness.
@@ -147,7 +145,7 @@ The constructed system prompt is stored as a system message in `ProviderRequest`
 | Responses API, custom providers | All system messages are joined with blank lines into top-level `instructions`; non-system conversation items go into top-level `input`. Tool schemas use Responses format: `{ "type": "function", "name": ..., "parameters": ... }`. |
 | OpenAI Codex Responses | Same `instructions` + `input` split, with Codex defaults such as `text.verbosity=low`, reasoning insertion when supported, and `parallel_tool_calls=true` when tools are enabled. |
 | Anthropic Messages | All system messages are joined with blank lines into top-level `system`; user and assistant turns go into `messages[]`. Tool schemas use `{ "name", "description", "input_schema" }`. |
-| Claude subscription | Magi-code builds the Anthropic Messages body. Joined `system` text replaces Claude Code's default system prompt. Tool names get an `mcp__magi__` prefix through `CLAUDE_CODE_EXTRA_BODY`. An inert MCP server named `magi` lists the same tools without running them. CLI `--tools ""` disables built-in tools. One ordinary placeholder prompt starts generation; the one-admission relay replaces it with complete ordered host history, including signed thinking and nonempty redacted reasoning blocks. Unsigned thinking is omitted. No persistent Claude session or assistant-input replay is used. |
+| Claude subscription | Uses an Anthropic Messages body with host history and an `mcp__magi__` tool-name prefix. Claude Code supplies authentication; magi-code executes tools. See [Claude subscription](claude-subscription.md). |
 
 Chat completions keeps each system message where it appears in the conversation. Responses, Anthropic, and Claude subscription merge every system message into one system text, so a later system message loses its position.
 
@@ -162,15 +160,6 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 - Add subagent identity profiles under `$MC_HOME/subagents`.
 - Add primary-agent profiles under `$MC_HOME/agents`; the selected primary-agent body is appended only to the main assistant system prompt, not child subagent prompts.
 
-## Invariants
-
-- Prompt section order is stable: system → tools → subagents → skills → additional context files.
-- Dynamic context uses `<Additional-Context-Files>` and `<Context File=PATH>` delimiters.
-- `<Tools>` contains guidance only; tool descriptions and schemas are supplied separately as provider-native definitions.
-- Skills list only names/descriptions until `read skill://...` loads full content.
-- Runtime facts are bounded, local, and non-secret by design.
-- `CLAUDE.md` and arbitrary parent `AGENTS.md` files are not discovered.
-- Provider mapping preserves system instructions outside normal user input for Responses APIs.
 
 ## Source map
 
@@ -193,7 +182,3 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 - [Tools and safety model](tools-and-safety.md)
 - [Parallel subagents](parallel-subagents.md)
 - [Sessions, context, and cache](sessions-context-cache.md)
-
----
-
-[Back to feature docs](README.md) · [Back to repository README](../../README.md)

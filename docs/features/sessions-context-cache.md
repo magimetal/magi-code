@@ -18,13 +18,13 @@ Explicit provider/model and requested thinking selections use local-only `sessio
 
 `/new` and `/sessions` require an idle primary conversation. `/new` resets model and thinking choices to startup defaults; switching or resuming restores choices saved in that session.
 
-### Provider cache affinity and diagnostics
+## Provider cache affinity and diagnostics
 
 Codex requests send stable `session-id` and `thread-id` values for each conversation. Child sessions have separate identities. A bounded server-issued `x-codex-turn-state` value persists only within one execution turn, including tool continuations and retries. New turns and account changes do not inherit it. This improves routing consistency but does not guarantee cache hits.
 
 Codex `provider_stream_trace` records include `request_sequence` and `response_identity.cache`: attempt timing, turn identifier, salted fingerprints of instructions/tools/input/configuration, routing-header presence, and whether the previous attempt preserved its complete input prefix and configuration. Fingerprints are comparable only within that turn. Salts and raw routing values are never saved. These diagnostics remain local-only. Join sequence data to finalized usage from the same run to separate prefix changes from unexplained cache losses. Retries count as attempts, not extra successful requests.
 
-### Compact a long session
+## Compact a long session
 
 Run `/compact [custom instructions]` to summarize an active persisted session. It uses the active provider/model unless both `agent.compaction.provider` and `agent.compaction.model` are nonblank. A partial or blank override, missing session, disabled persistence, auth/config failure, or oversized request fails without creating a checkpoint.
 
@@ -34,9 +34,9 @@ After success, compaction copies current JSONL byte-for-byte to an immutable `.h
 
 Compaction separately checkpoints structured `execution_effects`. Dispatched tool results record bounded mutation-path evidence, including partial edits. Counters and call/path samples survive restores and repeated compaction. Summarizers and resumed agents receive a recorded-evidence note: a clean working tree does not prove no edits occurred. This is an audit record, not permission enforcement or a filesystem sandbox. Shell calls are counted, but their side effects and complete reversal are not independently verified. Invalid evidence is marked incomplete, never treated as proof of no mutations. Full tool-call/result records remain in `.history`.
 
-### Configure automatic compaction
+## Configure automatic compaction
 
-Automatic compaction is enabled by default, including when `agent.compaction.auto` is absent. It triggers at 80% of the effective context window, with no configured fixed token threshold. Set `agent.compaction.auto.enabled` to `false` to disable it, except for `claude-subscription`, which always enables automatic compaction for eligible sessions. The defaults are:
+Automatic compaction is enabled by default at 80% of the effective context window. Set `agent.compaction.auto.enabled` to `false` to disable it. All providers, including Claude subscription, use this setting. Defaults:
 
 ```json
 {
@@ -69,11 +69,11 @@ Failure stops continuation. Before checkpoint commit, the old active file remain
 
 Selected-subagent steering in Mission Control uses the same child session and continuation path. Unpersisted input remains recallable after failure or cancellation but is not durable until appended. The in-memory control registry holds up to 64 active or pending child entries and refuses new controls rather than dropping accepted input. Completed children reject new steering, but `Alt-C` can recall pending input in the viewer. Pending child input must be recalled before a new primary run.
 
-### Compaction visibility and authority
+## Compaction visibility and authority
 
 Mission Control shows one primary transcript card per compaction: progress becomes the full sanitized checkpoint summary, without truncation. Child compaction activity retains the same summary with bounded display/truncation metadata. Reopening a session rebuilds the summary card from its checkpoint. Cancellation or a later continuation failure does not discard a committed checkpoint.
 
-### Handle context limits
+## Handle context limits
 
 | Setting | Default |
 | --- | ---: |
@@ -96,13 +96,13 @@ If the full request exceeds `max_tokens - reserve_tokens`, eligible persisted pr
 
 If preflight cannot help, use `/compact` for a primary session, choose a larger compaction model/context override, shorten the input, or use `/new`.
 
-### Recover an incomplete stream
+## Recover an incomplete stream
 
 Primary and child loops allow one ephemeral continuation for recoverable partial assistant text or parser-only partial tool-call progress, provided no completed tool call or provider function-response item entered agent state. This includes transport/body failures. Incomplete arguments are abandoned, never executed or reconstructed.
 
 Recovery adds available partial assistant text plus `Continue` only to in-memory replay and emits `AutomaticUserPrompt`; it does not persist synthetic `user_input`. Completed tool/protocol items, cancellation, or a second failure remain terminal.
 
-### Export a session
+## Export a session
 
 `/export` creates `$MC_HOME/exports/<session-id>-<UTC>[-N].zip` for the active persisted session on Unix. It accepts no arguments or custom destination, never overwrites, and provides no import command. It does not change the session or call a provider.
 
@@ -110,7 +110,7 @@ The ZIP contains byte-for-byte session JSONL, optional primary metadata, immutab
 
 The unencrypted archive contains raw, potentially sensitive session, project, and tool data. Owner-private permissions do not make sharing safe. Mission Control exports off the UI loop while idle; see [TUI export behavior](mission-control-tui.md#switch-or-export-a-session).
 
-### Delete old sessions
+## Delete old sessions
 
 `/prune-sessions` uses 30 days; `/prune-sessions 7` uses seven. The argument must be a positive integer. Deletion is permanent for resume purposes. Mission Control rejects pruning during an active prompt/tool run.
 
@@ -120,7 +120,7 @@ After deleting primary data, pruning attempts its metadata sidecar, validated `.
 
 Background cleanup uses `sessions.retention_days`; see [Configuration](configuration.md) to set or disable it. It runs before TUI entry on an unjoined thread, may overlap startup, and never blocks readiness or fails startup. It reuses manual primary pruning, then removes expired subagent JSONL and associated artifacts. Fresh sessions, the active primary, and live writers stay; filesystem cleanup is best effort.
 
-### Repair permissions
+## Repair permissions
 
 ```sh
 magi-code sessions repair-permissions --dry-run
@@ -131,7 +131,7 @@ The command resolves `MC_HOME` first. Default mode prompts on a TTY; `--yes` app
 
 On Unix, session roots must be non-symlink, owner-private directories (`0700` or stricter). Primary JSONL and metadata must be owner-private regular files (`0600` or stricter) named from validated IDs. Opens use no-follow protection and bind objects to expected paths; unsafe owners, permissions, links, directories, or replacements are rejected rather than followed.
 
-### File checkpoints
+## File checkpoints
 
 `/changes` reads per-session ledgers under `~/.magi-code/checkpoints`. File rewind records sanitized target turns, relative paths, statuses, and counts, without file bytes, diffs, blob hashes, secret-looking paths, or denied paths. See [restore controls and limits](commands-and-interfaces.md#maintain-sessions-and-restore-files).
 
@@ -139,7 +139,7 @@ Conversation rewind writes a new JSONL session containing the prefix before the 
 
 Each ledger is ordered JSONL with serialized durable appends. Blobs synchronize before their records; complete records flush and synchronize before success, including the directory on first creation. A final sync failure after visible bytes reports committed-but-undurable, avoiding blind retries. Readers retain valid records before an incomplete final record and report that tail; malformed committed middle records are corruption. Pruning shares the checkpoint mutation lock and cannot pass an in-progress blob/record publication.
 
-### Local diagnostics and cache
+## Local diagnostics and cache
 
 OpenAI Responses keeps bounded local metadata per HTTP attempt: requested model, optional reported `response.model` and `x-request-id`, attempt sequence, and outcome. It is excluded from replay, recent-context text, and cache keys. A normal first-attempt success is silent. Successful retry recovery emits one informational diagnostic, or one warning if any attempt reported a model mismatch; it is also persisted. Failed requests display only the terminal provider error. Reported models may be absent or differ across attempts and are not proof of routing correctness.
 

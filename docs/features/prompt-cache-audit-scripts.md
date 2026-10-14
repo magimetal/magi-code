@@ -2,8 +2,6 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
-
 Maintainer scripts under `scripts/` check prompt-cache readiness without changing provider runtime code. The static audit is offline by default. The live checker requires explicit opt-in for networked cold/warm experiments.
 
 ## Static audit: `scripts/audit_prompt_cache.py`

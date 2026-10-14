@@ -4,7 +4,7 @@
 
 Trusted local hooks can audit, enforce policy, send notifications, or inject context. They are disabled by default and run in the active agent cwd, including child cwd for inherited subagent hooks.
 
-Hooks wrap built-in tools such as `read`, `bash`/`shell`, `hash_edit`, `write`, `grep`, `find`, `subagents`, and `web`. Message hooks can also run after complete assistant messages or reasoning summaries. Hooks are separate from the `bash` tool and do not recurse.
+Hooks wrap built-in tool calls, including calls inside Code Mode. Message hooks can run after complete assistant messages or reasoning summaries. Hooks are separate from the `bash` tool and do not recurse.
 
 Each hook receives JSON on stdin. Stdout and stderr remain local and cannot rewrite tool arguments or results. Provider context injection requires a successful after hook with explicit enablement. Hook processes are bounded and cleaned up after success; do not start background jobs that must outlive them.
 
@@ -53,7 +53,7 @@ printf '\n' >> .magi-hooks/tool-hooks.jsonl
 
 Make them executable. Prefer reviewed script paths to inline shell; configured commands must pass the preflight below. Audit files may contain sensitive local data, especially with full payloads.
 
-### Configuration schema
+## Configuration schema
 
 Global settings under `automation.hooks`:
 
@@ -98,7 +98,7 @@ A hook that exits or stops reading stdin early may cause `BrokenPipe` during pay
 
 Use `include_tools: ["bash", "write", "hash_edit"]` to select tools or `exclude_tools: ["read", "grep"]` to skip them. Matching is exact, and exclusions win. For a before-only policy gate, set `failure_policy: "block"` on that hook instead of globally.
 
-### Lifecycle
+## Lifecycle
 
 For each provider-requested built-in tool call:
 
@@ -124,7 +124,7 @@ The local-only `hook_context_injection` audit also uses an allowlist: `schema_ve
 
 Hook failure categories are `exit`, `timeout`, `runner`, `stdin`, and `output-limit`.
 
-### Mission Control visibility
+## Mission Control visibility
 
 All display settings default off and do not enable hook execution or context injection:
 
@@ -134,7 +134,7 @@ All display settings default off and do not enable hook execution or context inj
 
 `hook_lifecycle` events persist even with live rows hidden. Resumed history shows recorded hooks without rerunning commands; injection history follows its display settings.
 
-### Payloads
+## Payloads
 
 Every hook receives one JSON object on stdin using schema `magi-code.tool_hook` with `schema_version: 1`. Top-level fields include `phase`, `hook`, `tool`, `cwd`, `payload_mode`, `request`, and, for after hooks, `result`.
 
@@ -195,7 +195,7 @@ Context metadata availability:
 | `session_id`, `session_path` | Active session when persistence is enabled; otherwise `null`. Subagents use child session values. |
 | `provider_id`, `model_id` | Runtime provider selection; no credentials or account ids. |
 | `agent_id` | Selected primary-agent id or subagent task identity/label when available; otherwise `null`. |
-| `invocation_mode` | One of `print`, `mission_control`, `subagent`. Set by caller path, not inferred from prompt text. The internal `print` label is not a CLI conversation mode. |
+| `invocation_mode` | `mission_control`, `local_agent`, `side`, or `subagent`. Historical records may contain `print`; it is not a current CLI mode. |
 | `turn_id`, `message_id` | Local run-generated correlation ids. Before/after hooks for one tool call share `message_id`. |
 | `subagent` | `true` only for child subagent runs. |
 | `timestamp` | Hook payload construction time in UTC. |
@@ -223,7 +223,7 @@ Large full payload behavior:
 - `payload_ref` paths, spill bytes, hook stdin, stdout/stderr, and hook diagnostics are local-only. They are excluded from provider requests, provider continuations, context-cache material, and parent subagent summaries.
 
 
-### Provider context injection
+## Provider context injection
 
 Provider context injection is disabled by default. Enable it globally or per `after_tool` / `after_assistant` / `after_reasoning` hook when a trusted local script should add bounded context to the next provider request:
 
@@ -268,11 +268,11 @@ Rules:
 - `hook_context_injection` records sanitized local audit status such as `success`, `invalid_json`, `invalid_shape`, `unsupported_role`, `empty_content`, `over_limit`, or `hook_failed`.
 - Child subagent injections stay in child conversation/session. Parent provider requests and parent `subagents` results do not receive child injected context unless the child final answer intentionally includes it.
 
-#### `after_assistant` and `after_reasoning` phases
+### `after_assistant` and `after_reasoning` phases
 
 Configure these arrays like `after_tool`; tool filters do not apply. Payloads use `tool.name: "assistant"` or `"reasoning"`, with call ids such as `assistant-turn-0` or `reasoning-turn-0`. `request.text` holds the full completed message or reasoning summary, including in `payload.data.request`. `affected_paths` is empty and `result` is absent/null. Both use the same `context_items` stdout contract.
 
-### Failure policies
+## Failure policies
 
 | Policy | Before hook failure | After hook failure | `after_assistant` / `after_reasoning` failure |
 | --- | --- | --- | --- |
@@ -283,7 +283,7 @@ Configure these arrays like `after_tool`; tool filters do not apply. Payloads us
 
 A hook failure means non-zero exit, timeout, runner/preflight error, stdin write error, or stdout/stderr exceeding configured capture limits.
 
-### Command safety and cwd
+## Command safety and cwd
 
 Hook commands run through the platform shell with cwd set to the agent cwd and a sanitized environment:
 
@@ -302,7 +302,7 @@ Use a simple command such as `./scripts/magi-hooks/audit-jsonl.sh` or `python3 s
 
 Put complex shell or Python logic inside the reviewed script. Command-string restrictions do not restrict the script body and are not a sandbox. See [Security notes](security.md#subprocess-environment-boundaries) for the exact environment profile.
 
-### Script examples
+## Script examples
 
 This Python audit records only phase and tool name rather than whole payloads:
 
@@ -319,7 +319,7 @@ with open(".magi-hooks/python-hooks.jsonl", "a", encoding="utf-8") as handle:
 ```
 
 For validators, opt in to `payload: "full"` only for scripts you trust. A before hook with `failure_policy: "block"` can reject a request by exiting nonzero. Handle `payload_ref` and `omitted_too_large` explicitly; a pattern check against a missing or summarized body is not a complete safety check.
-### Privacy and sessions
+## Privacy and sessions
 
 - Redacted mode is default because hook payloads can contain command bodies, file contents, and tool output.
 - Full mode is local only, but local scripts can write, print, forward, or leak what they receive. Use full mode only with scripts you control.
@@ -332,7 +332,7 @@ For validators, opt in to `payload: "full"` only for scripts you trust. A before
 - Inherited subagent hook internals stay in child session JSONL. Parent `subagents` output and parent provider continuation receive only child task summaries and sanitized hook-policy failure text.
 - Subagents may run concurrently, so inherited hook commands may also run concurrently in different child cwd values. Hook scripts that touch shared external files, sockets, or services must provide their own locking.
 
-### Troubleshooting hooks
+## Troubleshooting hooks
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |

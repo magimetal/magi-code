@@ -26,17 +26,17 @@ Invalid `--resume` IDs are usage errors (exit 2). Missing, unreadable, unsafe, o
 
 `serve --stdio` is an explicit Unix-pipe integration endpoint, not a text REPL. Initialization shares Mission Control configuration/discovery and approved MCP startup, without a TTY. It reports local provider readiness and supports owned lazy sessions, exact-ID opening, bounded chat-history pages and full agent turns with streamed text, safe activity, approvals and cancellation. One active run; no queued steering or automatic retry. External settings changes require child restart. See [Local-agent protocol](local-agent-protocol.md) for capabilities, effects, bounds and lifecycle.
 
-### Mission Control startup queue
+## Mission Control startup queue
 
 During startup, you can edit immediately and queue one prompt. The editor clears for a separate draft; a second submission is rejected. `Alt-C` cancels the queue but preserves the draft. `/help` and `/quit` work immediately; other slash commands wait for readiness. An untouched `--prompt` follows the same queue and runs once after readiness and the input fence.
 
 Execution waits for settings/policy, selected primary agent, enabled subagent profiles, and all enabled MCP servers. Display metadata does not block it. Critical startup failure restores the terminal, exits nonzero, and does not run the queue. See [startup and readiness](mission-control-tui.md#startup-and-readiness) and [cleanup limits](mission-control-tui.md#exit-and-cleanup-limits) for timing, strict MCP startup, and worker bounds.
 
-### Run a shell command directly
+## Run a shell command directly
 
 Submit `!command` (for example, `!git status`) with `!` as the first character to run guarded bash in the active cwd without a provider request or authentication. Tool restrictions, hooks, and cancellation still apply. Command and output appear locally in Mission Control but not in durable session history.
 
-### Add prompt context
+## Add prompt context
 
 ```text
 Review current changes. #git-status
@@ -48,13 +48,13 @@ Exact standalone `#tree` and `#git-status` expand after Mission Control submissi
 
 Standalone `#diff-changes` adds only unresolved line comments through the [Diff review backend](diff-review.md), without bash or a changed-file scan. Each comment includes ID, path, side, line, original anchor, stale status, and text. Changed code and file lists are excluded. An empty result says `No unresolved Diff comments.` Only root user prompts and consumed steering expand this tag. Failures report an error; subagent and internal prompts do not expand it. Expanded content enters session history, where later resolution or deletion does not erase it.
 
-### Color and exit codes
+## Color and exit codes
 
 Color is disabled when saved `interface.no_color` is `true` **or** `NO_COLOR` is present (even empty). Saved `false` does not override the environment. Otherwise terminal detection applies. Unicode and animation settings are separate from color. See [Runtime theming](runtime-theming.md).
 
 Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usage/config/launch-validation failure.
 
-### Slash commands
+## Slash commands
 
 | Command | Use |
 | --- | --- |
@@ -77,7 +77,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/rewind [--to <turn>] [--mode conversation\|files\|both] [--dry-run]` | Rewind before a selected prompt: conversation only (default), files only, or both. |
 | `/export` | Write an unencrypted, private local session ZIP. It may contain sensitive data; do not assume it is safe to share. |
 | `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
-| `/model <provider>/<model-name>` | Validate against the cached catalog, switch provider/model, and persist settings. |
+| `/model <provider>/<model-name>` | Validate against the cached catalog and save the active session's provider/model preference. Does not change global defaults. |
 | `/model` | Open cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with missing cache. Use `/settings` → Models → **Refresh catalog** to fetch models. |
 | `/settings` | Edit grouped Global/Project settings and apply saved changes to future actions. |
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
@@ -92,17 +92,17 @@ Slash commands work only in Mission Control. Unknown commands report an error an
 
 The system-prompt modal preserves prompt order and uses separate cards for system instructions, tools, subagents, skills, injected instruction files, and selected primary persona. Counts use the active model's local estimator and include prompt wrappers; they are not provider billing. Since sections are estimated separately, their counts may not equal the full-prompt total. Scroll with arrows, Page Up/Down, or Home/End. `Esc` or `q` closes.
 
-### Mission Control provider connection
+## Mission Control provider connection
 
 `/login` opens the staged Connect Provider modal with current provider status. OAuth stays in the modal; API-key providers show environment setup guidance rather than collecting keys. See [Provider connection](mission-control-tui.md#provider-connection) for keys, cancellation, and replacement confirmation.
 
-### Fast mode behavior
+## Fast mode behavior
 
 `/fast` and `/ultrafast` write the non-secret global `agent.fast.enabled` and `agent.fast.ultrafast` settings. Modes are mutually exclusive: enabling one selects it; toggling the active mode or using either command's `off` restores Standard. Toggling the other mode selects it. No command switches models. Invalid arguments print `usage: /fast [on|off|status]` or `usage: /ultrafast [on|off|status]`. Each run keeps its starting settings snapshot. Mission Control writes only while idle and off the UI loop; memory changes only after disk success. A pending write blocks another mutation, prompt, or compaction and restores its input. Both commands' status, invalid usage, help, and quit remain available during active work.
 
 Accepted writes settle during cleanup, with no fixed total wait if filesystem work stalls after lock acquisition. Successful writes update the snapshot for later work. See [Configuration](configuration.md) for eligibility and [Fast mode](mission-control-tui.md#fast-mode) for display and failure handling.
 
-### Maintain sessions and restore files
+## Maintain sessions and restore files
 
 `/compact`, `/export`, `/changes`, `/rewind`, and `/prune-sessions` are local maintenance commands, not chat prompts. Only compaction calls a provider; changes and rewind need no provider auth. Mission Control rejects compaction, export, rewind execution, and pruning during active work.
 
@@ -118,7 +118,7 @@ Restore verifies hashes before overwriting later user edits. Secret or denied pa
 
 For retention, export contents, compaction, and permission repair, see [Sessions, context, and cache](sessions-context-cache.md). Deleted sessions cannot be resumed; pruning continues after individual failures and reports deleted, skipped, and failed counts with bounded error categories.
 
-### Use Mission Control settings
+## Use Mission Control settings
 
 `/settings` opens six tabs (Context, Agent settings, Models, Tools, Internal Tooling, Other) with local drafts. `Tab` changes tabs, `Ctrl-G` switches Global/Project, and `Ctrl-S` saves after accepting any value edit with `Enter`. Successful saves reload settings for future actions. See [Edit settings](configuration.md#edit-settings-in-mission-control) for fields, keys, and discard behavior.
 
@@ -134,8 +134,8 @@ Disabled definitions still undergo structural parsing, but missing environment v
 
 `/usage` fetches Codex quota directly from `https://chatgpt.com/backend-api/wham/usage` off the UI thread using magi-code's stored Codex OAuth login. Each invocation requests fresh data; failures show an error rather than cached quota. It shows percentage-remaining gauges and reset times for the returned usage windows. No external CLI or Claude Code integration is used. Run `/login openai-codex` if authentication is missing or invalid. `Esc`/`q` closes; arrows, `PgUp`/`PgDn`, `Home`, and `End` scroll. Session-switcher controls are in the [TUI guide](mission-control-tui.md#switch-or-export-a-session).
 
-### Available tools
+## Available tools
 
-Built-ins include `read`, `write`, `hash_edit`, `grep`, `find`, `list_files`, `bash`, `view_image`, `subagents`, `web`, and `ast_grep`. `web` provides search/open for public research.
+See the [built-in tool inventory](tools-and-safety.md) for file tools, shell commands, search, image inspection, `subagents`, `code_mode`, and `magi_control`. Approved MCP servers can add tools.
 
 Optional LSP diagnostics accompany successful edits. See [Tools and safety](tools-and-safety.md) and [LSP diagnostics](lsp-diagnostics.md).

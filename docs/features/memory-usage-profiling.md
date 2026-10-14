@@ -1,6 +1,6 @@
-# Memory Usage Profiling Workflow
+# Memory profiling
 
-Maintainer workflow for credential-free peak RSS checks. Default path is offline: `scripts/profile_memory.py` runs the same ignored Rust profiling harness tests as CPU profiling with a temporary synthetic `MC_HOME`, no `auth.json`, credential-looking environment variables removed from child processes, local fixtures, and no live provider/network command.
+`scripts/profile_memory.py` measures peak RSS using the ignored CPU profiling workloads. It runs offline with temporary synthetic settings and local fixtures, removes credential-looking environment variables from children, and makes no live provider request.
 
 ## Requirements
 

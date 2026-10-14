@@ -2,8 +2,6 @@
 
 [Mission Control user guide](../user/mission-control.md) · [Technical reference index](README.md) · [Repository README](../../README.md)
 
-## Purpose
-
 Use Mission Control to edit prompts, follow tools and subagents, inspect captured output, and change settings without leaving the terminal.
 
 ```sh
@@ -13,23 +11,19 @@ magi-code --prompt "Summarize this repository."
 
 Mission Control is the conversation interface. Both stdin and stdout must be TTYs. `--prompt` rejects whitespace-only input.
 
-## Details
+## Startup and readiness
 
-### Startup and readiness
+You can edit after the first frame, before execution is ready. Settings, instructions, skills, and session setup load before that frame. Background session cleanup does not block readiness.
 
-You can edit the prompt as soon as Mission Control draws its first frame, before execution is ready. Settings/config, instructions, skill discovery, and session setup/discovery happen earlier. Background session pruning starts on an unjoined thread before TUI entry. It may overlap startup but does not block readiness.
+Execution waits for the selected primary agent, enabled subagent profiles, and every enabled MCP server. A failure in any required component blocks queued work. Unselected or disabled profile errors only warn. Autocomplete, titles, and Git metadata do not block execution. See [MCP startup](mcp-stdio-tools.md#startup-policy-by-interface).
 
-Execution waits for the current settings/policy snapshot, selected primary agent (or explicit None), enabled subagent profiles, and all enabled MCP servers to connect, initialize, and complete `tools/list`. Failures in the selected profile, an enabled subagent, or strict MCP startup block execution. Diagnostics from unselected or disabled profiles only warn. Autocomplete, titles, Git/branch data, and other decoration are best effort and do not block. This MCP gate is stricter than `magi-code mcp list`; see [MCP tools](mcp-stdio-tools.md).
-
-The controlled `TestBackend` responsiveness gate requires `<50 ms>` from receipt of a process-side edit through bounded event draining and state projection to a completed Ratatui draw. It excludes whole-process startup and physical terminal write/flush. The `<16 ms>` physical-terminal target is non-gating and unverified; no physical TTY test has run.
-
-### Startup prompt queue
+## Startup prompt queue
 
 During readiness, you can queue one normal prompt. The queued prompt becomes immutable, and the editor clears for a separate draft. A second submission is rejected without replacing either. `Alt-C` cancels the queue and preserves the draft. `/help` and `/quit` work immediately; other slash commands remain blocked until ready.
 
 After readiness, an input fence checks for later queue decisions, then runs the prompt once. An untouched `--prompt` follows the same path. A critical startup failure restores the terminal, exits nonzero, and does not run the queue. Startup queuing is separate from active-run steering.
 
-### Provider connection
+## Provider connection
 
 `/login` opens Connect Provider at 60% terminal width and 40% height. It lists OpenAI Codex, Anthropic, Claude Subscription, OpenAI, and Custom Provider with current status. Select with `Up`/`Down`, then `Enter`. Enlarge compact terminals when prompted to reveal editable controls.
 
@@ -38,19 +32,19 @@ After readiness, an input fence checks for later queue decisions, then runs the 
 - Custom Provider accepts a label, base URL, optional API-key environment-variable name (never the key), and optional `models.dev` provider override. The override selects an exact catalog namespace. Blank uses the provider ID and clears an existing override on replacement. `Tab`/`Shift-Tab` moves between fields; compact layouts show the focused field. Reusing an ID requires confirmation: `Enter` replaces it, while `Esc` returns to the form.
 - After success, `Enter`/`Esc` closes. After an error, `Enter` retries, `Backspace`/`Left` goes back, and `Esc` closes. Cancellation before Saving preserves settings and credentials. Saving cannot be cancelled after durable custom-provider persistence starts; the modal stays open until completion is reconciled.
 
-### Edit settings
+## Edit settings
 
 `/settings` opens six tabs (Context, Agent settings, Models, Tools, Internal Tooling, Other) for Global or Project settings. Edits remain drafts until `Ctrl-S`. Saving reloads settings for future actions and refreshes affected Mission Control state. `Tab` switches tabs; `Ctrl-G` switches scope. Models shows cached rows without refreshing. Its **Refresh catalog** button refreshes only when clicked or selected with Up/Down and activated with Enter. See [Configuration](configuration.md#edit-settings-in-mission-control) for all controls and editable groups.
 
 Compaction, Side agent, Summary, Session titles, and View image each use one model picker for paired provider/model settings. It lists enabled cached models, including unsaved availability changes. Enter accepts into the draft; Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. Opening the picker does not refresh the catalog.
 
-### Side conversation
+## Side conversation
 
 `/side` opens an independent conversation, including during primary work. It has separate history and display state but uses the same transcript cards, prompt editor, and activity inspection. `Esc` hides it without stopping work; `/side` reopens it. `Alt-C` cancels only side work. Hidden work shows running/unread status at top right.
 
 Inside the modal, only `/reset` is available. Reset preserves old history and waits for worker/MCP cleanup before creating a new UUID session. The live conversation lasts only for this process. Its files live under `sessions/side/`, outside primary session selection. `--no-session` disables it. See [Side agent](side-agent.md) for tools, shared-file risks, settings, and lifetime details.
 
-### Prompt editing and paste
+## Prompt editing and paste
 
 `Enter` submits. `Shift-Enter`, `Ctrl-J`, and `Ctrl-Enter` insert a newline. **Use `Ctrl-J` as the portable fallback.** Some terminals send `Shift-Enter` and `Ctrl-Enter` as plain `Enter`, causing submission. This includes WSL when its host terminal or an intervening multiplexer drops these modifiers.
 
@@ -68,47 +62,50 @@ Images are saved under resolved `$MC_HOME/tmp` (default `~/.magi-code/tmp`) as u
 
 Submission waits for pending paste, for up to five seconds. Timeout leaves the draft unchanged and allows submission, but another clipboard request must wait for the old worker to finish; side reset also waits for that worker. If the draft, cursor, selection, or session changes before completion, paste is discarded; press `Alt-V` again. Saved files remain after exit, including discarded pastes, so resumed sessions retain their image references. No automatic cleanup runs; remove files manually only when their session references are no longer needed.
 
-#### Editor implementation limits
+### Editor limits
 
-One `PromptEditor` wraps the canonical `TextArea`, which owns visible text, cursor, selection, viewport mapping, and native edit state. Paste payloads live in a private sidecar. The dependency is pinned:
+Undo history retains 50 edits. A collapsed paste counts as one edit and restores its full payload. Non-empty selections copy through OSC52.
 
-```toml
-tui-textarea = { package = "tui-textarea-2", version = "=0.13.2", default-features = false, features = ["no-backend", "search"] }
-```
+Movement is character-based, not guaranteed grapheme-safe. Extremely long prompts can exceed the editor's 65,535-row display coordinates, affecting cursor placement and mouse selection even though logical text is retained. Use smaller prompts in that case. Mouse-wheel scrolling is disabled over Prompt; use cursor keys.
 
-Ordinary drafts use its bounded 50-entry native history. With a collapsed paste, semantic history uses the same 50-edit limit and restores each payload as one edit, without an application-level mirrored history index. Startup queuing, the paint fence, active steering, and rejected-submit restoration remain application behavior. Rendering uses the visible projection, preserves focus/blink behavior, and uses the rendered textarea mapping for mouse selection. Selected non-empty text copies through OSC52.
+## Follow activity
 
-Movement is character-based, not guaranteed grapheme-safe. Logical text, cursor, selection, and history are lossless, but measured screen rows/private viewport coordinates use `u16`. Beyond `u16::MAX` rendered rows, the visible window, native cursor, or mouse hit-testing may be wrong. The internal `search` fallback handles logical zero-width scalar positions and clears its temporary pattern after movement; it does not fix viewport limits or grapheme handling. The exact pin stays until a reviewed upstream lossless viewport-row fix permits enabling the ignored real-render diagnostic. Wheel scrolling is disabled because the public scroll API changes cursor/selection and exposes no independent viewport control.
+Transcript occupies the body beside the tab rail. `Shift-Tab` or a rail click switches between Transcript and Changes without removing Prompt. The header shows session and branch information plus panel controls.
 
-### Follow activity
+Header toggles open **Activity Tree** (`Alt-1`), **Session Files** (`Alt-2`), and **Summary** (`Alt-3`). They overlay the right side by default, at one third of transcript width with a 27-column minimum where space permits. Panels stack in opening order and share the available height. Closing one expands the others; reopening puts it last.
 
-Transcript has a border titled **Transcript** at the top left and uses the full body width apart from the far-right tab rail unless column modals are pinned. `Shift-Tab` switches Transcript and Changes. Clicking a rail label selects that view. Changes replaces the body with worktree review while retaining Prompt and the rail. Session and branch remain at the left of the full-width header. Its first row ends with `[Alt+1-3] [ ] Activities, [ ] Files, [ ] Summary • [Alt-A] Pin`; the second ends with `[Shift-Tab] Cycle Tabs`. Both control rows are right-aligned above the separator. An open panel has `[•]` and an active-colored label. Pin uses the active color when enabled; `[Alt-A]` always uses the hotkey color.
+**Pin** (`Alt-A`) reserves a column beside Transcript instead of covering it:
 
-Header toggles open **Activity Tree** (`Alt-1`), **Session Files** (`Alt-2`), or **Summary** (`Alt-3`) over the right side, below the header and above Prompt. Their width is one third of the transcript, with a 27-column minimum clamped to available space. They start closed unless a saved layout opens them. Open modals stack top-to-bottom in opening order and share available height equally, with leftover rows assigned from the top. Closing one expands the others; reopening adds it at the bottom. Each retains its scroll position. Opening or closing them does not resize the body or change the selected tab, primary focus, or prompt draft. The close button or same toggle closes only that modal. When unpinned, `Esc` closes the focused modal, or the last opened when no modal has focus, after dismissing autocomplete. Rail clicks and `Shift-Tab` switch tabs without closing the stack. Other dialogs take priority.
+- With no panels open, pinning opens all three. Unpinning then closes them.
+- With panels already open, unpinning restores their overlays.
+- Closing the last panel turns pinning off.
+- Pinned panels hide on Changes and return on Transcript. On narrow terminals, at least half the body remains available to Transcript.
 
-**Pin** in the header (`Alt-A`) controls all three modals together. Pinning reserves a column beside Transcript instead of covering its text. Turning pin on with no modals open opens Activity Tree, Session Files, and Summary in that order; unpinning then closes the stack. If panels were already open before pinning, unpinning restores overlays on either tab instead. Closing the last modal turns pin off and restores Transcript's width. On narrow terminals the pinned column shrinks to leave at least half the body for Transcript. Pinned modals disappear on Changes without closing; returning restores their order and scroll positions. They ignore `Esc`. All column modals, pinned or not, always show `[Alt-1] Hide`, `[Alt-2] Hide`, or `[Alt-3] Hide` at the top right. Other shortcut hints appear only on the focused modal, which uses the theme's focused border color. The `[X]` buttons remain available. Panel visibility, order, focus, pinning, and the unpin-close behavior survive session switches; session content and its scroll positions reset. Visibility, order, pinning, and unpin-close behavior also persist across application restarts in global `interface.tui.panel_layout` settings. Startup focuses Prompt; focus and scroll are not saved. Panel preferences never enter session history or provider requests.
+`Esc` closes a focused unpinned panel, or the last opened panel when none has focus, after dismissing autocomplete. Pinned panels ignore `Esc`; use their Alt shortcut or close button. Other dialogs take priority.
 
-Letters, numbers, and `/` focus Prompt while keeping header modals open. Clicking Prompt also focuses it. Prompt editing, autocomplete, paste, and submission work normally. Without autocomplete, `Tab` cycles Prompt → Transcript → open modals in opening order → Prompt when pinned; unpinned modals stay outside the Prompt ↔ Transcript cycle. Pinned Transcript remains clickable and scrollable. Clicking a modal focuses it without reordering the stack. Navigation keys act on the focused modal; mouse-wheel scrolling targets the hovered pane.
+Panel order, visibility, and pinning survive session switches and application restarts through global `interface.tui.panel_layout`. Focus and scroll are not saved across restarts. These preferences never enter history or provider requests.
 
-When focused, Activity Tree retains arrow-key selection and expansion; click a row or press `Enter` to open its detail dialog. Closing detail returns to the tree. Session Files uses Arrow Up/Down, Page Up/Down, or the mouse wheel to scroll. In focused Summary, `Enter` starts/stops generation and the same scrolling keys move through the log. Hiding Summary does not stop generation.
+Letters, numbers, `/`, or clicking Prompt return focus to it without closing panels. `Tab` cycles Prompt and Transcript; pinned panels join that cycle in opening order. Clicking a panel focuses it without moving it. Navigation keys act on the focused panel; the mouse wheel scrolls the hovered pane.
 
-Normal `Tab` cycles Prompt and Transcript. Modals/autocomplete use their own Tab behavior. `Ctrl-T` opens Activity Tree.
+In Activity Tree, arrows select or expand rows; `Enter` opens detail. `Ctrl-T` also opens the tree. Session Files uses arrows and Page Up/Down to scroll. In Summary, `Enter` starts or stops generation. Hiding Summary does not stop it.
 
 In Changes without overlays, `Tab` cycles Prompt, Files, Original, and Diff; `Shift-Tab` returns to Transcript. See [Diff review](diff-review.md) for line comments, refresh behavior, storage, and provider visibility.
 
-The prompt border shows running/cancel status and Bash Mode upper-left, with provider/model/thinking controls and agent selection upper-right. Lower-left shows `Session: 14m18s •  123k(in)│  18k(out)│ 76%(cache) • Current Ctx: 62% [######..|.] 200k • Compact at 80%`. Session usage fields have fixed widths and theme colors; unknown context shows `—% [..........] —`. Session totals include primary and subagent activity and persist across resume and compaction. Cache share is total cached input divided by total input. While usage is incomplete, the display retains this session's last known cache percentage; `—` appears only before a known value. There is no partial indicator. Older history cannot recover usage that was never recorded.
+The prompt border shows run status, provider/model, thinking level, and primary-agent selection. Its footer shows active session time, input/output usage, cache share, estimated context, and the compaction threshold.
 
-Session time counts foreground Mission Control prompt workers, Bash Mode, and manual compaction, including provider waits, tools, retries, and cancellation cleanup. Concurrent children share the parent's interval; their times are not added. Idle time, time with the app closed, and background title/summary work are excluded. The footer ticks while work is active, including with reduced motion. Completed worker intervals are saved as local-only session records and survive resume and history rotation. Older sessions start from zero for unrecorded work; an abrupt process exit can lose the unfinished interval.
+Usage totals include primary and child activity and survive resume and compaction. Cache share is cached input divided by total input. Missing updates retain the last known percentage; older unrecorded usage cannot be recovered.
 
-The bar shows the primary agent's current context against its full window; `|` marks the configured auto-compaction threshold. This is not an exact countdown: compaction checks projected next-request input. Disabled compaction shows `Auto off`. Provider controls show idle `[Alt-M]`, or a login fallback. Narrow layouts omit the bar before clipping text. Context refreshes with estimates; model/session switches hide it until recalculated. The prompt's lower-right border shows `MAGI-CODE vX.Y.Z`. The transcript header shows `Cwd: <cwd> • Branch: <branch>` when available.
+Session time includes foreground provider waits, tools, retries, Bash Mode, manual compaction, and cancellation cleanup. Concurrent child time is not added twice. Idle time and background title/summary work are excluded. An abrupt exit may lose the unfinished interval.
 
-When magi-code has a Codex login, the top-right prompt border starts with `Codex 72/100%(w) •` before the model controls, even if another provider is selected. This is percentage **used**, rounded to a whole number: Pro prefers the weekly window (`w`); other or unknown plans prefer five hours (`5h`). If the preferred window is missing, the indicator uses the first available window and its actual duration or label. One background worker serves this indicator and `/usage`. It fetches on connection, then at most once every five minutes while a prompt is running or real agent/subagent events occurred within the preceding five minutes. Idle keyboard/mouse input does not trigger quota refreshes. `/usage` explicitly requests fresh data and shares an in-flight fetch. Local auth checks run off the UI thread every five seconds; disconnects and failed reads hide the indicator. Account changes during a fetch discard that snapshot; same-account token refreshes preserve it.
+The context bar measures the primary agent's estimated input against its window; `|` marks automatic compaction. It is not an exact countdown. Disabled compaction shows `Auto off`; unknown context shows a placeholder. Narrow layouts omit the bar before clipping text.
 
-Transcript cards have single-row, full-width role headers and status marks, with no blank header rows. Body padding and user-card spacing are unchanged. A visual scrollbar replaces textual position labels. Tool cards show bounded, sanitized summaries tailored to browser, bash, read, grep/AST grep, web/code search, find, list-files, write, `hash_edit`, and `view_image`. Write/edit cards update in place from running to success/cancelled/failed. Successful `hash_edit` shows at most four changed diff lines, marked as a limited preview.
+With a Codex login, the top-right indicator shows percentage **used**, even when another provider is active. Pro prefers the weekly window; other plans prefer five hours. A missing preferred window falls back to an available one. Background refresh runs at most every five minutes during or shortly after agent work. `/usage` requests fresh data. Keyboard and mouse activity alone do not refresh quota. Failed auth reads hide the indicator.
+
+Tool cards show status and bounded, sanitized summaries. Write/edit cards update in place; a successful `hash_edit` previews at most four changed lines. Use activity detail for captured output and metadata.
 
 Kitty, Ghostty, and Herdr can show [local image previews](terminal-images.md) in `view_image` cards and completed assistant Markdown. Other terminals keep text. Remote URLs and data URLs are never loaded.
 
-#### Inspect complete tool output
+### Inspect complete tool output
 
 Click an activity tree row or select it with Up/Down and press `Enter` to open Selected Activity Detail in a modal. `Escape` closes it and returns focus to the tree. Up/Down, Page Up/Down, and the mouse wheel scroll details without scrolling the panes behind it. Background clicks, typing, and pane shortcuts are blocked while it is open. Left/Right in the tree still collapse/expand activities.
 
@@ -118,7 +115,7 @@ Detail retains all submitted parameters and result-metadata fields with recursiv
 
 The rail's [Diff page](diff-review.md) reviews current worktree changes against `HEAD`. Tool-specific diffs remain in activity detail; branch status, `#git-status`, and Git-aware autocomplete remain available.
 
-#### Follow subagents
+### Follow subagents
 
 Live subagent cards show aggregate settled/running/failed/waiting counts, clickable task chips, selected intent, recent activity, and `[View Subagent ↗]`. `interface.tui.subagent_card_rows` controls recent activity rows: default `16`, range `1` to `50`.
 
@@ -133,28 +130,28 @@ The viewer's bottom prompt uses the primary prompt's styling and keyboard editor
 
 Completed children are read-only, but `Alt-C` can still recall unconsumed steering. Failed or cancelled children retain pending input for recall during the current application session; a new primary run is blocked until it is recalled. Accepted steering uses the child's existing continuation and persistence path, not a separate run. See [compaction and steering](sessions-context-cache.md#configure-automatic-compaction).
 
-#### Show hooks and injected context
+### Show hooks and injected context
 
 `automation.hooks.show_in_tui=true` shows matching before/after hooks under their tool with running/success/failure status and sanitized phase/label/tool metadata. Default `false` keeps successful hooks quiet.
 
 Provider-injection visibility uses separate `automation.hooks.injected_content` settings: `show_in_transcript` adds local/system rows; `show_in_activity_tree` places rows under the related tool/message, or at the root. Both default to `false`. `style` defaults to `content` (redacted/truncated text); `metadata` shows only label, status, item count, and byte count. These settings affect display only and do not enable injection itself.
 
-### Direct shell commands
+## Direct shell commands
 
 Submit `!command` with `!` as the first character to run immediately through guarded bash in cwd, without a provider request or authentication. Tool restrictions, hooks, and cancellation still apply. Command and output are local display only, not durable session history. See [direct shell execution](commands-and-interfaces.md#run-a-shell-command-directly).
 
-### Autocomplete
+## Autocomplete
 
 - `/` as the first character suggests slash commands, including `/help`, `/login`, `/logout`, `/fast`, `/model`, `/settings`, `/skills`, `/sessions`, `/system-prompt`, `/new`, `/export`, and `/quit`.
 - `@` anywhere suggests regular files under cwd and inserts slash-normalized relative tags such as `@src/lib.rs`.
 - `$` anywhere suggests enabled skills and inserts literal tags such as `$rust-dev`. Tags do not auto-load skills or add provider/session metadata.
 - `#` anywhere suggests `#tree`, `#git-status`, and `#diff-changes`. Acceptance only inserts text; it does not run commands or submit. After root user submission, `#tree` and `#git-status` expand through guarded bash; `#diff-changes` uses the review backend to add only unresolved comments, without changed code or a file list. See [prompt context](commands-and-interfaces.md#add-prompt-context) and [Diff review](diff-review.md).
 
-### Updates
+## Updates
 
 After the first frame and every four hours, a bounded background check announces newer stable crates.io versions. `/update` requires idle state, leaves the TUI for Cargo's build output, and reopens the exact session only after cleanup and a successful update. It never replays the initial prompt. See [Installation and updates](installation-and-updates.md#update-with-cargo) for platform behavior, supported installations, and recovery.
 
-### Fast mode
+## Fast mode
 
 `/fast [on|off|status]` and `/ultrafast [on|off|status]` select mutually exclusive global speed modes while idle. A bare command toggles its mode; enabling the other selects it, and either command's `off` restores Standard. Neither switches models. Status and invalid usage work during a run. Writes share the existing worker off the UI loop; memory changes only after disk success. Pending writes block another mutation, new prompt, or compaction and restore input, while status/help/quit stay usable. Accepted writes settle during cleanup. The startup snapshot is authoritative and successful writes update it for later work.
 
@@ -162,7 +159,7 @@ An unacknowledged persistence-worker failure with no event blocks retry until re
 
 Fast and Ultrafast highlight the provider/model label instead of showing a separate speed marker. Use `/fast status` or `/ultrafast status` to inspect the requested mode. Fast eligibility follows Codex catalog/fallback rules or explicit custom-provider `fast_mode` metadata; Ultrafast requires catalog-advertised Codex support. See [Configuration](configuration.md). Both apply to eligible primary turns, subagents, and blocking compaction, not title requests. Color terminals animate only provider/model text right-to-left in rainbow colors about every 83 ms: Fast advances one color step, Ultrafast two for twice the movement speed without more redraws. Reduced motion disables animation; without color, bold and underline mark the label. Thinking, context, separators, spaces, and hotkeys keep normal styles. `Alt-M` is hidden during a run while animation stays paced.
 
-### Switch or export a session
+## Switch or export a session
 
 `/sessions` shows newest-first sessions, marks the current one, and previews the selection in a second column when space allows. Bounded reads find first and most recent conversational user/assistant messages; tool-only, hook, context-cache, title, and diagnostic events are ignored. Preview text is sanitized/redacted.
 
@@ -170,7 +167,7 @@ Fast and Ultrafast highlight the provider/model label instead of showing a separ
 
 `/export` requires an idle run and active persisted session. It rejects arguments and duplicates, runs off the UI loop, and writes a private ZIP under `$MC_HOME/exports` without overwriting. Completion appears in normal status and is ignored if it belongs to a session changed during export. The unencrypted archive contains raw session data and a manifest and may be sensitive; see [export contents and safety](sessions-context-cache.md#export-a-session).
 
-### Exit and cleanup limits
+## Exit and cleanup limits
 
 The terminal is restored before worker cleanup. Cancellation is requested first; each critical startup/provider worker gets a 2 s join before detach/error. Non-cooperative detached workers may still have side effects. Decoration gets only a short grace before detach. Accepted Fast persistence has no fixed total join bound if filesystem work stalls after lock acquisition. Export workers are cancelled and joined so publication cannot continue after teardown.
 

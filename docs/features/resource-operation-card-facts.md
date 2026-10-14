@@ -1,6 +1,6 @@
 # Resource-operation card facts
 
-Schema 1, negotiated `tool.cards`; no new field, capability or block type. Mission Control, live cards and exact saved cards use the same selector. Consumers identify `results` rows by exact labels, preserve nullable string values and never parse titles or private results. Existing generic block consumers remain compatible.
+Read, Grep, AST Grep, Find, and List Files share these display facts across Mission Control and negotiated [tool cards](local-agent-tool-cards.md). Identify `results` rows by exact labels, preserve null values, and never parse titles or private results to infer missing facts.
 
 ## Values and operation
 

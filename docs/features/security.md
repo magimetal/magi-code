@@ -2,12 +2,14 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
+Protect credentials, review what leaves your machine, and isolate untrusted work. Tool guardrails are not an operating-system sandbox.
+
 ## Protect credentials and local data
 
 - Never commit `auth.json`, tokens, API keys, account ids, live auth output, or transcripts containing secrets. Review tool calls and output in sensitive repositories.
 - Keep `settings.json` and `.mcp.json` non-secret. Use `${VAR}` environment references for sensitive MCP values and store OAuth tokens under `$MC_HOME/mcp-tokens/<server>.json`. MCP servers default disabled; only global settings approvals can enable them, never project settings or definitions.
 - MCP approval is tied to the canonical source path and server name, not a definition fingerprint. Edits at the same path and name retain approval; review definition changes before launching an approved server.
-- Use provider-keyed auth. Codex requires OAuth. Anthropic uses `ANTHROPIC_API_KEY` or the `anthropic` API-key record, and OpenAI keys can't stand in for either. Claude Subscription relies on the Claude Code CLI's own claude.ai login. Magi-code never stores or reads those credentials, and it refuses to run the provider while `ANTHROPIC_API_KEY` or another backend override is set.
+- Use provider-specific authentication. Codex requires OAuth; Anthropic uses `ANTHROPIC_API_KEY` or its saved API-key record. Claude subscription uses Claude Code's own claude.ai login. Magi-code removes API-key and alternate-backend overrides from Claude child processes without changing the parent environment.
 - Prefer environment variables for short-lived tests and private `auth.json` for longer-lived use. On Unix, it must be owner-only (`0600` or stricter); CLI writes use `0600` and reject symlinked auth files before parsing.
 - Provider credentials authenticate assistant transport only, never Cargo, Git, or GitHub. The magi-code updater invokes `cargo install`; Cargo uses its own authentication.
 - `web` reads `EXA_API_KEY` only from the process environment for Exa search. URL open fetches directly without credentials. Active Codex search uses existing provider-keyed OAuth only at the Codex responses endpoint; credentials never cross backends and failures never fall back.

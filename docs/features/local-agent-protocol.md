@@ -1,18 +1,18 @@
 # Local-agent stdio protocol
 
-## Invocation and implementation status
+## Start a local agent
 
 `magi-code serve --stdio` serves **magi-code.local-agent**, version **1**, on inherited stdin/stdout pipes. No embedding API, daemon, sockets or second binary.
 
 Implemented: `initialize`, `status`, `shutdown`, `session.create`, `session.open`, `session.list`, `session.discover`, `model.catalog`, `model.catalog.status`, `model.refresh`, `operation.cancel`, `selection.set`, `history.page`, `turn.start`, `turn.cancel`, `approval.answer`. All sixteen capabilities are advertised. Require `session.discover`, `model.catalog.status`, `model.refresh` and `operation.cancel` individually during initialization to enable those operations; calling one without negotiation returns `unsupported_capability`. Initialization loads the same configuration, instructions, skills, profiles and strict cancellable MCP policy as Mission Control, without terminal state. Turns use the existing full agent runner, not a separate provider path.
 
-Initial transport supports Unix pipes (macOS/Linux); Windows `serve` fails explicitly, without changing normal CLI support. TTYs, regular files and sockets are not supported transport endpoints. Other launch flags cannot accompany `serve`; existing default/`--prompt` TTY requirements and legacy `--app`/`daemon` rejections remain unchanged.
+The transport requires Unix pipes (macOS/Linux). Windows serving, TTYs, regular files, and sockets are unsupported. Other launch flags cannot accompany `serve`.
 
-Ma-gi supplies cwd `~/.ma-gi/agent` and owns one child for its lifetime. Backend resolves normal `MC_HOME` (default `~/.magi-code`), without copying credentials or adding frontend-specific defaults. Backend owns history; client owns drafts/UI and a selected **durable** session ID. Backend tools are not an OS sandbox. Never fall back to frontend provider/tool execution.
+The client chooses the working directory and owns the child process. The backend resolves normal `MC_HOME` storage independently, owns history, and executes tools. The client owns drafts, display state, and its selected durable session ID. Tool access is not an OS sandbox; do not fall back to client-side execution.
 
-Build/setup instructions, revision-pinned synthetic traces and verification limits: [Backend handoff](local-agent-handoff.md). Configure login and models through Mission Control before launching the child; never add authentication UI or credential-copying to this protocol.
+See [Connect a local client](local-agent-handoff.md) for setup. Configure authentication and enabled models through Mission Control before launching the child. Do not copy credentials or add authentication UI to this protocol.
 
-Display-only `tool.cards`/`tool.card` schema and opt-in advertisement policy: [tool-card contract](local-agent-tool-cards.md), with [implementation handoff](local-agent-tool-cards-handoff.md). Explicit rich negotiation enables live snapshots and saved activity cards, with a seventeenth response capability and fixed descriptor. Non-rich clients retain the ordered sixteen names, base events and history shapes.
+Explicit `tool.cards` negotiation adds live and saved display cards plus one capability and its schema descriptor. Base-only clients keep the original sixteen capabilities and event/history shapes. See [tool cards](local-agent-tool-cards.md).
 
 ## Frames, correlation and compatibility
 
@@ -115,7 +115,7 @@ Synthetic version-1 wire example (response envelope omitted for brevity):
 {"protocol":"magi-code.local-agent","version":1,"id":"discover2","method":"session.list","params":{"revision":"<opaque-revision>","cursor":"<opaque-cursor>","limit":1}}
 ```
 
-Actual isolated-process observations and revision provenance: [discovery handoff](local-agent-discovery-handoff.md).
+See [Browse local sessions](local-agent-discovery-handoff.md) for a client workflow.
 
 For bounded incremental discovery without a global candidate ceiling, negotiate `session.discover`. Its provisional completeness semantics, separate extension limits and cancellation contract: [local-agent extensions](local-agent-extensions.md).
 
@@ -170,7 +170,7 @@ Synthetic version-1 mutation example (IDs illustrative; full response envelope r
 {"protocol":"magi-code.local-agent","version":1,"id":"select1","method":"selection.set","params":{"session_id":"saved-id","selection_revision":"<status-selection-revision>","catalog_revision":"<catalog-revision>","provider":"configured-provider","model":"cached-model","effort":{"mode":"set","value":"high"}}}
 ```
 
-Version-pinned independent decoder captures, failure/oversize observations and harmless live-provider handoff: [selection handoff](local-agent-selection-handoff.md).
+See [Select a local-agent model](local-agent-selection-handoff.md) for the client workflow and historical evidence.
 
 ## Turns, approvals and events
 
@@ -200,12 +200,14 @@ Turn errors additionally: `stale_run`, `stale_approval`, `execution_failed`, `pe
 
 ## Synthetic consumer trace
 
-Client sends the initialization example above. Backend response (identifiers illustrative):
+Client sends the initialization example above. A minimal base-only request can require just the operations it uses:
 
 ```json
-{"id":"r1","instance_id":"<child-uuid>","protocol":"magi-code.local-agent","result":{"capabilities":["initialize","status","shutdown","session.create","session.open","session.list","model.catalog","selection.set","history.page","turn.start","turn.cancel","approval.answer","session.discover","model.catalog.status","model.refresh","operation.cancel"],"limits":{"catalog_file_bytes":1048576,"catalog_models":2048,"catalog_page_bytes":32768,"catalog_page_entries":100,"catalog_providers":32,"catalog_scan_bytes":8388608,"catalog_scan_ms":2000,"catalog_snapshot_bytes":1048576,"catalog_string_bytes":256,"content_chunk_bytes":16384,"discovery_directory_entries":4096,"discovery_page_bytes":32768,"discovery_page_entries":100,"discovery_scan_bytes":67108864,"discovery_scan_lines":100000,"discovery_scan_ms":2000,"discovery_session_bytes":8388608,"discovery_session_lines":10000,"discovery_sessions":256,"discovery_title_bytes":256,"frame_bytes":65536,"history_page_bytes":32768,"history_page_entries":100,"id_bytes":64,"json_depth":32,"output_deadline_ms":2000,"pending_responses":32,"prompt_bytes":16384,"requests_per_child":4096,"selection_append_bytes":4096},"status":{"state":"idle","readiness":"ready","provider":"fixture","model":"fixture-model","context_id":"<digest>","session_id":null,"run_id":null,"selection":{"revision":"<selection-revision>","provider":"fixture","model":"fixture-model","requested_effort":"default","effective_effort":null,"effort_support":"unknown","permitted_efforts":["default"]}}},"seq":1,"type":"response","version":1}
+{"protocol":"magi-code.local-agent","version":1,"id":"r1","method":"initialize","params":{"required_capabilities":["session.create","turn.start","history.page","shutdown"]}}
 ```
+
+The response supplies an `instance_id`, sequence number, capabilities, limits, and current status. Read those returned limits rather than relying on a copied response.
 
 Then send `session.create` with fresh ID and `{}` params. Use returned `session_id` in `turn.start` with a nonblank prompt. Admission returns a run ID; save the session ID only after `input.persisted`. Collect assistant segments and activities, answer approvals explicitly, and replace displayed deltas with complete reconciliation parts. Wait for `run.finished` before another prompt or history request; use its revision for `history.page`. For Stop, send `turn.cancel` with session/run IDs and still wait for terminal accounting. For relaunch, open only an acknowledged durable ID; never invent or select a replacement after failure. Finally send `shutdown` with another fresh ID and `{}` params.
 
-See [Backend handoff](local-agent-handoff.md) for historical tested revision, captured traces and separate native-frontend/live/platform limitations. Current repository retains no actual-process or correctness-test suite; compilation and profiling do not establish protocol coverage.
+The [archived backend handoff](../archive/local-agent-handoff.md) preserves full captured responses, revision information, and native/live/platform limits. Compilation and profiling alone do not establish protocol correctness.

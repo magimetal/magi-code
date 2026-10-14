@@ -14,7 +14,7 @@ Create `AGENTS.md` in the directory where you launch magi-code:
 - Never edit generated files under `dist/`.
 ```
 
-Magi-code also reads `~/.magi-code/AGENTS.md` for rules shared across repositories. Repository instructions apply after user-level instructions, and your current prompt remains the most specific request.
+Magi-code also reads `$MC_HOME/AGENTS.md` (by default `~/.magi-code/AGENTS.md`) for shared rules. Repository instructions follow user-level instructions. Both remain subject to higher-priority system rules; your prompt supplies the current task.
 
 Do not put credentials or private authentication output in instruction files. Their content is sent to providers.
 

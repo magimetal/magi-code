@@ -11,7 +11,9 @@ History is shared across sessions and linked Git worktrees, identified by the ca
 
 ## Storage and privacy
 
-Prompts and steering messages are remembered only after durable session saving—not drafts, failed submissions, automatic continuations, shell commands, or `--no-session` submissions. Steering is recorded from each original message after acknowledgement, not from the combined provider prompt. This version stores single-line prompts of at most 4 KiB, keeping up to 200 unique prompts per scope. Individual multiline messages are excluded. Prompts containing recognized absolute paths or detected secrets are excluded; this is not a guarantee that all sensitive text can be detected.
+Prompts and steering are remembered only after durable session saving. Drafts, failed submissions, automatic continuations, shell commands, and `--no-session` submissions are excluded. Steering keeps each original message, not the combined provider prompt.
+
+History stores single-line prompts of at most 4 KiB, with up to 200 unique prompts per scope. Multiline messages, recognized absolute paths, and detected secrets are excluded. Detection cannot guarantee that all sensitive text is excluded.
 
 Files live under `$MC_HOME/state/prompt-history/` (normally `~/.magi-code/state/prompt-history/`), named by a SHA-256 hash of the scope path. Writes merge under a cross-process lock, replace files atomically, and use owner-only file permissions on Unix. Reads and writes run on existing workers, never during input handling or drawing. History failures do not block submitting prompts. Damaged files are left untouched.
 

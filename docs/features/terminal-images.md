@@ -6,7 +6,7 @@ Mission Control shows actual Kitty graphics below the text of `view_image` cards
 
 Automatic detection accepts `TERM=xterm-kitty`, `TERM_PROGRAM=ghostty`, or `TERM_PROGRAM=herdr`, with TTY input/output and nonzero cell pixel dimensions reported by the operating system. Herdr passes Kitty graphics through to Ghostty. This is a conservative terminal-name check, **not a capability-query handshake**. Unknown terminals, tmux, GNU Screen, and terminals without pixel dimensions keep text only. Nothing changes tmux settings or consumes terminal input for detection.
 
-The implementation uses native Kitty placements and source cropping, not colored character approximations or Unicode placeholders. It does not require `ratatui-image`. Cell dimensions refresh before drawing. Images are clipped to visible transcript rows, including when the image's top has scrolled away. Opening a modal, autocomplete, or toast hides all image placements until the overlay closes.
+Images use Kitty graphics, not character approximations. Scrolling clips them to visible transcript rows. Opening a modal, autocomplete, or toast hides previews until the overlay closes.
 
 ## Local files only
 
@@ -27,6 +27,6 @@ Files are snapshots while cached, not watched for changes. Cache eviction, sessi
 
 ## Verification
 
-Unit and TestBackend tests cover local-file policy, corrupt/oversized inputs, pixel preparation, worker request bounds, text fallback, clipping, overlay suppression, and protocol commands. They do not establish physical-terminal rendering. Manual checks should cover Kitty and Ghostty scrolling, resizing, modal open/close, session switching, and exit cleanup.
+For manual verification, check scrolling, resizing, modal open/close, session switching, and exit cleanup in Kitty and Ghostty. Build checks do not establish physical-terminal rendering.
 
 Protocol reference: [Kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).

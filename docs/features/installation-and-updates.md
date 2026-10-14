@@ -4,7 +4,7 @@
 
 ## Install and start
 
-You need [Rust 1.88.0+ with Cargo](https://rustup.rs/), network access for live provider calls, and a configured provider. `ffgrep` remains an alias for `grep`.
+You need [Rust 1.88.0+ with Cargo](https://rustup.rs/), network access for live provider calls, and a configured provider.
 
 ```sh
 rustc --version
@@ -37,23 +37,21 @@ Mission Control starts by default and requires TTY stdin/stdout. To queue its fi
 magi-code --prompt "Summarize this repository."
 ```
 
-Non-interactive conversations, daemon commands, `--app`, plain one-shot output, and positional prompts are not supported.
+For integrations without a terminal, use [`serve --stdio`](local-agent-protocol.md). There is no one-shot text mode or positional prompt.
 
 ## Update with Cargo
 
-Mission Control checks crates.io after its first frame and every four hours while open. A newer stable, non-yanked version produces a local notice with `/update`. Checks run on one background worker with a 15-second timeout and bounded response size. Offline or failed checks do not block startup; a version is announced once per launch. Nothing installs automatically.
-
-When an update is available, the prompt footer also shows `(/update ready)` in the command color immediately before `MAGI-CODE v<version>`. The version remains in its usual accent color; narrow footers may clip the label.
+Mission Control checks crates.io after opening and every four hours while running. A newer stable release produces a notice and an `/update ready` label. Offline checks do not block startup. Nothing installs automatically.
 
 ```sh
 magi-code --update
 ```
 
-Or enter `/update` in an idle Mission Control session. It rejects arguments and active work, restores the terminal, finishes cleanup, releases the session writer, and runs the same updater. Cargo progress appears in the normal terminal. After success (including already up to date), magi-code reopens the **exact session ID**, not the most recent session. It preserves cwd, `MC_HOME`, selected provider/model, provider-keyed auth, and an explicit theme override; it never replays `--prompt`. Without session persistence, it restarts with `--no-session`.
+Or enter `/update` while Mission Control is idle. Cargo progress appears in the terminal. After success, magi-code reopens the same session with the same working directory, provider/model, `MC_HOME`, and explicit theme. It does not replay `--prompt`. Runs without session persistence restart with `--no-session`.
 
-The restarted app shows unseen bundled [release notes](release-notes.md) in a temporary welcome view. Press **Esc** or submit a prompt to return to the restored conversation. Partially read notes remain unseen; ordinary resumes do not show this view.
+The restarted app shows unseen bundled [release notes](release-notes.md). Press **Esc** or submit a prompt to return to the conversation. Partially read notes remain unseen; ordinary resumes do not show this view.
 
-A never-used session gets a local creation marker so its ID can be resumed. Existing conversation history is not rewritten. The handoff checks for any remaining writer for up to 15 seconds; if background cleanup still holds it, no update starts.
+Updating waits for session writers to finish. If cleanup still holds a writer after 15 seconds, the update does not start.
 
 `--update` is a standalone maintenance route: no TTY, provider login, configuration initialization, or session is required. It cannot be combined with other launch options or subcommands. Failed checks, compilation, replacement, or restart return an error, not a success notice. If a TUI update fails, reopen with `magi-code --resume <SESSION_ID>`.
 
@@ -68,7 +66,7 @@ cargo install magi-code --version X.Y.Z --locked --force
 # Add --root /your/custom/root if needed.
 ```
 
-Rust/Cargo, a working native build toolchain, network access, and permission to write the installation root are required. A newer release can require a newer Rust toolchain. Release publication remains manual; no binary-release workflow is used.
+Updates need Rust/Cargo, a working native build toolchain, network access, and permission to write the installation root. A newer release may require a newer Rust toolchain.
 
 ## Build or install from source
 

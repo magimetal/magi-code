@@ -1,6 +1,6 @@
-# Web, Image and Control card facts
+# Web, image, and control card facts
 
-These fixed `results` rows use negotiated [schema 1](local-agent-tool-cards.md). Identify facts by exact labels, not titles, summaries or response prose. Shared selection lives in `src/output/tool_card/public_facts.rs`; live local-agent cards, exact saved reopen and Mission Control use it.
+These `results` rows describe Web, View Image, and Magi Control in [schema-1 tool cards](local-agent-tool-cards.md). Mission Control, live local-agent cards, and saved cards use the same selection. Identify facts by exact labels, not titles or response prose.
 
 Every row has `outcome:"unknown"`. Card outcome records tool completion independently. Values are strings or null. Counts use unsigned decimal strings; booleans use `"true"` or `"false"`. Null means absent, invalid or inapplicable source data, never zero or false. Unknown operations are null. No new capability, block type or metadata field is required.
 

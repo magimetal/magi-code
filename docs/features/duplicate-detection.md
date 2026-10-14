@@ -40,30 +40,9 @@ Generated `jscpd` JSON reports go under `target/duplicate-reports/jscpd/`; do no
 
 `jscpd --config .jscpd.json .` prints clone spans and writes JSON summary. Its total percentage is duplicated lines divided by analyzed lines. Markdown code fences may be reported by their fenced language, so console rows can include formats such as `bash` even though config targets Markdown files.
 
-## Cleanup metrics
+## Earlier measurements
 
-### Round 1: P1-P5 core dedup
-
-| Tool | Metric | Before cleanup | After round 1 | Change |
-| --- | --- | ---: | ---: | ---: |
-| cargo-dupes | Exact groups | 1,753 | 172 | -1,581 |
-| cargo-dupes | Exact percent | 11.48% | 4.88% | -6.60 pp |
-| cargo-dupes | Near groups | 462 | 100 | -362 |
-| cargo-dupes | Near percent | 3.61% | 3.71% | +0.10 pp |
-| jscpd | Duplication | 10.00% | 9.08% | -0.92 pp |
-| jscpd | Cloned blocks | 1,499 | 1,508 | +9 |
-
-### Round 2 (historical): provider/test fixture deduplication
-
-| Tool | Metric | After round 1 | After round 2 | Change |
-| --- | --- | ---: | ---: | ---: |
-| cargo-dupes | Exact groups | 172 | 167 | -5 |
-| cargo-dupes | Exact percent | 4.88% | 4.64% | -0.24 pp |
-| cargo-dupes | Near groups | 100 | 101 | +1 |
-| cargo-dupes | Near percent | 3.71% | 3.75% | +0.04 pp |
-| jscpd | Duplication | 9.08% | 8.71% | -0.37 pp |
-| jscpd | Cloned blocks | 1,508 | 1,458 | -50 |
-| jscpd | Duplicated lines | 15,553 | 14,878 | -675 |
+The [cleanup record](../archive/duplicate-detection-observations.md) preserves previous comparisons. Rerun the tools to assess the current tree; changing the scanned file set can change percentages without removing duplication.
 
 ## Policy
 
