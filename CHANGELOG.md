@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.97.2] - 2026-10-14
+
 ### Fixed
 
 - Create compaction history directories with owner-private permissions so `/export` accepts newly compacted sessions. Include the underlying validation error when export rejects unsafe history.
