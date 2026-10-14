@@ -5,7 +5,7 @@ use crate::providers::{
         ProviderStreamTracePendingTool, ProviderStreamTraceUsage,
     },
     sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
-    stream::{StreamParseOutcome, is_semantic_progress_event},
+    stream::{ReasoningSummary, StreamParseOutcome, is_semantic_progress_event},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -190,6 +190,13 @@ impl AnthropicStreamParser {
                     }
                     Some("thinking") => {
                         let index = event_index(&value, "content_block_start thinking")?;
+                        if let Some(thinking) = value
+                            .pointer("/content_block/thinking")
+                            .and_then(Value::as_str)
+                            .filter(|text| !text.is_empty())
+                        {
+                            events.push(ProviderEvent::ReasoningSummaryDelta(thinking.to_string()));
+                        }
                         self.pending_thinking.insert(
                             index,
                             PendingAnthropicThinking {
@@ -238,8 +245,12 @@ impl AnthropicStreamParser {
                     let index = event_index(&value, "content_block_delta thinking_delta")?;
                     if let Some(delta) = value.pointer("/delta/thinking").and_then(Value::as_str)
                         && let Some(pending) = self.pending_thinking.get_mut(&index)
+                        && matches!(pending.block_type, AnthropicThinkingBlockType::Thinking)
                     {
                         pending.thinking.push_str(delta);
+                        if !delta.is_empty() {
+                            events.push(ProviderEvent::ReasoningSummaryDelta(delta.to_string()));
+                        }
                         semantic_progress = true;
                     }
                 }
@@ -290,6 +301,20 @@ impl AnthropicStreamParser {
             "content_block_stop" => {
                 let index = event_index(&value, "content_block_stop")?;
                 if let Some(pending) = self.pending_thinking.remove(&index) {
+                    // Display only provider-visible thinking; signatures and redacted
+                    // payloads remain exclusively in the replay item below.
+                    if matches!(pending.block_type, AnthropicThinkingBlockType::Thinking)
+                        && !pending.thinking.trim().is_empty()
+                    {
+                        events.push(ProviderEvent::ReasoningSummaryCompleteIdentified(
+                            ReasoningSummary {
+                                text: pending.thinking.clone(),
+                                item_id: None,
+                                turn_id: None,
+                                provider_summary: true,
+                            },
+                        ));
+                    }
                     let response_item = match pending.block_type {
                         AnthropicThinkingBlockType::Thinking => json!({
                             "type":"thinking",

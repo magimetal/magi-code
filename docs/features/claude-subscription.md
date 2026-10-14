@@ -21,6 +21,8 @@ The [subscription guidance](https://support.claude.com/en/articles/15036540-use-
 
 `CLAUDE_CODE_MAX_RETRIES=0` and `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1` constrain native retries. They are not enforcement: the relay refuses every Messages request after the first admission. Unexpected history replacement fails before upstream I/O. Both native and restored requests are capped at 8 MiB; captured response at 16 MiB.
 
+The CLI is launched with `--thinking-display summarized` to request provider-generated thinking summaries. They use the same live reasoning display and saved-history path as other providers. Signed thinking blocks remain intact for replay; signatures and redacted thinking payloads are never displayed. Empty or provider-hidden thinking produces no reasoning card.
+
 Text, reasoning and usage may stream before completion. Tools and the remaining ordered suffix require:
 
 - Valid upstream stop and usage records.

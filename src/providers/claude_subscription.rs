@@ -388,6 +388,8 @@ fn claude_cli_command(
             "stream-json",
             "--verbose",
             "--include-partial-messages",
+            "--thinking-display",
+            "summarized",
             "--tools",
             "",
             "--system-prompt-file",
