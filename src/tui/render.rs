@@ -34,9 +34,7 @@ use ratatui::{
 };
 use tui_scrollview::ScrollView;
 
-pub(super) fn usize_to_u16_saturating(value: usize) -> u16 {
-    value.min(usize::from(u16::MAX)) as u16
-}
+pub(super) use super::transcript::usize_to_u16_saturating;
 pub(super) fn scroll_view_content_width(area: Rect) -> u16 {
     area.width.saturating_sub(1)
 }
@@ -634,9 +632,10 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     if area.width < 8 || area.height < 3 {
         return;
     }
-    let width = (toast.message.chars().count() as u16)
-        .saturating_add(4)
-        .min(area.width);
+    let message_width = usize_to_u16_saturating(unicode_width::UnicodeWidthStr::width(
+        toast.message.as_str(),
+    ));
+    let width = message_width.saturating_add(4).min(area.width);
     let height = 3.min(area.height);
     let x = area.x + area.width.saturating_sub(width) / 2;
     let y = area.y + area.height.saturating_sub(height + 1);

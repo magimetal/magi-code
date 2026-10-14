@@ -87,7 +87,9 @@ pub(crate) fn drain_tui_events_with_pending(
             outcome.exhausted = true;
             return outcome;
         }
-        let event = pending.pop_front().unwrap();
+        let Some(event) = pending.pop_front() else {
+            break;
+        };
         apply_tui_event_to_state(state, event, &mut outcome.result);
         outcome.processed += 1;
     }

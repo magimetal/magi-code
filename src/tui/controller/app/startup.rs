@@ -280,6 +280,7 @@ impl MissionControlApp {
         errors.extend(preference_save_errors);
         errors.extend(self.release_notes.cleanup());
         errors.extend(self.join_auth_worker_for_cleanup());
+        errors.extend(self.join_browser_open_worker_for_cleanup());
         errors.extend(rewind_worker_errors);
         errors.extend(model_selection_worker_errors);
         errors.extend(export_worker_errors);

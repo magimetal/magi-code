@@ -1,5 +1,10 @@
 use super::super::*;
-use super::MissionControlApp;
+use super::{MissionControlApp, completion_worker::CompletionWorker};
+
+pub(super) struct BrowserOpenWorker {
+    url: String,
+    completion: CompletionWorker<()>,
+}
 
 type AuthUpdate = Box<dyn FnOnce(&mut MissionControlApp, &mut state::MissionControlState) + Send>;
 
@@ -18,6 +23,74 @@ impl std::fmt::Debug for AuthWorker {
 }
 
 impl MissionControlApp {
+    pub(super) fn open_oauth_url(&mut self, ui: &mut state::MissionControlState) {
+        if self.browser_open_worker.is_some() {
+            ui.status = "browser launch already running".into();
+            return;
+        }
+        let Some(url) = ui
+            .modals
+            .connect_provider
+            .as_ref()
+            .map(|connect| connect.url.clone())
+            .filter(|url| !url.is_empty())
+        else {
+            ui.status = "OAuth URL is not ready yet".into();
+            return;
+        };
+        let worker_url = url.clone();
+        match CompletionWorker::spawn("magi-browser-open", self.events.clone(), move || {
+            crate::browser::open_url_in_browser(&worker_url).map_err(|error| error.to_string())
+        }) {
+            Ok(completion) => {
+                self.browser_open_worker = Some(BrowserOpenWorker { url, completion });
+                ui.status = "opening OAuth URL in browser…".into();
+            }
+            Err(error) => {
+                ui.status = format!("could not open browser: {error}; press [Ctrl-Y] to copy URL");
+            }
+        }
+    }
+
+    pub(super) fn reap_browser_open_worker(&mut self, ui: &mut state::MissionControlState) -> bool {
+        let Some(worker) = &mut self.browser_open_worker else {
+            return false;
+        };
+        let result = worker.completion.take_result();
+        let matches_url = ui
+            .modals
+            .connect_provider
+            .as_ref()
+            .is_some_and(|connect| connect.url == worker.url);
+        if worker.completion.ready_to_reap()
+            && let Some(worker) = self.browser_open_worker.take()
+        {
+            let _ = worker.completion.join();
+        }
+        let Some(result) = result.filter(|_| matches_url) else {
+            return false;
+        };
+        ui.status = match result {
+            Ok(()) => "opened OAuth URL in browser".into(),
+            Err(error) => format!("could not open browser: {error}; press [Ctrl-Y] to copy URL"),
+        };
+        true
+    }
+
+    pub(super) fn join_browser_open_worker_for_cleanup(&mut self) -> Vec<String> {
+        let Some(worker) = self.browser_open_worker.take() else {
+            return Vec::new();
+        };
+        match worker
+            .completion
+            .join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT)
+        {
+            Some(Ok(_)) => Vec::new(),
+            Some(Err(error)) => vec![format!("browser launch: {error}")],
+            None => vec!["browser launch did not finish before shutdown".into()],
+        }
+    }
+
     fn start_auth_read(
         &mut self,
         ui_state: &mut state::MissionControlState,

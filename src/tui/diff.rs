@@ -17,6 +17,45 @@ pub(crate) enum DiffCommand {
     Mouse(MouseEvent, Rect, u16),
 }
 
+/// Keyboard owner on the Changes tab; Tab cycles in declaration order.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DiffFocus {
+    #[default]
+    Prompt,
+    Tree,
+    Original,
+    Diff,
+}
+
+impl DiffFocus {
+    fn from_column(column: usize) -> Self {
+        match column {
+            0 => Self::Tree,
+            1 => Self::Original,
+            _ => Self::Diff,
+        }
+    }
+
+    /// One-based pane number used by viewport and marker helpers; 0 is Prompt.
+    fn pane(self) -> usize {
+        match self {
+            Self::Prompt => 0,
+            Self::Tree => 1,
+            Self::Original => 2,
+            Self::Diff => 3,
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::Prompt => Self::Tree,
+            Self::Tree => Self::Original,
+            Self::Original => Self::Diff,
+            Self::Diff => Self::Prompt,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct DiffPage {
     pub(crate) snapshot: Option<Arc<PreparedSnapshot>>,
@@ -31,8 +70,7 @@ pub(crate) struct DiffPage {
     viewport: DiffViewport,
     horizontal: [usize; 3],
     original_anchors: Vec<usize>,
-    // 0 is prompt, followed by tree, original and changed.
-    pub(crate) focus: usize,
+    pub(crate) focus: DiffFocus,
     pub(crate) dialog: Option<CommentDialog>,
     pub(crate) error: Option<String>,
     pub(crate) saving: bool,
@@ -317,22 +355,18 @@ impl DiffPage {
             self.viewport.diff = diff;
         }
         let (row, count) = match self.focus {
-            1 => {
+            DiffFocus::Tree => {
                 let count = self.tree_entries().len();
                 (&mut self.tree_row, count)
             }
-            2 => (
+            DiffFocus::Original => (
                 &mut self.original_row,
                 self.snapshot
                     .as_ref()
-                    .and_then(|s| s.files.get(self.selected))
-                    .map_or(0, |_| {
-                        self.snapshot.as_ref().unwrap().files_display[self.selected]
-                            .original
-                            .len()
-                    }),
+                    .and_then(|s| s.files_display.get(self.selected))
+                    .map_or(0, |display| display.original.len()),
             ),
-            _ => (
+            DiffFocus::Prompt | DiffFocus::Diff => (
                 &mut self.diff_row,
                 self.snapshot
                     .as_ref()
@@ -345,10 +379,10 @@ impl DiffPage {
         } else {
             row.saturating_sub(1)
         };
-        if self.focus == 1 {
+        if self.focus == DiffFocus::Tree {
             self.select_tree(false);
         }
-        self.viewport.reveal = self.focus;
+        self.viewport.reveal = self.focus.pane();
     }
     fn row_count(&self, pane: usize) -> usize {
         if pane == 1 {
@@ -536,10 +570,10 @@ pub(crate) fn apply(state: &mut MissionControlState, command: DiffCommand) {
             KeyCode::Tab => {
                 state.diff.clicked_source = None;
                 if state.is_prompt_focused() {
-                    state.diff.focus = 0;
+                    state.diff.focus = DiffFocus::Prompt;
                 }
-                state.diff.focus = (state.diff.focus + 1) % 4;
-                if state.diff.focus == 0 {
+                state.diff.focus = state.diff.focus.next();
+                if state.diff.focus == DiffFocus::Prompt {
                     state.focus_prompt();
                 } else {
                     state.focus_pane = TuiFocusPane::Transcript;
@@ -548,13 +582,13 @@ pub(crate) fn apply(state: &mut MissionControlState, command: DiffCommand) {
             }
             KeyCode::Up | KeyCode::Down => state.diff.navigate(key.code == KeyCode::Down),
             KeyCode::Enter => match state.diff.focus {
-                1 => state.diff.select_tree(true),
-                2 => state.diff.open_line(true),
-                3 => state.diff.open_line(false),
-                _ => {}
+                DiffFocus::Tree => state.diff.select_tree(true),
+                DiffFocus::Original => state.diff.open_line(true),
+                DiffFocus::Diff => state.diff.open_line(false),
+                DiffFocus::Prompt => {}
             },
             KeyCode::Esc => {
-                state.diff.focus = 0;
+                state.diff.focus = DiffFocus::Prompt;
                 state.focus_prompt();
             }
             _ => {}
@@ -613,7 +647,7 @@ fn mouse_input(state: &mut MissionControlState, mouse: MouseEvent, area: Rect, a
                 }
             }
             MouseEventKind::Down(MouseButton::Left) => {
-                state.diff.focus = index + 1;
+                state.diff.focus = DiffFocus::from_column(index);
                 state.focus_pane = TuiFocusPane::Transcript;
                 state.prompt_editor.set_cursor_visible(false);
                 if !render::content_area(*column).contains((mouse.column, mouse.row).into()) {
