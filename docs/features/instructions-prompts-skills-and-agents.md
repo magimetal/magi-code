@@ -14,15 +14,11 @@ Startup reads, in order:
 
 Additional paths must name readable Markdown files. Relative paths, directories, other extensions, missing/unreadable files, and invalid UTF-8 fail locally before provider requests. Never put API keys, OAuth tokens, bearer headers, account IDs, or private auth output in instructions.
 
-Startup instruction precedence:
-
-```text
-product/system defaults < ~/.magi-code/AGENTS.md < active-working-directory AGENTS.md < knowledge.instructions.additional_markdown_paths[] < current user prompt
-```
+These files add instructions to the assembled prompt in that order. They do not change instruction priority: repository files cannot override product safety rules or the user's request.
 
 Enable `knowledge.instructions.subdir_discovery: true` to load subdirectory `AGENTS.md` files after tools access paths. It applies to `read`, `view_image`, `hash_edit`, `write`, `list_files`, and explicit-path `grep`, `find`, and `ast_grep`, not bash, browser, web/code search, MCP, skills, or subagents. Discovery walks upward nearest-first within the project root, stops before root `AGENTS.md`, and injects each canonical file once per session as provider-visible transcript/activity context. It is symlink-safe and caps each file at 256 KiB.
 
-### Keep local prompt sources within limits
+## Keep local prompt sources within limits
 
 | Source | Maximum UTF-8 size |
 | --- | ---: |
@@ -34,7 +30,7 @@ Enable `knowledge.instructions.subdir_discovery: true` to load subdirectory `AGE
 
 Reads reject oversize or invalid UTF-8 without loading unbounded bodies. Profile and skill files reject direct symlinks; instructions and templates retain their caller-selected symlink behavior.
 
-### Override prompt fragments
+## Override prompt fragments
 
 Assistant templates are assembled before dynamic `AGENTS.md` content. Bundled defaults are `prompts/system.md`, `prompts/tools.md`, `prompts/codemode.md` (only when `code_mode` is enabled), `prompts/skills.md`, and `prompts/subagents.md`. Override them at `~/.magi-code/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.
 
@@ -53,7 +49,7 @@ Tool schema descriptions are defined in `src/tools/capability.rs` and compiled i
 
 For `/compact`, override `prompts/compact.md` in the same user prompt directory. Keep session history out of it; the runtime supplies replay items separately.
 
-### Choose a primary agent
+## Choose a primary agent
 
 Put UTF-8 profiles in `~/.magi-code/agents/*.md` or `$MC_HOME/agents/*.md`. The filename stem is the stable ID, limited to ASCII letters, digits, `_`, and `-`. Frontmatter requires non-empty `name` and `description`, followed by a non-empty body:
 
@@ -66,7 +62,7 @@ You are TARS. Prioritize concise execution, risk control, and evidence-backed ve
 ```
 
 
-Mission Control restores a valid `agent.primary_agent` from settings. Otherwise it starts with `Agent: None` and records a sanitized diagnostic for an invalid or unavailable saved ID. `Shift-Tab` cycles through None and valid profiles, immediately persisting only the ID or `null`.
+Mission Control restores a valid `agent.primary_agent` from settings. Otherwise it starts with `Agent: None` and reports an invalid or unavailable saved ID. `Alt-P` cycles through None and valid profiles, saving only the ID or `null`.
 
 The selected body affects only the main assistant, not subagents. It is appended in this exact form, using the profile name and trimmed body:
 
@@ -77,7 +73,7 @@ You are TARS. Prioritize concise execution, risk control, and evidence-backed ve
 </Your-Role>
 ```
 
-### Install and use skills
+## Install and use skills
 
 Each skill is `<skill-name>/SKILL.md`, directly under a discovery root or inside one grouping folder (`<folder>/<skill-name>/SKILL.md`). Discovery stops there; it does not recurse further.
 

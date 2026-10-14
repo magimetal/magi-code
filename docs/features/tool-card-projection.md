@@ -2,7 +2,7 @@
 
 ## Ownership and inputs
 
-`src/output/tool_card.rs` owns display-only tool meaning for Mission Control and future local-agent cards. `project_tool_card` accepts normalized `ToolActivityDetail`, an observed lifecycle status, explicit interrupted-history evidence, Bash command, selected child facts and bounded source text. It never looks up a transcript row, terminal width or `MissionControlState`.
+`src/output/tool_card.rs` selects display facts shared by Mission Control and local-agent cards. Inputs include normalized tool detail, observed status, interruption evidence, command text, and selected child facts. Selection does not depend on terminal rows or layout.
 
 Use `output::tool_display::{tool_activity_detail_pending,tool_activity_detail}` for normalization. Generic redaction does not authorize exporting parameter or metadata maps. The projection returns selected strings and typed blocks, not those maps. `project_task` and `project_task_activity` accept delegated-task facts and explicitly permitted activity summaries. Unknown identity/model/usage stay absent. Raw live reasoning is not a permitted input.
 
@@ -53,14 +53,8 @@ Preview rows retain four lines for ordinary tools, ten for Grep, and ten changed
 
 These are internal selection bounds, not proof an escaped JSON card fits. The [negotiated contract](local-agent-tool-cards.md) still requires its fixed metadata object, typed resource/result/diff rows, mapped identities, hierarchy depth, origin/revision/detail fields and actual serialized-byte accounting. Local-agent must convert selected semantic facts into that allowlisted schema, preserve missing diff line numbers, and enforce card/core/frame/page/run budgets on its existing workers. Never serialize the internal Rust model or raw detail wholesale.
 
-Local-agent wire selection, bounded live hierarchy/revisions and immutable saved cards share this projection. Prospective applied previews persist separately from raw `ToolResult.display` and hydrate both saved local-agent cards and Mission Control. Shared projection adds no provider-facing output or raw-detail endpoint. See [delivery status and source boundaries](local-agent-tool-cards-handoff.md#implementation).
+Applied previews persist separately from raw tool results and restore both local-agent cards and Mission Control. Shared display facts do not add provider-visible output or a raw-detail endpoint. See [display-only records](local-agent-tool-cards.md#display-only-session-records).
 
 ## Verification scope
 
-Source comparison against backend `e006ba70` covers every adapter listed above. [Recorded Mission Control observations](../archive/tool-card-projection-863-observations.md) compare that baseline with `fd48176c` using isolated synthetic histories and one bounded direct Bash command. Captured terminal text covers timeout, stale tags, partial commits, denied attempted previews, search limits, unknown children, missing counts and public protection. Observation found two terminal integration regressions; both were repaired and after frames recaptured.
-
-Intentional presentation changes are recorded in `CHANGELOG.md`: private assessments are excluded, custom/MCP detail and unstructured Code Mode exceptions are unavailable, Bash-mode/compaction display text is bounded, absent resource/call counts are not replaced with failure or zero, and scalar limits replace column-based source truncation. Provider output and stored compaction handoffs are unchanged.
-
-Required static checks: `cargo fmt --check`, `cargo check --locked`, `cargo clippy --locked --all-targets --all-features -- -D warnings`, `git diff --check`. Check results and executable provenance belong in the implementing PR. No new correctness tests or replacement scripts.
-
-[Bounded local-agent observations](../archive/local-agent-tool-cards-864-observations.md) cover actual synthetic tool dispatch, live/saved applied diffs, partial commits, cancellation, timeout, child failures, legacy output and output pressure. They do not establish native frontend layout/input/accessibility, live remote-provider behavior, exhaustive boundary/race coverage or cross-repository parity. Missing legacy/partial applied previews remain explicitly unavailable; current filesystem is never historical diff evidence.
+[Recorded Mission Control observations](../archive/tool-card-projection-863-observations.md) and [local-agent observations](../archive/local-agent-tool-cards-864-observations.md) preserve revision-specific evidence. They do not establish current frontend layout, every failure timing, or live-provider behavior. Missing historical previews remain unavailable; current files cannot prove past edits.

@@ -5,6 +5,7 @@
   <url><loc>https://magi-code.app/docs/</loc></url>
   <url><loc>https://magi-code.app/docs/installation-and-updates/</loc></url>
   <url><loc>https://magi-code.app/docs/provider-authentication/</loc></url>
+  <url><loc>https://magi-code.app/docs/claude-subscription/</loc></url>
   <url><loc>https://magi-code.app/docs/configuration/</loc></url>
   <url><loc>https://magi-code.app/docs/troubleshooting/</loc></url>
   <url><loc>https://magi-code.app/docs/security/</loc></url>
@@ -20,12 +21,22 @@
   <url><loc>https://magi-code.app/docs/instructions-prompts-skills-and-agents/</loc></url>
   <url><loc>https://magi-code.app/docs/parallel-subagents/</loc></url>
   <url><loc>https://magi-code.app/docs/tools-and-safety/</loc></url>
+  <url><loc>https://magi-code.app/docs/code-mode/</loc></url>
   <url><loc>https://magi-code.app/docs/mcp-stdio-tools/</loc></url>
-  <url><loc>https://magi-code.app/docs/local-agent-protocol/</loc></url>
   <url><loc>https://magi-code.app/docs/lsp-diagnostics/</loc></url>
   <url><loc>https://magi-code.app/docs/tool-call-hooks/</loc></url>
   <url><loc>https://magi-code.app/docs/jev-and-internal-tooling/</loc></url>
-  <url><loc>https://magi-code.app/docs/tool-output-measurement/</loc></url>
+  <url><loc>https://magi-code.app/docs/local-agent-handoff/</loc></url>
+  <url><loc>https://magi-code.app/docs/local-agent-discovery-handoff/</loc></url>
+  <url><loc>https://magi-code.app/docs/local-agent-selection-handoff/</loc></url>
+  <url><loc>https://magi-code.app/docs/local-agent-protocol/</loc></url>
+  <url><loc>https://magi-code.app/docs/local-agent-extensions/</loc></url>
+  <url><loc>https://magi-code.app/docs/local-agent-tool-cards-handoff/</loc></url>
+  <url><loc>https://magi-code.app/docs/local-agent-tool-cards/</loc></url>
+  <url><loc>https://magi-code.app/docs/tool-card-projection/</loc></url>
+  <url><loc>https://magi-code.app/docs/resource-operation-card-facts/</loc></url>
+  <url><loc>https://magi-code.app/docs/execution-task-card-facts/</loc></url>
+  <url><loc>https://magi-code.app/docs/web-image-control-card-facts/</loc></url>
   <url><loc>https://magi-code.app/docs/prompt-construction/</loc></url>
   <url><loc>https://magi-code.app/docs/session-replay-reuse/</loc></url>
   <url><loc>https://magi-code.app/docs/verification/</loc></url>
@@ -35,6 +46,7 @@
   <url><loc>https://magi-code.app/docs/cpu-hotspot-profiling/</loc></url>
   <url><loc>https://magi-code.app/docs/memory-usage-profiling/</loc></url>
   <url><loc>https://magi-code.app/docs/repeated-setup-benchmarks/</loc></url>
+  <url><loc>https://magi-code.app/docs/tool-output-measurement/</loc></url>
   <url><loc>https://magi-code.app/docs/release-notes/</loc></url>
   <url><loc>https://magi-code.app/docs/release-notes/0.80.0/</loc></url>
   <url><loc>https://magi-code.app/docs/release-notes/0.80.1/</loc></url>
@@ -73,16 +85,4 @@
   <url><loc>https://magi-code.app/docs/release-notes/0.96.7/</loc></url>
   <url><loc>https://magi-code.app/docs/release-notes/0.97.1/</loc></url>
   <url><loc>https://magi-code.app/docs/release-notes/0.97.2/</loc></url>
-  <url><loc>https://magi-code.app/docs/claude-subscription/</loc></url>
-  <url><loc>https://magi-code.app/docs/code-mode/</loc></url>
-  <url><loc>https://magi-code.app/docs/execution-task-card-facts/</loc></url>
-  <url><loc>https://magi-code.app/docs/local-agent-discovery-handoff/</loc></url>
-  <url><loc>https://magi-code.app/docs/local-agent-extensions/</loc></url>
-  <url><loc>https://magi-code.app/docs/local-agent-handoff/</loc></url>
-  <url><loc>https://magi-code.app/docs/local-agent-selection-handoff/</loc></url>
-  <url><loc>https://magi-code.app/docs/local-agent-tool-cards-handoff/</loc></url>
-  <url><loc>https://magi-code.app/docs/local-agent-tool-cards/</loc></url>
-  <url><loc>https://magi-code.app/docs/resource-operation-card-facts/</loc></url>
-  <url><loc>https://magi-code.app/docs/tool-card-projection/</loc></url>
-  <url><loc>https://magi-code.app/docs/web-image-control-card-facts/</loc></url>
 </urlset>

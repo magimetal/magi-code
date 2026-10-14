@@ -87,7 +87,6 @@ Initialization requests MCP `2025-06-18` and accepts a negotiated response of `2
 
 Calls to the same server can overlap, including calls from parallel subagents. Request IDs correlate replies; connection shutdown remains exclusive. Canceling or timing out an admitted request closes the shared connection and fails pending siblings, so later calls need a new connection. A call canceled before admission does not close it. In-flight blocking HTTP POSTs still run until completion or their timeout. OAuth token acquisition/refresh is serialized within the shared provider; tool POSTs are not.
 
-Server and tool name components must each be non-empty and use only ASCII letters, digits, `_`, or `-`; neither component may contain `__`. A server id may not end with `_`, but a tool name may end with `_`. Qualified names use exactly `mcp__<server>__<tool>` and are limited to 64 bytes total. These restrictions keep the server/tool separator unambiguous.
 
 ## HTTP security rules
 
@@ -162,7 +161,7 @@ Starts only the selected server, runs initialize and `tools/list`, prints server
 
 ### Startup policy by interface
 
-`magi-code mcp list` and `magi-code mcp test` diagnose servers without opening a conversation. List reports per-server failures without making unrelated servers unusable. Mission Control applies a stricter launch gate: every configured enabled MCP server must connect, initialize, and discover tools before a queued prompt can run. An execution-critical failure restores the terminal, exits nonzero, and never runs that queue. The strict path's first-success/second-canceled stdio cleanup is covered by tests; this interface-specific policy does not change the MCP transport or diagnostic contracts above.
+`magi-code mcp list` and `magi-code mcp test` diagnose servers without opening a conversation. List reports individual failures without blocking other servers. Mission Control requires every enabled MCP server to connect, initialize, and discover tools before running queued prompts. If startup fails, it restores the terminal, exits nonzero, and leaves the queue unrun.
 
 Mission Control requests cancellation before cleanup. Critical/provider worker joins are bounded at 2 s each before detach/error, but an in-flight HTTP POST/body (including `notifications/initialized`) cannot observe cancellation. The 2 s critical join may detach the worker while it remains subject to that server's configured request timeout (30 s default, 300 s maximum). Terminal restoration happens first. Pre-request cancellation and stdio/pending-response paths remain responsive; detaching a non-cooperative worker does not guarantee that it will have no side effects.
 
@@ -176,7 +175,7 @@ Supported now:
 - HTTP `Mcp-Session-Id` tracking and `MCP-Protocol-Version` headers after initialize.
 - SSE parsing for Streamable HTTP responses.
 
-Not supported yet:
+Not supported:
 
 - Client Credentials OAuth grant.
 - Device Code OAuth grant.
@@ -188,12 +187,6 @@ Not supported yet:
 
 ## Related docs
 
-- [Archived PRD-0077: Mission Control Interactive Startup and Queued Prompts](../archive/prd/0077-mission-control-interactive-startup-and-queued-prompts.md)
-- [Archived PRD-0066: MCP Stdio Tools Client Support](../archive/prd/0066-mcp-stdio-tools-client-support.md)
-- [Archived PRD-0067: MCP Streamable HTTP Client Support](../archive/prd/0067-mcp-streamable-http-client-support.md)
-- [Archived ADR-0045: MCP Stdio Client Tools](../archive/adr/0045-mcp-stdio-client-tools.md)
-- [Archived PRD-0068: MCP OAuth HTTP Client Support](../archive/prd/0068-mcp-oauth-http-client-support.md)
-- [Archived ADR-0046: MCP OAuth Token Authentication](../archive/adr/0046-mcp-oauth-token-authentication.md)
 - [Configuration](configuration.md)
 - [Tools and safety model](tools-and-safety.md)
 

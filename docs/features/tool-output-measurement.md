@@ -2,8 +2,6 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
-
 Estimate potential tool-result token savings from stored sessions without changing live provider requests.
 
 ## Run
@@ -14,22 +12,11 @@ Run the exploratory measurement prototype explicitly with:
 magi-code sessions measure-compression --model <MODEL>
 ```
 
-It reads only active primary JSONL files directly under `sessions/` and active
-subagent JSONL files directly under `sessions/subagents/`. Discovery traverses
-the absolute session path component by component from a stable filesystem
-anchor without following ancestor or root symlinks, validates each held
-directory handle, opens `subagents/` without following a symlink, enumerates
-both directories through held directory capabilities, and opens each candidate
-read-only relative to the matching directory capability. Selected files are
-not reopened through ambient path access.
-Only active-name regular files with stable identity metadata and no more than
-the internal 64 MiB per-file cap become eligible. Normal archives, sidecars,
-temporary files, history directories, and other non-candidates are ignored
-without skipped-input counts. Symlinked active JSONL candidates, unsafe active
-file types, and an unsafe `subagents/` path are rejected and counted as
-skipped. The command emits one aggregate JSON report with counts and local
-token estimates; it does not emit session paths, IDs, raw output, excerpts, or
-file contents. The report is privacy-oriented and read-only.
+The command reads active primary JSONL files under `sessions/` and active subagent files under `sessions/subagents/`. It opens files read-only through validated directory handles, without following ancestor, root, or candidate symlinks or reopening selected paths.
+
+Only regular active-session files with stable identity metadata and at most 64 MiB are eligible. Archives, sidecars, temporary files, and history directories are ignored without skipped-input counts. Unsafe active candidates and an unsafe `subagents/` path count as skipped.
+
+Output is one aggregate JSON report with local token estimates. It contains no session paths, IDs, raw output, excerpts, or file contents.
 
 Only supported `openai-codex` text model families are accepted; embedding
 models are not. The `o200k_base` family accepts exact `gpt-5`, `gpt-4.1`,

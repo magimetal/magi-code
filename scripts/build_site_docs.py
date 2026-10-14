@@ -23,8 +23,8 @@ SITE_ORIGIN = "https://magi-code.app"
 
 CATEGORIES: list[tuple[str, list[str]]] = [
     ("Getting started", [
-        "installation-and-updates", "provider-authentication", "configuration",
-        "troubleshooting", "security",
+        "installation-and-updates", "provider-authentication", "claude-subscription",
+        "configuration", "troubleshooting", "security",
     ]),
     ("Mission Control", [
         "commands-and-interfaces", "mission-control-tui", "prompt-history",
@@ -35,13 +35,23 @@ CATEGORIES: list[tuple[str, list[str]]] = [
         "instructions-prompts-skills-and-agents", "parallel-subagents",
     ]),
     ("Tools and integrations", [
-        "tools-and-safety", "mcp-stdio-tools", "local-agent-protocol", "lsp-diagnostics",
-        "tool-call-hooks", "jev-and-internal-tooling", "tool-output-measurement",
+        "tools-and-safety", "code-mode", "mcp-stdio-tools", "lsp-diagnostics",
+        "tool-call-hooks", "jev-and-internal-tooling",
+    ]),
+    ("Local clients", [
+        "local-agent-handoff", "local-agent-discovery-handoff", "local-agent-selection-handoff",
+        "local-agent-protocol", "local-agent-extensions",
+        "local-agent-tool-cards-handoff", "local-agent-tool-cards",
+    ]),
+    ("Tool-card contracts", [
+        "tool-card-projection", "resource-operation-card-facts",
+        "execution-task-card-facts", "web-image-control-card-facts",
     ]),
     ("Maintainer references", [
         "prompt-construction", "session-replay-reuse", "verification", "profiling-benchmarks",
         "duplicate-detection", "prompt-cache-audit-scripts", "cpu-hotspot-profiling",
-        "memory-usage-profiling", "repeated-setup-benchmarks", "release-notes",
+        "memory-usage-profiling", "repeated-setup-benchmarks", "tool-output-measurement",
+        "release-notes",
     ]),
 ]
 
@@ -75,7 +85,7 @@ def route_for_slug(slug: str) -> str:
 def plain_text(markdown: str) -> str:
     markdown = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", markdown)
     markdown = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", markdown)
-    markdown = re.sub(r"[`*~]", "", markdown)
+    markdown = re.sub(r"[`*]|~~", "", markdown)
     return re.sub(r"\s+", " ", markdown).strip()
 
 
@@ -105,13 +115,15 @@ def discover_documents() -> list[Document]:
         markdown = path.read_text(encoding="utf-8")
         slug = document_slug(path)
         title = first_heading(markdown, path.stem.replace("-", " ").title())
+        description = first_description(markdown)
         if path.parent.name == "release-notes":
             title = f"magi-code {path.stem}"
+            description = f"Published release notes for magi-code {path.stem}."
         documents.append(Document(
             source=path,
             slug=slug,
             title=title,
-            description=first_description(markdown),
+            description=description,
             route=route_for_slug(slug),
         ))
     return documents
@@ -172,7 +184,7 @@ def render_inline(text: str, source: Path) -> str:
     text = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", text)
     text = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", text)
     text = re.sub(r"~~([^~]+)~~", r"<del>\1</del>", text)
-    for index, value in enumerate(placeholders):
+    for index, value in reversed(list(enumerate(placeholders))):
         text = text.replace(f"\x00{index}\x00", value)
     return text
 
@@ -313,7 +325,7 @@ def grouped_documents(documents: list[Document]) -> list[tuple[str, list[Documen
         grouped.append(("Versioned release notes", release_children))
     remaining = [document for document in documents if document.slug and document.slug not in claimed and not document.slug.startswith("release-notes/")]
     if remaining:
-        grouped.append(("More references", remaining))
+        raise ValueError("Uncategorized documentation: " + ", ".join(document.slug for document in remaining))
     return grouped
 
 

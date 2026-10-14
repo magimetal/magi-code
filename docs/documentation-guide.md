@@ -33,8 +33,9 @@ Keep upgrade history and compatibility notes out of current user and feature doc
 
 - Verify commands against current CLI help.
 - Verify settings against current schema and source.
-- Treat source and tests as authoritative when docs disagree.
+- Treat current source as authoritative when docs disagree. Use manual checks to verify behavior; this repository does not retain correctness-test suites.
 - Avoid release numbers in installation commands unless documenting a release.
 - Keep examples free of real credentials, account IDs, auth output, and private session data.
 - Check local links after moving or renaming documentation.
+- Regenerate the website with `python3 scripts/build_site_docs.py` after changing feature references. Assign new pages to a category in that script.
 - Write directly. Prefer concrete verbs and short sections over generic "Purpose" or "Details" headings.

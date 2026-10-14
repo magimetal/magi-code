@@ -54,10 +54,3 @@ The corresponding global or project settings are:
 ```
 
 Configure both fields together or leave both unset. Partial pairs, blank identifiers, whitespace/control characters, and secret-looking identifiers fail validation. Credentials use the usual provider authentication, never `agent.side`. See [Configuration](configuration.md) for scope, inheritance, and model-picker behavior.
-
-## Implementation landmarks
-
-- `src/tui/controller/app/side.rs`: creation, independent execution state, input, cancellation, and reset.
-- `src/tui/controller/app/submit.rs`: shared prompt execution with `InvocationMode::Side`.
-- `src/tui/render/transcript_modal.rs`: shared conversation rendering and hidden status.
-- `src/config/settings/agent.rs`: provider/model pair and validation.

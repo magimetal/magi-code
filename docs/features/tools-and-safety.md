@@ -6,17 +6,21 @@ Choose a tool below, then check its path, output, and credential limits before u
 
 | Tool | Contract |
 | --- | --- |
-| `read` | Read known local files or internal resources. Local output supplies tags and line anchors for `hash_edit`; see [reading files](#reading-files). |
-| `bash` / `shell` | Run non-interactive commands in the active cwd with configurable preflight, timeout, and bounded output. The host shell has no OS sandbox; see [environment profiles](security.md#subprocess-environment-boundaries). |
-| `hash_edit` | Apply hashline patches to existing UTF-8 files using latest current-session `read` tags, line anchors, stale-tag recovery, optional block ops, whole-file `MV`, and regular-file-only `REM`. Use for anchored changes to existing files. |
-| `write` | Create or fully replace a file; both `path` and `content` are required. Empty content is allowed, replacement is atomic, parent directories are created recursively, UTF-8 content is capped at 1 MiB, and final symlink targets are rejected. Relative paths resolve from cwd; absolute behavior follows `capabilities.tools.write.absolute_paths`. Use for new files or complete replacements. |
-| `grep` | Bounded, in-process content search with OR patterns, ranked/raw modes, pagination, and partial-scan metadata. |
-| `find` | Fuzzy path discovery with pagination and Git/Perforce ignore rules; directory listings are cached, not file contents. |
-| `list_files` | Return raw shallow direct child files/directories; does not read or honor ignore files. `find` and `grep` use shared git/P4-aware traversal where applicable. |
-| `ast_grep` | Embedded AST search, read-only rewrite previews, and outlines; no external CLI needed. Directory requests use shared Git/Perforce-aware walking of visible regular files. Explicit file requests bypass ignore filters but retain path checks. Empty visible worksets return successful no-match. |
-| `view_image` | Inspect one local image through a configured vision model. Requires absolute `path` and `prompt`; supports `png`, `jpg`, `jpeg`, `gif`, and `webp`; enforces `max_image_bytes`; sends image bytes only to configured `capabilities.tools.view_image.vision_model` (`openai-codex`/`openai` Responses API, Anthropic Messages API, or OpenAI-compatible custom provider). Never falls back to active chat model. |
-| `subagents` | Run independent delegated tasks in bounded parallel child sessions, optionally selecting a discovered subagent `identity`. |
-| `web` | Public research and programming documentation. `search` accepts a query; `open` accepts a public URL or cached reference. See below. |
+| `read` | Read local files and skills. Local reads supply tags and line anchors for `hash_edit`. |
+| `bash` | Run non-interactive shell commands with an intent, timeout, and bounded output. Aliases: `shell`, `cmd`. |
+| `hash_edit` | Edit existing UTF-8 files using current read tags and visible line anchors. Supports block edits, moves, and deletion. |
+| `write` | Create or replace a UTF-8 file, up to 1 MiB. Creates parent directories and rejects final symlink targets. |
+| `grep` | Search file contents with regex or literal patterns, ranked or raw results, and pagination. |
+| `find` | Find file and directory paths with fuzzy matching and ignore rules. |
+| `list_files` | List direct children of a directory, including hidden and ignored entries. |
+| `ast_grep` | Search source structure, preview rewrites, or list symbols. Does not modify files or require an external CLI. |
+| `view_image` | Send one local PNG, JPEG, GIF, or WebP image to the configured vision model. |
+| `subagents` | Delegate independent tasks to bounded parallel child sessions. See [Parallel subagents](parallel-subagents.md). |
+| `web` | Search public sources or open a public URL. Does not control a browser. |
+| `code_mode` | Run synchronous JavaScript that calls permitted tools and returns selected results. Enabled by default. See [Code Mode](code-mode.md). |
+| `magi_control` | Inspect context usage or compact the current session. Direct calls only. See [Sessions and context](sessions-context-cache.md). |
+
+Availability depends on settings, agent permissions, and approved MCP servers. Direct tools and tools inside Code Mode have separate enable/disable lists.
 
 ## Shell commands
 
@@ -108,7 +112,7 @@ Use `paths` for known local files or skills:
 - Local file reads default to hashline output: `[path#TAG]` header plus 1-indexed `LINE:TEXT` rows.
 - `:raw` bypasses hashline formatting for plain text (`path:raw`, `path:raw:20-40`); it does not bypass byte caps or path/skill protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
-- `hash_edit` anchors must use the newest tag and visible line numbers from the most recent `read` or successful `hash_edit` response for that file. Stale-tag failures mean re-read first, then retry with fresh anchors.
+- For `hash_edit`, use only the latest non-raw read's tag and displayed line anchors. Re-read before another anchored edit, and after an error or unexpected result. A successful edit response does not replace that read.
 
 
 ## Finding paths
@@ -191,7 +195,7 @@ Rules:
 - `capabilities.tools.view_image.max_image_bytes` defaults to 5 MiB and is configurable from 1 byte through 20 MiB. Returned text is capped at 64 KiB.
 
 
-LSP edit diagnostics are opt-in and workspace-bound. Missing, slow, crashed, stale, or indexing servers skip injection without changing `write` or `hash_edit` success. They complement project checks and do not replace `cargo check`, tests, linters, or repository-specific verification.
+Optional [LSP diagnostics](lsp-diagnostics.md) append fresh language-server feedback after edits. Missing or slow servers do not change edit success. Run the project's own checks too.
 
 ## Safety boundaries
 

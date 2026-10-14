@@ -4,15 +4,18 @@ Magi-code uses tools to inspect repositories, edit files, run commands, research
 
 ## Built-in tools
 
-Common capabilities include:
-
-- reading known files
-- searching paths, text, and source structure
-- creating and editing files
-- running non-interactive shell commands
-- viewing local images through a configured vision model
-- searching and opening public web pages
-- delegating independent work to subagents
+| Tool | Use |
+| --- | --- |
+| `read` | Read files and skills. |
+| `find`, `list_files` | Find paths or list a directory. |
+| `grep`, `ast_grep` | Search text or source structure. |
+| `write`, `hash_edit` | Create, replace, or edit files. |
+| `bash` | Run shell commands. |
+| `view_image` | Inspect a local image with a vision model. |
+| `web` | Search public sources or read a public page. |
+| `subagents` | Delegate independent work. |
+| `code_mode` | Batch tool calls with JavaScript. |
+| `magi_control` | Check context usage or compact the conversation. |
 
 Use `/settings` → Tools to enable or disable tools for Global or Project scope (`Ctrl-G`). Successful saves apply to future actions in the current session; Code Mode changes require restart.
 
@@ -42,7 +45,7 @@ These entries are inferences. They never count as confirmed edits and never allo
 
 ## Control path access
 
-Tools normally work from the launch directory. Settings can permit or deny absolute paths for individual tools. Keep absolute-path access disabled when a task should remain inside one workspace.
+Relative paths stay inside the launch directory. Absolute paths are allowed by default for tools with an absolute-path setting; disable them per tool when needed. These checks are not an operating-system sandbox.
 
 ## Images
 
