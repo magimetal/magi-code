@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Create compaction history directories with owner-private permissions so `/export` accepts newly compacted sessions. Include the underlying validation error when export rejects unsafe history.
+- Keep the Claude subscription quota on the prompt border through transient `claude auth status` or usage-request failures: hide it only after three consecutive missed sign-in checks or an account change, retain the last known quota on failed loads, retry failed loads after 60 seconds, and keep retrying while idle when no quota is shown.
 
 ## [0.97.1] - 2026-10-12
 

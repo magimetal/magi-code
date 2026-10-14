@@ -10,13 +10,18 @@ use crate::{
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+const FAILED_REFRESH_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 const CONNECTION_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// Consecutive failed `claude auth status` probes before treating the account as signed out.
+const DISCONNECT_AFTER_MISSED_CHECKS: u8 = 3;
 
 #[derive(Default)]
 pub(super) struct ClaudeQuotaRefresh {
     worker: Option<JoinHandle<QuotaCheck>>,
     account: Option<[u8; 32]>,
+    missed_connection_checks: u8,
     last_attempt: Option<Instant>,
+    last_load_failed: bool,
     usage: Option<ClaudeUsage>,
     last_label_update: Option<Instant>,
     last_check: Option<Instant>,
@@ -67,15 +72,28 @@ impl MissionControlApp {
                     attempted_at: Some(now),
                 });
             let old_label = state.claude_quota_label.clone();
-            if quota.account != check.account {
+            // A single failed probe is often transient; keep the shown quota until it persists.
+            if check.account.is_none() {
+                quota.missed_connection_checks = quota.missed_connection_checks.saturating_add(1);
+            } else {
+                quota.missed_connection_checks = 0;
+            }
+            let account_changed = quota.account != check.account
+                && (check.account.is_some()
+                    || quota.missed_connection_checks >= DISCONNECT_AFTER_MISSED_CHECKS);
+            if account_changed {
                 quota.account = check.account;
                 quota.last_attempt = None;
+                quota.last_load_failed = false;
                 quota.usage = None;
-                state.claude_quota_label = None;
             }
             if let Some(attempted_at) = check.attempted_at {
                 quota.last_attempt = Some(attempted_at);
-                quota.usage = check.usage;
+                quota.last_load_failed = check.usage.is_none();
+                // Keep last known quota on failed loads; retry sooner instead of blanking the label.
+                if check.usage.is_some() {
+                    quota.usage = check.usage;
+                }
             }
             state.claude_quota_label = quota
                 .usage
@@ -96,13 +114,20 @@ impl MissionControlApp {
                 changed = true;
             }
         }
+        let refresh_interval = if quota.last_load_failed {
+            FAILED_REFRESH_RETRY_INTERVAL
+        } else {
+            REFRESH_INTERVAL
+        };
+        let recently_active = state
+            .last_agent_activity
+            .is_some_and(|last| now.duration_since(last) < REFRESH_INTERVAL);
+        // Without any quota shown, keep retrying even while idle.
         let refresh_due = quota.account.is_some()
             && quota
                 .last_attempt
-                .is_none_or(|last| now.duration_since(last) >= REFRESH_INTERVAL)
-            && state
-                .last_agent_activity
-                .is_some_and(|last| now.duration_since(last) < REFRESH_INTERVAL);
+                .is_none_or(|last| now.duration_since(last) >= refresh_interval)
+            && (quota.usage.is_none() || recently_active);
         let check_due = quota
             .last_check
             .is_none_or(|last| now.duration_since(last) >= CONNECTION_CHECK_INTERVAL);
@@ -119,12 +144,14 @@ impl MissionControlApp {
                     usage: None,
                     attempted_at: None,
                 };
-                if account.is_some() && (force || previous.is_none()) {
+                if account.is_some() && (force || previous != account) {
                     check.attempted_at = Some(Instant::now());
                     let usage = load_claude_usage();
-                    check.account = connected_account();
-                    if check.account == account {
-                        check.usage = usage.ok();
+                    // Drop usage only when a different account signed in mid-request;
+                    // a transiently failed re-probe keeps the loaded quota.
+                    match connected_account() {
+                        Some(after) if Some(after) != account => check.account = Some(after),
+                        _ => check.usage = usage.ok(),
                     }
                 }
                 let _ = sender.try_send(TuiEvent::WorkerOutcomeReady);
