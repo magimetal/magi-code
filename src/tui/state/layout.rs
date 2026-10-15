@@ -699,6 +699,28 @@ impl MissionControlState {
             .collect()
     }
 
+    /// Extends cached visible nodes with a new childless trailing root instead of rebuilding.
+    /// Earlier rows and indices are unchanged, so selection stays valid. Returns false when a
+    /// rebuild is required, including when the cache no longer holds the pre-event rows.
+    pub(crate) fn append_cached_visible_leaf_root(
+        &self,
+        id: &ActivityId,
+        previous_visible_len: usize,
+    ) -> bool {
+        if self.roots.last() != Some(id) || self.has_activity_children(id) {
+            return false;
+        }
+        let mut cache = self.activity_render_cache.borrow_mut();
+        let Some(visible_nodes) = cache.visible_nodes.as_mut() else {
+            return false;
+        };
+        if visible_nodes.len() != previous_visible_len {
+            return false;
+        }
+        visible_nodes.push((0, id.clone()));
+        true
+    }
+
     pub(crate) fn cached_visible_nodes(&self) -> Ref<'_, Vec<(usize, ActivityId)>> {
         if self.activity_render_cache.borrow().visible_nodes.is_none() {
             let mut out = Vec::new();

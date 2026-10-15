@@ -438,17 +438,15 @@ fn load_session_switch(
     config: Option<&crate::config::EffectiveConfig>,
     session_id: &str,
 ) -> anyhow::Result<SessionSwitchLoad> {
-    let sessions = manager.list_metadata_summaries()?;
-    let target_summary = sessions
-        .iter()
-        .find(|summary| summary.session.id() == session_id && summary.session.path().exists());
-    let Some(target_summary) = target_summary else {
+    if !manager.open(session_id)?.path().exists() {
         anyhow::bail!("session no longer exists: {}", short_session_id(session_id));
-    };
-    let latest_title = target_summary.latest_title.clone();
-    let session = manager
-        .open_existing(session_id)?
-        .admit_standalone_writer()?;
+    }
+    let session = manager.open_existing(session_id)?;
+    // One sidecar read instead of listing every session to find this title.
+    let latest_title = crate::sessions::session_title_metadata(&session)
+        .ok()
+        .and_then(|metadata| metadata.latest_title);
+    let session = session.admit_standalone_writer()?;
     load_admitted_session_switch(session, config, latest_title)
 }
 
@@ -595,3 +593,6 @@ fn find_git_dir(cwd: &Path) -> Option<PathBuf> {
     }
     None
 }
+
+#[cfg(test)]
+mod profiling;

@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Speed up session history loading and switching: skip secret-pattern redaction and control-character rewriting for text that cannot need them, append new childless activity roots to the cached visible list instead of rebuilding it, and drop per-event visited-set allocation from ancestor checks. Hydration of 11–15 MB sessions measured 70–82 ms, down from 79–294 ms.
+- Read the active or target session title directly at startup and on session switch instead of listing every session (about 15 ms to under 0.1 ms with 253 sessions). Title read failures leave the session untitled instead of blocking the switch.
+- Skip grapheme segmentation for plain printable ASCII when wrapping transcript text. First display of large responses measured about 1.2–2 ms for ASCII (was about 5 ms) and 11–19 ms for mixed Unicode (was 16–24 ms).
+
+### Documentation
+
+- Document the opt-in `tui::sessions::commands::profiling::session_store_load_measurement` workload, which measures listing, title lookup and switch-bounded hydration against a disposable `PROFILE_SESSION_STORE` copy.
+
 ## [0.97.3] - 2026-10-14
 
 ### Changed
