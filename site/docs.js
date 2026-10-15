@@ -131,27 +131,38 @@
     const block = document.createElement("div");
     block.className = "docs-code-block";
     if (window.isSecureContext && navigator.clipboard?.writeText) {
+      const status = document.createElement("p");
+      status.className = "docs-copy-status";
+      status.setAttribute("role", "status");
       const button = document.createElement("button");
       button.type = "button";
       button.className = "docs-copy-button";
       button.textContent = "⧉";
       button.title = "Copy code";
       button.setAttribute("aria-label", `Copy ${languageNames[language] || language} code`);
+      let resetTimer;
       button.addEventListener("click", async () => {
+        if (button.getAttribute("aria-busy") === "true") return;
+        window.clearTimeout(resetTimer);
+        button.setAttribute("aria-busy", "true");
         try {
           await navigator.clipboard.writeText(source);
           button.textContent = "✓";
           button.title = "Copied";
+          status.textContent = "Code copied.";
         } catch {
           button.textContent = "!";
           button.title = "Copy failed";
+          status.textContent = "Copy failed. Select the code and copy it manually.";
+        } finally {
+          button.removeAttribute("aria-busy");
         }
-        window.setTimeout(() => {
+        resetTimer = window.setTimeout(() => {
           button.textContent = "⧉";
           button.title = "Copy code";
         }, 1800);
       });
-      block.append(button);
+      block.append(button, status);
     }
 
     pre.before(block);

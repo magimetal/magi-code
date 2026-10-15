@@ -158,6 +158,8 @@ Lavender `primary` maps to the site's `--accent`. Use it for primary actions, li
 
 Website surfaces are nearly neutral: `background` behind the page, `surface` for panels, and `surface-hover` for hover states. Use `text` for headings and primary content, `muted` for descriptions, and `subtle` for supporting notes. Thin `border` rules separate groups without bright outlines around everything.
 
+`theme.js` adjusts website text colors toward black or white until they reach 4.6:1 against the theme's background, panel, code, and highlight surfaces. Terminal replicas retain the original palette through scoped `--source-*` colors. Translucent layers still need rendered contrast checks.
+
 The hero's second headline line uses `linear-gradient(110deg, #e7d0ff, #cba6f7 45%, #91b7f1)`. Other color washes are low-opacity lavender, cyan, or green against dark surfaces. Avoid broad saturated backgrounds.
 
 Terminal examples have a separate palette. Their body/header bands, text, dim metadata, and borders follow the actual Mocha renderer rather than website card colors. Success is green, changes are yellow, removals are pink-red, and tool text is sapphire. Preserve the renderer's semantic differences: a completed subagent chip is lavender, while a successful tool status glyph is green.
@@ -190,7 +192,7 @@ Documentation uses a three-column desktop reading layout: categorized navigation
 
 Section introductions use a 1.4:1 heading/description grid, with description widths capped at 26rem. At 850px they stack, with descriptions capped at 38rem.
 
-At 850px, major grids stack and navigation wraps visibly onto another row. Chapter links form a two-by-two grid. At 540px, hero actions stack and installation code can scroll independently. Do not replace navigation with a JavaScript-dependent menu.
+Chapter links use three columns on wide screens and two columns at 850px and below. At that breakpoint, major grids stack and navigation wraps visibly onto another row. At 540px, hero actions stack and installation code can scroll independently. Do not replace navigation with a JavaScript-dependent menu.
 
 Two terminal layout rules coexist:
 
@@ -245,6 +247,8 @@ Mock actions remain noninteractive. Browser font rasterization, DIM rendering, a
 ### FAQ, installation, and preferences
 
 FAQ uses native `<details>` with divider rows and plus/minus indicators. Installation uses a bordered code panel with a compact header, readable command block, and keyboard scrolling where needed. Reveal the copy button only when the secure Clipboard API is available; announce success or a manual-copy fallback in its status region.
+
+Documentation code blocks reserve space above the code for a 44px copy button. A status message announces success or explains manual copying after failure. Closing a hero preview panel returns keyboard focus to its header toggle. Changes panes support keyboard scrolling.
 
 Motion and contrast preferences are labeled native checkboxes outside the terminal. They work without JavaScript. Do not hide essential content or instructions behind optional effects.
 

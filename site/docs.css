@@ -54,9 +54,12 @@
 .docs-article code { color: var(--accent-bright); }
 .docs-article pre { margin-block: 24px; padding: 20px 22px; overflow-x: auto; white-space: pre; overflow-wrap: normal; border: 1px solid var(--border); border-radius: 7px; background: var(--theme-code); color: var(--text); font-size: .875rem; line-height: 1.65; }
 .docs-article pre code { color: inherit; }
-.docs-code-block { position: relative; margin-block: 24px; border: 1px solid var(--border); border-radius: 7px; overflow: hidden; background: var(--theme-code); }
-.docs-code-block pre { margin: 0; border: 0; border-radius: 0; }
-.docs-copy-button { position: absolute; z-index: 1; top: 8px; right: 8px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--border); border-radius: 5px; background: var(--theme-highlight); color: var(--muted); font: 1rem/1 var(--mono); }
+.docs-code-block { position: relative; margin-block: 24px; border: 1px solid var(--border); border-radius: 7px; background: var(--theme-code); }
+.docs-code-block pre { margin: 0; border: 0; border-radius: 7px; }
+.docs-code-block:has(.docs-copy-button) pre { padding-top: 60px; }
+.docs-copy-button { position: absolute; z-index: 1; top: 8px; right: 8px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--border); border-radius: 5px; background: var(--theme-highlight); color: var(--muted); font: 1rem/1 var(--mono); }
+.docs-copy-status { margin: 0 !important; padding: 0 22px 16px; color: var(--subtle); font-size: .875rem; }
+.docs-copy-status:empty { padding: 0; }
 .tok-comment { color: var(--theme-dim); font-style: italic; }
 .tok-string, .tok-link { color: var(--green); }
 .tok-key, .tok-heading, .tok-section { color: var(--theme-function); }

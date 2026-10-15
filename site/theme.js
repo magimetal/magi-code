@@ -75,6 +75,26 @@
     return Array.from({ length: 7 }, (_, index) => blendColors(theme.accent, theme.primary, index / 6));
   }
 
+  function luminance(color) {
+    const channels = color.match(/[a-f\d]{2}/gi).map((channel) => {
+      const value = Number.parseInt(channel, 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+  }
+
+  function readableColor(color, backgrounds, variant) {
+    const backgroundLuminances = backgrounds.map(luminance);
+    const target = variant === "light" ? "#000000" : "#ffffff";
+    for (let step = 0; step <= 100; step += 1) {
+      const candidate = blendColors(color, target, step / 100);
+      const value = luminance(candidate);
+      if (backgroundLuminances.every((background) =>
+        (Math.max(value, background) + 0.05) / (Math.min(value, background) + 0.05) >= 4.6)) return candidate;
+    }
+    return target;
+  }
+
   function applyTheme(theme) {
     const root = document.documentElement;
     const properties = {
@@ -101,6 +121,12 @@
       "--theme-function": theme.function,
       "--theme-line-number": theme.lineNumber
     };
+    // Website text must remain readable; terminal replicas retain the source palette.
+    const backgrounds = [theme.background, theme.panel, theme.code, theme.highlight];
+    for (const name of ["--text", "--muted", "--subtle", "--accent", "--accent-bright", "--green", "--cyan", "--theme-dim", "--theme-accent-secondary", "--theme-accent-tertiary", "--theme-error", "--theme-warning", "--theme-function"]) {
+      properties[`--source${name.slice(1)}`] = properties[name];
+      properties[name] = readableColor(properties[name], backgrounds, theme.variant);
+    }
     fastGradient(theme).forEach((color, index) => { properties[`--tui-fast-${index}`] = color; });
     for (const [name, value] of Object.entries(properties)) root.style.setProperty(name, value);
     root.dataset.theme = theme.id;

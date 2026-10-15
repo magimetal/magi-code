@@ -12,9 +12,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Read the active or target session title directly at startup and on session switch instead of listing every session (about 15 ms to under 0.1 ms with 253 sessions). Title read failures leave the session untitled instead of blocking the switch.
 - Skip grapheme segmentation for plain printable ASCII when wrapping transcript text. First display of large responses measured about 1.2–2 ms for ASCII (was about 5 ms) and 11–19 ms for mixed Unicode (was 16–24 ms).
 
+### Fixed
+
+- Keep website text readable across all bundled themes while preserving the terminal previews' source palettes. Balance the six homepage chapter links and let inline code wrap with surrounding prose.
+- Keep preview panel controls and tab labels visible with enlarged text, restore keyboard focus when panels close, and support keyboard scrolling in Changes previews.
+- Give documentation copy buttons clear space and larger targets, announce successful copies, and explain manual copying when clipboard access fails.
+
 ### Documentation
 
 - Document the opt-in `tui::sessions::commands::profiling::session_store_load_measurement` workload, which measures listing, title lookup and switch-bounded hydration against a disposable `PROFILE_SESSION_STORE` copy.
+- Update the website design guide with theme contrast, responsive navigation, and copy and keyboard behavior.
 
 ## [0.97.3] - 2026-10-14
 
