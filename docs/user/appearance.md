@@ -16,7 +16,7 @@ Use the complete [custom theme example](../features/runtime-theming.md#complete-
 
 ## Reduce motion or disable color
 
-Edit global or project `settings.json`:
+Edit global `settings.json`. Theme and reduced-motion settings are global-only:
 
 ```json
 {

@@ -8,8 +8,6 @@ use crate::{
     },
 };
 use anyhow::Result;
-#[cfg(not(windows))]
-use std::process::Command;
 use std::{
     io::Write,
     sync::{Arc, atomic::AtomicBool},
@@ -116,7 +114,7 @@ pub(crate) fn run_login(
         "Open this URL in your browser:\n{}",
         login.authorization_url
     )?;
-    let _ = open_browser(&login.authorization_url);
+    let _ = crate::browser::open_url_in_browser(&login.authorization_url);
     let cancel = Arc::new(AtomicBool::new(false));
     // One manual code is accepted; capacity 1 keeps the reader from blocking on send.
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -281,49 +279,6 @@ fn oauth_status_label(
             );
             ", auth: invalid (needs login)".to_string()
         }
-    }
-}
-
-fn open_browser(url: &str) -> std::io::Result<()> {
-    let parsed = reqwest::Url::parse(url).map_err(|_| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid browser URL")
-    })?;
-    if !matches!(parsed.scheme(), "http" | "https") || url.contains('\0') {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "browser URL must use HTTP or HTTPS",
-        ));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open").arg(url).spawn().map(|_| ())
-    }
-    #[cfg(target_os = "windows")]
-    {
-        use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-        let url: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
-        let operation: Vec<u16> = "open".encode_utf16().chain(Some(0)).collect();
-        // SAFETY: both strings are NUL-terminated and live throughout the call;
-        // optional window, parameters, and directory pointers are null.
-        let result = unsafe {
-            ShellExecuteW(
-                std::ptr::null_mut(),
-                operation.as_ptr(),
-                url.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
-            )
-        };
-        if result as isize <= 32 {
-            Err(std::io::Error::other("could not open browser"))
-        } else {
-            Ok(())
-        }
-    }
-    #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-    {
-        Command::new("xdg-open").arg(url).spawn().map(|_| ())
     }
 }
 

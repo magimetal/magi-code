@@ -14,12 +14,15 @@ impl MissionControlState {
         };
 
         let mut current = id;
-        let mut visited = HashSet::new();
+        // A parent chain longer than the node count must revisit a node, so this bounds
+        // cycles without allocating a visited set on this per-event, per-link hot path.
+        let mut remaining_steps = self.nodes.len();
         let mut has_visual_parent = false;
         loop {
-            if !visited.insert(current.clone()) {
+            if remaining_steps == 0 {
                 return false;
             }
+            remaining_steps -= 1;
             let Some(node) = self.nodes.get(current) else {
                 return false;
             };

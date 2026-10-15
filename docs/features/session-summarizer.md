@@ -14,11 +14,9 @@ The header toggle controls visibility only. Hiding Summary does not stop generat
 
 ## Session files and scrolling
 
-The Summary modal contains only the summary log and controls. **Session Files** opens separately from the **Files** header toggle or `Alt-2`. Its alphabetical folder tree keeps one entry per normalized path, accumulating `R` (read), `W` (written), and `E` (edited) labels. It works even when summarizing is stopped.
+Session Files is a separate panel (`Alt-2`) and works while summarizing is stopped. It shows recorded file-tool activity and, when enabled, [inferred Bash activity](jev-and-internal-tooling.md#bash-file-tracking). It is not a full filesystem audit.
 
-Arrow Up/Down and Page Up/Down scroll the focused modal; the mouse wheel scrolls the hovered pane. Letters, numbers, and `/` focus Prompt without closing modals; clicking Prompt also focuses it. `Tab` cycles Prompt and Transcript unless autocomplete accepts it; pinned modals join the cycle after Transcript in opening order. Rail clicks and `Shift-Tab` switch views, hiding pinned modals on Changes without closing them. Summary and Session Files retain separate scroll positions and can stay open together, sharing the right column with Activity Tree in opening order. `Esc` dismisses prompt autocomplete first, then closes the focused unpinned modal, or the last opened when no modal has focus. Pinned modals ignore `Esc`; use their Alt shortcut or close button instead. Hide shortcuts stay visible regardless of focus; other shortcut hints and focused border color follow keyboard focus.
-
-File activity comes from dedicated `read`, `write`, and `hash_edit` results, including live subagent tool details. Successful items in partial results are retained; moves and deletions count as edits. Bash commands and other tools are not tracked. Resume restores evidence available in the loaded session's recorded tool results; it does not scan child session files. Missing metadata and relative child paths from other working directories can make this view incomplete. This display adds no durable session fields and is not an audit log. It holds up to 4,096 paths and marks omissions; exceptionally long or deeply nested paths are also omitted.
+Scroll Summary with arrows, Page Up/Down, or the mouse wheel. See [Mission Control](mission-control-tui.md#follow-activity) for panel focus, pinning, and visibility controls.
 
 ## Settings
 
@@ -45,5 +43,3 @@ The built-in prompt asks for zero to two meaningful outcomes per update, groupin
 - Provider responses are limited to 16 KiB with a 60-second cancellation deadline. Invalid output or provider/storage errors appear in the pane and pause observation. Resolve the cause, then use `/summarize-start` to retry.
 - Summaries live separately at `<sessions directory>/summaries/<session-id>.jsonl`, using protected session storage and a single-observer lock. Checkpoints save the enabled state, observed positions, discovered children, and latest **200 entries**. Older batches remain in the append-only log; it is not capped at 200 records.
 - The Summary pane displays the latest **128 entries**, with scrolling and display sanitization. Stopping does not delete the summary log.
-
-Implementation: [`src/summarizer.rs`](../../src/summarizer.rs) owns observation, provider calls, and storage; [`src/tui/state/summary.rs`](../../src/tui/state/summary.rs) owns display state.

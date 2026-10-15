@@ -113,11 +113,12 @@ fn load_startup_decorative_data(
     let (active_session_id, session_generation) = session_snapshot;
     let mut warning = None;
     let active_latest_title = active_session_id.as_deref().and_then(|active_id| {
-        match manager.list_metadata_summaries() {
-            Ok(summaries) => summaries
-                .into_iter()
-                .find(|summary| summary.session.id() == active_id)
-                .and_then(|summary| summary.latest_title),
+        // New sessions may lack JSONL until first append; title lookup treats that as untitled.
+        let title = manager
+            .open(active_id)
+            .and_then(|session| crate::sessions::session_title_metadata(&session));
+        match title {
+            Ok(metadata) => metadata.latest_title,
             Err(error) => {
                 warning = Some(bounded_startup_diagnostic(format!(
                     "could not load active session title metadata: {error}"
@@ -280,6 +281,7 @@ impl MissionControlApp {
         errors.extend(preference_save_errors);
         errors.extend(self.release_notes.cleanup());
         errors.extend(self.join_auth_worker_for_cleanup());
+        errors.extend(self.join_browser_open_worker_for_cleanup());
         errors.extend(rewind_worker_errors);
         errors.extend(model_selection_worker_errors);
         errors.extend(export_worker_errors);

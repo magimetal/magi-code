@@ -61,6 +61,8 @@ Response detail controls visible answer length, latency, and cost where supporte
 
 Use `/fast on`, `/fast off`, or `/fast status`. Fast mode requests an eligible provider service tier; provider access, billing, and actual speed still depend on your account and model.
 
+`/ultrafast on` requests Codex's Ultrafast tier only when the cached model catalog advertises support. It does not switch models or fall back to Fast. Higher usage charges apply; use `/ultrafast off` to return to Standard.
+
 ## Custom providers
 
 Use `/login`, choose **Custom Provider**, and supply:

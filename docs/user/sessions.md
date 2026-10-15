@@ -32,9 +32,9 @@ Compaction uses a provider call and can consume quota.
 
 ## Rewind work
 
-Enter `/changes` to inspect recorded change checkpoints. `/rewind` creates a new session from an earlier prompt and can restore tracked file state when a suitable checkpoint exists.
+Enter `/changes` to inspect captured file changes. `/rewind` offers conversation only, files only, or both. Conversation rewind creates a new session before the selected prompt and preserves the original.
 
-Rewind does not truncate the original session. Review the result: external changes, shell side effects, and unsupported files may not be recoverable.
+File restore covers captured `write` and `hash_edit` changes, not shell commands or external edits. Later user edits can cause conflicts; review the reported result.
 
 ## Export a session
 

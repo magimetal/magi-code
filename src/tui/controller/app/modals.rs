@@ -338,8 +338,8 @@ impl MissionControlApp {
                     tools_modal_visible_rows(area),
                     scope,
                     self.scope_label(scope),
-                );
-                ui.modals.tools_modal.as_mut().unwrap().code_mode_tools = true;
+                )
+                .code_mode_tools = true;
                 ui.status = self.showing_scope_status("Code Mode tools", scope);
             }
             Err(error) => ui.status = format!("failed to read Code Mode tool settings: {error}"),

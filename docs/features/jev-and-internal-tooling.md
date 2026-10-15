@@ -107,7 +107,7 @@ Settings:
 - **Verifier failure policy** accepts with a warning, or rejects with a warning when enforcement is enabled and assessment is unavailable. Default: `accept_with_warning`.
 - **Show Jev debug messages** displays successful completion-check diagnostics. Default: off. Warnings remain visible.
 
-Request and proposed response remain intact or assessment fails explicitly. History and tool receipts retain complete JSON records, recent outcomes, and omission counts; long fields use marked excerpts. Missing evidence is uncertainty, not proof of failure. Confidence measures answer-distribution concentration, not task correctness. Thresholds require evaluation on representative workflows; synthetic tests verify application behavior, not Jev accuracy.
+The request and proposed response remain intact, or assessment fails explicitly. History and tool receipts keep complete JSON records, recent outcomes, and omission counts; long fields use marked excerpts. Missing evidence is uncertainty, not proof of failure. Confidence measures answer-distribution concentration, not correctness. Evaluate thresholds on representative workflows before relying on them.
 
 ## Skill suggestion
 

@@ -20,14 +20,14 @@ Run `/settings` to open the editor. It starts in **Global** scope. **Project** s
 
 | Tab | Settings |
 | --- | --- |
-| Context | **Compaction:** automatic compaction, auto-compact thresholds, subagent auto compact limit, and compaction provider/model overrides. **Fallback context:** fallback context budgets. **Skill directories:** additional skill directories. |
-| Agent settings | **Subagents:** outside-project access and nesting depth. **Side agent:** separate conversation provider/model. **Summary agent:** session summarizer. **Session titles:** generated titles. **Streaming:** main/subagent timeouts without semantic progress. |
-| Models | Model availability checkboxes and **Refresh catalog**. Replaces `/models`; `/model` selects the active model from cache only. |
-| Tools | **View image:** image access/size limits and image provider/model. **Code Mode:** enable JavaScript batches, compact direct inventory, advisory hints, and resource limits. |
-| Internal Tooling | Optional [Jev features](jev-and-internal-tooling.md), including skill suggestions and protection settings. |
-| Other | **Integrations:** Herdr. **Appearance:** show panel on startup, subagent card rows, and whether file autocomplete respects gitignore. |
+| Context | Compaction thresholds, provider/model, fallback context budgets, and skill directories. |
+| Agent settings | Subagents, side agent, summaries, session titles, and streaming timeouts. |
+| Models | Model availability and **Refresh catalog**. `/model` selects from the cache. |
+| Tools | Tool availability, vision model, Code Mode, and resource limits. |
+| Internal Tooling | Optional [Jev features](jev-and-internal-tooling.md). |
+| Other | Herdr integration, panel startup, subagent cards, and file suggestions. |
 
-Category headings are not selectable. The modal's height stays fixed across tabs and value edits. Its size fits the longest tab, including heading rows, but cannot exceed terminal height. On short terminals, the field list scrolls to keep the selection visible.
+On short terminals, the field list scrolls to keep the selection visible.
 
 Models initially shows the cached catalog and does not request a refresh when opened. At launch, a background worker reuses each valid provider catalog and attempts to reload missing or invalid catalogs once, without delaying UI readiness or prompts. Providers still require their configured credentials. Failed loads remain available for manual retry through **Refresh catalog**, which refreshes all available providers.
 
@@ -69,7 +69,7 @@ A small global settings file:
 }
 ```
 
-Startup generates the schema used for editor help. Its sections are `agent`, `providers`, `capabilities`, `knowledge`, `automation`, `sessions`, and `interface`. These examples show selected settings, not every default.
+Startup generates the schema used for editor help. Its sections include `agent`, `providers`, `capabilities`, `knowledge`, `automation`, `sessions`, `interface`, and `internal_tooling`. Examples here show selected settings, not every default.
 
 ## Settings precedence
 
@@ -291,15 +291,13 @@ See [Instructions, prompts, skills, and primary agents](instructions-prompts-ski
 
 ### Code Mode
 
-`capabilities.tools.code_mode` controls JavaScript tool batches. Defaults: `enabled: true`, `compact_direct_tools: false`, `nudges_enabled: true`. No setup is required when settings are absent; an explicitly saved `enabled: false` keeps Code Mode disabled. Set `enabled` to `false` to disable it or `true` to enable it. Compact mode requires Code Mode enabled; hiding tools from direct inventory does not disable them internally. Resource budgets live under `limits` and require positive finite values. All fields support global/project settings and the Tools editor tab; save and restart to apply runtime changes. See [Code Mode](code-mode.md) for defaults, SDK methods, cancellation behavior, and partial-effect recovery.
+Code Mode is enabled by default. Set `capabilities.tools.code_mode.enabled` to `false` to disable it. `compact_direct_tools` defaults to `false`; `nudges_enabled` defaults to `true`. Compact mode requires Code Mode enabled. Save and restart after changes. See [Code Mode](code-mode.md) for the SDK, resource limits, and recovery rules.
 
 **Manage Code Mode tools** edits `capabilities.tools.code_mode.disabled` (default `[]`). Code Mode permissions are independent of direct-tool exclusions in `capabilities.tools.disabled`; tools can be enabled on either surface separately. Inspection, profile restrictions, saved delegation limits, and MCP approvals still apply.
 
 ### File paths and shell commands
 
-`capabilities.tools.<tool>.absolute_paths` defaults true for `read`, `view_image`, `hash_edit`, `write`, `grep`, `find`, `list_files`, `ast_grep`, `bash`, and `subagents`. Relative paths resolve from runtime cwd and cannot escape it; absolute paths can target outside cwd. Set a tool to false to keep absolute paths cwd-bounded. Scheme-based reads, browser-generated files, skills, and MCP arguments have separate guards.
-
-Use `grep`, `find`, and `agent.subagents.execution` for current search and delegation settings.
+`capabilities.tools.<tool>.absolute_paths` defaults to `true` for `read`, `view_image`, `hash_edit`, `write`, `grep`, `find`, `list_files`, `ast_grep`, `bash`, and `subagents`. Relative paths cannot escape the working directory. Set the flag to `false` to keep absolute paths within it too. Skills, MCP arguments, and other resource schemes use separate checks.
 
 `capabilities.tools.bash.shell_expansion` defaults true, allowing `$VAR`, `~`, command substitution, and brace expansion. False rejects `$`, `~`, backticks, `{`, and `}` during preflight. Bash still runs through the host shell: neither this setting nor `absolute_paths` provides an OS sandbox.
 
@@ -317,7 +315,7 @@ For image inspection, configure a vision model and optional byte limit:
 
 ### Web research
 
-With active `openai-codex`, `web` search uses the active model and existing Codex OAuth; no Exa key is needed. Other providers' search requires the process environment credential below. URL open fetches directly without credentials or an Exa key; cached open also needs no credential. Codex search rejects domain/date filters and returns synthesis with citations, not cached pages. There is no ax/dev-browser dependency or web extraction setting.
+With active Codex, `web` search uses Codex OAuth. Other providers require `EXA_API_KEY`. Opening public URLs needs no key. Codex search returns a synthesis with citations and rejects domain/date filters; Exa supports those filters.
 
 ```sh
 EXA_API_KEY="<EXA_API_KEY>" magi-code --prompt "Use web to research current Rust release notes, cite sources."
@@ -327,50 +325,17 @@ Use `EXA_API_KEY` only for Exa-backed `web` operations. Never put it in settings
 
 ### MCP servers
 
-Define servers under `mcpServers` in `CONFIG_DIR/.mcp.json` (resolved `MC_HOME`, default `~/.magi-code`), then `cwd/.mcp.json`. Only these locations are loaded; a same-name project server replaces the whole global definition. This is the Claude `.mcp.json` convention, not a universal MCP specification.
+Define global servers in `$MC_HOME/.mcp.json` (default `~/.magi-code/.mcp.json`) and project servers in `cwd/.mcp.json`. A same-name project entry replaces the whole global definition. Servers start disabled; `/mcp` saves approval in global settings. Changes require restart.
 
-```json
-{
-  "mcpServers": {
-    "filesystem": {
-      "command": "node", "args": ["${MCP_SERVER_DIR}/server.js"],
-      "env": { "MCP_ROOT": "${MCP_ROOT:-/tmp/mcp-root}" }
-    },
-    "remote_search": {
-      "type": "http", "url": "https://mcp.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${MCP_REMOTE_SEARCH_TOKEN}" }
-    }
-  }
-}
-```
+Keep credentials in environment variables, not definitions. Review edits to approved definitions: approval follows the canonical file path and server name, not the definition's contents.
 
-- `type` accepts `stdio` (the default) or `http` for Streamable HTTP.
-- Discovery parses structural fields for all definitions. Only enabled entries expand `${VAR}` / `${VAR:-default}` in command, args, env values, URL, and headers, then validate runtime fields. Missing variables without defaults fail loading only for enabled entries. Structural errors can still block loading for disabled entries. Keep secrets in environment variables, not files.
-- All servers default disabled. `/mcp` saves global `capabilities.mcp_approvals[canonical_source_path][name]` booleans; project settings and definition `enabled` fields cannot approve servers. Enabling expands and validates the definition before saving approval. Toggles apply next launch, not after `/new`.
-- Approval is path/name-based, not fingerprint-bound: definition edits at the same canonical path and name retain approval. Review edits before the next launch.
-- Remote HTTP/OAuth endpoints require HTTPS; loopback HTTP is allowed. URL credentials and redirects are rejected. All header values are redacted; OAuth excludes static `Authorization`/`Proxy-Authorization` headers. OAuth tokens remain in `$MC_HOME/mcp-tokens/<server>.json`.
-
-Diagnose with `magi-code mcp list` and `magi-code mcp test <server>`. See [MCP stdio and HTTP tools](mcp-stdio-tools.md) for fields, approval examples, and limits.
+See [MCP tools](mcp-stdio-tools.md) for examples, HTTP/OAuth requirements, validation, and diagnostics.
 
 ### Hooks
 
-Example hook settings:
+Configure hooks under `automation.hooks`. They are disabled by default. `show_in_tui` and the `injected_content` display flags control visibility only; they do not enable execution or provider context injection.
 
-```json
-{
-  "automation": { "hooks": {
-    "enabled": false,
-    "show_in_tui": false,
-    "injected_content": { "show_in_transcript": false, "show_in_activity_tree": false, "style": "content" },
-    "payload": "redacted", "timeout_seconds": 5,
-    "stdout_max_bytes": 8192, "stderr_max_bytes": 8192, "failure_policy": "warn",
-    "before_tool": [{ "label": "audit-before", "command": "./scripts/magi-hook-before.sh", "include_tools": ["bash", "write"] }],
-    "after_tool": [{ "label": "audit-after", "command": "./scripts/magi-hook-after.sh", "failure_policy": "ignore" }]
-  } }
-}
-```
-
-`show_in_tui` defaults false and shows running/success/failure activity only for already-enabled matching hooks. It neither enables hooks nor controls provider-injection visibility. `injected_content.show_in_transcript` and `.show_in_activity_tree` also default false; they affect display only, not injection. Default `style: "content"` shows redacted/truncated content; `"metadata"` shows only label, status, item count, and byte count. See [Tool-call bash hooks](tool-call-hooks.md).
+See [Tool-call hooks](tool-call-hooks.md) for scripts, payloads, failure policies, and privacy rules.
 
 ### Herdr reporting
 
@@ -430,18 +395,4 @@ Current schema is `2`. Explicit unsupported versions fail locally without rewrit
 | `EXA_API_KEY` | Secret process credential for non-Codex web search. URL open needs no API key. |
 | `HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH` | Optional local Herdr reporting. |
 
-Codex durable credentials use provider-keyed OAuth records, not API keys:
-
-```json
-{
-  "openai-codex": {
-    "type": "oauth",
-    "access": "<CODEX_ACCESS_TOKEN>",
-    "refresh": "<OPTIONAL_REFRESH_TOKEN>",
-    "expires": 1999999999,
-    "accountId": "<CHATGPT_ACCOUNT_ID>"
-  }
-}
-```
-
-This belongs only in private `auth.json`. Prefer `/login openai-codex` to manage it. See [Provider authentication](provider-authentication.md) for refresh and logout behavior.
+Manage Codex OAuth with `/login openai-codex`, not manual credential edits. See [Provider authentication](provider-authentication.md) for storage, refresh, and logout.

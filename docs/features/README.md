@@ -21,6 +21,7 @@ This reference defines exact settings, limits, storage behavior, integration con
 
 - [Installation and updates](installation-and-updates.md): install with Cargo, build from source, or update.
 - [Provider authentication](provider-authentication.md): connect Codex, Anthropic, or a custom provider.
+- [Claude subscription](claude-subscription.md): use installed Claude Code with claude.ai access.
 - [Configuration](configuration.md): choose settings, models, and where local data lives.
 - [Troubleshooting](troubleshooting.md): fix startup, login, session, and tool problems.
 - [Security notes](security.md): protect credentials and understand tool boundaries.
@@ -43,15 +44,27 @@ This reference defines exact settings, limits, storage behavior, integration con
 - [Tools and safety model](tools-and-safety.md): built-in tools, examples, and limits.
 - [Code Mode](code-mode.md): JavaScript tool batches enabled by default, compact inventory, limits, and recovery.
 - [MCP stdio and HTTP tools](mcp-stdio-tools.md): connect external tool servers.
-- [Local-agent stdio protocol](local-agent-protocol.md): shared runtime readiness, owned sessions, bounded history, streamed full-agent turns, approvals and cancellation.
-- [Local-agent backend handoff](local-agent-handoff.md): build/setup, captured synthetic traces, tested revision and native/client/platform verification limits.
-- [Negotiated local-agent tool cards](local-agent-tool-cards.md): display-only schema, bounded live/saved facts and explicit negotiation.
-- [Tool-card handoff](local-agent-tool-cards-handoff.md): implementation ownership, bounded process evidence and native verification limits.
-- [Shared tool-card projection](tool-card-projection.md): selected backend meaning, explicit facts, privacy boundaries and terminal adapter ownership.
 - [LSP diagnostics](lsp-diagnostics.md): get language-server feedback after edits.
 - [Tool-call hooks](tool-call-hooks.md): run local scripts around tool calls and messages.
 - [Jev and internal tooling](jev-and-internal-tooling.md): configure skill suggestions, command and prose checks, prompt injection protection, completion verification, and cache handling.
 - [Offline tool-output measurement](tool-output-measurement.md): estimate potential token savings from stored sessions without changing live requests.
+
+## Local clients
+
+- [Connect a local client](local-agent-handoff.md): start a child, negotiate capabilities, and manage turns.
+- [Browse local sessions](local-agent-discovery-handoff.md): discover and attach saved sessions.
+- [Select a local-agent model](local-agent-selection-handoff.md): browse the catalog and persist a session selection.
+- [Local-agent protocol](local-agent-protocol.md): exact operations, revisions, limits, and failures.
+- [Local-agent extensions](local-agent-extensions.md): optional refresh, discovery, and cancellation operations.
+- [Display tool cards](local-agent-tool-cards-handoff.md): integrate live and saved tool activity.
+- [Tool-card schema](local-agent-tool-cards.md): negotiated display-only fields.
+
+## Tool-card contracts
+
+- [Shared projection](tool-card-projection.md): ownership, privacy, and display boundaries.
+- [Resource operations](resource-operation-card-facts.md): file-reading and search facts.
+- [Execution tasks](execution-task-card-facts.md): Code Mode and subagent facts.
+- [Web, image, and control operations](web-image-control-card-facts.md): remaining tool facts.
 
 ## Internals and maintainer references
 

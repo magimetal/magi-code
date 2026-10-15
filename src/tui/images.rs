@@ -297,7 +297,12 @@ fn image_row_placement(
     let source_y = u32::from(row) * cell_height;
     Some(ImagePlacement {
         image: Arc::clone(image),
-        area: Rect::new(area.x + PREVIEW_PADDING, area.y, columns as u16, 1),
+        area: Rect::new(
+            area.x + PREVIEW_PADDING,
+            area.y,
+            u16::try_from(columns).ok()?,
+            1,
+        ),
         source_y,
         source_height: cell_height,
     })

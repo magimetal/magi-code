@@ -456,6 +456,7 @@ impl MissionControlState {
                 unreachable!("Fast activity was handled above")
             }
         };
+        let activity_event_is_new_node = !self.nodes.contains_key(&activity_event_id);
         let previous_transcript_activity_entries = match &event {
             ActivityEvent::Started { id, .. } => self.transcript_activity_entries_for_event(id),
             _ => Vec::new(),
@@ -837,7 +838,11 @@ impl MissionControlState {
             &activity_event_id,
         );
 
-        if invalidate_visible_nodes {
+        if invalidate_visible_nodes
+            && !(activity_event_is_new_node
+                && previous_selected.is_some()
+                && self.append_cached_visible_leaf_root(&activity_event_id, previous_visible_len))
+        {
             self.invalidate_activity_visible_nodes_cache();
             self.normalize_selection_after_visible_change(previous_selected.clone());
         }

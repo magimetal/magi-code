@@ -1,6 +1,6 @@
 # Code Mode and subagent card facts
 
-Schema-1 [tool cards](local-agent-tool-cards.md) publish these facts in `results` blocks. Match exact labels, not report prose. Every row contains `label`, nullable `value`, and `outcome:"unknown"`; row outcomes never override card outcomes. Counts and milliseconds are base-10 integer strings. Booleans are `"true"` or `"false"`. Missing evidence is null, not zero or false.
+[Schema-1 tool cards](local-agent-tool-cards.md) publish Code Mode and subagent facts in `results` blocks. Match exact labels, not prose. Each row has `label`, nullable `value`, and `outcome:"unknown"`; the card records the outcome separately. Counts and milliseconds are decimal integer strings, and booleans are `"true"` or `"false"`. Missing evidence is null, not zero or false.
 
 Mission Control and local-agent cards use the same fact selectors. Local-agent child references use mapped public IDs; `Task execution identity` is a bounded historical execution label, not a public navigation ID. Use `activity_id`, `parent_activity_id`, and `task_id` for navigation. Never derive ancestry by splitting an execution label.
 

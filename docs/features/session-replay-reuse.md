@@ -11,19 +11,9 @@ The cache is bounded to one replay per agent instance. Durable JSONL remains the
 Command:
 
 ```bash
-cargo test --release --quiet --lib replay_snapshot_benchmark_growing_sessions -- --ignored --nocapture
+cargo test --locked --release --lib context::profiling::replay_cache::replay_snapshot_benchmark_growing_sessions -- --exact --ignored --nocapture
 ```
 
-Environment: macOS 27.0, Apple M5 Pro, Rust 1.98.0, baseline commit `61171e0ce`. Fixture seed `sequential-0.70`; 1 warmup and 9 measured samples; 40 growing prompts per sample. The success threshold was chosen before implementation: optimized median wall time must be at least 25% lower than the forced-full-replay baseline.
+The workload compares growing-session replay against forced full replay. It requires at least 25% lower median wall time; run on an otherwise idle machine. This synthetic threshold does not establish runtime correctness or user-visible latency.
 
-| Measurement | Forced full replay | Shared replay |
-|---|---:|---:|
-| Median wall time | 39 ms | 18 ms |
-| p95 wall time | 39 ms | 18 ms |
-| Session scans | 80 | 40 |
-| Bytes read | 8,046,060 | 4,023,030 |
-| Lines/events parsed | 4,920 | 2,460 |
-| Replay builds | 80 | 40 |
-| Cache hits | 0 | 40 |
-
-The baseline is a comparison harness, not a measured product regression.
+Earlier measurements and fixture details are in the [recorded comparison](../archive/session-replay-observations.md).

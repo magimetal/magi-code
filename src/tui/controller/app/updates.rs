@@ -31,19 +31,7 @@ impl MissionControlApp {
             ui_state.status = "usage: /update (no arguments)".into();
             return false;
         }
-        if self.active_run
-            || self.worker.is_some()
-            || self.side.is_pending()
-            || self.pending_session_switch.is_some()
-            || self.pending_rewind.is_some()
-            || self.pending_export.is_some()
-            || self.pending_model_selection.is_some()
-            || self.pending_theme_save.is_some()
-            || self.settings_persistence.is_pending()
-            || self.fast_mode_persistence.is_pending()
-            || self.session_maintenance.is_pruning()
-            || self.pending_startup_prompt.is_some()
-        {
+        if self.has_work_blocking_update_restart() {
             ui_state.status = "Wait for the current work to finish before /update.".into();
             return false;
         }
@@ -92,5 +80,33 @@ impl MissionControlApp {
             .map(|id| (self.config.paths.sessions.clone(), id.to_owned()));
         self.update_restart = Some(crate::updates::RestartContext { command, session });
         true
+    }
+
+    /// Every run, pending request, or durable write that an update restart would
+    /// interrupt. Add new workers here so `/update` cannot race their completion.
+    fn has_work_blocking_update_restart(&self) -> bool {
+        self.active_run
+            || self.worker.is_some()
+            || self.side.is_pending()
+            || self.pending_session_switch.is_some()
+            || self.pending_rewind.is_some()
+            || self.pending_export.is_some()
+            || self.pending_model_selection.is_some()
+            || self.pending_theme_save.is_some()
+            || self.pending_startup_prompt.is_some()
+            || self.preference_save_worker.is_some()
+            || self.settings_persistence.is_pending()
+            || self.fast_mode_persistence.is_pending()
+            || self.panel_layout_persistence.is_pending()
+            || self.session_maintenance.is_pruning()
+            || self.clipboard_paste.is_running()
+            || self
+                .theme_workers
+                .iter()
+                .any(|worker| worker.kind == super::ThemeWorkerKind::Save)
+            || self
+                .rewind_workers
+                .iter()
+                .any(|worker| worker.kind == super::RewindRequestKind::Execute)
     }
 }

@@ -1,8 +1,8 @@
-# Unknowns Map — magi-code benchmarking and profiling
+# Benchmarking and profiling catalog
 
-Mode: map update/review. Depth: deep. Context: initial source revision `c046bf18`, baseline `7a62c8c7`, investigation `861a1906`, package `0.91.0`; approved cold-layout optimization and concurrent lifecycle capture follow-up.
+This catalog collects measurement ideas and historical findings from the 0.91.0 investigation: initial source `c046bf18`, baseline `7a62c8c7`, and follow-up `861a1906`. These observations are not current performance guarantees. Use the [profiling guide](features/profiling-benchmarks.md) for maintained commands.
 
-Scope: candidate measurements affecting speed, reliability, stability, resource use, cost, and user experience. Coverage: runtime architecture, existing measurement scripts and ignored tests, provider streaming, tools, persistence, Mission Control, integrations, and CI. Source inspection was targeted, not every-file review.
+Scope: speed, reliability, resource use, cost, and user experience across the runtime, tools, storage, terminal interface, and integrations. The original source inspection was targeted, not an every-file review.
 
 Initial discovery exclusions: no measurements or implementation during catalog creation. User subsequently approved interaction, cancellation and growing-session measurements; see [component baseline](archive/interaction-baseline-2026-09-27.md) and [real application PTY baseline](archive/pty-interaction-baseline-2026-09-27.md). No private sessions, live model calls, persistent user-settings changes, performance guarantees or approved CI thresholds. The broader catalog remains discovery material, not an approved delivery plan.
 
@@ -117,7 +117,7 @@ Method tags below: `B` benchmark, `P` profile, `F` fault/stress/soak, `Q` qualit
 
 ### A. Whole user workflows
 
-Sources: [agent runtime](../src/agent/AGENTS.md), [Mission Control](features/mission-control-tui.md), [CLI integration tests](../tests/cli_smoke.rs).
+Sources: [agent runtime](../src/agent/AGENTS.md), [Mission Control](features/mission-control-tui.md), [interaction profiler](../scripts/profile_interaction.py).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ Sources: [agent runtime](../src/agent/AGENTS.md), [Mission Control](features/mis
 
 ### B. Startup, configuration, and discovery
 
-Sources: [repeated setup](features/repeated-setup-benchmarks.md), [startup harness](../src/test_support/profile_harness.rs), [configuration](../src/config/AGENTS.md), [instruction/skill rules](../src/AGENTS.md).
+Sources: [repeated setup](features/repeated-setup-benchmarks.md), [startup harness](../src/profiling/profile_harness.rs), [configuration](../src/config/AGENTS.md), [instruction/skill rules](../src/AGENTS.md).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -204,7 +204,7 @@ Sources: [controller guide](../src/tui/controller/AGENTS.md), [drain.rs](../src/
 
 ### G. Rendering and physical terminals
 
-Sources: [render harness](../src/test_support/profile_harness.rs), [rendering](../src/rendering), [transcript cards](../src/tui/transcript_cards), [terminal images](features/terminal-images.md).
+Sources: [render harness](../src/profiling/profile_harness.rs), [rendering](../src/rendering), [transcript cards](../src/tui/transcript_cards), [terminal images](features/terminal-images.md).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -248,7 +248,7 @@ Sources: [hash_edit](../src/tools/hash_edit), [fs.rs](../src/tools/fs.rs), [chec
 
 ### J. Shell commands and process ownership
 
-Sources: [bash.rs](../src/tools/bash.rs), [process.rs](../src/tools/process.rs), [shell guide](../src/shell/AGENTS.md), [cleanup harness](../src/test_support/profile_harness.rs).
+Sources: [bash.rs](../src/tools/bash.rs), [process.rs](../src/tools/process.rs), [shell commands](features/tools-and-safety.md#shell-commands), [cleanup harness](../src/profiling/profile_harness.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -302,7 +302,7 @@ Sources: [session guide](../src/sessions/AGENTS.md), [sessions/write.rs](../src/
 
 ### N. Compaction, summaries, and retained meaning
 
-Sources: [compaction.rs](../src/compaction.rs), [auto compaction](../src/agent/runner/auto_compaction.rs), [summarizer](../src/summarizer), [session contract](features/sessions-context-cache.md).
+Sources: [compaction.rs](../src/compaction.rs), [auto compaction](../src/agent/runner/auto_compaction.rs), [summarizer](../src/summarizer.rs), [session contract](features/sessions-context-cache.md).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -328,7 +328,7 @@ Sources: [MCP guide](../src/mcp/AGENTS.md), [client.rs](../src/mcp/client.rs), [
 
 ### P. LSP diagnostics and lifecycle hooks
 
-Sources: [LSP guide](../src/lsp/AGENTS.md), [hook guide](../src/hooks/AGENTS.md), [child_pipe_writer.rs](../src/shell/child_pipe_writer.rs).
+Sources: [LSP diagnostics](features/lsp-diagnostics.md), [hooks](features/tool-call-hooks.md), [child_pipe_writer.rs](../src/shell/child_pipe_writer.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -341,7 +341,7 @@ Sources: [LSP guide](../src/lsp/AGENTS.md), [hook guide](../src/hooks/AGENTS.md)
 
 ### Q. Semantic protection, verification, and privacy
 
-Sources: [Jev/internal tooling](features/jev-and-internal-tooling.md), [typesafe.rs](../src/typesafe.rs), [prompt_injection_protection.rs](../src/prompt_injection_protection.rs), [completion verification](../src/agent/completion_verification.rs), [TypeSafe confidence](https://docs.typesafe.ai/confidence.md).
+Sources: [Jev/internal tooling](features/jev-and-internal-tooling.md), [typesafe.rs](../src/typesafe.rs), [prompt_injection.rs](../src/protection/prompt_injection.rs), [completion verification](../src/agent/completion_verification.rs), [TypeSafe confidence](https://docs.typesafe.ai/confidence.md).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -394,7 +394,7 @@ Sources: [memory workflow](features/memory-usage-profiling.md), [runtime boundar
 
 ### U. Task quality and human experience
 
-Sources: [observable-test policy](features/risk-based-testing.md), [tool safety](features/tools-and-safety.md), [Mission Control](features/mission-control-tui.md). These are proposed evaluation workflows, not existing accuracy results.
+Sources: [verification policy](features/verification.md), [tool safety](features/tools-and-safety.md), [Mission Control](features/mission-control-tui.md). These are proposed evaluation workflows, not existing accuracy results.
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -408,7 +408,7 @@ Sources: [observable-test policy](features/risk-based-testing.md), [tool safety]
 
 ### V. Build, delivery, and measurement infrastructure
 
-Sources: [Cargo.toml](../Cargo.toml), [CI](../.github/workflows/ci.yml), [test-health.sh](../scripts/test-health.sh), [build dependency inventory](build-proc-macro-inventory.md), [profiling scripts](../scripts).
+Sources: [Cargo.toml](../Cargo.toml), [CI](../.github/workflows/ci.yml), [verification policy](features/verification.md), [build dependency inventory](build-proc-macro-inventory.md), [profiling scripts](../scripts).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |

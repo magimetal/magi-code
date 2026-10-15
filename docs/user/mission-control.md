@@ -12,32 +12,36 @@ Useful prompt habits:
 
 - State the outcome you want.
 - Name constraints that matter, such as files not to change.
-- Ask for verification when a change should pass tests or checks.
+- Ask for the project's checks and a review of the result.
 - Start with a read-only request when exploring an unfamiliar repository.
 
 Example:
 
 ```text
-Find where configuration is loaded. Explain current precedence, then add support for PROJECT_TIMEOUT without changing existing defaults. Run relevant tests.
+Find where configuration is loaded. Explain its precedence, then add support for PROJECT_TIMEOUT without changing existing defaults. Run the project's relevant checks.
 ```
 
 ## Follow work
 
 The transcript shows your prompts and the agent's responses. Use `Shift-Tab` to switch between Transcript and Changes, which shows worktree changes and review comments. `Tab` moves between Prompt and Transcript, or between the Changes columns.
 
-The header shows `[Alt+1-3] [ ] Activities, [ ] Files, [ ] Summary • [Alt-A] Pin` on the first row and `[Shift-Tab] Cycle Tabs` on the second, both right-aligned. Open panels use `[•]` and the active color. Click a label or use its shortcut to toggle a right-side modal:
+Open a panel from the header or use its shortcut:
 
-- `Alt-1`: Activity Tree, with tools and subagents. Select an activity to inspect its captured output.
-- `Alt-2`: Session Files, with recorded reads, writes, and edits.
-- `Alt-3`: Summary, with optional session progress summaries.
+- `Alt-1`: Activity Tree. Select a tool call to inspect captured output.
+- `Alt-2`: Session Files. See recorded reads, writes, and edits.
+- `Alt-3`: Summary. Start or stop optional progress summaries.
 
-Open several header modals to stack them top-to-bottom in opening order, sharing available height equally. Closing one expands the others; reopening adds it at the bottom. Letters, numbers, and `/` focus Prompt without closing them; clicking Prompt also focuses it. With modals unpinned, `Tab` cycles only Prompt and Transcript unless autocomplete accepts it. Rail clicks and `Shift-Tab` switch views while keeping the stack open. A close button or header toggle closes only its modal. `Esc` dismisses prompt autocomplete first, then closes the focused unpinned modal, or the last opened when no modal has focus.
+Panels stack in opening order. Click **Pin** or press `Alt-A` to place them beside Transcript instead of over it. If none are open, pinning opens all three; unpinning then closes them. Pinned panels hide on Changes and return on Transcript.
 
-Click **Pin** in the header or press `Alt-A` to pin all column modals beside Transcript. If none are open, pinning opens all three and unpinning closes them. Otherwise unpinning restores overlays. Transcript narrows to make room instead of sitting behind them. Pinned modals hide on Changes and return when you switch back, keeping their order and scroll positions. `Tab` then cycles Prompt, Transcript, and open modals in opening order. Pinned modals ignore `Esc`; use their top-right Hide control or `Alt-1/2/3`. Hide shortcuts stay visible whether pinned or not; other shortcut hints and the focused border color appear only on the focused modal. Closing the last modal turns pin off. Switching sessions keeps your panel layout and pin state while replacing session content. Open panels, their order, and pin behavior save automatically in global settings and return on restart. Startup focuses Prompt; scroll positions and keyboard focus are not saved.
+`Tab` moves focus through Prompt, Transcript, and pinned panels. Click Prompt or start typing to return to it. Close a panel with its header toggle or Hide control. `Esc` closes unpinned panels after dismissing autocomplete; pinned panels stay open.
+
+Panel layout saves automatically and returns on restart. Focus and scroll positions do not.
 
 ## Add repository context
 
 Type `@` to find a file and insert its path into your prompt. Type `$` to find an enabled skill.
+
+File tags insert paths, not file contents. Skill tags ask the agent to load a skill; they do not load it automatically.
 
 These prompt tags add common repository context after submission:
 
@@ -60,6 +64,8 @@ The command still uses magi-code's shell guardrails, but those guardrails are no
 Select Changes on the right rail or press `Shift-Tab` from Transcript. Choose a file to compare its current content with `HEAD`.
 
 Select a changed line and press `Enter` to leave a review comment. Comments stay local until you include `#diff-changes` in a prompt. Review comments may contain source context, so do not put secrets in them.
+
+`#diff-changes` sends unresolved comments and their anchors, not the changed code. Resolving a comment does not remove copies already sent.
 
 ## Guide work while it runs
 

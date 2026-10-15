@@ -352,8 +352,8 @@ impl MissionControlApp {
         };
         let result = worker.take_result();
         let reaped = worker.ready_to_reap();
-        if reaped {
-            let _ = self.settings_persistence.catalog.take().unwrap().join();
+        if reaped && let Some(worker) = self.settings_persistence.catalog.take() {
+            let _ = worker.join();
         }
         if let Some(editor) = &mut ui.modals.settings_editor {
             editor.catalog_loading = !reaped;

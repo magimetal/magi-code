@@ -6,11 +6,37 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Speed up session history loading and switching: skip secret-pattern redaction and control-character rewriting for text that cannot need them, append new childless activity roots to the cached visible list instead of rebuilding it, and drop per-event visited-set allocation from ancestor checks. Hydration of 11–15 MB sessions measured 70–82 ms, down from 79–294 ms.
+- Read the active or target session title directly at startup and on session switch instead of listing every session (about 15 ms to under 0.1 ms with 253 sessions). Title read failures leave the session untitled instead of blocking the switch.
+- Skip grapheme segmentation for plain printable ASCII when wrapping transcript text. First display of large responses measured about 1.2–2 ms for ASCII (was about 5 ms) and 11–19 ms for mixed Unicode (was 16–24 ms).
+
 ### Fixed
 
+- Keep website text readable across all bundled themes while preserving the terminal previews' source palettes. Balance the six homepage chapter links and let inline code wrap with surrounding prose.
+- Keep preview panel controls and tab labels visible with enlarged text, restore keyboard focus when panels close, and support keyboard scrolling in Changes previews.
+- Give documentation copy buttons clear space and larger targets, announce successful copies, and explain manual copying when clipboard access fails.
 - Distinguish requested read completion from whole-file coverage, preserve failed and omitted resources, and authorize anchored edits only for fully returned lines. Support bounded raw excerpts from large files and report incomplete reads and searches explicitly.
 - Preserve failed and unknown Code Mode actions in bounded previews, require history headroom before dispatch, and retain observed results after persistence failures. Carry unsaved mutation evidence through compaction without double-counting persisted results.
 - Enable `pipefail` for agent Bash calls on Unix so an earlier failed pipeline stage cannot be hidden by a successful final command; keep hook and shared subprocess defaults unchanged.
+
+### Documentation
+
+- Document the opt-in `tui::sessions::commands::profiling::session_store_load_measurement` workload, which measures listing, title lookup and switch-bounded hydration against a disposable `PROFILE_SESSION_STORE` copy.
+- Update the website design guide with theme contrast, responsive navigation, and copy and keyboard behavior.
+
+## [0.97.3] - 2026-10-14
+
+### Changed
+
+- Add core prompt guidance for focused file reads, bounded tool output, explicit partial results, and context management. Point configuration help at the current release documentation.
+
+### Fixed
+
+- Open OAuth URLs outside the Mission Control UI thread, retain launch errors, and prevent overlapping browser launches. Share HTTP(S) URL validation with `mcp login`.
+- Preserve activity-delivery errors when the UI event queue is full, and block `/update` while additional background writes or clipboard work remain pending.
+- Saturate terminal geometry conversions to prevent large row counts from wrapping. Replace unchecked UI lookups with explicit state handling.
 
 ## [0.97.2] - 2026-10-14
 

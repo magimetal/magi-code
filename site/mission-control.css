@@ -326,14 +326,16 @@
   .tui-shortcuts p:not(.tui-help-title) { margin-top: .5em; }
   .tui-command { display: block; }
   .tui-shortcuts p { white-space: normal; }
-  .tui-tabs { display: flex; order: 1; margin-top: var(--tui-row); padding-top: 0; }
-  .tui-tab, .tui-tab-changes { flex: 1 1 auto; flex-direction: row; gap: 1ch; height: auto; min-height: 3em; margin: 0; padding: .5em; }
+  .tui-tabs { display: flex; flex-wrap: wrap; order: 1; margin-top: var(--tui-row); padding-top: 0; }
+  .tui-tab, .tui-tab-changes { flex: 1 1 max-content; flex-direction: row; gap: 1ch; height: auto; min-height: 3em; margin: 0; padding: .5em; }
   .tui-tab-label { width: auto; word-break: normal; }
   .tui-tab::after { display: none; }
   .tui-tab-active { border-left: 0; border-bottom: 3px solid var(--tui-accent); }
   .tui-panels, .tui-screen.is-pinned .tui-panels { order: 2; grid-template-columns: minmax(0, 1fr); }
   .tui-panel { min-height: 8em; }
+  .tui-panel-close { position: static; display: block; max-width: 100%; margin: .4em 0 .5em auto; white-space: normal; text-align: right; }
   .tui-file-key { white-space: normal; }
+  .tui-file-key > span { display: inline-block; }
   .tui-prompt-top > .tui-prompt-status { flex-basis: 100%; }
   .tui-diff { position: static; order: 0; height: calc(20 * var(--tui-row)); padding-top: var(--tui-row); overflow-x: auto; grid-template-columns: 20ch 36ch 44ch; }
   .tui-screen.is-diff .tui-main, .tui-screen.is-diff .tui-panels { display: none; }

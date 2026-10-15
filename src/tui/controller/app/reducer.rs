@@ -356,22 +356,7 @@ impl MissionControlApp {
             input::InputAction::CopySelectedPrompt(text) => {
                 Self::apply_copy_request(&text, ui_state, context.clipboard, Instant::now());
             }
-            input::InputAction::OpenOAuthUrl => {
-                let url = ui_state
-                    .modals
-                    .connect_provider
-                    .as_ref()
-                    .map(|connect| connect.url.as_str());
-                ui_state.status = match url {
-                    Some(url) if !url.is_empty() => match open_url_in_browser(url) {
-                        Ok(()) => "opened OAuth URL in browser".to_string(),
-                        Err(error) => {
-                            format!("could not open browser: {error}; press [Ctrl-Y] to copy URL")
-                        }
-                    },
-                    _ => "OAuth URL is not ready yet".to_string(),
-                };
-            }
+            input::InputAction::OpenOAuthUrl => self.open_oauth_url(ui_state),
             input::InputAction::CancelConnectProvider => {
                 self.cancel_connect_provider(ui_state);
             }

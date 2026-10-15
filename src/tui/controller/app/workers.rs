@@ -54,6 +54,9 @@ impl MissionControlApp {
                 .unwrap_or_else(|error| error.into_inner()),
         );
         ui_state.refresh_session_cache_percent();
+        if let Some(error) = worker.outcome.take_activity_delivery_error() {
+            Self::apply_ui_error(ui_state, error);
+        }
         if !worker.outcome_reconciled
             && worker.outcome.completion_delivery_failed()
             && let Some(event) = worker.outcome.final_event()

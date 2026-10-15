@@ -71,7 +71,6 @@ use std::{
     collections::VecDeque,
     panic,
     path::PathBuf,
-    process::Command,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},

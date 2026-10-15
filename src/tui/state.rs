@@ -171,6 +171,16 @@ pub(crate) struct LastSessionHeader {
     pub(crate) model: String,
 }
 
+/// Scroll positions kept outside the scroll views. Fields stay private to
+/// `state`: `set_scroll_offset` and `set_transcript_viewport_anchor` keep the
+/// transcript tail distance, its anchor, and the scroll views in sync.
+#[derive(Debug, Default)]
+pub(crate) struct ScrollPositions {
+    detail: Cell<usize>,
+    transcript_tail_distance: Cell<usize>,
+    transcript_anchor: Cell<Option<transcript::TranscriptScrollAnchor>>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct MissionControlState {
     pub(crate) conversation_modal: Option<Box<super::render::TranscriptModal>>,
@@ -207,10 +217,8 @@ pub(crate) struct MissionControlState {
     pub(super) activity_render_cache: RefCell<ActivityRenderCache>,
 
     pub(crate) scroll_views: ScrollViewStates,
-    pub(crate) detail_scroll_offset: Cell<usize>,
+    pub(crate) scroll_positions: ScrollPositions,
     pub(crate) detail_metadata_expanded: bool,
-    pub(crate) transcript_tail_distance: Cell<usize>,
-    pub(crate) transcript_scroll_anchor: Cell<Option<transcript::TranscriptScrollAnchor>>,
     pub(crate) active_tool_transcripts: HashMap<ActivityId, ActiveToolTranscript>,
     pub(crate) assistant_streaming: bool,
     pub(crate) active_assistant_text: String,
@@ -344,13 +352,13 @@ impl MissionControlState {
         offset: usize,
     ) {
         if std::ptr::eq(view, &self.scroll_views.detail) {
-            self.detail_scroll_offset.set(offset);
+            self.scroll_positions.detail.set(offset);
             return;
         }
         if std::ptr::eq(view, &self.scroll_views.transcript) {
-            self.transcript_tail_distance.set(offset);
+            self.scroll_positions.transcript_tail_distance.set(offset);
             if offset == 0 {
-                self.transcript_scroll_anchor.set(None);
+                self.scroll_positions.transcript_anchor.set(None);
             }
         }
         let offset = offset.min(usize::from(u16::MAX));
@@ -359,7 +367,24 @@ impl MissionControlState {
     }
 
     pub(crate) fn transcript_scroll_offset(&self) -> usize {
-        self.transcript_tail_distance.get()
+        self.scroll_positions.transcript_tail_distance.get()
+    }
+
+    pub(crate) fn transcript_scroll_anchor(&self) -> Option<transcript::TranscriptScrollAnchor> {
+        self.scroll_positions.transcript_anchor.get()
+    }
+
+    /// Records the viewport position measured during transcript projection so
+    /// later content growth keeps the same rows visible.
+    pub(crate) fn set_transcript_viewport_anchor(
+        &self,
+        tail_distance: usize,
+        anchor: Option<transcript::TranscriptScrollAnchor>,
+    ) {
+        self.scroll_positions
+            .transcript_tail_distance
+            .set(tail_distance);
+        self.scroll_positions.transcript_anchor.set(anchor);
     }
 
     pub(crate) fn activity_scroll_offset(&self) -> usize {
@@ -367,7 +392,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn detail_offset(&self) -> usize {
-        self.detail_scroll_offset.get()
+        self.scroll_positions.detail.get()
     }
 
     pub(crate) fn help_offset(&self) -> usize {
@@ -377,7 +402,7 @@ impl MissionControlState {
     pub(crate) fn reset_core_scroll_views(&mut self) {
         self.set_scroll_offset(&self.scroll_views.transcript, 0);
         self.set_scroll_offset(&self.scroll_views.activity_tree, 0);
-        self.detail_scroll_offset.set(0);
+        self.scroll_positions.detail.set(0);
         self.set_scroll_offset(&self.scroll_views.help, 0);
     }
 

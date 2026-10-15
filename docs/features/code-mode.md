@@ -4,7 +4,7 @@ Code Mode runs synchronous JavaScript that calls existing tools and returns sele
 
 ## Configuration
 
-Code Mode is enabled by default when settings are absent or both global and project settings omit `capabilities.tools.code_mode.enabled`. An explicitly saved `enabled: false` keeps it disabled. Configure through `/settings` under **Tools > Code Mode**, or global/project `settings.json`:
+Code Mode is enabled by default. Configure it through `/settings` → **Tools > Code Mode**, or global/project `settings.json`:
 
 ```json
 {
@@ -21,7 +21,7 @@ Code Mode is enabled by default when settings are absent or both global and proj
 }
 ```
 
-Set `capabilities.tools.code_mode.enabled` to `false` to disable Code Mode, or `true` to enable it. Normal scoped merge and validation apply: project settings override global settings. Save and restart after changes through either `/settings` or `settings.json`. `compact_direct_tools: true` requires `enabled: true`; when disabling Code Mode in JSON, also set `compact_direct_tools` to `false` if it was enabled.
+Project settings override global settings. An explicit `enabled: false` disables Code Mode; when neither scope sets it, the default is `true`. Save and restart after changes. When disabling it, also clear `compact_direct_tools` if enabled: compact inventory requires Code Mode.
 
 **Manage Code Mode tools** opens a scoped enable/disable picker for built-in and approved MCP tools. Its `capabilities.tools.code_mode.disabled` list defaults to `[]` (all eligible tools enabled), independently of `capabilities.tools.disabled`, which controls direct calls. Disable direct tools while leaving Code Mode tools enabled to route work through Code Mode. Set a project list to `[]` to override global exclusions. Changes require restart.
 

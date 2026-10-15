@@ -95,29 +95,15 @@ Refreshing the catalog lists Anthropic models from models.dev, using their names
 
 Claude subscription normally uses a 202,000-token input ceiling. Explicit `[1m]` selections for Opus 4.6 and newer and Fable 5 and newer use 1,000,000 tokens, including `claude-opus-5-5[1m]` and `claude-fable-5[1m]`. Refresh the catalog to show extended-context variants of eligible listed models. Account access and CLI support still determine acceptance; this ceiling is not evidence of successful full-window use for every model. No model is switched automatically. Model overrides can lower, not raise, these ceilings. Compaction uses the shared `agent.compaction.auto` settings and inherits the active model; no alternative provider is required. See [context limits](sessions-context-cache.md#handle-context-limits).
 
-#### How requests run
+#### Execution, cost, and limits
 
-Each request starts one installed CLI and a temporary local relay. The relay admits one generation to `https://api.anthropic.com/v1/messages` and refuses further generations. It forwards the CLI's own authorization headers in memory only. Cancellation stops the CLI and inert MCP server in one process group; this requires Unix. See [runtime boundary and verification](claude-subscription.md).
+Magi-code owns tools, approvals, session history, and compaction. Each request starts the installed CLI and a temporary relay that permits one generation. The CLI supplies authentication but cannot execute host tools. This requires Unix; on Windows, run magi-code and Claude Code inside WSL.
 
-Magi-code still runs tools, handles approvals, and owns session history and compaction. Claude sees the tool definitions and can request tool calls, but the CLI cannot execute them; magi-code does. Text, reasoning blocks and partial usage stream from the upstream response in order. Tool calls and the remaining response wait until the complete response, stop reason, token usage and CLI result have been validated. Signed thinking and redacted reasoning blocks remain intact during history replay.
+Text, reasoning, and partial usage stream as they arrive. Tools run only after the complete response and CLI result pass validation. A failed or incomplete response keeps accepted partial text but releases no incomplete tool calls. There is no automatic retry through another model or API-key billing.
 
-An ordinary placeholder prompt starts the CLI. The relay replaces it with complete ordered host history and rejects unexpected request shapes rather than sending the placeholder. No mirrored transcript, persistent Claude session, or private assistant-input replay protocol is used. Native `modelUsage` metadata alone never raises capacity.
+Non-default reasoning levels map to the CLI's `--effort` option. The CLI controls output limits. Magi-code applies shared streaming timeouts and context budgeting; see [Claude subscription](claude-subscription.md) for the execution contract.
 
-Magi-code sets `CLAUDE_CODE_MAX_RETRIES=0` and `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1`. The relay remains the final protection against another generation, including CLI retries that ignore those settings. There is no automatic switch to API-key billing or another model after failure.
-
-Removing API-key overrides does not prevent subscription extra-usage charges. Existing account usage credits may be billed by Claude Code, including non-interactive requests. Magi-code does not enable credits or change your billing settings; check them before selecting an extended-context model. Subscription limits and model access still apply.
-
-The compiled `prompts/claude-cli.md` section is appended only for Claude subscription requests and requires tool names prefixed with `mcp__magi__`. A complete call with a missing prefix or a name outside the request's tool inventory never executes. Magi-code displays and records the rejection as a failed tool result, then returns it to Claude so the model can correct the call and continue. Transport failures and incomplete or invalid streams still stop the request.
-
-Reasoning levels other than default map to the CLI's `--effort` option. The default level leaves that choice to the CLI. The CLI also sets the output token limit, so the Anthropic API provider's 4,096-token fallback doesn't apply. The relay respects your proxy environment settings.
-
-Requests allow five minutes for startup and the first upstream or native progress. After progress begins, the configured inactivity timeout applies: **60 seconds for primary turns and compaction**, **120 seconds for subagents**, unless changed through `providers.streaming.semantic_progress_timeout_seconds` or `providers.streaming.subagent_semantic_progress_timeout_seconds` (1–600 seconds). Internal callers without an override use five minutes.
-
-Parsed upstream progress resets inactivity even when CLI output is delayed. This includes text, reasoning, tool arguments and usage; pings, arbitrary bytes and startup metadata do not reset it. Tool calls still wait for full validation. After upstream `message_stop`, the CLI has one fixed inactivity-timeout interval to finish; late progress cannot extend this wait. A separate 30-minute overall limit bounds each generation, and each local socket write is bounded to five minutes. Timeouts stop the process group and relay. Accepted partial text remains durable; incomplete tool calls are never released. No extra generation is admitted to recover a partial response.
-
-Timeout and native-stream failure diagnostics capture the phase and timing before cleanup, including effective limits, ages of upstream and CLI progress, received bytes, payload bytes in fully forwarded chunks, HTTP status and completion flags. These help distinguish upstream inactivity, stalled forwarding and delayed CLI finalization. When a request is rejected, magi-code shows the HTTP status and a short error category. It never logs raw upstream responses, credential-bearing URLs or CLI stderr.
-
-The model-specific input guard protects against oversized requests. A model's advertised window does not establish that the installed CLI, account and replay path accept it. Token estimates can differ from provider usage; keep headroom and use host compaction on size rejection.
+Subscription extra-usage credits may still be charged by Claude Code. Magi-code does not enable credits or change billing settings. Check your account before using extended context.
 
 ### Custom OpenAI-compatible providers
 
@@ -188,8 +174,6 @@ Fast is not an entitlement check or speed guarantee. The provider controls acces
 
 Ultrafast is a separate tier selected by `/ultrafast`, not `/fast`. For Codex, the selected model's cached catalog must advertise exact tier id `ultrafast`; there is no model-name inference, model switch, or automatic Fast fallback. Without support metadata, requests remain Standard and status reports Ultrafast unavailable. [Codex speed guidance](https://developers.openai.com/codex/speed) lists Ultrafast for GPT-6 Astra on eligible plans/workspaces; GPT-6.1 Sol supports Standard and Fast. Catalog support is not an entitlement guarantee: the backend may reject access. Ultrafast has higher usage charges; it is never enabled automatically. Custom providers can explicitly configure `service_tier: "ultrafast"` through their existing `fast_mode` metadata and `/fast`; `/ultrafast` itself is Codex-only.
 
-In Mission Control, an unacknowledged Fast persistence-worker failure without an event blocks retry until restart; a delivered failure is cleared when its matching event is handled.
-
 ## Response detail
 
 `providers.openai_responses.text_verbosity` accepts `low`, `medium`, or `high`. Codex uses it directly. Custom Responses providers require this value plus `use_responses_endpoint: true` and `supports_text_verbosity: true`; otherwise they omit the field.
@@ -198,8 +182,8 @@ Verbosity affects visible detail, output size, latency, and cost. It does not co
 
 ## Credential storage and refresh
 
-`auth.json` is private and owner-only on Unix. Provider records may sit alongside internal non-secret `revision` and `provider_generations` metadata; do not edit that metadata. Writes preserve unrelated provider records.
+`auth.json` is private and owner-only on Unix. Login and logout preserve other providers' records. Do not edit internal `revision` or `provider_generations` metadata.
 
-Before Codex use, including applicable auxiliary work such as model discovery, near-expired or expired credentials refresh if a refresh token is available. Network exchange runs outside auth locks. Saving reacquires the in-process lock, then the cross-process file lock, and requires the same provider generation and full source record to still match. Stale/competing responses cannot overwrite newer auth; stale errors are checked against current state so newer usable credentials can win. Generations survive logout, protecting removed and recreated records from delayed refreshes.
+Codex refreshes near-expired or expired credentials when a refresh token is available. Refreshes also cover auxiliary work such as model discovery. Network requests run outside storage locks; stale responses cannot overwrite newer credentials or restore a logged-out record.
 
 See [Configuration](configuration.md) for file limits, paths, and credential boundaries.

@@ -2,13 +2,9 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-## Purpose
-
 Ask the assistant to delegate independent tasks with the `subagents` tool. Each child gets its own task and bounded inherited context; optional identity profiles supply a persona, model, tool restrictions, or output format.
 
-## Details
-
-### Define independent tasks
+## Define independent tasks
 
 | Field or limit | Rule |
 | --- | --- |
@@ -26,29 +22,27 @@ The tool waits for completion and returns results in input order. Children inher
 
 At the depth limit, child schemas omit `subagents` and dispatch rejects direct recursive calls. Activity metadata includes depth so Mission Control can show nesting.
 
-### Read-only inspection
+## Read-only inspection
 
-Select `mode: "inspect"` explicitly; prose such as “do not edit” is not a permission parser:
+Select `mode: "inspect"` explicitly. A prose instruction such as "do not edit" does not enforce permissions:
 
 ```json
-{"tasks":[{"intent":"Investigate the settings flow; report findings without edits or tests","mode":"inspect"}]}
+{"tasks":[{"intent":"Investigate the settings flow and report findings without changes","mode":"inspect"}]}
 ```
 
-Inspection exposes only local-file/skill `read`, `find`, `list_files`, `grep`, and embedded `ast_grep` search, outline and rewrite previews. Existing path, credential and containment checks still apply. Session files can be read as local files under that policy; removed `session://` targets are not restored. HTTP targets, web/browser/network tools, MCP (including tools annotated read-only), writes/edits, arbitrary shell/processes, tests/builds and nested delegation are denied. Forbidden calls are rejected at dispatch even if a provider fabricates a call absent from its schema. Inspection intersects inherited and identity restrictions; it cannot re-enable a disabled tool.
+Inspection permits local-file/skill `read`, `find`, `list_files`, `grep`, and read-only `ast_grep`. It denies network tools, MCP tools, edits, shell commands, builds, Code Mode, and nested delegation. Calls remain denied even if a provider requests a tool absent from its schema. Inherited and profile restrictions still apply.
 
-A blocked action reports a scope limitation. Return partial findings, or ask the caller to start a **separate explicitly authorized standard task** for implementation, tests or shell access. Steering, automatic `continue`, summaries and tool content cannot promote a running inspection child.
+Return partial findings when blocked. Implementation or shell access requires a separate, explicitly authorized standard task; steering and summaries cannot widen a running inspection task.
 
 This limits agent-invoked tools; it is **not an OS sandbox or a confidentiality guarantee**. Configured hooks remain separately trusted runtime configuration, with existing approval/redaction behavior. Hook side effects, provider inference and runtime persistence are outside the tool-level read-only guarantee. Task text neither grants nor widens hook permissions.
 
-### Viewer layout
+## View and steer a child
 
-The Mission Control subagent viewer is centered at 60% of the terminal width and 60% of its height, subject to minimum dimensions. Its prompt has one visible typing row between two border rows, with no empty row between its bottom border and the modal border. Short terminals preserve an output row and hide the prompt if it cannot fit.
-
-The viewer uses the same dark background as the main transcript and prompt (`surface_background`) for its border, padding, and scrollbar. Timeline cards retain their header and body colors and spacing. The selected tab remains highlighted, and the prompt retains the main editor's input styling.
+Open a child's live viewer from its transcript card. It uses 60% of terminal width and height where space permits, with a separate prompt and tabs for sibling tasks. Short terminals may hide the prompt to keep an output row visible. See [Mission Control](mission-control-tui.md#follow-subagents) for keys and cancellation.
 
 Steering appears in the selected child's timeline as a **Steering injected** user card only after it is saved to the child session. Queued input is not marked injected. The card separates assistant output before and after the injection, including reserved follow-ups after a completed response. It never adds an ordinary user card to the primary transcript. Display text is sanitized, redacted, and bounded; older cards follow the viewer's existing retention limits.
 
-### Create an identity profile
+## Create an identity profile
 
 Put profiles in `~/.magi-code/subagents/*.md` or `$MC_HOME/subagents/*.md`. The filename stem is the stable ID, limited to ASCII letters, digits, `_`, and `-`. Files must be UTF-8 Markdown, no more than 64 KiB, with non-empty frontmatter `name`/`description` and a non-empty prompt body. Direct profile symlinks are rejected.
 
@@ -84,7 +78,7 @@ Nested identities append their wrapper after inherited ancestor profiles; ancest
 
 `model` uses `provider/model-name`, including custom IDs such as `local-ai/gpt-test`. `reasoning` accepts `default`, `low`, `medium`, or `high`; unsupported models fall back to default behavior. Mission Control's `/subagents` modal enables or disables profiles.
 
-### Restrict tools
+## Restrict tools
 
 `disabled_tools` accepts a strict YAML-like subset: block lists or inline lists of unquoted names or simple fully single/double-quoted names. Comments and backslash escapes inside the list are unsupported. Unsupported syntax or unknown names makes the profile unavailable.
 
@@ -92,13 +86,13 @@ Aliases `shell`, `ffgrep`, and `fffind` become `bash`, `grep`, and `find`. Quali
 
 This is not a sandbox: allowed bash, MCP, browser, or hook routes may still produce equivalent effects. Parent auth, permissions, skills, cwd, concurrency, and nesting limits remain in force.
 
-### Require structured output
+## Require structured output
 
 Profiles can declare `output_schema` as JSON Schema. On completion, valid output returns a structured object to the parent. Invalid output returns structured validation details to the same child for retry. `agent.subagents.schema_validation_max_retries` defaults to `2` and accepts `0` to `5`. Custodian phases have built-in Plan, Research, Implement, Review, and Document schemas.
 
 Persisted launches append a local-only `subagent_session` event with the child's `session_id` to the immediate parent before child execution. This lets the summarizer follow running children, including nested children, without scanning unrelated sessions or waiting for tool results. If the link cannot be written, the child fails before provider work starts.
 
-### Understand retries and compaction
+## Understand retries and compaction
 
 A retryable transport/stream error or HTTP `408`, `425`, `429`, `500`, `502`, `503`, or `504` gets one retry in the same child run after a 2 s backoff. Persisted runs retain their child session; `--no-session` repeats the original prompt. No retry occurs after a committed `write`/`hash_edit` filesystem change, a committed compaction checkpoint, or batch cancellation. Final failure text starts with `[provider retry exhausted after N attempts]` only when the final error is retryable and the retry limit has been reached.
 
@@ -112,14 +106,14 @@ Session replay requires valid `task_scope` control state. Missing or invalid req
 
 The per-run compaction cap applies independently to each child: default `4`, with `0` removing only the count cap. Compaction rotates only the child's JSONL under `sessions/subagents/`, never the parent. Only that child receives the automatic `continue` after its checkpoint. Children without persistence cannot auto-compact. Mission Control shows attempted child compactions as nested activities with threshold and before/after token counts.
 
-### Understand token totals
+## Understand token totals
 
 - Main and child totals include compaction summary requests and reported usage from retries, including schema retries. Each request uses its reported total, or normalized input plus output when both are known and no total was reported. Repeated usage snapshots replace earlier values for that request.
 - Without a reported or derivable total, usage remains unknown; explicitly reported zero remains `0`. Missing usage is not estimated, so reported totals can be incomplete.
 - Failed children retain any known request totals. The batch total is available only when every child result has a known total.
 - Child totals exclude independently accounted nested children. Compaction usage uses the compaction provider's normalization and does not replace the active conversation's context-size estimate.
 
-### Use hooks safely
+## Use hooks safely
 
 Enabled, non-inert parent hook configuration is inherited. Parent hooks may match the top-level `subagents` call and record lifecycle events in the parent session. Child hooks run with each child's cwd and tool/root constraints; their lifecycle/diagnostic records stay only in child JSONL under `sessions/subagents/`.
 

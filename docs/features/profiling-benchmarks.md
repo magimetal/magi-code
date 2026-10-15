@@ -25,7 +25,7 @@ PROFILE_TUI_RENDER_BACKEND=test cargo test --locked --release --lib -- \
   --ignored --nocapture --test-threads=1
 ```
 
-Batch selects 37 local workloads. Execution can take several minutes and uses temporary filesystem fixtures, repository reads and child processes. No benchmark CI workflow. Recheck inventory after changing workloads.
+Batch selects 40 local workloads. Execution can take several minutes and uses temporary filesystem fixtures, repository reads and child processes. No benchmark CI workflow. Recheck inventory after changing workloads.
 
 For isolated measurements, see [CPU profiling](cpu-hotspot-profiling.md), [memory profiling](memory-usage-profiling.md), [repeated setup](repeated-setup-benchmarks.md) and [session replay reuse](session-replay-reuse.md). Render aggregate overlaps individual scenarios intentionally; use `--exact` for isolated runs.
 
@@ -66,6 +66,7 @@ For isolated measurements, see [CPU profiling](cpu-hotspot-profiling.md), [memor
 | `tui::controller::pacing::profiling::scroll_coalescing_burst_measurement` | Measure bursts of 8, 128 and 1,023 wheel events; checks bounded coalescing and event accounting. |
 | `tui::render::activity::profiling::optimization_harness_measures_large_activity_detail_render` | Render 5,000 output lines; checks retained body length. |
 | `tui::render::profiling::text_modal_viewport::text_modal_large_document_workload` | Compare visible-only and full-document rendering at multiple scroll offsets. |
+| `tui::sessions::commands::profiling::session_store_load_measurement` | Measure session listing, direct title lookup and switch-bounded read/hydration of five largest sessions in disposable `PROFILE_SESSION_STORE` copy; skips when unset. May rebuild sidecars in that copy; prints only sizes, counts and timings. |
 | `tui::render::transcript::profiling::transcript_test_backend_measurement` | Measure 100 warmed frames over a 500-entry transcript. |
 | `tui::transcript_cards::profiling::cache::transcript_projection_and_thinking_measurement` | Measure cached frames, focus/width changes, selection and thinking deltas. |
 | `tui::transcript_cards::visual_lines::profiling::profile_large_response_first_display_and_resize` | Measure fresh/cached/retained-width projection for large ASCII and Unicode responses; check visible body and text preservation after resizing. |
