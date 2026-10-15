@@ -84,10 +84,20 @@ impl ToolRuntime {
             .map_or(serde_json::Value::Null, |v| json!(v));
         metadata["has_more"] = scan.has_more.map_or(serde_json::Value::Null, |v| json!(v));
 
+        let content = if scan.lines.is_empty() && !scan.scan_complete {
+            let notice = format!(
+                "SEARCH INCOMPLETE: no matching lines returned; search coverage incomplete ({})",
+                scan.truncation_reasons.join(", ")
+            );
+            metadata["output_bytes"] = json!(notice.len());
+            notice
+        } else {
+            scan.lines.join("\n")
+        };
         Ok(ToolResult {
             tool_name: tool_name::GREP.into(),
             success: true,
-            content: scan.lines.join("\n"),
+            content,
             metadata,
             display: ToolResultDisplay::default(),
         })

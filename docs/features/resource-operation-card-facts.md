@@ -54,7 +54,7 @@ Following Results rows, for each one-based N:
 | `Resource N supplied source lines` | Recorded selected source-line count, or null. Hash anchors contribute only their count, never payload. Aggregate clipping or missing multi-read aggregate-retention flag → null; never use whole-source totals. Non-anchor reads use retained line count only when explicitly untruncated. |
 | `Resource N retained output lines` | `.lines()` of recorded sanitized retained resource output, including formatting; absent text → null, empty text → zero. Not a whole-source count. |
 | `Resource N completeness` | `complete`, `partial`, `omitted`, `unavailable`, or null. Selected range can be partial relative to source. |
-| `Resource N reason` | Bounded sanitized supplied error or fixed `selected read limited`, otherwise null. |
+| `Resource N reason` | Bounded sanitized supplied error, `read output byte limit reached`, `read scan byte limit reached`, `requested selection complete; source not fully read`, or fallback `selected read limited`; otherwise null. |
 
 Read blocks expose no source contents or hash-anchor payload by default. Reasons are display explanations, not enum routing or permission evidence.
 

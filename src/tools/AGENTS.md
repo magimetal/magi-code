@@ -9,6 +9,7 @@ Built-in contracts, routing, filesystem policy and external bridges.
 | Canonical registry, descriptions, schemas and arguments | `capability.rs`, `contract.rs`, `args.rs` |
 | Routing/runtime/task ceilings | `dispatch.rs`, `runtime.rs`, `ceiling.rs`, `../tools.rs` |
 | File policy, mutation, traversal/cache | `fs.rs`, `workspace.rs`, `fs_cache.rs` |
+| Large raw line excerpts | `read_stream.rs`; no edit snapshots, separate scan/output bounds |
 | Content search | `grep.rs`; `grep/{engine,matcher,reader}.rs` |
 | Anchored editing | `hash_edit/`; local guide owns patch contracts |
 | Embedded AST search/outline | `ast_grep.rs`, `ast_grep/{search,outline,embedded}.rs` |
@@ -25,6 +26,9 @@ Built-in contracts, routing, filesystem policy and external bridges.
 - Prose protection assesses prepared before/after content under mutation locks in `fs.rs` and `hash_edit/tool.rs` before writes, not raw patch syntax. Service failure is not a prose defect.
 - Provider content stays separate from local `ToolResultDisplay`. Bash inference is bounded/background/local: never promote guesses into touched/changed paths, snapshots or provider content; keep inferred replay labels.
 - `read` accepts local files/discovered skills only. Local selectors are per-target; skill bodies/references load fully and reject selectors. Unselected local reads default to 400 lines; retain runtime-only `path` replay alias. Skill references must remain contained.
+- Read `complete` measures source coverage; `request_complete` measures delivery of the requested selection. Keep failed/omitted entries and partial aggregate outcomes in structured results. Large raw line excerpts scan at most 16 MiB and never register edit anchors.
+- Register hashline read coverage only after aggregate clipping; partially returned and omitted lines must not gain edit authorization. Empty incomplete search results and bounded raw excerpts must expose limit notices in provider-visible text.
+- Agent Unix Bash calls enable `pipefail` through `spawn_agent_shell`; shared hook/subprocess defaults remain unchanged. Output completeness and process status are independent.
 - AST search/outline/rewrite previews are embedded and read-only, without external CLI/project configs/custom extractors. Retain bounded reads, bundled rules and cooperative deadlines.
 - `find` uses shared walker bounds/cancellation. Exact-count/completion flags must reflect partial scans; pagination is not scan resumption.
 

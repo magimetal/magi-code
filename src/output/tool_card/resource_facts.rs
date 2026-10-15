@@ -372,8 +372,8 @@ impl ResourceReport {
                     .and_then(|files| files.get(index))
                     .and_then(|file| file["text"].as_str());
                 let retained_output_lines = retained_text.map(|text| text.lines().count() as u64);
-                // Anchors precede aggregate clipping; unknown legacy aggregate
-                // retention cannot establish how many source lines were supplied.
+                // Legacy reads registered anchors before clipping, so aggregate
+                // retention cannot establish supplied lines without versioned evidence.
                 let supplied_lines = (success == Some(true)
                     && (metadata["aggregate_truncated"] == false
                         || (results.is_none() && targets.len() == 1)))
@@ -406,7 +406,27 @@ impl ResourceReport {
                             .find(|line| !line.trim().is_empty())
                             .map(str::to_owned)
                     })
-                    .or_else(|| (truncated == Some(true)).then(|| "selected read limited".into()));
+                    .or_else(|| {
+                        if resource["output_limited"] == true {
+                            Some("read output byte limit reached".into())
+                        } else if resource["request_complete"] == false
+                            && resource["bytes_scanned"] == resource["scan_limit_bytes"]
+                            && resource["scan_limit_bytes"].is_u64()
+                        {
+                            Some("read scan byte limit reached".into())
+                        } else if truncated == Some(true) {
+                            Some(
+                                if resource["request_complete"] == true {
+                                    "requested selection complete; source not fully read"
+                                } else {
+                                    "selected read limited"
+                                }
+                                .into(),
+                            )
+                        } else {
+                            None
+                        }
+                    });
                 report.resources.push(ReadResource {
                     location: target.into(),
                     outcome: outcome.map(str::to_owned),

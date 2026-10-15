@@ -116,28 +116,41 @@ impl ExecutionEffects {
                 Err(_) => self.mark_incomplete(),
             }
         } else {
-            self.observe_tool_result(event);
+            self.observe_tool_result(event.kind(), &event.payload);
         }
     }
 
-    pub(crate) fn observe_tool_result(&mut self, event: &SessionEvent) {
+    pub(crate) fn observe_tool_result(&mut self, kind: Option<SessionEventKind>, payload: &Value) {
         if !matches!(
-            event.kind(),
+            kind,
             Some(SessionEventKind::ToolResult | SessionEventKind::CodeModeToolResult)
         ) {
             return;
         }
-        let payload = &event.payload;
         // Nested records without dispatch evidence were never executed (hook-blocked or unavailable).
-        if event.kind() == Some(SessionEventKind::CodeModeToolResult)
+        if kind == Some(SessionEventKind::CodeModeToolResult)
             && payload.get("execution_effects").is_none()
         {
             return;
         }
         let result = &payload["result"];
         let name = result["tool_name"].as_str().unwrap_or("");
-        // Nested records own mutation counts; the parent repeats paths for UI display only.
+        // Persisted inner results own their counts; the parent adds only unsaved evidence.
         if name == "code_mode" {
+            if let Some(value) =
+                result.pointer("/metadata/code_mode_execution/unpersisted_execution_effects")
+            {
+                let fallback = Self::from_checkpoint(Some(value));
+                self.mutation_calls = self.mutation_calls.saturating_add(fallback.mutation_calls);
+                self.shell_calls = self.shell_calls.saturating_add(fallback.shell_calls);
+                self.incomplete |= fallback.incomplete;
+                self.samples.extend(
+                    fallback
+                        .samples
+                        .into_iter()
+                        .take(MAX_SAMPLES - self.samples.len()),
+                );
+            }
             return;
         }
         if name == "bash" {

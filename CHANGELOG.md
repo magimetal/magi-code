@@ -17,6 +17,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Keep website text readable across all bundled themes while preserving the terminal previews' source palettes. Balance the six homepage chapter links and let inline code wrap with surrounding prose.
 - Keep preview panel controls and tab labels visible with enlarged text, restore keyboard focus when panels close, and support keyboard scrolling in Changes previews.
 - Give documentation copy buttons clear space and larger targets, announce successful copies, and explain manual copying when clipboard access fails.
+- Distinguish requested read completion from whole-file coverage, preserve failed and omitted resources, and authorize anchored edits only for fully returned lines. Support bounded raw excerpts from large files and report incomplete reads and searches explicitly.
+- Preserve failed and unknown Code Mode actions in bounded previews, require history headroom before dispatch, and retain observed results after persistence failures. Carry unsaved mutation evidence through compaction without double-counting persisted results.
+- Enable `pipefail` for agent Bash calls on Unix so an earlier failed pipeline stage cannot be hidden by a successful final command; keep hook and shared subprocess defaults unchanged.
 
 ### Documentation
 

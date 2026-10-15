@@ -26,6 +26,8 @@ Availability depends on settings, agent permissions, and approved MCP servers. D
 
 `bash` requires `command` and a nonblank `intent` that briefly explains why the command is needed. The transcript card shows intent above command, then result summary. `timeout` is optional (1–600 seconds, default 600). Omit it for the full ten-minute allowance; set a shorter timeout only when needed. Runtime aliases `shell` and `cmd` also require intent.
 
+On Unix, agent shell calls start Bash with `pipefail`: a failed pipeline stage makes the pipeline fail even when its final filter succeeds. This does not enable `errexit` and does not change hook shell defaults. Commands can disable `pipefail` or mask status explicitly, so this is not a sandbox or proof that a build passed. Output truncation and timeouts remain separate from process exit status.
+
 
 ## AST search and outlines
 
@@ -105,14 +107,17 @@ Use `paths` for known local files or skills:
 - Provider-facing schema requires `paths`, accepting 1 to 8 entries. Runtime validation rejects missing, empty, blank, or unknown-file inputs.
 - Recognized read targets: local files, `skill://<name>` skill definitions, and `skill://<name>/<relative-reference>` skill reference files. Other resource schemes are unsupported. HTTP(S) targets fail with guidance to use `web` open.
 - String selector suffixes: `:N`, `:-M`, `:N-M`, `:N+`, `:N+K`, `:raw`, and compounds such as `:raw:50-100`. Selectors apply independently to each target.
-- Each local file remains limited to 1 MiB and UTF-8 text. Local files without a selector return up to 400 lines; use line selectors to choose another range.
+- Hashline and whole-file raw reads accept UTF-8 sources up to 1 MiB. Local files without a selector return up to 400 lines; use line selectors to choose another range. Larger files support explicit `:raw` line ranges with a 16 MiB scan-work ceiling and 1 MiB output ceiling. These read-only excerpts do not create edit anchors, report unknown total line counts, and validate UTF-8 only in returned lines. Scan or output exhaustion leaves the requested selection incomplete.
 - Multi-file output uses `--- FILE: <requested path> ---` sections. File-specific errors appear as `ERROR:` sections, and successful file sections remain visible when another requested file fails.
 - Complete multi-file `ToolResult.content` is capped at 1 MiB measured as UTF-8 bytes, including file headers, separators, file content, and `ERROR:` text.
+- Structured results retain an entry for every requested path, including failed and omitted paths. `outcome` is `complete`, `partial`, or `failed` for delivery of the request; `request_complete` reports whether the requested selections were delivered. `complete` still reports whole-source coverage: a successful selected range can have `request_complete: true` and `complete: false`. Partial success retains usable content and does not imply that every file succeeded.
+- Incomplete large raw excerpts include a `READ INCOMPLETE` notice within the output cap. An empty partial search reports `SEARCH INCOMPLETE`, not a confirmed absence.
 - `read` does not search, expand globs, or discover files. Use `find` for fuzzy path discovery or `grep` for content search, then `read` known paths/resources.
 - Local file reads default to hashline output: `[path#TAG]` header plus 1-indexed `LINE:TEXT` rows.
-- `:raw` bypasses hashline formatting for plain text (`path:raw`, `path:raw:20-40`); it does not bypass byte caps or path/skill protections.
+- `:raw` bypasses hashline formatting for plain text (`path:raw`, `path:raw:20-40`); explicit line ranges allow bounded excerpts of larger files, without bypassing output caps or path/skill protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
 - For `hash_edit`, use only the latest non-raw read's tag and displayed line anchors. Re-read before another anchored edit, and after an error or unexpected result. A successful edit response does not replace that read.
+- Aggregate-clipped reads authorize only fully returned anchor lines; omitted files and partially returned lines do not gain edit authorization.
 
 
 ## Finding paths

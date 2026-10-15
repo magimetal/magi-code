@@ -173,6 +173,7 @@ pub(super) fn execute(
             let inner = ToolCall { id: format!("{}:inner:{sequence}", call.id), name: canonical_name.unwrap_or(request.name), arguments: request.arguments };
             let run = (|| -> anyhow::Result<Value> {
                 nested.record_required(SessionEventKind::ToolCall, json!({"id":inner.id,"name":inner.name,"arguments":inner.arguments}))?;
+                nested.require_code_mode_history_headroom()?;
                 let mut inner_sink: Option<&mut dyn AgentOutputSink> = Some(&mut nested_sink);
                 let activity = tool_lifecycle::emit_tool_started(&mut inner_sink, 0, sequence as usize, &inner)?;
                 if !available {
