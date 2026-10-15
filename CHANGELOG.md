@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.97.4] - 2026-10-15
+
 ### Changed
 
 - Speed up session history loading and switching: skip secret-pattern redaction and control-character rewriting for text that cannot need them, append new childless activity roots to the cached visible list instead of rebuilding it, and drop per-event visited-set allocation from ancestor checks. Hydration of 11–15 MB sessions measured 70–82 ms, down from 79–294 ms.
