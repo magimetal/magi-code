@@ -153,9 +153,15 @@
     // Changes view: Files · Original · Diff (old → new), shown in place of Transcript.
     const tabGroup = screen.querySelector(".tui-tabs");
     const diffView = el("div", "tui-diff");
+    diffView.tabIndex = 0;
+    diffView.setAttribute("role", "region");
+    diffView.setAttribute("aria-label", "Changes preview, scroll horizontally on small screens");
     const diffPane = (title) => {
       const pane = el("section", "tui-diff-pane");
       const lines = el("pre", "tui-diff-lines");
+      lines.tabIndex = 0;
+      lines.setAttribute("role", "region");
+      lines.setAttribute("aria-label", `${title}, scrollable preview`);
       pane.append(el("h3", "tui-panel-title", title), lines);
       diffView.append(pane);
       return lines;
@@ -210,6 +216,7 @@
       const panel = panels[name];
       if (panel.hidden) panelStack.append(panel);
       panel.hidden = !panel.hidden;
+      if (panel.hidden && panel.contains(document.activeElement)) toggles[name].focus();
       if (!openPanelNames().length) { screen.classList.remove("is-pinned"); pinOpenedAll = false; }
       renderPanels();
     }
