@@ -3,6 +3,14 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 pub(crate) fn redact_sensitive_text(text: &str) -> String {
+    if sensitive_text_candidate_regex().is_match(text) {
+        redact_matched_sensitive_text(text)
+    } else {
+        text.to_owned()
+    }
+}
+
+fn redact_matched_sensitive_text(text: &str) -> String {
     let out = pem_private_key_regex().replace_all(text, "<redacted>");
     let out = data_url_base64_regex().replace_all(&out, "data:<redacted>;base64,<redacted>");
     let out = github_token_regex().replace_all(&out, "<redacted>");
@@ -15,10 +23,22 @@ pub(crate) fn redact_sensitive_text(text: &str) -> String {
 }
 
 pub(crate) fn sanitize_display_text(text: &str) -> String {
-    redact_sensitive_text(&sanitize_display_controls(text))
+    let text = sanitize_display_controls(text);
+    if sensitive_text_candidate_regex().is_match(&text) {
+        redact_matched_sensitive_text(&text)
+    } else {
+        text
+    }
 }
 
 pub(crate) fn sanitize_display_controls(text: &str) -> String {
+    // ESC and CR are control characters, so control-free text needs no rewriting.
+    if !text
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\t'))
+    {
+        return text.to_owned();
+    }
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -386,6 +406,30 @@ fn pending_may_start_secret(text: &str) -> bool {
     .iter()
     .any(|prefix| prefix.starts_with(normalized.as_str()) || normalized.starts_with(prefix))
 }
+/// Matches a superset of every redaction pattern below without Unicode word-boundary
+/// assertions, so the lazy DFA rejects secret-free text in one pass. `(?:^|[^A-Za-z0-9_])`
+/// accepts every position a leading `\b` accepts. Keep in sync with the patterns below.
+fn sensitive_text_candidate_regex() -> &'static Regex {
+    static REGEX: OnceLock<Regex> = OnceLock::new();
+    REGEX.get_or_init(|| {
+        Regex::new(
+            r#"(?x)
+            -----BEGIN\ [A-Z\ ]*PRIVATE\ KEY-----
+            | data:[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+;base64,[A-Za-z0-9+/=_-]
+            | (?:^|[^A-Za-z0-9_])(?:
+                gh[pousr]_[A-Za-z0-9_]{20}
+                | github_pat_[A-Za-z0-9_]{20}
+                | (?:AKIA|ASIA)[0-9A-Z]{16}
+                | (?:sk-|eyJ)[A-Za-z0-9_.-]
+                | (?i:bearer\s+[A-Za-z0-9._~+/=-]{8})
+                | (?i:authorization|bearer|credentials?|(?:aws[_-]?)?secret[_-]access[_-]key|(?:aws[_-]?)?session[_-]token|secret[_-]key|exa[_-]?api[_-]?key|api[_-]?key|password|passwd|secret|token|access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|client[_-]?secret|account[_-]?id|accountId|chatgpt-account-id)["']?\s*[:=]
+            )
+            "#,
+        )
+        .unwrap()
+    })
+}
+
 fn pem_private_key_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {

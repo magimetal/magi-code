@@ -8,6 +8,20 @@ pub(super) struct DisplayWidthUnit<'a> {
 }
 
 pub(super) fn next_display_width_unit(text: &str, start: usize) -> Option<DisplayWidthUnit<'_>> {
+    // Printable ASCII followed by ASCII or end is always one single-cell grapheme:
+    // no ASCII character extends or prepends a cluster. Skips segmentation per character.
+    let bytes = text.as_bytes();
+    if bytes
+        .get(start)
+        .is_some_and(|byte| (b' '..=b'~').contains(byte))
+        && bytes.get(start + 1).is_none_or(u8::is_ascii)
+    {
+        return Some(DisplayWidthUnit {
+            text: &text[start..start + 1],
+            end: start + 1,
+            width: 1,
+        });
+    }
     let (offset, unit) = text[start..]
         .grapheme_indices(true)
         .find(|(_, grapheme)| !grapheme.chars().any(char::is_control))?;
