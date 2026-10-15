@@ -10,6 +10,7 @@ pub(crate) struct CodeModeAudit {
     changed_paths_incomplete: bool,
     warnings: Vec<String>,
     warning_count: usize,
+    unpersisted_execution_effects: crate::sessions::effects::ExecutionEffects,
     pub(crate) contexts: Vec<Value>,
 }
 
@@ -79,18 +80,38 @@ impl CodeModeAudit {
         }
     }
 
+    pub(crate) fn observe_unpersisted_result(
+        &mut self,
+        payload: &Value,
+        definitely_not_written: bool,
+    ) {
+        if definitely_not_written {
+            self.unpersisted_execution_effects
+                .observe_tool_result(Some(SessionEventKind::CodeModeToolResult), payload);
+        } else {
+            // The inner record may survive: flag uncertainty instead of counting it twice.
+            self.unpersisted_execution_effects.mark_incomplete();
+        }
+    }
+
     pub(crate) fn summary(&self) -> Value {
+        // Keep failures and unknown outcomes visible even after a long successful prefix.
+        let mut actions: Vec<_> = self.actions.iter().collect();
+        actions.sort_by_key(|(sequence, (_, success))| (success == &Some(true), **sequence));
+        actions.truncate(100);
+        actions.sort_by_key(|(sequence, _)| **sequence);
         json!({
             "inner_calls": self.actions.len(),
             "successful": self.actions.values().filter(|(_, success)| *success == Some(true)).count(),
             "recoverable_failures": self.actions.values().filter(|(_, success)| *success == Some(false)).count(),
             "unknown_outcomes": self.actions.values().filter(|(_, success)| success.is_none()).count(),
             "running_calls": 0,
-            "actions": self.actions.iter().take(100).map(|(sequence, (name, success))| json!({"sequence": sequence,"tool":name,"success":success})).collect::<Vec<_>>(),
+            "actions": actions.into_iter().map(|(sequence, (name, success))| json!({"sequence": sequence,"tool":name,"success":success})).collect::<Vec<_>>(),
             "actions_omitted": self.actions.len().saturating_sub(100),
             "changed_paths": self.changed_paths.iter().take(50).collect::<Vec<_>>(),
             "changed_path_count": self.changed_paths.len(),
             "changed_paths_incomplete": self.changed_paths_incomplete,
+            "unpersisted_execution_effects": self.unpersisted_execution_effects,
             "warnings": self.warnings,
             "warning_count": self.warning_count,
             "warnings_omitted": self.warning_count.saturating_sub(self.warnings.len()),

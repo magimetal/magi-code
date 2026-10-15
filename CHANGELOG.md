@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Distinguish requested read completion from whole-file coverage, preserve failed and omitted resources, and authorize anchored edits only for fully returned lines. Support bounded raw excerpts from large files and report incomplete reads and searches explicitly.
+- Preserve failed and unknown Code Mode actions in bounded previews, require history headroom before dispatch, and retain observed results after persistence failures. Carry unsaved mutation evidence through compaction without double-counting persisted results.
+- Enable `pipefail` for agent Bash calls on Unix so an earlier failed pipeline stage cannot be hidden by a successful final command; keep hook and shared subprocess defaults unchanged.
+
 ## [0.97.2] - 2026-10-14
 
 ### Fixed

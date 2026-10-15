@@ -4,10 +4,7 @@ use super::{
     contract::{metadata_key as meta, tool_name},
     process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
-use crate::{
-    cancellation::AgentCancellation,
-    shell::runtime::{self, ShellEnvPolicy, ShellStdin},
-};
+use crate::{cancellation::AgentCancellation, shell::runtime};
 use serde_json::json;
 use std::time::Duration;
 
@@ -28,12 +25,7 @@ impl ToolRuntime {
             self.bash_shell_expansion,
         )?;
         let timeout = Duration::from_secs(args.timeout.unwrap_or(BASH_DEFAULT_TIMEOUT_SECS));
-        let child = runtime::spawn_platform_shell(
-            &command,
-            &self.cwd,
-            ShellStdin::Null,
-            ShellEnvPolicy::Ambient,
-        )?;
+        let child = runtime::spawn_agent_shell(&command, &self.cwd)?;
         let file_tracking = self.bash_file_tracking.as_ref().map(|client| {
             super::bash_file_tracking::PendingFileTracking::start(
                 &command,

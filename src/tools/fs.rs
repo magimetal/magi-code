@@ -223,7 +223,9 @@ impl ToolRuntime {
                 .requested_paths()
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("read requires paths"))?;
-            let resource = self.read_one_resource(requested_path, cancellation)?;
+            let mut resource = self.read_one_resource(requested_path, cancellation)?;
+            let delivered_bytes = resource.content.len();
+            self.register_read_snapshot(&mut resource, delivered_bytes)?;
             let mut metadata = resource.metadata;
             if let Some(provenance) = resource.provenance {
                 metadata.insert("skill_reads".to_string(), json!([provenance]));
@@ -231,10 +233,17 @@ impl ToolRuntime {
             metadata.insert(meta::BYTE_LIMIT.to_string(), json!(FILE_READ_MAX_BYTES));
             metadata.insert(
                 "structured_result".to_string(),
-                json!({"files": [{
-                    "path": requested_path, "text": resource.content,
+                json!({
+                    "files": [{
+                        "path": requested_path, "text": resource.content,
+                        "success": true,
+                        "complete": !resource.truncated,
+                        "request_complete": resource.request_complete,
+                    }],
                     "complete": !resource.truncated,
-                }]}),
+                    "request_complete": resource.request_complete,
+                    "outcome": if resource.request_complete { "complete" } else { "partial" },
+                }),
             );
             return Ok(ToolResult {
                 tool_name: tool_name::READ.to_string(),
@@ -258,20 +267,32 @@ impl ToolRuntime {
 
         for (index, requested_path) in requested_paths.iter().enumerate() {
             match self.read_one_resource(requested_path, cancellation) {
-                Ok(resource) => {
+                Ok(mut resource) => {
+                    let appended = append_multi_read_section(
+                        &mut output,
+                        requested_path,
+                        &resource.content,
+                        index + 1 < requested_paths.len(),
+                    );
+                    match appended {
+                        MultiReadAppend::Complete => {
+                            let delivered_bytes = resource.content.len();
+                            self.register_read_snapshot(&mut resource, delivered_bytes)?;
+                        }
+                        MultiReadAppend::Truncated { body_bytes } => {
+                            self.register_read_snapshot(&mut resource, body_bytes)?;
+                        }
+                        MultiReadAppend::Omitted => {}
+                    }
                     let body = resource.content;
                     let provenance = resource.provenance;
                     let mut summary = resource.metadata;
                     summary.insert("requested_path".to_string(), json!(requested_path));
-                    match append_multi_read_section(
-                        &mut output,
-                        requested_path,
-                        &body,
-                        index + 1 < requested_paths.len(),
-                    ) {
+                    match appended {
                         MultiReadAppend::Complete => {
                             files.push(json!({"path": requested_path, "text": body,
-                                "complete": !resource.truncated}));
+                                "success": true, "complete": !resource.truncated,
+                                "request_complete": resource.request_complete}));
                             succeeded += 1;
                             truncated |= resource.truncated;
                             summary.insert("success".to_string(), json!(true));
@@ -286,16 +307,16 @@ impl ToolRuntime {
                             }
                         }
                         MultiReadAppend::Truncated { body_bytes } => {
-                            files.push(
-                                json!({"path": requested_path, "text": &body[..body_bytes], "complete": false,
-                                "error": "aggregate read output limit exceeded"}),
-                            );
+                            files.push(json!({"path": requested_path, "text": &body[..body_bytes],
+                                "success": true, "complete": false, "request_complete": false,
+                                "error": "aggregate read output limit exceeded"}));
                             succeeded += 1;
                             omitted = requested_paths.len() - index - 1;
                             aggregate_truncated = true;
                             truncated = true;
                             summary.insert("success".to_string(), json!(true));
                             summary.insert("truncated".to_string(), json!(true));
+                            summary.insert("request_complete".to_string(), json!(false));
                             summaries.push(Value::Object(summary));
                             summaries.extend(requested_paths[index + 1..].iter().map(|path| {
                                 json!({
@@ -309,7 +330,8 @@ impl ToolRuntime {
                         }
                         MultiReadAppend::Omitted => {
                             files.push(
-                                json!({"path": requested_path, "text": "", "complete": false,
+                                json!({"path": requested_path, "text": "", "success": false,
+                                "omitted": true, "complete": false, "request_complete": false,
                                 "error": "aggregate read output limit exceeded"}),
                             );
                             aggregate_truncated = true;
@@ -317,6 +339,7 @@ impl ToolRuntime {
                             omitted = requested_paths.len() - index;
                             summary.insert("success".to_string(), json!(false));
                             summary.insert("omitted".to_string(), json!(true));
+                            summary.insert("request_complete".to_string(), json!(false));
                             summary.insert(
                                 "error".to_string(),
                                 json!("aggregate read output limit exceeded"),
@@ -336,7 +359,8 @@ impl ToolRuntime {
                 }
                 Err(error) => {
                     failed += 1;
-                    files.push(json!({"path": requested_path, "text": "", "complete": false, "error": error.to_string()}));
+                    files.push(json!({"path": requested_path, "text": "", "success": false,
+                        "complete": false, "request_complete": false, "error": error.to_string()}));
                     summaries.push(json!({
                         "requested_path": requested_path,
                         "success": false,
@@ -368,9 +392,19 @@ impl ToolRuntime {
         }
 
         files.extend(requested_paths[files.len()..].iter().map(|path| {
-            json!({"path": path, "text": "", "complete": false,
+            json!({"path": path, "text": "", "success": false, "omitted": true,
+                "complete": false, "request_complete": false,
                 "error": "aggregate read output limit exceeded"})
         }));
+
+        let request_complete = files.iter().all(|file| file["request_complete"] == true);
+        let outcome = if succeeded == 0 {
+            "failed"
+        } else if request_complete {
+            "complete"
+        } else {
+            "partial"
+        };
 
         if failed > 0 || truncated || aggregate_truncated || skill_reads.len() > 8 {
             skill_reads.clear();
@@ -391,10 +425,49 @@ impl ToolRuntime {
                 "aggregate_truncated": aggregate_truncated,
                 "results": summaries,
                 "skill_reads": skill_reads,
-                "structured_result": {"files": files, "complete": failed == 0 && !truncated && !aggregate_truncated},
+                "structured_result": {
+                    "files": files,
+                    "complete": failed == 0 && !truncated && !aggregate_truncated,
+                    "request_complete": request_complete,
+                    "outcome": outcome,
+                },
             }),
             display: ToolResultDisplay::default(),
         })
+    }
+
+    fn register_read_snapshot(
+        &self,
+        resource: &mut ReadResourceOutput,
+        delivered_bytes: usize,
+    ) -> anyhow::Result<()> {
+        let Some((path, text, mut seen_lines)) = resource.snapshot.take() else {
+            return Ok(());
+        };
+        // An aggregate cap can cut through a line. Only complete returned anchors count.
+        let mut end = resource.content.split('\n').next().map_or(0, str::len);
+        let delivered_lines = resource
+            .content
+            .split('\n')
+            .skip(1)
+            .take_while(|line| {
+                end += 1 + line.len();
+                end <= delivered_bytes
+            })
+            .count();
+        seen_lines.truncate(delivered_lines);
+        let tag = self
+            .hashline_snapshots
+            .lock()
+            .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?
+            .record(path, text, seen_lines.clone());
+        resource
+            .metadata
+            .insert("hashline_tag".to_string(), json!(tag));
+        resource
+            .metadata
+            .insert("hashline_seen_lines".to_string(), json!(seen_lines));
+        Ok(())
     }
 
     fn read_one_resource(
@@ -404,6 +477,48 @@ impl ToolRuntime {
     ) -> anyhow::Result<ReadResourceOutput> {
         cancellation.check()?;
         let (target, selector) = self.split_read_target(requested)?;
+        if selector.raw
+            && let Some(lines) = selector.lines
+            && !target.contains("://")
+        {
+            let path = self.resolve_existing_for_read(target)?;
+            let file = open_regular_file(&path, false)?;
+            let bytes = file.metadata()?.len();
+            if bytes > FILE_READ_MAX_BYTES {
+                let excerpt = super::read_stream::read_raw_excerpt(file, lines, cancellation)?;
+                let mut content = excerpt.text;
+                if content.ends_with('\n') {
+                    content.pop();
+                }
+                if !excerpt.request_complete {
+                    let reason = if excerpt.output_limited {
+                        "output byte limit reached"
+                    } else {
+                        "scan byte limit reached"
+                    };
+                    write!(
+                        content,
+                        "\n[READ INCOMPLETE: {reason}; requested range not fully delivered]"
+                    )?;
+                }
+                let metadata = json!({
+                    "path": path, "bytes": bytes, "source": target, "kind": "file",
+                    "raw": true, "selector": selector.metadata(), "total_lines": null,
+                    "truncated": true, "request_complete": excerpt.request_complete,
+                    "output_limited": excerpt.output_limited,
+                    "bytes_scanned": excerpt.bytes_scanned,
+                    "scan_limit_bytes": super::read_stream::SCAN_MAX_BYTES,
+                });
+                return Ok(ReadResourceOutput {
+                    content,
+                    metadata: metadata.as_object().expect("read metadata object").clone(),
+                    truncated: true,
+                    request_complete: excerpt.request_complete,
+                    provenance: None,
+                    snapshot: None,
+                });
+            }
+        }
         let mut text = self.resolve_read_text(target)?;
         let is_hashline_file = text.kind == "file" && !selector.raw;
         if is_hashline_file {
@@ -411,7 +526,7 @@ impl ToolRuntime {
             text.content = normalize_for_snapshot_storage(&raw);
         }
         let mut hashline_seen_lines = None;
-        let (content, total_lines, selector_truncated) = if is_hashline_file {
+        let (content, total_lines, selector_truncated, output_limited) = if is_hashline_file {
             let selection = select_file_lines(&text.content, selector);
             let path = metadata_path(&text.metadata)?;
             let formatted = format_hashline_read(&path, &text.content, &selection)?;
@@ -420,28 +535,31 @@ impl ToolRuntime {
                 formatted.content,
                 selection.total_lines,
                 selection.truncated || formatted.truncated,
+                formatted.truncated,
             )
         } else {
-            selector.apply(&text.content)
+            let (content, total_lines, truncated) = selector.apply(&text.content);
+            (content, total_lines, truncated, false)
         };
-        if is_hashline_file {
-            let path = metadata_path(&text.metadata)?;
-            let seen_lines = hashline_seen_lines.unwrap_or_default();
-            let normalized = std::mem::take(&mut text.content);
-            let tag = self
-                .hashline_snapshots
-                .lock()
-                .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?
-                .record(&path, normalized, seen_lines.clone());
-            text.metadata.insert("hashline_tag".to_string(), json!(tag));
-            text.metadata
-                .insert("hashline_seen_lines".to_string(), json!(seen_lines));
-        }
+        let snapshot = if is_hashline_file {
+            Some((
+                metadata_path(&text.metadata)?,
+                std::mem::take(&mut text.content),
+                hashline_seen_lines.unwrap_or_default(),
+            ))
+        } else {
+            None
+        };
         text.metadata
             .insert(meta::TOTAL_LINES.to_string(), json!(total_lines));
         let truncated = text.truncated || selector_truncated;
         text.metadata
             .insert(meta::TRUNCATED.to_string(), json!(truncated));
+        let request_complete = !text.truncated && !output_limited;
+        text.metadata
+            .insert("request_complete".to_string(), json!(request_complete));
+        text.metadata
+            .insert("output_limited".to_string(), json!(output_limited));
         text.metadata
             .insert("source".to_string(), json!(text.source.clone()));
         text.metadata
@@ -466,7 +584,9 @@ impl ToolRuntime {
             content,
             metadata: text.metadata,
             truncated,
+            request_complete,
             provenance,
+            snapshot,
         })
     }
 
@@ -731,7 +851,9 @@ struct ReadResourceOutput {
     content: String,
     metadata: Map<String, Value>,
     truncated: bool,
+    request_complete: bool,
     provenance: Option<SkillReadProvenance>,
+    snapshot: Option<(PathBuf, String, Vec<usize>)>,
 }
 
 #[derive(Debug)]

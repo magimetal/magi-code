@@ -197,6 +197,32 @@ impl<'a> SessionPersistence<'a> {
         }))
     }
 
+    pub(super) fn require_code_mode_history_headroom(&self) -> anyhow::Result<()> {
+        let Some(session) = self.session else {
+            return Ok(());
+        };
+        // Preflight, not an atomic reservation: the locked append remains authoritative.
+        const MIN_RESULT_HEADROOM: u64 = 64 * 1024;
+        let budget = self.code_mode_history_budget.borrow();
+        if (budget.remaining_bytes as u64) < MIN_RESULT_HEADROOM {
+            return Err(crate::code_mode::engine::ResourceLimitExceeded(
+                "batch persisted history bytes",
+            )
+            .into());
+        }
+        if budget
+            .max_session_bytes
+            .saturating_sub(session.history_bytes()?)
+            < MIN_RESULT_HEADROOM
+        {
+            return Err(crate::code_mode::engine::ResourceLimitExceeded(
+                "session persisted history bytes",
+            )
+            .into());
+        }
+        Ok(())
+    }
+
     pub(super) fn record_applied_preview(
         &mut self,
         display_id: &str,
@@ -261,6 +287,12 @@ impl<'a> SessionPersistence<'a> {
                     self.code_mode_audit.borrow().contexts.len()
                 ));
             }
+            // An observed result remains true even when saving its full body fails.
+            // The outer result retains this host evidence without claiming a durable inner record.
+            let observed_result = kind == SessionEventKind::CodeModeToolResult;
+            if observed_result {
+                self.code_mode_audit.borrow_mut().observe(kind, &payload);
+            }
             if let Some(session) = self.session {
                 let event = crate::sessions::SessionEvent::new_kind(
                     kind,
@@ -271,6 +303,24 @@ impl<'a> SessionPersistence<'a> {
                 session
                     .append_with_budget(event, &mut self.code_mode_history_budget.borrow_mut())
                     .map_err(|error| {
+                        if observed_result {
+                            self.code_mode_audit.borrow_mut().observe_unpersisted_result(
+                                &payload,
+                                matches!(
+                                    error.downcast_ref::<crate::sessions::SessionAppendError>(),
+                                    Some(
+                                        crate::sessions::SessionAppendError::NotWritten(_)
+                                            | crate::sessions::SessionAppendError::BatchByteLimitExceeded { .. }
+                                            | crate::sessions::SessionAppendError::SessionByteLimitExceeded { .. }
+                                            | crate::sessions::SessionAppendError::RolledBack(_)
+                                    )
+                                ),
+                            );
+                            self.code_mode_audit.borrow_mut().observe(
+                                SessionEventKind::CodeModeWarning,
+                                &serde_json::json!({"warning": "An inner result was observed but its full record could not be saved; the outer execution summary retains its outcome. Completed effects remain applied."}),
+                            );
+                        }
                         let limit = match error
                             .downcast_ref::<crate::sessions::SessionAppendError>()
                         {
@@ -293,7 +343,9 @@ impl<'a> SessionPersistence<'a> {
                         }
                     })?;
             }
-            self.code_mode_audit.borrow_mut().observe(kind, &payload);
+            if !observed_result {
+                self.code_mode_audit.borrow_mut().observe(kind, &payload);
+            }
             return Ok(());
         }
         if kind == SessionEventKind::UserInput

@@ -18,6 +18,7 @@ mod list_files;
 mod p4ignore;
 pub(crate) mod process;
 mod read_selector;
+mod read_stream;
 mod result;
 mod runtime;
 mod skill;

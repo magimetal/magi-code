@@ -66,8 +66,33 @@ pub(crate) fn spawn_platform_shell(
     stdin: ShellStdin,
     env: ShellEnvPolicy,
 ) -> io::Result<Child> {
+    spawn_shell(command, cwd, stdin, env, false)
+}
+
+/// Agent bash calls retain failures from every pipeline stage on Unix.
+pub(crate) fn spawn_agent_shell(command: &str, cwd: &Path) -> io::Result<Child> {
+    spawn_shell(
+        command,
+        cwd,
+        ShellStdin::Null,
+        ShellEnvPolicy::Ambient,
+        true,
+    )
+}
+
+fn spawn_shell(
+    command: &str,
+    cwd: &Path,
+    stdin: ShellStdin,
+    env: ShellEnvPolicy,
+    _pipefail: bool,
+) -> io::Result<Child> {
     try_shell_invocations(shell_invocations(env), |invocation| {
         let mut command_builder = Command::new(invocation.program);
+        #[cfg(unix)]
+        if _pipefail {
+            command_builder.args(["-o", "pipefail"]);
+        }
         command_builder
             .args(invocation.args)
             .arg(command)
