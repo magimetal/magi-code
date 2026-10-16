@@ -19,11 +19,12 @@ Only regular active-session files with stable identity metadata and at most 64 M
 Output is one aggregate JSON report with local token estimates. It contains no session paths, IDs, raw output, excerpts, or file contents.
 
 Only supported `openai-codex` text model families are accepted; embedding
-models are not. The `o200k_base` family accepts exact `gpt-5`, `gpt-4.1`,
-`gpt-4o`, `gpt-4.5`, `o1`, `o3`, and `o4` families with either the exact
-family name or a valid `-` suffix; `gpt-5` also accepts version suffixes that
-begin with `.`. `codex-` models require a nonempty valid identifier after the
-prefix. The `cl100k_base` family accepts exact `gpt-4` and `gpt-3.5-turbo`
+models are not. The `o200k_base` encoding accepts `gpt-6-*` and `gpt-6.1-*`
+models with a nonempty valid identifier after the prefix. It also accepts
+`gpt-5`, `gpt-4.1`, `gpt-4o`, `gpt-4.5`, `o1`, `o3`, and `o4` families with
+either the exact family name or a valid `-` suffix; `gpt-5` also accepts
+version suffixes that begin with `.`. `codex-` models require a nonempty valid
+identifier after the prefix. The `cl100k_base` family accepts exact `gpt-4` and `gpt-3.5-turbo`
 families with the same valid `-` suffix rule. Known non-text modality
 identifiers (`embedding`, `audio`, `realtime`, `transcribe`, `tts`, and
 `image`) are rejected. These are local estimates, not provider billing

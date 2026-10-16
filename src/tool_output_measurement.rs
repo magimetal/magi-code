@@ -252,7 +252,9 @@ pub(crate) fn is_valid_measurement_model(model: &str) -> bool {
 fn is_supported_measurement_text_model(model: &str) -> bool {
     let model = model.to_ascii_lowercase();
     !contains_non_text_modality(&model)
-        && (matches_model_family(&model, "gpt-5", true)
+        && (matches_model_family(&model, "gpt-6", false)
+            || matches_model_family(&model, "gpt-6.1", false)
+            || matches_model_family(&model, "gpt-5", true)
             || matches_model_family(&model, "gpt-4.1", false)
             || matches_model_family(&model, "gpt-4o", false)
             || matches_model_family(&model, "gpt-4.5", false)

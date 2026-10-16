@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Show Anthropic refusal categories and explanations instead of masking them with Claude CLI retry errors. Redact and bound the provider's explanation, report when none was supplied, and preserve the one-request guard and tool-release checks.
+- Use `o200k_base` local token estimates for `openai-codex` models matching `gpt-6-*` and `gpt-6.1-*`, including offline tool-output measurement. Live text counts matched for Astra and 6.1 Sol; other variants inherit the same encoding assumption.
 
 ## [0.97.5] - 2026-10-15
 

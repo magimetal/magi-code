@@ -195,7 +195,9 @@ fn tokenizer_for_provider_model(provider_id: &str, model: &str) -> Option<&'stat
 
 pub(crate) fn token_encoding_family_for_model(model: &str) -> Option<TokenEncodingFamily> {
     let model = model.to_ascii_lowercase();
-    if model.starts_with("gpt-5")
+    if model.starts_with("gpt-6-")
+        || model.starts_with("gpt-6.1-")
+        || model.starts_with("gpt-5")
         || model.starts_with("gpt-4.1")
         || model.starts_with("gpt-4o")
         || model.starts_with("gpt-4.5")
