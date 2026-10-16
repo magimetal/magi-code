@@ -24,6 +24,7 @@ pub(in crate::providers) struct AnthropicStreamParser {
     trace_sequence: u64,
     trace_events: VecDeque<ProviderStreamTraceEvent>,
     message_delta_stop_reason: Option<String>,
+    refusal_diagnostic: Option<String>,
     pending_tools: BTreeMap<u64, PendingAnthropicTool>,
     pending_thinking: BTreeMap<u64, PendingAnthropicThinking>,
     usage: Usage,
@@ -105,6 +106,14 @@ impl AnthropicStreamParser {
                 "missing provider stream completion before EOF",
             )
             .into());
+        }
+        if self.stop_reason() == Some("refusal") {
+            anyhow::bail!(
+                "{}",
+                self.refusal_diagnostic
+                    .as_deref()
+                    .unwrap_or("Anthropic refused this request; no explanation was supplied")
+            );
         }
         Ok(Vec::new())
     }
@@ -472,6 +481,8 @@ impl AnthropicStreamParser {
             .map(str::to_string);
         if message_delta_stop_reason.is_some() {
             self.message_delta_stop_reason = message_delta_stop_reason.clone();
+            self.refusal_diagnostic = (message_delta_stop_reason.as_deref() == Some("refusal"))
+                .then(|| refusal_diagnostic(value));
         }
         let partial_json = value.pointer("/delta/partial_json").and_then(Value::as_str);
         self.trace_events.push_back(ProviderStreamTraceEvent {
@@ -562,4 +573,32 @@ fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
             diagnostic_snippet(text)
         )
     })
+}
+
+/// Only provider-declared refusal fields enter diagnostics, never raw response bodies.
+fn refusal_diagnostic(value: &Value) -> String {
+    let detail = |pointer, limit| {
+        value
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .and_then(|text| {
+                let sanitized = crate::output::sanitize_display_text(text);
+                let normalized = sanitized.split_whitespace().collect::<Vec<_>>().join(" ");
+                let mut bounded: String = normalized.chars().take(limit).collect();
+                if normalized.chars().count() > limit {
+                    bounded.pop();
+                    bounded.push('…');
+                }
+                (!bounded.is_empty()).then_some(bounded)
+            })
+    };
+    let mut diagnostic = "Anthropic refused this request".to_string();
+    if let Some(category) = detail("/delta/stop_details/category", 128) {
+        diagnostic.push_str(&format!(" (category: {category})"));
+    }
+    match detail("/delta/stop_details/explanation", 1024) {
+        Some(explanation) => diagnostic.push_str(&format!(". Provider explanation: {explanation}")),
+        None => diagnostic.push_str("; no explanation was supplied"),
+    }
+    diagnostic
 }

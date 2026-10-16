@@ -525,6 +525,7 @@ fn validate_native_completion(
     captured_body: &[u8],
     hint: Option<&'static str>,
 ) -> Result<Vec<ProviderEvent>> {
+    let events = parse_captured_sse(captured_body)?;
     if !(completion.assistant && completion.result && completion.stop) {
         return Err(claude_error_with_hint(
             anyhow::anyhow!(
@@ -533,7 +534,6 @@ fn validate_native_completion(
             hint,
         ));
     }
-    let events = parse_captured_sse(captured_body)?;
     let tool_boundary = completion.subtype == "error_max_turns"
         && events
             .iter()

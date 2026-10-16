@@ -247,6 +247,13 @@ impl ClaudeAdmission {
             );
         }
         if state.denied != 0 {
+            // HTTP 200 can still contain an explicit refusal. Validate the upstream
+            // response before reporting the CLI's secondary retry attempts.
+            if state.phase == RelayPhase::ResponseComplete
+                && let Some(result) = state.result.as_ref()
+            {
+                super::anthropic::parse_captured_sse(&result.body)?;
+            }
             bail!(
                 "Claude CLI attempted {} additional model requests; magi-code admits one request per generation (claimed={}, phase={})",
                 state.denied,
