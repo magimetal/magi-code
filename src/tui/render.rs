@@ -487,12 +487,11 @@ fn draw_right_column_rail(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     );
 }
 
-pub(crate) fn summary_section_body(area: Rect, files: bool) -> Rect {
+pub(crate) fn summary_section_body(area: Rect) -> Rect {
     let text = content_text_area_for_pane(TuiPane::Summary, area);
-    let controls = if files { 1 } else { 2 };
     Rect {
-        y: text.y.saturating_add(controls),
-        height: text.height.saturating_sub(controls),
+        y: text.y.saturating_add(2),
+        height: text.height.saturating_sub(2),
         ..text
     }
 }
@@ -596,8 +595,8 @@ fn draw_session_files(frame: &mut Frame<'_>, area: Rect, state: &MissionControlS
         },
     );
     let body = Rect {
-        y: inner.y.saturating_add(1),
-        height: inner.height.saturating_sub(1),
+        y: inner.y.saturating_add(2),
+        height: inner.height.saturating_sub(2),
         ..inner
     };
     let max_scroll = state.session_files.max_scroll(body.height);
@@ -606,15 +605,35 @@ fn draw_session_files(frame: &mut Frame<'_>, area: Rect, state: &MissionControlS
         width: body.width.saturating_sub(1),
         ..body
     };
-    frame.render_widget(
-        Paragraph::new(
-            state
-                .session_files
-                .visible_text(offset, body.height, state.theme),
-        )
-        .style(state.theme.pane()),
-        content,
-    );
+    let text = state.session_files.visible_text(offset, body.height, theme);
+    for (row, line) in text.lines.into_iter().enumerate() {
+        let index = usize::from(offset) + row;
+        let mut paragraph = Paragraph::new(line.clone()).style(theme.pane());
+        if index < state.session_files.skill_section_height {
+            let mut borders = Borders::LEFT | Borders::RIGHT;
+            if index == 0 {
+                borders |= Borders::TOP;
+            }
+            if index + 1 == state.session_files.skill_section_height {
+                borders |= Borders::BOTTOM;
+            }
+            let mut block = Block::default()
+                .borders(borders)
+                .border_style(theme.border(false));
+            if index == 0 {
+                block = block.title(padded_title_text(line.to_string(), theme.pane()));
+            }
+            paragraph = paragraph.block(block);
+        }
+        frame.render_widget(
+            paragraph,
+            Rect {
+                y: content.y.saturating_add(row as u16),
+                height: 1,
+                ..content
+            },
+        );
+    }
     render_scrollbar_with_theme(
         frame,
         body,

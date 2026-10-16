@@ -23,6 +23,7 @@ pub(crate) struct SessionFiles {
     skill_loads: BTreeMap<String, BTreeMap<String, u64>>,
     skill_calls: BTreeSet<String>,
     lines: Vec<(String, u8)>,
+    pub(crate) skill_section_height: usize,
     pub(crate) scroll: u16,
 }
 
@@ -194,6 +195,7 @@ impl SessionFiles {
             }
         }
         self.lines.clear();
+        self.skill_section_height = 0;
         let mut bytes = OMITTED_NOTICE.len() + 64;
         if !self.skill_loads.is_empty() {
             self.lines
@@ -214,7 +216,7 @@ impl SessionFiles {
                         }),
                 );
                 for line in rows {
-                    if self.lines.len() >= MAX_TREE_ROWS - 3
+                    if self.lines.len() >= MAX_TREE_ROWS - 4
                         || bytes + line.len() + 1 > MAX_TREE_BYTES
                     {
                         self.tree_omitted = true;
@@ -224,6 +226,8 @@ impl SessionFiles {
                     self.lines.push((line, 1));
                 }
             }
+            self.lines.push((String::new(), 0));
+            self.skill_section_height = self.lines.len();
             self.lines.push((String::new(), 0));
             self.lines.push(("Files".to_owned(), 0));
             if self.paths.is_empty() {

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Separate the Session Files legend from its contents with a blank line and frame loaded skills in a light border with the load-count heading in the top edge. Preserve scrolling through skills and files.
+
 ### Fixed
 
 - Keep connected Claude and Codex subscription indicators visible in the prompt border regardless of the selected provider or model. Show `usage unavailable` when quota data is missing, and retry missing Codex quota while idle.

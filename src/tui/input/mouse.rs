@@ -396,7 +396,7 @@ pub(crate) fn classify_mouse_event(
                 mouse.kind,
                 MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
             ) {
-                let body = render::summary_section_body(area, files);
+                let body = render::summary_section_body(area);
                 return Some(input::DisplayCommand::ScrollSummary {
                     files,
                     down: mouse.kind == MouseEventKind::ScrollDown,
