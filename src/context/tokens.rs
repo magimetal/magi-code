@@ -1,17 +1,12 @@
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::collections::BTreeMap;
 
 use crate::{
     output::ContextUsageSource,
     providers::{ProviderConversationItem, ProviderRequest},
 };
+use bpe_openai::{Tokenizer, cl100k_base, o200k_base};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use tiktoken_rs::{CoreBPE, cl100k_base, o200k_base};
-
-static O200K_BASE: LazyLock<CoreBPE> =
-    LazyLock::new(|| o200k_base().expect("embedded o200k_base tokenizer table must load"));
-static CL100K_BASE: LazyLock<CoreBPE> =
-    LazyLock::new(|| cl100k_base().expect("embedded cl100k_base tokenizer table must load"));
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct ContextBudget {
@@ -188,13 +183,13 @@ pub(crate) enum TokenEncodingFamily {
     Cl100KBase,
 }
 
-fn tokenizer_for_provider_model(provider_id: &str, model: &str) -> Option<&'static CoreBPE> {
+fn tokenizer_for_provider_model(provider_id: &str, model: &str) -> Option<&'static Tokenizer> {
     if provider_id != crate::providers::OPENAI_CODEX_PROVIDER {
         return None;
     }
     match token_encoding_family_for_model(model)? {
-        TokenEncodingFamily::O200KBase => Some(&O200K_BASE),
-        TokenEncodingFamily::Cl100KBase => Some(&CL100K_BASE),
+        TokenEncodingFamily::O200KBase => Some(o200k_base()),
+        TokenEncodingFamily::Cl100KBase => Some(cl100k_base()),
     }
 }
 
@@ -243,8 +238,9 @@ impl TokenEncodingFamily {
     }
 }
 
-fn tokenizer_count_text_tokens(bpe: &CoreBPE, text: &str) -> usize {
-    bpe.encode_ordinary(text).len()
+fn tokenizer_count_text_tokens(bpe: &Tokenizer, text: &str) -> usize {
+    // Tokenizer::count preserves pre-tokenization; bpe.bpe.count would bypass it.
+    bpe.count(text)
 }
 
 trait TokenCounter {
@@ -256,7 +252,7 @@ trait TokenCounter {
 }
 
 struct BpeCounter<'a> {
-    bpe: &'a CoreBPE,
+    bpe: &'a Tokenizer,
 }
 
 impl TokenCounter for BpeCounter<'_> {
@@ -391,7 +387,7 @@ fn count_conversation_item_tokens(
 }
 
 fn tokenizer_count_conversation_item_tokens(
-    bpe: &CoreBPE,
+    bpe: &Tokenizer,
     item: &ProviderConversationItem,
 ) -> usize {
     count_conversation_item_tokens(&BpeCounter { bpe }, item)

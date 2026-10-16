@@ -23,3 +23,4 @@ Reconstructs provider conversations from session history and estimates request b
 - `ConversationReplayCache` validates session identity, generation, file stamps and content digest; file size alone cannot establish reuse.
 - `cache.rs` is profiling-only. Normal runs neither read nor write disk conversation snapshots; leave existing snapshots untouched.
 - Token estimates are not observed usage; keep projection changes aligned with agent request construction.
+- `tokens.rs` uses `bpe_openai::Tokenizer::count` with its pre-tokenization; never call the underlying `.bpe.count` for provider text. Preserve model routing, ordinary-text semantics, fixed overhead and fallback provenance. Encodings initialize lazily inside the dependency; no native tokenizer build or runtime download.
