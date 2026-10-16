@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.97.6] - 2026-10-16
+
 ### Added
 
 - Add short hexadecimal `event_id` values to newly written session JSONL events. A durable counter guarantees uniqueness across primary and child sessions sharing a storage root, including concurrent writers and restarts. IDs remain storage-only; existing history stays readable, compaction preserves retained IDs, and rewind copies receive fresh IDs.
