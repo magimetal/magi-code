@@ -99,7 +99,11 @@ Session time includes foreground provider waits, tools, retries, Bash Mode, manu
 
 The context bar measures the primary agent's estimated input against its window; `|` marks automatic compaction. It is not an exact countdown. Disabled compaction shows `Auto off`; unknown context shows a placeholder. Narrow layouts omit the bar before clipping text.
 
-With a Codex login, the top-right indicator shows percentage **used**, even when another provider is active. Pro prefers the weekly window; other plans prefer five hours. A missing preferred window falls back to an available one. Background refresh runs at most every five minutes during or shortly after agent work. `/usage` requests fresh data. Keyboard and mouse activity alone do not refresh quota. Failed auth reads hide the indicator.
+The prompt border shows Claude and Codex subscription usage whenever their accounts are connected, regardless of the selected provider or model. Both indicators show percentage **used**. Connected accounts without quota data show `usage unavailable` instead of disappearing.
+
+Claude prefers the five-hour window, falling back to the weekly window. Codex Pro prefers the weekly window; other plans prefer five hours. A missing preferred Codex window falls back to an available one. Claude's five-hour window and Codex's windows show a reset countdown when available.
+
+Background refresh runs at most every five minutes during or shortly after agent work. Missing quota data also retries while idle; failed Claude loads retry after 60 seconds. `/usage` requests fresh data. Keyboard and mouse activity alone do not refresh known quota. Failed Codex auth reads hide its indicator; Claude hides its indicator after three consecutive failed status probes.
 
 Tool cards show status and bounded, sanitized summaries. Write/edit cards update in place; a successful `hash_edit` previews at most four changed lines. Use activity detail for captured output and metadata.
 

@@ -64,7 +64,8 @@ impl CodexQuotaRefresh {
             && self
                 .last_attempt
                 .is_none_or(|last| now.duration_since(last) >= REFRESH_INTERVAL)
-            && activity.is_some_and(|last| now.duration_since(last) < REFRESH_INTERVAL)
+            && (self.usage.is_none()
+                || activity.is_some_and(|last| now.duration_since(last) < REFRESH_INTERVAL))
     }
 }
 
@@ -154,7 +155,6 @@ impl MissionControlApp {
             if check.account.is_none() {
                 self.codex_quota.last_attempt = None;
             }
-            state.codex_quota_label = None;
         }
         if let Some(attempted_at) = check.attempted_at {
             self.codex_quota.last_attempt = Some(attempted_at);
@@ -162,13 +162,18 @@ impl MissionControlApp {
         let has_result = check.result.is_some();
         if has_result || check.account.is_none() {
             self.codex_quota.usage = check.usage;
-            state.codex_quota_label = self
-                .codex_quota
-                .usage
-                .as_ref()
-                .and_then(|usage| codex_quota_label(usage, chrono::Utc::now()));
-            self.codex_quota.last_label_update = Some(Instant::now());
         }
+        state.codex_quota_label = self
+            .codex_quota
+            .usage
+            .as_ref()
+            .and_then(|usage| codex_quota_label(usage, chrono::Utc::now()))
+            .or_else(|| {
+                self.codex_quota
+                    .account
+                    .map(|_| "Codex usage unavailable".to_owned())
+            });
+        self.codex_quota.last_label_update = Some(Instant::now());
         if let Some(result) = check.result
             && self.codex_quota.modal_requested
         {

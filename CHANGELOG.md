@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep connected Claude and Codex subscription indicators visible in the prompt border regardless of the selected provider or model. Show `usage unavailable` when quota data is missing, and retry missing Codex quota while idle.
+
 ## [0.97.4] - 2026-10-15
 
 ### Changed
