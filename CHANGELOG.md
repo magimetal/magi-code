@@ -10,6 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Separate the Session Files legend from its contents with a blank line and frame loaded skills in a light border with the load-count heading in the top edge. Preserve scrolling through skills and files.
 - Replace `tiktoken-rs` with pure-Rust `bpe-openai` for supported OpenAI token counts, preserving model routing and request accounting without adding a native compiler requirement. Standalone benchmarks measured about 2.1× faster o200k counting and 3.4–3.6× faster cl100k counting, with faster initialization and higher peak memory. Anthropic estimates remain unchanged.
+- Upgrade ast-grep to 0.51 and tree-sitter to 0.27, replacing the abandoned YAML parser with `serde-saphyr`. Raise the minimum Rust version to 1.90.
 
 ### Fixed
 

@@ -2,7 +2,7 @@
 name = "magi-code"
 version = "0.97.4"
 edition = "2024"
-rust-version = "1.88.0"
+rust-version = "1.90.0"
 description = "Repository-aware CLI coding agent for terminal work"
 license-file = "LICENSE"
 repository = "https://github.com/magimetal/magi-code"
@@ -27,10 +27,10 @@ path = "src/bin/magi-code.rs"
 # there is measured packaging value and a maintained feature-matrix verification path.
 anyhow = "1.0"
 arboard = { version = "=3.6.1", default-features = false, features = ["image-data", "wayland-data-control"] }
-# 0.44 declares Rust 1.85 and shares our tree-sitter 0.26 runtime.
-ast-grep-core = "=0.44.0"
-ast-grep-language = "=0.44.0"
-ast-grep-outline = "=0.44.0"
+# Keep ast-grep crates aligned with the shared tree-sitter 0.27 runtime.
+ast-grep-core = "=0.51.0"
+ast-grep-language = "=0.51.0"
+ast-grep-outline = "=0.51.0"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.5", features = ["derive"] }
@@ -71,7 +71,7 @@ unicode-width = "0.2"
 unicode-segmentation = "1.12"
 uuid = { version = "1.8", features = ["v4", "serde"] }
 ignore = "0.4"
-tree-sitter = "0.26"
+tree-sitter = "0.27"
 tree-sitter-go = "0.25"
 tree-sitter-javascript = "0.25"
 tree-sitter-python = "0.25"

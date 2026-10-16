@@ -4,7 +4,7 @@
 
 ## Install and start
 
-You need [Rust 1.88.0+ with Cargo](https://rustup.rs/), network access for live provider calls, and a configured provider.
+You need [Rust 1.90.0+ with Cargo](https://rustup.rs/), network access for live provider calls, and a configured provider.
 
 ```sh
 rustc --version

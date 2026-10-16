@@ -53,8 +53,8 @@ highlight = "all"
 # fail CI until reviewed.
 skip = [
   { name = "base64", version = "=0.23.1" }, # bpe-openai/bpe build their embedded dictionaries with 0.23; application and HTTP dependencies use 0.22.
-  { name = "bit-set", version = "=0.10.0" }, # ast-grep-core 0.44 uses 0.10; existing regex/proptest dependencies require 0.8.
-  { name = "bit-vec", version = "=0.9.1" }, # ast-grep-core's bit-set 0.10 uses 0.9; existing bit-set/proptest dependencies require 0.8.
+  { name = "bit-set", version = "=0.11.1" }, # ast-grep 0.51 uses 0.11; dom_query and fancy-regex still require 0.8.
+  { name = "bit-vec", version = "=0.10.1" }, # ast-grep's bit-set 0.11 uses 0.10; existing bit-set 0.8 uses bit-vec 0.8.
   { name = "cssparser", version = "=0.36.0" }, # lol_html/selectors 0.37 trail dom_query's cssparser 0.37 line.
   { name = "cssparser-macros", version = "=0.6.1" }, # cssparser 0.36 carries macros 0.6 alongside cssparser 0.37's macros 0.7.
   { name = "fancy-regex", version = "=0.16.2" }, # syntect 5.3.0 trails jsonschema 0.46's fancy-regex 0.18 line.
