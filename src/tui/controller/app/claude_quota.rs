@@ -101,7 +101,8 @@ impl MissionControlApp {
             state.claude_quota_label = quota
                 .usage
                 .as_ref()
-                .and_then(|usage| quota_label(usage, chrono::Utc::now()));
+                .and_then(|usage| quota_label(usage, chrono::Utc::now()))
+                .or_else(|| quota.account.map(|_| "Claude usage unavailable".to_owned()));
             quota.last_label_update = Some(now);
             changed = old_label != state.claude_quota_label;
         }

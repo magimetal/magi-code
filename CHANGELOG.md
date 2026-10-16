@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Separate the Session Files legend from its contents with a blank line and frame loaded skills in a light border with the load-count heading in the top edge. Preserve scrolling through skills and files.
 
+### Fixed
+
+- Keep connected Claude and Codex subscription indicators visible in the prompt border regardless of the selected provider or model. Show `usage unavailable` when quota data is missing, and retry missing Codex quota while idle.
+
 ## [0.97.4] - 2026-10-15
 
 ### Changed
@@ -20,6 +24,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Interrupt expensive Code Mode regular expressions on timeout or cancellation, avoid uncharged native copies of JavaScript error stacks, and suppress batching hints when Code Mode is unavailable.
+- Update Rustls to address TLS session-secret exposure, ECH rejection, certificate decompression, and key-exchange downgrade advisories.
 - Keep website text readable across all bundled themes while preserving the terminal previews' source palettes. Balance the six homepage chapter links and let inline code wrap with surrounding prose.
 - Keep preview panel controls and tab labels visible with enlarged text, restore keyboard focus when panels close, and support keyboard scrolling in Changes previews.
 - Give documentation copy buttons clear space and larger targets, announce successful copies, and explain manual copying when clipboard access fails.

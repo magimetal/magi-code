@@ -874,11 +874,14 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
                     &call,
                     &tool_result,
                 )?;
-                let nudge = run.tools.and_then(|tools| {
-                    run.turn_state
-                        .direct_tool_usage
-                        .observe(&tools.code_mode, &provider_result)
-                });
+                let nudge = run
+                    .tools
+                    .filter(|tools| crate::code_mode::catalog::code_mode_available(tools))
+                    .and_then(|tools| {
+                        run.turn_state
+                            .direct_tool_usage
+                            .observe(&tools.code_mode, &provider_result)
+                    });
                 run.turn_state.append_tool_result(provider_result);
 
                 run.turn_state

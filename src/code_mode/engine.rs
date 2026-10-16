@@ -436,8 +436,9 @@ fn user_script_error_location<'js>(
     exception: &JsValue<'js>,
 ) -> Option<(usize, usize)> {
     let stack = own_data_property_string(own_property, exception, "stack")?
-        .to_string()
+        .to_cstring()
         .ok()?;
+    let stack = checked_utf8(&stack).ok()?;
     let (_, frame) = stack.split_once("eval_script:")?;
     let mut parts = frame.splitn(3, ':');
     let line: usize = parts.next()?.parse().ok()?;
@@ -451,7 +452,7 @@ fn user_script_error_location<'js>(
 
 fn checked_utf8<'a>(text: &'a rquickjs::CString<'_>) -> anyhow::Result<&'a str> {
     // QuickJS preserves unmatched UTF-16 surrogates in C strings. Do not use
-    // rquickjs 0.9's unchecked CString::as_str on script-controlled input.
+    // rquickjs's unchecked CString::as_str on script-controlled input.
     // SAFETY: CString owns a live allocation of len bytes until the borrow ends.
     let bytes = unsafe { std::slice::from_raw_parts(text.as_ptr().cast::<u8>(), text.len()) };
     Ok(std::str::from_utf8(bytes)?)
