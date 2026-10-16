@@ -7,6 +7,7 @@ use super::read::validate_session_id;
 
 pub(crate) const SESSION_ROOT_MODE: u32 = 0o700;
 pub(crate) const SESSION_FILE_MODE: u32 = 0o600;
+pub(super) const EVENT_ID_SEQUENCE_FILE: &str = "event-id-sequence";
 
 #[cfg(unix)]
 fn effective_user_id() -> libc::uid_t {
@@ -359,11 +360,13 @@ fn read_legacy_entries(root: &Path) -> io::Result<Vec<(String, PathBuf)>> {
 fn validate_legacy_file(path: &Path) -> Result<(), ()> {
     use std::os::unix::fs::MetadataExt;
     let name = path.file_name().and_then(|name| name.to_str()).ok_or(())?;
-    let id = name
-        .strip_suffix(".metadata.json")
-        .or_else(|| name.strip_suffix(".jsonl"))
-        .ok_or(())?;
-    validate_session_id(id.to_string()).map_err(|_| ())?;
+    if name != EVENT_ID_SEQUENCE_FILE {
+        let id = name
+            .strip_suffix(".metadata.json")
+            .or_else(|| name.strip_suffix(".jsonl"))
+            .ok_or(())?;
+        validate_session_id(id.to_string()).map_err(|_| ())?;
+    }
     let metadata = fs::symlink_metadata(path).map_err(|_| ())?;
     if metadata.file_type().is_symlink()
         || !metadata.file_type().is_file()

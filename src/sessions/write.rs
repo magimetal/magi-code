@@ -390,6 +390,7 @@ fn rotate_session_history_with_injected_failure(
         remove_validated_rotation_temp(&archive_temp);
         return Err(error.into());
     }
+    assign_event_ids(parent, std::slice::from_mut(&mut checkpoint))?;
     let checkpoint_line = serialize_session_event_line(&checkpoint)?;
     let temporary = parent.join(format!(
         ".{}.jsonl.compact-{}-{}",
@@ -714,6 +715,48 @@ impl DurableSessionWriter for fs::File {
     }
 }
 
+/// Reserve IDs durably before publishing events. Failed appends leave gaps, never reused IDs.
+fn assign_event_ids(root: &Path, events: &mut [SessionEvent]) -> anyhow::Result<()> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    // Child sessions share their parent's sequence, including concurrent child writers.
+    let root = if root.file_name().is_some_and(|name| name == "subagents") {
+        root.parent()
+            .ok_or_else(|| anyhow::anyhow!("subagent session root has no parent"))?
+    } else {
+        root
+    };
+    super::store::prepare_session_root(root)?;
+    let path = root.join(super::store::EVENT_ID_SEQUENCE_FILE);
+    let _guard = CrossProcessFileLock::acquire(&path)?;
+    let previous =
+        match super::store::open_existing_named(root, super::store::EVENT_ID_SEQUENCE_FILE)? {
+            Some(file) => {
+                let bytes = crate::persistence::read_regular_file_bounded(&file, 20)?;
+                std::str::from_utf8(&bytes)
+                    .context("session event ID sequence is not UTF-8")?
+                    .parse::<u64>()
+                    .context("session event ID sequence is invalid")?
+            }
+            None => 0,
+        };
+    let count = u64::try_from(events.len()).context("too many session events")?;
+    let last = previous
+        .checked_add(count)
+        .ok_or_else(|| anyhow::anyhow!("session event ID sequence is exhausted"))?;
+    crate::persistence::atomic_write_with_permissions(
+        &path,
+        last.to_string().as_bytes(),
+        Some(super::store::SESSION_FILE_MODE),
+    )?;
+    for (event, id) in events.iter_mut().zip((previous + 1)..=last) {
+        // Appending a copied event (for example, a rewind fork) creates a new identity.
+        event.event_id = Some(format!("{id:x}"));
+    }
+    Ok(())
+}
+
 fn serialize_session_event_line(event: &SessionEvent) -> anyhow::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(event).context("failed to serialize session event")?;
     line.push(b'\n');
@@ -833,7 +876,6 @@ impl Session {
         super::store::prepare_session_root(parent).map_err(|error| not_written(&error))?;
         self.ensure_active_lease()
             .map_err(|error| not_written(&error))?;
-        let mut line = Vec::new();
         for event in &mut events {
             validate_session_id(event.session_id.clone()).map_err(|error| not_written(&error))?;
             if event.session_id != self.id {
@@ -842,6 +884,10 @@ impl Session {
                 ));
             }
             event.payload = redact_json_value(std::mem::take(&mut event.payload));
+        }
+        assign_event_ids(parent, &mut events).map_err(|error| not_written(&error))?;
+        let mut line = Vec::new();
+        for event in &events {
             line.extend(serialize_session_event_line(event).map_err(|error| not_written(&error))?);
         }
         let append_lock = session_append_lock(&self.path).map_err(|error| not_written(&error))?;

@@ -10,6 +10,10 @@ Use `magi-code --continue` for the latest eligible session, `--resume <SESSION_I
 
 Sessions are JSONL files under `~/.magi-code/sessions`. They store prompts, responses, diagnostics, tool calls/results, context/cache events, rewind events, and subagent summaries. Slash-command errors become diagnostics when a session is active.
 
+Every newly written event has a top-level `event_id`: a lowercase hexadecimal string of at most 16 characters. A durable counter in `sessions/event-id-sequence` guarantees uniqueness across primary and child sessions sharing that storage root, including concurrent processes and restarts. IDs are reserved before event writes; failed writes can leave gaps. Counter corruption or exhaustion blocks writes rather than reusing IDs. Preserve the counter when moving or backing up the session store; deleting or rolling it back invalidates the uniqueness guarantee. Independent stores do not share an ID namespace.
+
+Event IDs are storage metadata, not UI or provider content. Compaction preserves existing IDs in archives and retained events; its new checkpoint receives a fresh ID. Rewind forks assign fresh IDs to copied events. Existing records without IDs remain readable and are not rewritten.
+
 Provider requests replay the ordered conversation until a valid compaction checkpoint. User turns, assistant text, provider response items, tool calls, and results remain distinct. Failed or cancelled partial assistant text remains provider-visible. Replay includes all entries, but historical tool outputs over 24,000 characters keep only their first and last 6,000 characters with omission markers. Failed-turn recovery may use bounded summaries instead of exact structured replay. Raw durable history remains unchanged.
 
 Local-only events (`hook_diagnostic`, `hook_lifecycle`, `context_cache`, `session_title`, and `diagnostic`) stay out of provider replay. Hook lifecycle records preserve sanitized start/success/failure history for local audit and TUI replay without rerunning hooks. They also stay out of recent-context helpers, budget accounting, and cache keys.

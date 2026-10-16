@@ -20,6 +20,7 @@ Durable JSONL events, bounded reads, metadata, scope, retention and export.
 ## Local contracts
 
 - Validate IDs before constructing paths; new sessions may lack JSONL until first append. Use `Session::append_with_outcome`; `append_owned_batch` owns validation, redaction, locking, writes, rollback and metadata. Distinguish rolled-back from uncertain outcomes.
+- Every newly appended event gets a hexadecimal `event_id` from the durable root `event-id-sequence`, shared by primary and child sessions. Reserve IDs before JSONL writes; never reset or prune the sequence. Rewind copies get fresh IDs; compaction archives and retained suffixes keep theirs. Readers accept legacy records without IDs. IDs stay out of UI/provider projections.
 - Metadata validates session ID/schema/file length/modification time; stale sidecars rebuild from JSONL. Read limits count original line bytes, tolerant errors expose line numbers/safe errors rather than malformed content, unknown kinds remain readable. Provider replay belongs to context.
 - Local-agent inventory stays read-only and bounded; no sidecar rebuild, retention or lease acquisition. Held-file opens use `O_NONBLOCK` before regular-file validation so FIFOs cannot stall admission.
 - Chat projection reconciles final/chunk output before redaction/chunking, excludes internal prompts/private provider records and summarizes tools without raw bodies. Snapshot IDs are revision-scoped; mutation invalidates wire pages. This is separate from TUI state and provider replay.

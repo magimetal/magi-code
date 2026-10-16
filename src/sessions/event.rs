@@ -246,6 +246,8 @@ impl TurnStatusPayload {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct SessionEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) event_id: Option<String>,
     pub(crate) event_type: String,
     pub(crate) timestamp: DateTime<Utc>,
     pub(crate) session_id: String,
@@ -264,6 +266,7 @@ impl SessionEvent {
         payload: Value,
     ) -> Self {
         Self {
+            event_id: None,
             event_type: event_type.into(),
             timestamp: Utc::now(),
             session_id,
