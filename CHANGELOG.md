@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Separate the Session Files legend from its contents with a blank line and frame loaded skills in a light border with the load-count heading in the top edge. Preserve scrolling through skills and files.
+
 ## [0.97.4] - 2026-10-15
 
 ### Changed

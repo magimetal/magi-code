@@ -104,12 +104,8 @@ pub(crate) fn key_viewports(
         activity_tree: activity_tree_viewport,
         detail: detail_viewport,
         summary: match state.top_modal() {
-            Some(state::ModalKind::SessionFiles) => layout
-                .detail
-                .map(|area| render::summary_section_body(area, true)),
-            _ => layout
-                .summary
-                .map(|area| render::summary_section_body(area, false)),
+            Some(state::ModalKind::SessionFiles) => layout.detail.map(render::summary_section_body),
+            _ => layout.summary.map(render::summary_section_body),
         },
         system_prompt: system_prompt_viewport,
         rewind_modal: render::rewind_modal_text_area(terminal_area).map(|area| {
