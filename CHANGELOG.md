@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.98.1] - 2026-10-17
+
 ### Added
 
 - Add opt-in Progressive Session Maintenance (PSM) with a Settings tab, event threshold, and summary model/reasoning selection. Background requests summarize full saved events into a separate `.psm.ndjson` file, link tool calls to their results, and retry failed batches without changing conversation context or compaction. Session exports and pruning include PSM files.
@@ -15,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Reorganize bundled tool and Code Mode guidance, mark Claude CLI tool restrictions as critical rules, and correct image-analysis prompt wording.
+- Add bullet markers to loaded skill entries in Session Files.
 
 ### Fixed
 
