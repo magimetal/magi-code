@@ -191,6 +191,10 @@ fn prepare_with_codex_auth<'config>(
         .with_thinking_levels(thinking_levels)
         .with_default_reasoning_summary(send_default_reasoning_summary)
         .with_context_budget(context_budget.clone());
+    let prompt_context = crate::agent::SessionPromptContext {
+        session_id: options.session.map(crate::sessions::Session::id),
+        cwd: options.cwd,
+    };
     let agent = AgentSession::new_with_prompt_dir_and_subagents(
         model.clone(),
         Some(&config.paths.prompts),
@@ -198,6 +202,7 @@ fn prepare_with_codex_auth<'config>(
         skills,
         None,
         code_mode_enabled,
+        prompt_context,
     )?
     .with_config(agent_config.clone())
     .with_completion_verification(settings.jev.completion_verification.clone())
@@ -215,6 +220,7 @@ fn prepare_with_codex_auth<'config>(
         skills,
         subagent_profiles_prompt.as_deref(),
         code_mode_enabled,
+        prompt_context,
     )?
     .with_config(agent_config)
     .with_completion_verification(settings.jev.completion_verification.clone())

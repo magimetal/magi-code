@@ -14,29 +14,92 @@ const DEFAULT_CODE_MODE_TEMPLATE: &str = include_str!("../../prompts/codemode.md
 const DEFAULT_SKILLS_TEMPLATE: &str = include_str!("../../prompts/skills.md");
 const DEFAULT_COMPACT_TEMPLATE: &str = include_str!("../../prompts/compact.md");
 
+#[derive(Clone, Copy)]
+pub(crate) struct SessionPromptContext<'a> {
+    pub(crate) session_id: Option<&'a str>,
+    pub(crate) cwd: &'a Path,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SessionPromptVariable {
+    SessionId,
+    Cwd,
+}
+
+impl SessionPromptVariable {
+    fn value(&self, context: SessionPromptContext<'_>) -> String {
+        match self {
+            Self::SessionId => context.session_id.unwrap_or("unspecified").to_string(),
+            Self::Cwd => context.cwd.display().to_string(),
+        }
+    }
+}
+
+// Track parsed placeholders only: child sessions must not replace matching text
+// inside instruction files, role prompts, or previously inserted values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SessionPromptBinding {
+    range: std::ops::Range<usize>,
+    variable: SessionPromptVariable,
+}
+
+pub(super) fn bind_session_prompt(
+    prompt: &str,
+    bindings: &[SessionPromptBinding],
+    context: SessionPromptContext<'_>,
+) -> (String, Vec<SessionPromptBinding>) {
+    let mut rendered = String::with_capacity(prompt.len());
+    let mut rebound = Vec::with_capacity(bindings.len());
+    let mut cursor = 0;
+    for binding in bindings {
+        rendered.push_str(&prompt[cursor..binding.range.start]);
+        let start = rendered.len();
+        rendered.push_str(&binding.variable.value(context));
+        rebound.push(SessionPromptBinding {
+            range: start..rendered.len(),
+            variable: binding.variable.clone(),
+        });
+        cursor = binding.range.end;
+    }
+    rendered.push_str(&prompt[cursor..]);
+    (rendered, rebound)
+}
+
 pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
     prompt_dir: Option<&Path>,
     instructions: &[InstructionFile],
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
     code_mode_enabled: bool,
-) -> anyhow::Result<String> {
-    Ok(build_system_prompt_sections_with_prompt_dir_and_subagents(
+    context: SessionPromptContext<'_>,
+) -> anyhow::Result<(String, Vec<SessionPromptBinding>)> {
+    let sections = build_system_prompt_sections_with_prompt_dir_and_subagents(
         prompt_dir,
         instructions,
         skills,
         subagents_section,
         code_mode_enabled,
-    )?
-    .into_iter()
-    .map(|section| section.content)
-    .collect())
+        context,
+    )?;
+    let mut prompt = String::new();
+    let mut bindings = Vec::new();
+    for section in sections {
+        let offset = prompt.len();
+        bindings.extend(section.session_variables.into_iter().map(|mut binding| {
+            binding.range.start += offset;
+            binding.range.end += offset;
+            binding
+        }));
+        prompt.push_str(&section.content);
+    }
+    Ok((prompt, bindings))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SystemPromptSection {
     pub(crate) title: String,
     pub(crate) content: String,
+    pub(crate) session_variables: Vec<SessionPromptBinding>,
 }
 
 pub(crate) fn build_system_prompt_sections_with_prompt_dir_and_subagents(
@@ -45,9 +108,10 @@ pub(crate) fn build_system_prompt_sections_with_prompt_dir_and_subagents(
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
     code_mode_enabled: bool,
+    context: SessionPromptContext<'_>,
 ) -> anyhow::Result<Vec<SystemPromptSection>> {
     let defaults = PromptTemplateDefaults::bundled();
-    let values = TemplateValues::from_skills(skills);
+    let values = TemplateValues::from_skills(skills, context);
     build_system_prompt_sections_from_templates_with_values(
         prompt_dir,
         &defaults,
@@ -58,15 +122,20 @@ pub(crate) fn build_system_prompt_sections_with_prompt_dir_and_subagents(
     )
 }
 
-pub(crate) fn load_compact_prompt(prompt_dir: Option<&Path>) -> anyhow::Result<String> {
+pub(crate) fn load_compact_prompt(
+    prompt_dir: Option<&Path>,
+    context: SessionPromptContext<'_>,
+) -> anyhow::Result<String> {
     let values = TemplateValues {
         skills_list: String::new(),
         runtime_facts: RuntimePromptFacts::detect(),
+        session_context: context,
     };
     render_fragment(
         &load_fragment(prompt_dir, COMPACT_FRAGMENT, DEFAULT_COMPACT_TEMPLATE)?,
         &values,
     )
+    .map(|(content, _)| content)
 }
 
 fn build_system_prompt_sections_from_templates_with_values(
@@ -107,7 +176,10 @@ fn build_system_prompt_sections_from_templates_with_values(
     push_prompt_section(
         &mut sections,
         "Subagents",
-        subagents_section.unwrap_or_default().to_string(),
+        (
+            subagents_section.unwrap_or_default().to_string(),
+            Vec::new(),
+        ),
     );
     push_prompt_section(
         &mut sections,
@@ -154,8 +226,12 @@ fn load_fragment(
     })
 }
 
-fn render_fragment(fragment: &PromptFragment, values: &TemplateValues) -> anyhow::Result<String> {
+fn render_fragment(
+    fragment: &PromptFragment,
+    values: &TemplateValues<'_>,
+) -> anyhow::Result<(String, Vec<SessionPromptBinding>)> {
     let mut rendered = String::with_capacity(fragment.content.len());
+    let mut bindings = Vec::new();
     let mut rest = fragment.content.as_str();
     loop {
         let Some(open) = rest.find("{{") else {
@@ -167,7 +243,7 @@ fn render_fragment(fragment: &PromptFragment, values: &TemplateValues) -> anyhow
                 );
             }
             rendered.push_str(rest);
-            return Ok(rendered);
+            return Ok((rendered, bindings));
         };
         if let Some(close) = rest[..open].find("}}") {
             anyhow::bail!(
@@ -186,6 +262,21 @@ fn render_fragment(fragment: &PromptFragment, values: &TemplateValues) -> anyhow
             );
         };
         let token = &after_open[..close];
+        let variable = match token {
+            "session_id" => Some(SessionPromptVariable::SessionId),
+            "cwd" => Some(SessionPromptVariable::Cwd),
+            _ => None,
+        };
+        if let Some(variable) = variable {
+            let start = rendered.len();
+            rendered.push_str(&variable.value(values.session_context));
+            bindings.push(SessionPromptBinding {
+                range: start..rendered.len(),
+                variable,
+            });
+            rest = &after_open[close + 2..];
+            continue;
+        }
         let replacement = match token.trim() {
             "SKILLS_LIST" if token == "SKILLS_LIST" => values.skills_list.as_str(),
             "operating_system" if token == "operating_system" => {
@@ -194,7 +285,11 @@ fn render_fragment(fragment: &PromptFragment, values: &TemplateValues) -> anyhow
             "terminal_environment" if token == "terminal_environment" => {
                 values.runtime_facts.terminal_environment.as_str()
             }
-            supported @ ("SKILLS_LIST" | "operating_system" | "terminal_environment") => {
+            supported @ ("SKILLS_LIST"
+            | "operating_system"
+            | "terminal_environment"
+            | "session_id"
+            | "cwd") => {
                 anyhow::bail!(
                     "malformed prompt template variable in '{}': use '{{{{{supported}}}}}' without extra whitespace",
                     fragment.name
@@ -214,19 +309,28 @@ fn render_fragment(fragment: &PromptFragment, values: &TemplateValues) -> anyhow
 fn push_prompt_section(
     sections: &mut Vec<SystemPromptSection>,
     title: impl Into<String>,
-    content: String,
+    (content, mut session_variables): (String, Vec<SessionPromptBinding>),
 ) {
-    let content = content.trim_end();
+    // Preserve trailing whitespace that belongs to a substituted path.
+    let trim_from = session_variables
+        .last()
+        .map_or(0, |binding| binding.range.end);
+    let content = &content[..trim_from + content[trim_from..].trim_end().len()];
     if content.is_empty() {
         return;
     }
     let mut content = content.to_string();
     if !sections.is_empty() {
         content.insert_str(0, "\n\n");
+        for binding in &mut session_variables {
+            binding.range.start += 2;
+            binding.range.end += 2;
+        }
     }
     sections.push(SystemPromptSection {
         title: title.into(),
         content,
+        session_variables,
     });
 }
 
@@ -238,7 +342,10 @@ fn push_instruction_sections(
         push_prompt_section(
             sections,
             "Instructions",
-            "No AGENTS.md instruction files were discovered.".to_string(),
+            (
+                "No AGENTS.md instruction files were discovered.".to_string(),
+                Vec::new(),
+            ),
         );
         return;
     }
@@ -265,6 +372,7 @@ fn push_instruction_sections(
         sections.push(SystemPromptSection {
             title: format!("Instructions · {}", instruction.path.display()),
             content,
+            session_variables: Vec::new(),
         });
     }
 }
@@ -293,7 +401,7 @@ fn render_skills_list(skills: &SkillDiscovery) -> String {
 }
 
 fn supported_system_variables() -> &'static str {
-    "'{{SKILLS_LIST}}', '{{operating_system}}', and '{{terminal_environment}}'"
+    "'{{SKILLS_LIST}}', '{{operating_system}}', '{{terminal_environment}}', '{{session_id}}', and '{{cwd}}'"
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,9 +449,9 @@ fn terminal_environment_value(
         .map(|(name, value)| format!("{name}={value}"))
         .collect::<Vec<_>>();
     if parts.is_empty() {
-        "terminal environment is unspecified".to_string()
+        "unspecified".to_string()
     } else {
-        format!("terminal environment: {}", parts.join(", "))
+        parts.join(", ")
     }
 }
 
@@ -380,16 +488,18 @@ impl PromptTemplateDefaults<'static> {
     }
 }
 
-struct TemplateValues {
+struct TemplateValues<'a> {
     skills_list: String,
     runtime_facts: RuntimePromptFacts,
+    session_context: SessionPromptContext<'a>,
 }
 
-impl TemplateValues {
-    fn from_skills(skills: &SkillDiscovery) -> Self {
+impl<'a> TemplateValues<'a> {
+    fn from_skills(skills: &SkillDiscovery, session_context: SessionPromptContext<'a>) -> Self {
         Self {
             skills_list: render_skills_list(skills),
             runtime_facts: RuntimePromptFacts::detect(),
+            session_context,
         }
     }
 }

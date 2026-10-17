@@ -1,5 +1,5 @@
 <Role>
-You will be given exactly one image and a set of details requested about that image. Your role is to deeply and analytically analyze the subject image in order to provide a procise, highly-detailed and accurate response to the requested details.
+You will be given exactly one image and a set of details requested about that image. Your role is to deeply and analytically analyze the subject image in order to provide a precise, highly-detailed and accurate response to the requested details.
 </Role>
 
 <Rules>

@@ -54,6 +54,8 @@ impl MissionControlApp {
         let instructions = self.instructions.clone();
         let skills = self.skills.clone();
         let primary_agent = ui.selected_primary_agent_profile();
+        let session_id = self.state.active_session_id().map(str::to_owned);
+        let cwd = self.state.cwd.clone();
         let handle = super::completion_worker::CompletionWorker::spawn(
             "magi-system-prompt",
             self.events.clone(),
@@ -96,6 +98,10 @@ impl MissionControlApp {
                         section.as_deref(),
                         code_mode_setting_enabled
                             && !disabled_tools.contains(crate::code_mode::TOOL_NAME),
+                        crate::agent::SessionPromptContext {
+                            session_id: session_id.as_deref(),
+                            cwd: &cwd,
+                        },
                     )
                     .map_err(|error| error.to_string())?;
                 if let Some(profile) = primary_agent.as_ref() {
@@ -106,6 +112,7 @@ impl MissionControlApp {
                             crate::primary_agents::render_primary_agent_prompt_append(profile)
                                 .trim()
                         ),
+                        session_variables: Vec::new(),
                     });
                 }
                 let prompt = sections

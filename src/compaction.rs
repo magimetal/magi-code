@@ -192,6 +192,7 @@ fn compact_session_with_provider_and_timeout(
         run.model,
         run.custom_instructions,
         run.additional_instructions,
+        run.cwd,
     )?
     .with_text_verbosity(run.text_verbosity);
     if let Some(timeout) = semantic_progress_timeout {
@@ -263,8 +264,15 @@ pub(crate) fn build_compaction_request_from_events(
     model: &str,
     custom_instructions: Option<&str>,
     additional_instructions: Option<&str>,
+    cwd: &Path,
 ) -> anyhow::Result<ProviderRequest> {
-    let prompt = load_compact_prompt(Some(&paths.prompts))?;
+    let prompt = load_compact_prompt(
+        Some(&paths.prompts),
+        crate::agent::SessionPromptContext {
+            session_id: Some(session_id),
+            cwd,
+        },
+    )?;
     let replay = build_conversation_replay_from_events(session_id, events);
     let mut conversation = Vec::with_capacity(replay.items.len() + 2);
     conversation.push(ProviderConversationItem::Message(ChatMessage::system(

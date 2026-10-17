@@ -5,6 +5,7 @@ pub struct AgentSession {
     pub(super) provider_id: String,
     pub(super) model: String,
     pub(super) system_prompt: String,
+    session_prompt_bindings: Vec<prompt::SessionPromptBinding>,
     pub(super) context_budget: ContextBudget,
     pub(super) thinking_level: crate::thinking::ThinkingLevel,
     pub(super) text_verbosity: Option<TextVerbosity>,
@@ -23,6 +24,7 @@ impl Clone for AgentSession {
             provider_id: self.provider_id.clone(),
             model: self.model.clone(),
             system_prompt: self.system_prompt.clone(),
+            session_prompt_bindings: self.session_prompt_bindings.clone(),
             context_budget: self.context_budget.clone(),
             thinking_level: self.thinking_level,
             text_verbosity: self.text_verbosity,
@@ -44,6 +46,7 @@ impl PartialEq for AgentSession {
         self.provider_id == other.provider_id
             && self.model == other.model
             && self.system_prompt == other.system_prompt
+            && self.session_prompt_bindings == other.session_prompt_bindings
             && self.context_budget == other.context_budget
             && self.thinking_level == other.thinking_level
             && self.text_verbosity == other.text_verbosity
@@ -128,18 +131,20 @@ impl AgentSession {
         skills: &SkillDiscovery,
         subagents_section: Option<&str>,
         code_mode_enabled: bool,
+        context: SessionPromptContext<'_>,
     ) -> anyhow::Result<Self> {
-        let system_prompt = build_system_prompt_with_prompt_dir_and_subagents(
+        let (system_prompt, bindings) = build_system_prompt_with_prompt_dir_and_subagents(
             prompt_dir,
             instructions,
             skills,
             subagents_section,
             code_mode_enabled,
+            context,
         )?;
-        Ok(Self::from_system_prompt(
-            system_prompt,
-            AgentSessionConfig::for_model(model),
-        ))
+        let mut agent =
+            Self::from_system_prompt(system_prompt, AgentSessionConfig::for_model(model));
+        agent.session_prompt_bindings = bindings;
+        Ok(agent)
     }
 
     pub(super) fn from_system_prompt(system_prompt: String, config: AgentSessionConfig) -> Self {
@@ -147,6 +152,7 @@ impl AgentSession {
             provider_id: config.provider_id,
             model: config.model,
             system_prompt,
+            session_prompt_bindings: Vec::new(),
             context_budget: config.context_budget,
             thinking_level: config.thinking_level,
             text_verbosity: config.text_verbosity,
@@ -158,6 +164,15 @@ impl AgentSession {
             show_jev_debug_messages: false,
             skill_suggestion: None,
         }
+    }
+
+    pub(crate) fn with_session_prompt_context(mut self, context: SessionPromptContext<'_>) -> Self {
+        (self.system_prompt, self.session_prompt_bindings) = prompt::bind_session_prompt(
+            &self.system_prompt,
+            &self.session_prompt_bindings,
+            context,
+        );
+        self
     }
 
     pub(crate) fn with_reasoning_updates(mut self, enabled: bool) -> Self {

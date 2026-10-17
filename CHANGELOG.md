@@ -10,10 +10,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Add opt-in Progressive Session Maintenance (PSM) with a Settings tab, event threshold, and summary model/reasoning selection. Background requests summarize full saved events into a separate `.psm.ndjson` file, link tool calls to their results, and retry failed batches without changing conversation context or compaction. Session exports and pruning include PSM files.
 - Track PSM progress and failures in a separate `.psm.status.json` snapshot with model selection, timestamps, record counts, and redacted errors retained across retries.
+- Add `{{session_id}}` and `{{cwd}}` prompt variables, populated before provider requests. Child sessions use their own values; system-prompt previews and compaction prompts receive the current session context.
+
+### Changed
+
+- Reorganize bundled tool and Code Mode guidance, mark Claude CLI tool restrictions as critical rules, and correct image-analysis prompt wording.
+
+### Fixed
+
+- Return terminal indicators without a label from `{{terminal_environment}}`, avoiding a duplicate label in the system prompt. Use `unspecified` when no indicators are available.
 
 ### Documentation
 
 - Document PSM setup, provider costs, privacy, storage, limits, and supported session scope; regenerate website documentation.
+- Document session prompt variables and terminal-value formatting; regenerate website documentation.
 
 ## [0.98.0] - 2026-10-16
 

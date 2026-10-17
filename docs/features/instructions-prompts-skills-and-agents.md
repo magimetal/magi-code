@@ -39,11 +39,15 @@ Variables are exact and case-sensitive: use `{{operating_system}}`, not `{{ oper
 | Variable | Valid fragments | Value |
 | --- | --- | --- |
 | `{{operating_system}}` | `system.md`, `tools.md`, `codemode.md`, `skills.md`, `compact.md` | `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>`. |
-| `{{terminal_environment}}` | Same five fragments | Bounded summary of `TERM_PROGRAM`, `TERM`, and `COLORTERM`, or `terminal environment is unspecified`. |
+| `{{terminal_environment}}` | Same five fragments | Bounded, comma-separated `NAME=value` summary of `TERM_PROGRAM`, `TERM`, and `COLORTERM`, without a label, or `unspecified`. |
+| `{{session_id}}` | Same five fragments | Current durable session ID, or `unspecified` when no session exists. Child sessions use their own IDs. |
+| `{{cwd}}` | Same five fragments | Working directory supplied to the current run, without a label. Child sessions use their own working directories. |
 | `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `codemode.md`, `skills.md` | Enabled names as `- skill-name`, optionally followed by `: description` from trimmed non-empty frontmatter; `- none` if empty. |
 | `{{LIST_SUBAGENTS}}` | `subagents.md` only | Identity metadata, without profile prompt bodies. |
 
 `{{TOOLS_LIST}}` is unsupported and fails immediately. Runtime facts use bounded local checks, without provider/network calls, credential-file reads, or arbitrary environment variables.
+
+Session values are populated before the first provider request. `/system-prompt` uses the active session and working directory. Values remain fixed during a run; literal placeholder text inside inserted values or instruction files is not expanded again.
 
 Tool schema descriptions are defined in `src/tools/capability.rs` and compiled into the binary, not loaded from runtime `$MC_HOME` files. The normal `<Tools>` prompt supplies guidance without enumerating definitions.
 

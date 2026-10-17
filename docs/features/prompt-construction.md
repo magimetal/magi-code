@@ -58,12 +58,12 @@ Bundled defaults live in `prompts/`. User overrides live in `$MC_HOME/prompts/` 
 
 | Fragment | Role | Variables |
 | --- | --- | --- |
-| `system.md` | Core assistant identity, global behavior, bounded runtime facts. | `{{operating_system}}`, `{{terminal_environment}}` |
-| `tools.md` | General built-in tool-use guidance; it does not enumerate tool definitions. | runtime fact variables, `{{SKILLS_LIST}}` |
-| `codemode.md` | `code_mode` tool guidance; included only when `code_mode` is enabled. | runtime fact variables, `{{SKILLS_LIST}}` |
+| `system.md` | Core assistant identity, global behavior, bounded runtime facts and session context. | `{{operating_system}}`, `{{terminal_environment}}`, `{{session_id}}`, `{{cwd}}` |
+| `tools.md` | General built-in tool-use guidance; it does not enumerate tool definitions. | runtime fact and session variables, `{{SKILLS_LIST}}` |
+| `codemode.md` | `code_mode` tool guidance; included only when `code_mode` is enabled. | runtime fact and session variables, `{{SKILLS_LIST}}` |
 | `subagents.md` | Template for generated subagent identity metadata. | `{{LIST_SUBAGENTS}}` at generation site |
-| `skills.md` | Human-readable enabled skill list and skill-use rule. | `{{SKILLS_LIST}}` |
-| `compact.md` | `/compact` summary instruction prompt, not part of normal system prompt. | runtime fact variables |
+| `skills.md` | Human-readable enabled skill list and skill-use rule. | runtime fact and session variables, `{{SKILLS_LIST}}` |
+| `compact.md` | `/compact` summary instruction prompt, not part of normal system prompt. | runtime fact and session variables |
 
 `{{TOOLS_LIST}}` is unsupported. A custom prompt fragment containing it fails fast as an unsupported variable.
 
@@ -73,6 +73,13 @@ Runtime facts are local and bounded:
 
 - `{{operating_system}}`: friendly Rust target OS name.
 - `{{terminal_environment}}`: sanitized `TERM_PROGRAM`, `TERM`, and `COLORTERM` values only.
+
+Session context is supplied by the owning run before provider work starts:
+
+- `{{session_id}}`: current durable session ID, or `unspecified` without a session.
+- `{{cwd}}`: run working directory, not the process-wide working directory.
+
+Child sessions bind their own ID and working directory without re-expanding instruction text or other inserted values. `/system-prompt` previews use the active session and working directory.
 
 ## Dynamic `AGENTS.md` context
 

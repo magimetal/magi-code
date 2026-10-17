@@ -31,7 +31,7 @@ impl ChildRunSetup<'_> {
     /// child provider work starts.
     pub(super) fn prepare(&self) -> Result<PreparedChildRun, ChildSetupFailure> {
         let config = self.config;
-        let run = child_agent_for_task(self.task, self.cwd, config).map_err(|error| {
+        let mut run = child_agent_for_task(self.task, self.cwd, config).map_err(|error| {
             ChildSetupFailure {
                 error: error.to_string(),
                 session: None,
@@ -50,6 +50,12 @@ impl ChildRunSetup<'_> {
             ),
         });
         let session = self.open_linked_session()?;
+        run.agent = run
+            .agent
+            .with_session_prompt_context(crate::agent::SessionPromptContext {
+                session_id: session.as_ref().map(Session::id),
+                cwd: self.cwd,
+            });
         if let (Some(reporter), Some(session)) = (self.reporter, &session) {
             reporter.session(session.id().to_string(), session.path().to_path_buf());
             reporter.progress();

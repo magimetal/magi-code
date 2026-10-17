@@ -107,8 +107,8 @@ use std::{
 };
 
 pub(crate) use self::prompt::{
-    SystemPromptSection, build_system_prompt_sections_with_prompt_dir_and_subagents,
-    load_compact_prompt,
+    SessionPromptContext, SystemPromptSection,
+    build_system_prompt_sections_with_prompt_dir_and_subagents, load_compact_prompt,
 };
 
 struct InitialConversation {
