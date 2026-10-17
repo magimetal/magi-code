@@ -204,7 +204,7 @@ impl SessionFiles {
                 let skill =
                     crate::tui::activity::sanitize_and_bound_preview(skill).replace('\n', " ");
                 let count = references.get("").copied().unwrap_or_default();
-                let line = format!("{skill} ({count})");
+                let line = format!(" • {skill} ({count})");
                 let rows = std::iter::once(line).chain(
                     references
                         .iter()
