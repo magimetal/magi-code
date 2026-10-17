@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Replace `bpe-openai` with published `magi-tokenizer` 0.0.1 for supported Codex `o200k_base` token counts. Models requiring unsupported encodings, including `cl100k_base`, use the existing character-count fallback; offline tool-output measurement rejects them.
+
 ## [0.97.6] - 2026-10-16
 
 ### Added
