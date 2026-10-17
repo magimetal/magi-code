@@ -93,6 +93,11 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "sessions.titles.enabled",
     "sessions.titles.model",
     "sessions.titles.provider",
+    "sessions.psm.enabled",
+    "sessions.psm.event_threshold",
+    "sessions.psm.provider",
+    "sessions.psm.model",
+    "sessions.psm.reasoning",
 ];
 
 /// Global editing shows global values; project editing shows inherited effective values.

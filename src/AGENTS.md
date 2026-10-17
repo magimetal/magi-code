@@ -14,6 +14,7 @@
 | Provider credentials, readiness, login | `auth.rs`, `auth/{readiness,codex_oauth,login}.rs`; MCP login: `mcp/oauth.rs` |
 | Cargo update bounds and restart | `updates.rs`, `updates/`; idle handoff: `tui/controller/app/updates.rs` |
 | Title provider work and summary observer/log | `session_titles.rs`, `summarizer.rs`; durable titles: `sessions/`; summary display: `tui/state/summary.rs` |
+| Passive event-summary scheduling/provider work | `progressive_session_maintenance.rs`, `progressive_session_maintenance/generation.rs`; durable batches: `sessions/progressive_summaries.rs` |
 | Compaction generation/rotation | `compaction.rs` / `sessions/write.rs`; optional early timing: `agent/compaction_timing.rs` |
 | Review snapshots/comments | `diff_review.rs`, `diff_review/`; display: `tui/diff/` |
 | Hooks and post-edit diagnostics | `hooks.rs`, `hooks/`; `lsp.rs`, `lsp/` |

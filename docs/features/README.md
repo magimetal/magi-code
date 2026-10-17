@@ -36,6 +36,7 @@ This reference defines exact settings, limits, storage behavior, integration con
 - [Runtime theming](runtime-theming.md): choose colors and customize appearance.
 - [Sessions, context, and cache](sessions-context-cache.md): resume, compact, export, and clean up sessions.
 - [Session summarizer](session-summarizer.md): optional progress summaries, per-session controls, and provider settings.
+- [Progressive Session Maintenance](progressive-session-maintenance.md): opt-in background summaries of full saved events, separate from compaction.
 - [Instructions, prompts, skills, and agents](instructions-prompts-skills-and-agents.md): customize how the agent works.
 - [Parallel subagents](parallel-subagents.md): delegate work and configure agent profiles.
 

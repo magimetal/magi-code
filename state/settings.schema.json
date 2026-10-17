@@ -1233,6 +1233,45 @@
       },
       "additionalProperties": true
     },
+    "ProgressiveSessionMaintenanceSettings": {
+      "description": "Opt-in, passive session maintenance. It does not change conversation context.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "event_threshold": {
+          "type": "integer",
+          "format": "uint",
+          "default": 20,
+          "maximum": 1000,
+          "minimum": 1
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThinkingLevel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "PromptInjectionFailurePolicy": {
       "type": "string",
       "enum": [
@@ -1399,6 +1438,13 @@
     "SessionsSettingsSchema": {
       "type": "object",
       "properties": {
+        "psm": {
+          "$ref": "#/$defs/ProgressiveSessionMaintenanceSettings",
+          "default": {
+            "enabled": false,
+            "event_threshold": 20
+          }
+        },
         "retention_days": {
           "type": "integer",
           "format": "uint64",

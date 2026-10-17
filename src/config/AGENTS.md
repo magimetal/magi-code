@@ -9,7 +9,7 @@ Effective settings and storage paths; provider credentials belong to `../auth/`.
 | Effective resolution and selection | `../config.rs` |
 | Home/project paths and scoped JSON | `paths.rs`, `settings_storage.rs` |
 | Private settings modules/public reexports | `settings.rs` |
-| Models/defaults/validation/wire shape | `settings/{core,agent,providers,services,tools,validation,wire}.rs` |
+| Models/defaults/validation/wire shape | `settings/{core,agent,providers,services,tools,psm,validation,wire}.rs` |
 | Unknown-field-preserving writes and editor batches | `settings/{mutations,persistence,json,editor}.rs` |
 | MCP definitions and approvals | `settings/mcp.rs` |
 | Hooks/custom endpoints/release-note seen state | `hooks.rs`, `custom_provider_config.rs`, `release_notes.rs` |
@@ -22,6 +22,7 @@ Effective settings and storage paths; provider credentials belong to `../auth/`.
 - `settings.json` is non-secret. Readiness inspection must not unexpectedly refresh credentials. Mutation helpers preserve unknown JSON fields rather than reserialize typed settings over files.
 - `/settings` patches allowed changed paths into latest scoped JSON under locks, validating complete merged result. Image provider/model edits save together. Global editing excludes project overrides; project editing includes inherited values.
 - `agent.side.provider` and `agent.side.model` are both set or both unset and saved together. Unset inherits at side creation, not each turn; edits require restart and side reset does not reload settings.
+- `sessions.psm` defaults disabled with threshold 20 (1 through 1000). Provider/model must both be set or omitted; omitted selection/reasoning inherits the active conversation. PSM settings never alter compaction policy.
 - All providers share `agent.compaction.auto`, active-model inheritance, context reserve and prompt-border policy. Claude subscription only adds model-specific input ceilings from `providers.rs`; no separate compaction settings or required alternative model. Contract: `../../docs/features/sessions-context-cache.md`.
 - Model availability defaults off and uses scoped `providers.catalog.enabled` drafts; preserve explicit empty project lists, unknown catalog fields and enabled IDs missing from current catalog. Legacy `providers.catalog.disabled` is ignored, not migrated; startup selection and CLI `--model` remain independent.
 - `capabilities.tools.code_mode.disabled` is independent of direct exclusions. Nested Code Mode picker reuses tool modal with separate target; preserve scope and explicit empty project overrides.

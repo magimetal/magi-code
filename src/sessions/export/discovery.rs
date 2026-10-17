@@ -208,6 +208,14 @@ pub(super) fn collect_child(
         false,
         cancellation,
     )?;
+    add_optional_member(
+        manifest,
+        child_root,
+        &format!("{child_id}.psm.ndjson"),
+        format!("subagents/{child_id}.psm.ndjson"),
+        false,
+        cancellation,
+    )?;
     let history_children = collect_history(
         manifest,
         child_root,

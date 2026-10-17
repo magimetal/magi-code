@@ -5,6 +5,7 @@ const MODEL_PAIRS: &[(&str, &str)] = &[
     ("agent.summarizer.model", "agent.summarizer.provider"),
     ("agent.side.model", "agent.side.provider"),
     ("sessions.titles.model", "sessions.titles.provider"),
+    ("sessions.psm.model", "sessions.psm.provider"),
     (
         "capabilities.tools.view_image.vision_model.model",
         "capabilities.tools.view_image.vision_model.provider",

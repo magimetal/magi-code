@@ -64,6 +64,48 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         }};
     }
     field!(
+        6,
+        "sessions.psm.enabled",
+        "Enable Progressive Session Maintenance",
+        Boolean,
+        s.psm.enabled,
+        "Opt in to passive background summaries. Does not replace compaction or change model context. Requires restart.",
+        "Progressive Session Maintenance"
+    );
+    field!(
+        6,
+        "sessions.psm.event_threshold",
+        "Summarize every N events",
+        Number,
+        s.psm.event_threshold,
+        "1–1000 tracked events, or at turn end. Failed batches retry at the next trigger.",
+        subheading: "Progressive Event Summaries"
+    );
+    field!(
+        6,
+        "sessions.psm.model",
+        "PSM Summary Model",
+        Model,
+        s.psm.model,
+        "Choose an enabled model, or use the active conversation model. Full tracked records are sent to this model."
+    );
+    field!(
+        6,
+        "sessions.psm.provider",
+        "PSM Summary Provider",
+        Hidden,
+        s.psm.provider,
+        ""
+    );
+    field!(
+        6,
+        "sessions.psm.reasoning",
+        "PSM Summary reasoning",
+        Choice(REASONING_CHOICES),
+        s.psm.reasoning,
+        "Reasoning level for background summaries; default inherits the active conversation level."
+    );
+    field!(
         0,
         "agent.compaction.provider",
         "Compaction provider",

@@ -690,7 +690,7 @@ fn redact_json_value_at_depth(value: Value, depth: usize) -> Value {
         other => other,
     }
 }
-trait DurableSessionWriter {
+pub(super) trait DurableSessionWriter {
     fn write_all_durable(&mut self, bytes: &[u8]) -> std::io::Result<()>;
     fn flush_durable(&mut self) -> std::io::Result<()>;
     fn sync_data_durable(&mut self) -> std::io::Result<()>;
@@ -767,7 +767,7 @@ fn rollback_session_append(writer: &mut dyn DurableSessionWriter, pre_append_len
     writer.set_len_durable(pre_append_len).is_ok() && writer.sync_data_durable().is_ok()
 }
 
-fn append_event_line_durably(
+pub(super) fn append_event_line_durably(
     writer: &mut dyn DurableSessionWriter,
     line: &[u8],
     pre_append_len: u64,
@@ -942,6 +942,7 @@ impl Session {
             sync_session_parent_dir(parent)
                 .map_err(|error| SessionAppendError::Uncertain(error.to_string()))?;
         }
+        crate::progressive_session_maintenance::observe(self, &events);
         if let Some(error) = metadata_rebuild_error {
             let error = redact_sensitive_text(&error.to_string())
                 .chars()

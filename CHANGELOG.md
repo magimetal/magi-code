@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add opt-in Progressive Session Maintenance (PSM) with a Settings tab, event threshold, and summary model/reasoning selection. Background requests summarize full saved events into a separate `.psm.ndjson` file, link tool calls to their results, and retry failed batches without changing conversation context or compaction. Session exports and pruning include PSM files.
+
+### Documentation
+
+- Document PSM setup, provider costs, privacy, storage, limits, and supported session scope; regenerate website documentation.
+
 ## [0.98.0] - 2026-10-16
 
 ### Changed

@@ -12,6 +12,7 @@ mod export;
 mod manager;
 mod metadata;
 pub(crate) mod preferences;
+pub(crate) mod progressive_summaries;
 mod prune;
 mod read;
 mod rewind;

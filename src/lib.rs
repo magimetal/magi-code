@@ -30,6 +30,7 @@ mod primary_agents;
 mod process_environment;
 #[cfg(test)]
 mod profiling;
+mod progressive_session_maintenance;
 mod prompt_file;
 mod protection;
 mod providers;

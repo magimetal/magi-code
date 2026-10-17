@@ -228,6 +228,12 @@ struct SessionTitlesWire {
     #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     titles: SessionTitleSettings,
+    #[serde(
+        default,
+        skip_serializing_if = "super::psm::ProgressiveSessionMaintenanceSettings::is_default"
+    )]
+    #[schemars(!skip_serializing_if)]
+    psm: super::psm::ProgressiveSessionMaintenanceSettings,
 }
 
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
@@ -439,6 +445,7 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
         "sessions",
         &SessionTitlesWire {
             titles: settings.session_titles.clone(),
+            psm: settings.psm.clone(),
         },
     )?;
 
@@ -549,6 +556,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
         file_autocomplete_respects_gitignore: interface.tui.autocomplete.respects_gitignore,
         context: agent.context,
         session_titles: sessions.titles,
+        psm: sessions.psm,
         compaction: agent.compaction,
         summarizer: agent.summarizer,
         side: agent.side,

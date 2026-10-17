@@ -19,6 +19,7 @@ pub(crate) const TABS: &[&str] = &[
     "Tools",
     "Internal Tooling",
     "Other",
+    "PSM",
 ];
 pub(crate) const MODELS_TAB: usize = 2;
 

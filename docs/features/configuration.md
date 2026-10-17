@@ -26,6 +26,7 @@ Run `/settings` to open the editor. It starts in **Global** scope. **Project** s
 | Tools | Tool availability, vision model, Code Mode, and resource limits. |
 | Internal Tooling | Optional [Jev features](jev-and-internal-tooling.md). |
 | Other | Herdr integration, panel startup, subagent cards, and file suggestions. |
+| PSM | Progressive Session Maintenance, event threshold, and summary model/reasoning. |
 
 On short terminals, the field list scrolls to keep the selection visible.
 
@@ -46,9 +47,9 @@ In Models, Up/Down selects the refresh button or a model. Enter activates the se
 
 Field help lists valid values and blank-value behavior. Separate skill directories with semicolons; blank clears the list. Invalid settings are not saved. Credentials and arbitrary JSON are not editable here. Use `/login` for authentication, `/theme` for colors, and the settings file for unlisted fields.
 
-Compaction, Side agent, Summary, Session titles, and View image each have one model picker. Up/Down selects an enabled cached model; Home/End jumps to the first/last choice. Enter accepts it into the draft. Ctrl-S then saves provider and model together. Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. Choices include unsaved Models-tab toggles in the current scope without refreshing on entry. Stored selections still display when disabled or missing, but cannot be selected.
+Compaction, Side agent, Summary, Session titles, PSM, and View image each have one model picker. Up/Down selects an enabled cached model; Home/End jumps to the first/last choice. Enter accepts it into the draft. Ctrl-S then saves provider and model together. Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. Choices include unsaved Models-tab toggles in the current scope without refreshing on entry. Stored selections still display when disabled or missing, but cannot be selected.
 
-Compaction and Summary offer **Use active conversation model**. Side agent offers **Use primary provider/model**. View image offers **No image model override**. You can clear the title selection only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** caps automatic compactions per run, including main-agent runs. Blank uses 4; 0 removes the cap.
+Compaction, Summary, and PSM offer **Use active conversation model**. Side agent offers **Use primary provider/model**. View image offers **No image model override**. You can clear the title selection only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** caps automatic compactions per run, including main-agent runs. Blank uses 4; 0 removes the cap.
 
 The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Both default unset, so a new side session inherits the primary provider/model at creation. Later primary model changes do not alter that side session; `/reset` creates one with the current saved configuration.
 
@@ -229,6 +230,7 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 | --- | --- |
 | `sessions.retention_days` | Unsigned days, default `30`; `0` disables background cleanup. Manual `/prune-sessions [days]` remains available. |
 | `sessions.titles` | Disabled by default. Enabling requires explicit nonblank `provider` and `model`; no fallback to active selection, CLI, or environment. Disabled settings may retain the pair. |
+| `sessions.psm` | [Progressive Session Maintenance](progressive-session-maintenance.md): disabled by default; `event_threshold` defaults to 20 (1 through 1000). Set both `provider` and `model` or omit both to inherit; optional `reasoning` inherits when unset. |
 | `agent.compaction.provider`, `.model` | Omit both to inherit the active selection; if either exists, both must be nonblank. Shared by `/compact` and automatic compaction. Credentials stay in provider auth/environment. |
 | `agent.compaction.auto.enabled` | Default `true`; set `false` to disable. Enabling requires at least one valid trigger below. |
 | `agent.compaction.auto.threshold_percent` | Default `80`; `1..=100`, projected next-request tokens as a percentage of the active model maximum, not `max_tokens - reserve_tokens`. `null` disables this trigger. |

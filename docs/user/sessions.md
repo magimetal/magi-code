@@ -69,6 +69,12 @@ To enable it automatically, set:
 
 You can select a separate summarizer provider, model, reasoning level, and replacement prompt in settings.
 
+## Progressive Session Maintenance
+
+For background summaries of saved events, open `/settings` → **PSM** and enable **Progressive Session Maintenance**. Choose an event threshold and, optionally, a separate summary model and reasoning level. Save with `Ctrl-S` and restart to apply the settings.
+
+PSM writes a separate file beside each observed session. It makes additional provider calls with full tracked records, including tool results. Conversation context and compaction remain unchanged. Failed batches retry at a later trigger. See [Progressive Session Maintenance](../features/progressive-session-maintenance.md) for scope, privacy, and limits.
+
 ## Advanced reference
 
 See [Sessions, context, and cache](../features/sessions-context-cache.md) and [Session summarizer](../features/session-summarizer.md) for retention, checkpoint, export, compaction, storage, and provider-call details.

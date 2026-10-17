@@ -83,6 +83,7 @@ pub struct Session {
     pub(in crate::sessions) id: String,
     pub(in crate::sessions) path: PathBuf,
     pub(in crate::sessions) metadata_cache: Arc<Mutex<Option<SessionMetadataRecord>>>,
+    pub(crate) maintenance: crate::progressive_session_maintenance::ObserverSlot,
     replay_state: Arc<SessionReplayState>,
     active_lease: Arc<Mutex<Option<Arc<ActiveLeaseSlot>>>>,
     // Shared only by clones of this admitted standalone owner, never by independent opens.
@@ -116,6 +117,7 @@ impl Clone for Session {
             id: self.id.clone(),
             path: self.path.clone(),
             metadata_cache: Arc::clone(&self.metadata_cache),
+            maintenance: Arc::clone(&self.maintenance),
             replay_state: Arc::clone(&self.replay_state),
             active_lease: Arc::clone(&self.active_lease),
             standalone_writer: self.standalone_writer.clone(),
@@ -146,6 +148,7 @@ impl Session {
             id,
             path,
             metadata_cache: Arc::new(Mutex::new(None)),
+            maintenance: Arc::new(Mutex::new(None)),
             replay_state,
             active_lease: Arc::new(Mutex::new(None)),
             standalone_writer: None,

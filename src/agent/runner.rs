@@ -323,6 +323,7 @@ pub(crate) fn run_provider_once_streaming_with_steering(
     mut options: ProviderRunOptions<'_, '_>,
     steering: AgentSteering,
 ) -> Result<crate::agent::AgentRunOutput> {
+    let _maintenance_turn = crate::progressive_session_maintenance::TurnGuard(options.session);
     let invocation_mode = options.invocation_mode;
     let reporter = options.herdr_reporter.clone();
     crate::agent::run_with_herdr_turn(invocation_mode, reporter, |herdr_reporter| {

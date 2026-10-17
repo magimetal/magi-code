@@ -363,6 +363,7 @@ fn validate_legacy_file(path: &Path) -> Result<(), ()> {
     if name != EVENT_ID_SEQUENCE_FILE {
         let id = name
             .strip_suffix(".metadata.json")
+            .or_else(|| name.strip_suffix(".psm.ndjson"))
             .or_else(|| name.strip_suffix(".jsonl"))
             .ok_or(())?;
         validate_session_id(id.to_string()).map_err(|_| ())?;
@@ -548,6 +549,13 @@ fn open_relative_new_or_existing(root: &Path, name: &str) -> anyhow::Result<(fs:
         let existed = path.try_exists()?;
         Ok((open_relative(root, name, true, true)?, !existed))
     }
+}
+
+pub(super) fn open_append_named(root: &Path, name: &str) -> anyhow::Result<fs::File> {
+    if Path::new(name).file_name().and_then(|value| value.to_str()) != Some(name) {
+        anyhow::bail!("session store object has unexpected name");
+    }
+    open_relative(root, name, true, true)
 }
 
 pub(crate) fn open_primary(root: &Path, id: &str) -> anyhow::Result<(fs::File, bool)> {

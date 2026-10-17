@@ -7,6 +7,7 @@ mod mcp;
 mod mutations;
 mod persistence;
 mod providers;
+mod psm;
 mod services;
 mod tools;
 mod validation;
@@ -31,6 +32,7 @@ pub use core::{
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
 pub(crate) use editor::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
 pub use providers::{ProviderStreamSettings, SelectedModelSettings};
+pub use psm::ProgressiveSessionMaintenanceSettings;
 pub(crate) use services::DEFAULT_MCP_TIMEOUT_SECONDS;
 pub use services::{
     LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,

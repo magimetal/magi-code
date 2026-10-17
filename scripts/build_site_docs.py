@@ -31,7 +31,7 @@ CATEGORIES: list[tuple[str, list[str]]] = [
         "diff-review", "runtime-theming", "terminal-images",
     ]),
     ("Sessions and agents", [
-        "sessions-context-cache", "session-summarizer", "side-agent",
+        "sessions-context-cache", "session-summarizer", "progressive-session-maintenance", "side-agent",
         "instructions-prompts-skills-and-agents", "parallel-subagents",
     ]),
     ("Tools and integrations", [
