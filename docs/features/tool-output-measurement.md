@@ -24,11 +24,11 @@ models with a nonempty valid identifier after the prefix. It also accepts
 `gpt-5`, `gpt-4.1`, `gpt-4o`, `gpt-4.5`, `o1`, `o3`, and `o4` families with
 either the exact family name or a valid `-` suffix; `gpt-5` also accepts
 version suffixes that begin with `.`. `codex-` models require a nonempty valid
-identifier after the prefix. The `cl100k_base` family accepts exact `gpt-4` and `gpt-3.5-turbo`
-families with the same valid `-` suffix rule. Known non-text modality
-identifiers (`embedding`, `audio`, `realtime`, `transcribe`, `tts`, and
-`image`) are rejected. These are local estimates, not provider billing
-counts. An unsupported model is rejected without scanning.
+identifier after the prefix. Models requiring other encodings, including
+`cl100k_base` models such as `gpt-4` and `gpt-3.5-turbo`, are rejected. Known
+non-text modality identifiers (`embedding`, `audio`, `realtime`, `transcribe`,
+`tts`, and `image`) are rejected. Counts use `magi-tokenizer` and remain local
+estimates, not provider billing counts. An unsupported model is rejected without scanning.
 Optional `--max-files` and `--max-bytes` flags bound sampling. `--max-files`
 defaults to 100 and has a maximum of 10,000. `--max-bytes` is a byte count;
 it defaults to 128 MiB and has a maximum of 1 GiB (with a 1 MiB minimum).

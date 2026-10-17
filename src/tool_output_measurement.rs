@@ -261,9 +261,7 @@ fn is_supported_measurement_text_model(model: &str) -> bool {
             || matches_model_family(&model, "o1", false)
             || matches_model_family(&model, "o3", false)
             || matches_model_family(&model, "o4", false)
-            || is_codex_measurement_model(&model)
-            || matches_model_family(&model, "gpt-4", false)
-            || matches_model_family(&model, "gpt-3.5-turbo", false))
+            || is_codex_measurement_model(&model))
 }
 
 fn matches_model_family(model: &str, family: &str, allow_dot_suffix: bool) -> bool {

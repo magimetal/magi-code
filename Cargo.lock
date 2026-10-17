@@ -53,12 +53,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "aneubeck-daachorse"
-version = "1.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a902604543851c9ccc59d6252eb77502a9e01d6bf7205dd2ab4b543bd22cbda3"
-
-[[package]]
 name = "annotate-snippets"
 version = "0.12.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -408,35 +402,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
-]
-
-[[package]]
-name = "bpe"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac0abaacdca17f9a3dc1e5b44f103d4cfed49b4c39abf863ea460406a7b2d031"
-dependencies = [
- "aneubeck-daachorse",
- "base64 0.23.1",
- "fnv",
- "itertools 0.15.0",
- "serde",
-]
-
-[[package]]
-name = "bpe-openai"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4ce06e189475788b7473b597b1c64261878198dd88a98f766e9aa39f5a83868"
-dependencies = [
- "base64 0.23.1",
- "bpe",
- "either",
- "flate2",
- "regex-automata",
- "rmp-serde",
- "serde",
- "unicode-normalization",
 ]
 
 [[package]]
@@ -1914,15 +1879,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "itertools"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
-dependencies = [
- "either",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2167,7 +2123,6 @@ dependencies = [
  "ast-grep-language",
  "ast-grep-outline",
  "base64 0.22.1",
- "bpe-openai",
  "cap-fs-ext",
  "cap-std",
  "chrono",
@@ -2185,6 +2140,7 @@ dependencies = [
  "image",
  "jsonschema",
  "libc",
+ "magi-tokenizer",
  "opaline",
  "pulldown-cmark",
  "ratatui",
@@ -2219,6 +2175,10 @@ dependencies = [
  "xxhash-rust",
  "zip",
 ]
+
+[[package]]
+name = "magi-tokenizer"
+version = "0.1.0"
 
 [[package]]
 name = "markup5ever"
@@ -2980,7 +2940,7 @@ dependencies = [
  "compact_str",
  "critical-section",
  "hashbrown 0.17.1",
- "itertools 0.14.0",
+ "itertools",
  "kasuari",
  "lru",
  "palette",
@@ -3014,7 +2974,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indoc",
  "instability",
- "itertools 0.14.0",
+ "itertools",
  "line-clipping",
  "ratatui-core",
  "serde",
@@ -3172,25 +3132,6 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
-]
-
-[[package]]
-name = "rmp"
-version = "0.8.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ba8be72d372b2c9b35542551678538b562e7cf86c3315773cae48dfbfe7790c"
-dependencies = [
- "num-traits",
-]
-
-[[package]]
-name = "rmp-serde"
-version = "1.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72f81bee8c8ef9b577d1681a70ebbc962c232461e397b22c208c43c04b67a155"
-dependencies = [
- "rmp",
- "serde",
 ]
 
 [[package]]
@@ -4488,15 +4429,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
-name = "unicode-normalization"
-version = "0.1.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8"
-dependencies = [
- "tinyvec",
-]
-
-[[package]]
 name = "unicode-segmentation"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4508,7 +4440,7 @@ version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16b380a1238663e5f8a691f9039c73e1cdae598a30e9855f541d29b08b53e9a5"
 dependencies = [
- "itertools 0.14.0",
+ "itertools",
  "unicode-segmentation",
  "unicode-width",
 ]

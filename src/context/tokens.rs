@@ -4,7 +4,6 @@ use crate::{
     output::ContextUsageSource,
     providers::{ProviderConversationItem, ProviderRequest},
 };
-use bpe_openai::{Tokenizer, cl100k_base, o200k_base};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -117,8 +116,8 @@ pub(crate) fn project_provider_request_input_tokens(
     );
     if let Some(tool_definitions) = request.tool_definitions_json_if_enabled() {
         let tool_tokens =
-            if let Some(bpe) = tokenizer_for_provider_model(provider_id, &request.model) {
-                count_json_value_tokens(&BpeCounter { bpe }, &tool_definitions)
+            if let Some(counter) = tokenizer_for_provider_model(provider_id, &request.model) {
+                count_json_value_tokens(&counter, &tool_definitions)
             } else {
                 count_json_value_tokens(&FallbackCounter, &tool_definitions)
             };
@@ -150,7 +149,7 @@ fn project_provider_conversation_item_tokens<'a>(
     model: &str,
     items: impl Iterator<Item = &'a ProviderConversationItem>,
 ) -> ContextTokenCount {
-    let Some(bpe) = tokenizer_for_provider_model(provider_id, model) else {
+    let Some(counter) = tokenizer_for_provider_model(provider_id, model) else {
         return ContextTokenCount {
             tokens: items.map(fallback_estimate_conversation_item_tokens).sum(),
             source: ContextUsageSource::FallbackEstimate,
@@ -158,16 +157,16 @@ fn project_provider_conversation_item_tokens<'a>(
     };
     ContextTokenCount {
         tokens: items
-            .map(|item| tokenizer_count_conversation_item_tokens(bpe, item))
+            .map(|item| count_conversation_item_tokens(&counter, item))
             .sum(),
         source: ContextUsageSource::TokenizerEstimate,
     }
 }
 
 pub(crate) fn project_text_tokens(provider_id: &str, model: &str, text: &str) -> ContextTokenCount {
-    if let Some(bpe) = tokenizer_for_provider_model(provider_id, model) {
+    if let Some(counter) = tokenizer_for_provider_model(provider_id, model) {
         return ContextTokenCount {
-            tokens: tokenizer_count_text_tokens(bpe, text),
+            tokens: counter.count_text(text),
             source: ContextUsageSource::TokenizerProjection,
         };
     }
@@ -180,17 +179,13 @@ pub(crate) fn project_text_tokens(provider_id: &str, model: &str, text: &str) ->
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenEncodingFamily {
     O200KBase,
-    Cl100KBase,
 }
 
-fn tokenizer_for_provider_model(provider_id: &str, model: &str) -> Option<&'static Tokenizer> {
+fn tokenizer_for_provider_model(provider_id: &str, model: &str) -> Option<TokenizerCounter> {
     if provider_id != crate::providers::OPENAI_CODEX_PROVIDER {
         return None;
     }
-    match token_encoding_family_for_model(model)? {
-        TokenEncodingFamily::O200KBase => Some(o200k_base()),
-        TokenEncodingFamily::Cl100KBase => Some(cl100k_base()),
-    }
+    token_encoding_family_for_model(model).map(|_| TokenizerCounter)
 }
 
 pub(crate) fn token_encoding_family_for_model(model: &str) -> Option<TokenEncodingFamily> {
@@ -208,13 +203,6 @@ pub(crate) fn token_encoding_family_for_model(model: &str) -> Option<TokenEncodi
     {
         return Some(TokenEncodingFamily::O200KBase);
     }
-    if model.starts_with("gpt-4")
-        || model.starts_with("gpt-3.5-turbo")
-        || model.starts_with("text-embedding-3")
-        || model == "text-embedding-ada-002"
-    {
-        return Some(TokenEncodingFamily::Cl100KBase);
-    }
     None
 }
 
@@ -228,21 +216,15 @@ pub(crate) fn count_supported_provider_conversation_item_tokens(
     item: &ProviderConversationItem,
 ) -> Option<usize> {
     tokenizer_for_provider_model(provider_id, model)
-        .map(|bpe| tokenizer_count_conversation_item_tokens(bpe, item))
+        .map(|counter| count_conversation_item_tokens(&counter, item))
 }
 
 impl TokenEncodingFamily {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::O200KBase => "o200k_base",
-            Self::Cl100KBase => "cl100k_base",
         }
     }
-}
-
-fn tokenizer_count_text_tokens(bpe: &Tokenizer, text: &str) -> usize {
-    // Tokenizer::count preserves pre-tokenization; bpe.bpe.count would bypass it.
-    bpe.count(text)
 }
 
 trait TokenCounter {
@@ -253,13 +235,11 @@ trait TokenCounter {
     }
 }
 
-struct BpeCounter<'a> {
-    bpe: &'a Tokenizer,
-}
+struct TokenizerCounter;
 
-impl TokenCounter for BpeCounter<'_> {
+impl TokenCounter for TokenizerCounter {
     fn count_text(&self, text: &str) -> usize {
-        tokenizer_count_text_tokens(self.bpe, text)
+        magi_tokenizer::count_ordinary(text)
     }
 
     fn counts_message_role(&self) -> bool {
@@ -386,13 +366,6 @@ fn count_conversation_item_tokens(
             content,
         } => counter.count_text(event_type) + counter.count_text(content) + 4,
     }
-}
-
-fn tokenizer_count_conversation_item_tokens(
-    bpe: &Tokenizer,
-    item: &ProviderConversationItem,
-) -> usize {
-    count_conversation_item_tokens(&BpeCounter { bpe }, item)
 }
 
 fn fallback_estimate_conversation_item_tokens(item: &ProviderConversationItem) -> usize {

@@ -52,7 +52,7 @@ highlight = "all"
 # `cargo tree -d --target all --locked`. Keep each entry narrow so new duplicates
 # fail CI until reviewed.
 skip = [
-  { name = "base64", version = "=0.23.1" }, # bpe-openai/bpe build their embedded dictionaries with 0.23; application and HTTP dependencies use 0.22.
+  { name = "base64", version = "=0.23.1" }, # ast-grep-config/ast-grep-outline -> serde-saphyr uses 0.23; application and HTTP dependencies use 0.22.
   { name = "bit-set", version = "=0.11.1" }, # ast-grep 0.51 uses 0.11; dom_query and fancy-regex still require 0.8.
   { name = "bit-vec", version = "=0.10.1" }, # ast-grep's bit-set 0.11 uses 0.10; existing bit-set 0.8 uses bit-vec 0.8.
   { name = "cssparser", version = "=0.36.0" }, # lol_html/selectors 0.37 trail dom_query's cssparser 0.37 line.
@@ -63,7 +63,6 @@ skip = [
   { name = "getrandom", version = "=0.3.4" }, # ahash (jsonschema/referencing) carries getrandom 0.3 alongside uuid/tempfile 0.4.
   { name = "hashbrown", version = "=0.15.5" }, # arboard's native Wayland backend carries petgraph 0.8 alongside ratatui's hashbrown 0.16/0.17 lines.
   { name = "hashbrown", version = "=0.16.1" }, # kasuari (ratatui-core) trails lru/ratatui-core's hashbrown 0.17 line.
-  { name = "itertools", version = "=0.15.0" }, # bpe 0.2.3 uses 0.15; ratatui and unicode-truncate still use 0.14.
   { name = "phf", version = "=0.11.3" }, # auto_encoder carries phf 0.11 alongside dom_smoothie/web_atoms 0.13 line.
   { name = "phf_generator", version = "=0.11.3" }, # phf 0.11 generator trails phf 0.13 line.
   { name = "phf_macros", version = "=0.11.3" }, # phf 0.11 proc-macro trails phf 0.13 line.
