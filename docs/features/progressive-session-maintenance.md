@@ -43,6 +43,24 @@ Summaries append to `<session-id>.psm.ndjson` beside the original session. Each 
 
 `source_event_ids` includes tool results and records which inputs have been processed. `entries` preserves source order. PSM does not modify session JSONL, replay, compaction, context caches, or the Summary pane. Session exports include readable PSM files; session pruning removes them.
 
+## Diagnose progress
+
+Each maintenance pass updates `<session-id>.psm.status.json` beside the summary file. This is an atomically replaced diagnostic snapshot, not another event log. It does not change conversation revisions or provider context.
+
+For example, inspect an active session with:
+
+```bash
+cat ~/.magi-code/sessions/SESSION_ID.psm.status.json
+```
+
+The snapshot includes process ID, trigger event ID, provider/model/reasoning, timestamps, pending and current-batch record counts, input bytes, and saved-batch counts. Counts reset each pass. `last_success_at` and `last_error` survive retries and restarts; a completed pass can retain an earlier error for diagnosis.
+
+Stages distinguish waiting for a file lock, reading summaries/history, preparing a provider, requesting or receiving a summary, validating output, writing summaries, waiting for a tool result, completion, and failure. `last_error` contains its timestamp, failed stage, and a redacted message capped at 2000 characters. Provider timeouts explicitly report the 120-second deadline.
+
+`updated_at` and `elapsed_ms` change on stage transitions and completed batches, not on a timer. A stale `requesting_summary` snapshot can mean a slow request, a stopped process, or a failed diagnostic write; it is not proof of a live worker. Check `process_id` separately. The file first appears when a worker starts, not when PSM is enabled.
+
+Status files are owner-private, limited to 16 KiB, included in exports, and removed during session pruning. They do not copy source records or generated summaries, but error messages can contain provider-supplied text; redaction is not a guarantee that content is safe to share. Diagnostic writes are best effort: storage errors can leave a missing or stale status file without blocking the conversation or summary generation.
+
 ## Cost and failures
 
 PSM makes additional provider calls using the selected provider's credentials and quota. Full tracked records can contain source code, paths, prompts, and tool data. Stored-record and summary redaction does not guarantee that content is safe to send to another provider. The observer has no tools and does not request Fast service tiers.

@@ -325,14 +325,16 @@ pub(crate) fn export_session_with_cancellation(
             true,
             cancellation,
         )?;
-        add_optional_member(
-            &mut manifest,
-            root,
-            &format!("{}.psm.ndjson", session.id),
-            format!("{}.psm.ndjson", session.id),
-            false,
-            cancellation,
-        )?;
+        for suffix in ["psm.ndjson", "psm.status.json"] {
+            add_optional_member(
+                &mut manifest,
+                root,
+                &format!("{}.{suffix}", session.id),
+                format!("{}.{suffix}", session.id),
+                false,
+                cancellation,
+            )?;
+        }
         let history_children = collect_history(
             &mut manifest,
             root,

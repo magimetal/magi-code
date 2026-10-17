@@ -165,13 +165,21 @@ fn run(session: Session) {
         let trigger = observer.pending.take()?;
         Some((observer.job.clone(), trigger))
     }) {
+        let mut status = crate::sessions::progressive_summaries::Status::new(
+            &session,
+            &trigger,
+            &job.config,
+            &job.settings,
+        );
         let result = crate::sessions::progressive_summaries::maintain(
             &session,
             &trigger,
             &job.config,
             &job.settings,
             &job.cwd,
+            &mut status,
         );
+        status.finish(&result);
         let Ok(mut slot) = session.maintenance.lock() else {
             return;
         };

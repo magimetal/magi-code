@@ -364,6 +364,7 @@ fn validate_legacy_file(path: &Path) -> Result<(), ()> {
         let id = name
             .strip_suffix(".metadata.json")
             .or_else(|| name.strip_suffix(".psm.ndjson"))
+            .or_else(|| name.strip_suffix(".psm.status.json"))
             .or_else(|| name.strip_suffix(".jsonl"))
             .ok_or(())?;
         validate_session_id(id.to_string()).map_err(|_| ())?;

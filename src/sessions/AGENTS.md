@@ -14,7 +14,7 @@ Durable JSONL events, bounded reads, metadata, scope, retention and export.
 | Neutral presentation/history hydration helpers | `chat.rs`; wire pages: `../local_agent/sessions.rs` |
 | Prospective display-only applied previews | `tool_display.rs`; persistence: `../agent/session_persistence.rs` |
 | Sidecars, retention and worktree scope | `metadata.rs`, `prune.rs`, `scope.rs` |
-| PSM full-record reads, response links and durable batches | `progressive_summaries.rs`; scheduling/provider work: `../progressive_session_maintenance.rs` |
+| PSM full-record reads, response links and durable batches | `progressive_summaries.rs`; status snapshots: `progressive_summaries/status.rs`; scheduling/provider work: `../progressive_session_maintenance.rs` |
 | Preparation/export | `store.rs`, `export.rs`, `export/{discovery,archive}.rs` |
 | Rewind forks and retained-prefix checkpoints | `rewind.rs`, `effects.rs`, `task_scope.rs` |
 
@@ -28,6 +28,7 @@ Durable JSONL events, bounded reads, metadata, scope, retention and export.
 - Writer leases differ from retention protection and stay in `Session` clones through cleanup. Lock order: writer → activation → append; nested work reuses admission. Delete sidecars only after successful session deletion.
 - Worktree normalization belongs in `scope.rs`, deletion in `prune.rs`. Title records belong here, provider/background work in `../session_titles.rs`; best-effort title/cache failures cannot replace required append outcomes.
 - PSM is opt-in and separate from replay/compaction. Observe committed records only; use `<id>.psm.ndjson`, never a session-discovery suffix. Failed batches cannot acknowledge inputs or append session diagnostics. Retain full records and event IDs through archive reads; tool results supply evidence but never standalone summaries.
+- PSM diagnostics use atomic owner-private `<id>.psm.status.json` snapshots from the background worker only. Retain bounded redacted errors across passes; status write failure cannot fail summary generation. Never append diagnostic events to conversation history.
 - Export owns cancellation and destination validation; no direct archive-write bypass.
 - Usage checkpoints cover only removed prefixes. Retain active-run records so suffix snapshots replace partial usage without double counting; missing/unfinished request usage remains incomplete.
 - `effects.rs` folds removed-prefix structured mutation evidence into bounded `execution_effects`. Restores/clean diffs/model summaries cannot erase observations; legacy missing evidence is incomplete and shell calls do not prove writes.

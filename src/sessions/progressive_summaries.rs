@@ -1,4 +1,5 @@
 //! Append-only passive summaries; never used for replay or compaction.
+mod status;
 use super::{Session, SessionEvent};
 use crate::{
     config::{EffectiveConfig, Settings},
@@ -6,6 +7,7 @@ use crate::{
     progressive_session_maintenance::{Trigger, is_tracked},
 };
 use serde::{Deserialize, Serialize};
+pub(crate) use status::{Stage, Status};
 use std::{
     collections::HashSet,
     fs::File,
@@ -51,6 +53,7 @@ pub(crate) fn maintain(
     config: &EffectiveConfig,
     settings: &Settings,
     cwd: &Path,
+    status: &mut Status,
 ) -> anyhow::Result<bool> {
     let root = session
         .path()
@@ -59,9 +62,13 @@ pub(crate) fn maintain(
     super::store::prepare_session_root(root)?;
     let name = format!("{}.psm.ndjson", session.id());
     let path = root.join(&name);
+    status.stage(Stage::WaitingForLock);
     let _guard = CrossProcessFileLock::acquire(&path)?;
+    status.stage(Stage::ReadingSummaries);
     let acknowledged = read_acknowledged(root, &name)?;
+    status.stage(Stage::ReadingHistory);
     let records = collect_records(session, trigger, &acknowledged)?;
+    status.pending(records.len());
     let mut start = 0;
     while start < records.len() {
         let mut end = start;
@@ -96,7 +103,7 @@ pub(crate) fn maintain(
             return Ok(true);
         }
         let pending = &records[start..end];
-        let entries = generate_entries(config, settings, cwd, pending)?;
+        let entries = generate_entries(config, settings, cwd, pending, status)?;
         let source_event_ids = pending
             .iter()
             .filter_map(|record| record.event.event_id.clone())
@@ -107,6 +114,7 @@ pub(crate) fn maintain(
             entries,
         };
         let mut line = serde_json::to_vec(&batch)?;
+        status.stage(Stage::WritingSummaries);
         line.push(b'\n');
         let mut file = super::store::open_append_named(root, &name)?;
         let previous_len = file.metadata()?.len();
@@ -116,6 +124,7 @@ pub(crate) fn maintain(
         );
         super::write::append_event_line_durably(&mut file, &line, previous_len)?;
         crate::persistence::sync_parent_dir(root)?;
+        status.saved(pending.len());
         start = end;
     }
     Ok(false)
@@ -306,6 +315,7 @@ fn generate_entries(
     settings: &Settings,
     cwd: &Path,
     records: &[Record],
+    status: &mut Status,
 ) -> anyhow::Result<Vec<Entry>> {
     let raw_records: Vec<_> = records.iter().map(|record| record.raw.trim_end()).collect();
     let raw = crate::progressive_session_maintenance::summarize_records(
@@ -313,7 +323,9 @@ fn generate_entries(
         settings,
         cwd,
         &raw_records,
+        status,
     )?;
+    status.stage(Stage::ValidatingSummary);
     let mut entries: Vec<Entry> = serde_json::from_str(raw.trim())?;
     let sources: Vec<_> = records
         .iter()

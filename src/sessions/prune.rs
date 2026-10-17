@@ -338,12 +338,11 @@ impl SessionManager {
                 log_auto_prune_failure();
                 continue;
             }
-            // Keep deletion protection held until the metadata sidecar is removed.
-            if remove_session_sidecar(&root, &id, "metadata.json").is_err() {
-                log_auto_prune_failure();
-            }
-            if remove_session_sidecar(&root, &id, "psm.ndjson").is_err() {
-                log_auto_prune_failure();
+            // Keep deletion protection held until sidecars are removed.
+            for suffix in ["metadata.json", "psm.ndjson", "psm.status.json"] {
+                if remove_session_sidecar(&root, &id, suffix).is_err() {
+                    log_auto_prune_failure();
+                }
             }
             if let Some(history) = validated_history_path(&root, &id)
                 && fs::remove_dir_all(history).is_err()
@@ -380,6 +379,7 @@ impl SessionManager {
                 .and_then(|name| {
                     name.strip_suffix(".metadata.json")
                         .or_else(|| name.strip_suffix(".psm.ndjson"))
+                        .or_else(|| name.strip_suffix(".psm.status.json"))
                 })
                 .map(str::to_string)
             else {
@@ -407,11 +407,10 @@ impl SessionManager {
             )) else {
                 continue;
             };
-            if remove_session_sidecar(root, &id, "metadata.json").is_err() {
-                log_auto_prune_failure();
-            }
-            if remove_session_sidecar(root, &id, "psm.ndjson").is_err() {
-                log_auto_prune_failure();
+            for suffix in ["metadata.json", "psm.ndjson", "psm.status.json"] {
+                if remove_session_sidecar(root, &id, suffix).is_err() {
+                    log_auto_prune_failure();
+                }
             }
         }
     }
@@ -659,12 +658,14 @@ impl SessionManager {
                             format!("failed to prune session metadata sidecar: {error}"),
                         );
                     }
-                    if let Err(error) = remove_session_sidecar(&self.root, &id, "psm.ndjson") {
-                        push_session_diagnostic(
-                            &mut report.diagnostics,
-                            Some(id.clone()),
-                            format!("failed to prune PSM sidecar: {error}"),
-                        );
+                    for suffix in ["psm.ndjson", "psm.status.json"] {
+                        if let Err(error) = remove_session_sidecar(&self.root, &id, suffix) {
+                            push_session_diagnostic(
+                                &mut report.diagnostics,
+                                Some(id.clone()),
+                                format!("failed to prune {suffix} sidecar: {error}"),
+                            );
+                        }
                     }
                     if let Some(parent) = self.root.parent() {
                         let store =

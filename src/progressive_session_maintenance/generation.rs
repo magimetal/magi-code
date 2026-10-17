@@ -15,7 +15,10 @@ pub(crate) fn summarize_records(
     settings: &Settings,
     cwd: &Path,
     records: &[&str],
+    status: &mut crate::sessions::progressive_summaries::Status,
 ) -> anyhow::Result<String> {
+    let raw_records = records.join(",\n");
+    status.batch(records.len(), raw_records.len() + 2);
     let mut selected = match (&settings.psm.provider, &settings.psm.model) {
         (Some(provider), Some(model)) => {
             crate::config::load_effective_provider_selection(&config.paths, provider, model)?
@@ -24,6 +27,7 @@ pub(crate) fn summarize_records(
     };
     selected.thinking_level = settings.psm.reasoning.unwrap_or(config.thinking_level);
     let selection = ProviderSelection::from_config(&selected)?;
+    status.selection(&selection);
     let provider = provider_from_selection_with_settings_for_workload(
         &selected,
         &selection,
@@ -31,7 +35,6 @@ pub(crate) fn summarize_records(
         settings,
         crate::fast::FastWorkload::ProgressiveSessionMaintenance,
     )?;
-    let raw_records = records.join(",\n");
     let request = ProviderRequest::new_without_tools(
         selection.model,
         vec![
@@ -41,6 +44,7 @@ pub(crate) fn summarize_records(
     )
     .with_thinking_level(selected.thinking_level)
     .with_text_verbosity(settings.text_verbosity_for(&selection.provider));
+    status.stage(crate::sessions::progressive_summaries::Stage::RequestingSummary);
     let cancellation = crate::cancellation::AgentCancellation::default();
     let (token, timeout) = cancellation.child_token();
     let (done_sender, done_receiver) = crossbeam_channel::bounded::<()>(1);
@@ -54,8 +58,13 @@ pub(crate) fn summarize_records(
             }
         })?;
     let mut raw = String::new();
+    let mut receiving = false;
     let result = provider.stream_cancellable(request, &token, &mut |event| {
         token.check()?;
+        if !receiving {
+            receiving = true;
+            status.stage(crate::sessions::progressive_summaries::Stage::ReceivingSummary);
+        }
         if let ProviderEvent::TextDelta(delta) = event {
             anyhow::ensure!(
                 raw.len() + delta.len() <= MAX_OUTPUT_BYTES,
@@ -67,6 +76,10 @@ pub(crate) fn summarize_records(
     });
     let _ = done_sender.send(());
     let _ = watchdog.join();
+    anyhow::ensure!(
+        !token.is_canceled(),
+        "PSM provider request exceeded 120-second deadline"
+    );
     result?;
     token.check()?;
     Ok(raw)
