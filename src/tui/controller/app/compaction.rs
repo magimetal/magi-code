@@ -222,6 +222,7 @@ impl MissionControlApp {
                 ),
             ));
             let mut usage = crate::agent::provider_stream::CompactionUsage::default();
+            let mut sequence = 0;
             let result = crate::compaction::compact_session_observed(
                 crate::compaction::CompactSessionJob {
                     active_config,
@@ -235,7 +236,13 @@ impl MissionControlApp {
                     additional_instructions: None,
                 },
                 &mut |provider, event| {
-                    usage.observe(provider, event, 1, &mut Some(&mut usage_sink))
+                    if matches!(
+                        event,
+                        crate::compaction::CompactionObservation::RequestStarted
+                    ) {
+                        sequence += 1;
+                    }
+                    usage.observe(provider, event, sequence, &mut Some(&mut usage_sink))
                 },
             )
             .map_err(|error| error.to_string());

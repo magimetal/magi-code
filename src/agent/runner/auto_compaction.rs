@@ -735,10 +735,16 @@ fn compact_accounted(
     sequence: &AtomicU64,
     sink: &mut Option<&mut dyn crate::agent::AgentOutputSink>,
 ) -> Result<Option<crate::compaction::CompactionResult>> {
-    let sequence = crate::agent::next_request_sequence(sequence);
+    let mut current_sequence = 0;
     let mut usage = crate::agent::provider_stream::CompactionUsage::default();
     let result = crate::compaction::compact_session_observed(job, &mut |provider, event| {
-        usage.observe(provider, event, sequence, sink)
+        if matches!(
+            event,
+            crate::compaction::CompactionObservation::RequestStarted
+        ) {
+            current_sequence = crate::agent::next_request_sequence(sequence);
+        }
+        usage.observe(provider, event, current_sequence, sink)
     });
     if let Some(total) = usage.total {
         output.total_tokens = Some(output.total_tokens.unwrap_or(0).saturating_add(total));

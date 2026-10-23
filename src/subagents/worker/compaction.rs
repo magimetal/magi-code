@@ -344,7 +344,7 @@ fn compact_child_session(
         threshold,
     })?;
     run.sink.output_event(OutputEvent::CompactionStarted)?;
-    let sequence = crate::agent::next_request_sequence(&run.request_sequence);
+    let mut sequence = 0;
     let mut usage = crate::agent::provider_stream::CompactionUsage::default();
     match crate::compaction::compact_session_observed(
         crate::compaction::CompactSessionJob {
@@ -356,7 +356,15 @@ fn compact_child_session(
             custom_instructions: None,
             additional_instructions: Some(additional_instructions),
         },
-        &mut |provider, event| usage.observe(provider, event, sequence, &mut Some(run.sink)),
+        &mut |provider, event| {
+            if matches!(
+                event,
+                crate::compaction::CompactionObservation::RequestStarted
+            ) {
+                sequence = crate::agent::next_request_sequence(&run.request_sequence);
+            }
+            usage.observe(provider, event, sequence, &mut Some(run.sink))
+        },
     ) {
         Ok(Some(result)) => Ok((result.summary, result.rotation_warning)),
         Ok(None) => {

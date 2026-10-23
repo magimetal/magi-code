@@ -20,7 +20,7 @@ mod transport;
 
 pub use anthropic::AnthropicProvider;
 pub(crate) use factory::{
-    provider_from_selection_with_settings_for_workload,
+    anthropic_thinking_level, provider_from_selection_with_settings_for_workload,
     provider_from_selection_with_settings_for_workload_with_resolved_auth,
     supported_custom_provider,
 };

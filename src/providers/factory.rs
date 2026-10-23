@@ -59,6 +59,26 @@ fn custom_provider_from_config<T>(
     .with_service_tier(fast.service_tier().map(str::to_string))
 }
 
+pub(crate) fn anthropic_thinking_level(
+    config: &EffectiveConfig,
+    selection: &ProviderSelection,
+) -> crate::thinking::ThinkingLevel {
+    crate::thinking::resolve_thinking_level(
+        &crate::thinking::available_thinking_levels(
+            &selection.provider,
+            &selection.model,
+            crate::model_catalog::cached_model_thinking_metadata(
+                &config.paths,
+                &selection.provider,
+                &selection.model,
+            )
+            .as_ref(),
+            crate::thinking::ThinkingCapabilityScope::BuiltIn,
+        ),
+        config.thinking_level,
+    )
+}
+
 pub(crate) fn provider_from_selection_with_settings_for_workload(
     config: &EffectiveConfig,
     selection: &ProviderSelection,
@@ -149,20 +169,7 @@ fn provider_from_selection_with_settings_for_workload_with_auth(
                 &selection.provider,
                 &selection.model,
             );
-            let thinking_level = crate::thinking::resolve_thinking_level(
-                &crate::thinking::available_thinking_levels(
-                    &selection.provider,
-                    &selection.model,
-                    crate::model_catalog::cached_model_thinking_metadata(
-                        &config.paths,
-                        &selection.provider,
-                        &selection.model,
-                    )
-                    .as_ref(),
-                    crate::thinking::ThinkingCapabilityScope::BuiltIn,
-                ),
-                config.thinking_level,
-            );
+            let thinking_level = anthropic_thinking_level(config, selection);
             Ok(Arc::new(
                 AnthropicProvider::new(selection.model.clone(), key, ReqwestHttpTransport)
                     .with_cache_ttl(settings.anthropic_cache_ttl)

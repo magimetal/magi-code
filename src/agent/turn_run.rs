@@ -322,6 +322,7 @@ impl AgentSession {
         }
         state.title_guard.finish();
         state.output.persistence_degraded = state.session_persistence.is_degraded();
+        self.remember_compaction_request(&mut state, &run);
         Ok(state.output)
     }
 
@@ -349,6 +350,9 @@ impl AgentSession {
             let _ = self.record_terminal_failure(state, run, &error);
         }
         state.output.persistence_degraded = state.session_persistence.is_degraded();
+        if is_recoverable_continuation_budget {
+            self.remember_compaction_request(state, run);
+        }
         match error.downcast::<ContextBudgetError>() {
             Ok(budget) if budget.phase() == ContextBudgetPhase::Continuation => budget
                 .with_partial_output(std::mem::take(&mut state.output))
@@ -493,6 +497,7 @@ impl AgentSession {
             &mut run.output_sink,
         );
         state.output.persistence_degraded = state.session_persistence.is_degraded();
+        self.remember_compaction_request(state, run);
         Err(ContextBudgetError::new(
             ContextBudgetPhase::Continuation,
             estimated_tokens,

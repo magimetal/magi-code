@@ -15,7 +15,7 @@
 | Cargo update bounds and restart | `updates.rs`, `updates/`; idle handoff: `tui/controller/app/updates.rs` |
 | Title provider work and summary observer/log | `session_titles.rs`, `summarizer.rs`; durable titles: `sessions/`; summary display: `tui/state/summary.rs` |
 | Passive event-summary scheduling/provider work | `progressive_session_maintenance.rs`, `progressive_session_maintenance/generation.rs`; durable batches: `sessions/progressive_summaries.rs` |
-| Compaction generation/rotation | `compaction.rs` / `sessions/write.rs`; optional early timing: `agent/compaction_timing.rs` |
+| Compaction generation/live request snapshots/rotation | `compaction.rs`, `compaction/cached_request.rs` / `sessions/write.rs`; optional early timing: `agent/compaction_timing.rs` |
 | Review snapshots/comments | `diff_review.rs`, `diff_review/`; display: `tui/diff/` |
 | Hooks and post-edit diagnostics | `hooks.rs`, `hooks/`; `lsp.rs`, `lsp/` |
 | Redaction/display metadata vs semantic lines | `output/` vs `rendering/`; normalization: `output/tool_display/`; shared safe tool meaning: `output/tool_card/` |
@@ -30,6 +30,7 @@
 ## Runtime contracts
 
 - Keep title-provider work outside storage and durable/security-sensitive behavior outside display modules. Compaction summary generation uses its selected provider without a Jev check; optional Jev timing only decides whether to compact early.
+- Cache-preserving compaction captures settled live requests in `Session` memory. Match provider/model and history fingerprint; preserve instructions/tools and append summary instructions. Never dispatch summary tool calls. Fallback stays tool-free, cancellation stops both paths, and each provider attempt owns separate usage accounting.
 - `persistence::open_regular_file` and `read_regular_file_bounded` reject final symlinks and Unix FIFOs through held handles. Callers still own parent containment and byte bounds; lock renewal verifies ownership and updates time through the same handle.
 - Cancellation/path helpers cannot depend back on subsystems. CLI routing must not recreate provider, auth, tool or session policy.
 - Usage errors are `AppError::Usage` (exit 2); runtime failures are `AppError::Runtime` (exit 1). Clap owns parsing, `cli/validation.rs` owns cross-mode checks before side effects, configuration owns override precedence.

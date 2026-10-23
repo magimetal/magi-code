@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Preserve compatible live request prefixes during session compaction, including instructions, tools, reasoning settings, and cache identity. Fall back once to tool-free replay for unavailable or incompatible snapshots, oversized requests, input-limit rejections, empty summaries, or tool-call responses; never execute summary tool calls.
+
+### Fixed
+
+- Account for each compaction provider attempt separately and retain total usage across fallback requests.
+
+### Documentation
+
+- Document cache-preserving compaction, fallback behavior, and provider-dependent cache savings; regenerate website documentation.
+
 ## [0.98.1] - 2026-10-17
 
 ### Added

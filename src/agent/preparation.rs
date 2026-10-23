@@ -268,6 +268,7 @@ impl AgentSession {
         PrintTurnState {
             base_conversation: prepared.base_conversation,
             tool_request_configuration: prepared.tool_request_configuration,
+            last_provider_request: None,
             prompt_cache_key: prepared.prompt_cache_key,
             conversation_id: prepared.conversation_id,
             codex_turn_context: crate::providers::CodexTurnContext::default(),

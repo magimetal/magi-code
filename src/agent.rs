@@ -172,6 +172,7 @@ struct TurnSteering<'s> {
 struct PrintTurnState<'run> {
     base_conversation: Arc<[ProviderConversationItem]>,
     tool_request_configuration: ToolRequestConfiguration,
+    last_provider_request: Option<ProviderRequest>,
     prompt_cache_key: Option<String>,
     conversation_id: Option<String>,
     codex_turn_context: crate::providers::CodexTurnContext,

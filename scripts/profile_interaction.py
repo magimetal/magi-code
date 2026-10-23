@@ -43,6 +43,7 @@ class FixtureServer(http.server.ThreadingHTTPServer):
         self.helper = helper
         self.stop_file = stop_file
         self.events = []
+        self.previous_request = None
         self.stopping = threading.Event()
         self.lock = threading.Lock()
 
@@ -125,7 +126,14 @@ class FixtureHandler(http.server.BaseHTTPRequestHandler):
             return
         mode, identifier = match.groups()
         continuation = messages[-1].get("role") == "tool"
+        with self.server.lock:
+            previous = self.server.previous_request
+            preserved_prefix = (previous is not None
+                and messages[:len(previous["messages"])] == previous["messages"]
+                and value.get("tools") == previous.get("tools"))
+            self.server.previous_request = value
         self.server.record("request", identifier, mode=mode, continuation=continuation, bytes=size,
+            preserved_request_prefix=preserved_prefix, tool_count=len(value.get("tools", [])),
             summary_ids=sorted(set(re.findall(r"COMPACTED_([a-f0-9]{16})", json.dumps(messages)))),
             user_turn_ids=[m for message in messages if message.get("role") == "user"
                            for m in re.findall(r"MEASURE \w+ ([a-f0-9]{16})", str(message.get("content")))])

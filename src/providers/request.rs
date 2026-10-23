@@ -250,6 +250,31 @@ impl ProviderRequest {
         )
     }
 
+    /// Extend a sent request without changing its provider-visible prefix or settings.
+    pub(crate) fn with_extended_conversation(&self, candidate: &Self) -> Option<Self> {
+        let mut items = candidate.conversation_items_iter();
+        if !self
+            .conversation_items_iter()
+            .all(|item| items.next() == Some(item))
+        {
+            return None;
+        }
+        let mut request = self.clone();
+        request.conversation_items = candidate.conversation_items.clone();
+        request.skill_projection = candidate.skill_projection.clone();
+        Some(request)
+    }
+
+    /// A final user instruction adds no skill witnesses; retain the exact existing overlay.
+    pub(crate) fn with_appended_user_message(mut self, message: String) -> Self {
+        let item = ProviderConversationItem::Message(ChatMessage::user(message));
+        match &mut self.conversation_items {
+            ProviderConversation::Owned(items) => items.push(item),
+            ProviderConversation::Shared { turn, .. } => turn.push(item),
+        }
+        self
+    }
+
     /// Raw provenance disables additive raw token estimates even when projection fails open.
     pub(crate) fn has_skill_read_provenance(&self) -> bool {
         self.conversation_items.iter().any(|item| {

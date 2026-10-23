@@ -1,3 +1,6 @@
+mod cached_request;
+pub(crate) use cached_request::CachedCompactionRequest;
+
 use crate::{
     agent::load_compact_prompt,
     auth::AuthState,
@@ -89,6 +92,8 @@ pub(crate) fn compact_session_observed(
             cwd: &job.cwd,
             provider_id: &selection.provider,
             model: &selection.model,
+            required_thinking_level: (selection.provider == crate::providers::ANTHROPIC_PROVIDER)
+                .then(|| crate::providers::anthropic_thinking_level(&provider_config, &selection)),
             provider: provider.as_ref(),
             context_budget: &budget,
             text_verbosity: job.settings.text_verbosity_for(&selection.provider),
@@ -165,6 +170,8 @@ pub(crate) struct CompactionProviderRun<'a> {
     pub(crate) cwd: &'a Path,
     pub(crate) provider_id: &'a str,
     pub(crate) model: &'a str,
+    // Anthropic resolves reasoning on the provider rather than the request.
+    pub(crate) required_thinking_level: Option<crate::thinking::ThinkingLevel>,
     pub(crate) provider: &'a dyn Provider,
     pub(crate) context_budget: &'a ContextBudget,
     pub(crate) text_verbosity: Option<TextVerbosity>,
@@ -185,7 +192,23 @@ fn compact_session_with_provider_and_timeout(
     )?;
     let cutoff_byte_offset = snapshot.cutoff_bytes;
     let snapshot_events = snapshot.events;
-    let mut request = build_compaction_request_from_events(
+    let cached = snapshot
+        .diagnostics
+        .is_empty()
+        .then(|| {
+            CachedCompactionRequest::take_matching(
+                run.session,
+                run.provider_id,
+                run.model,
+                &snapshot_events,
+            )
+        })
+        .flatten()
+        .filter(|request| {
+            run.required_thinking_level
+                .is_none_or(|level| request.thinking_level == level)
+        });
+    let mut fallback = build_compaction_request_from_events(
         run.paths,
         run.session.id(),
         &snapshot_events,
@@ -196,33 +219,54 @@ fn compact_session_with_provider_and_timeout(
     )?
     .with_text_verbosity(run.text_verbosity);
     if let Some(timeout) = semantic_progress_timeout {
-        request = request.with_semantic_progress_timeout(timeout);
+        fallback = fallback.with_semantic_progress_timeout(timeout);
     }
-    ensure_compaction_request_fits(&request, run.provider_id, run.context_budget)?;
-    run.cancellation.check()?;
-    let requested_service_tier = run.provider.requested_service_tier().map(str::to_string);
-    let mut returned_service_tier = None;
-    let mut raw_summary = String::new();
-    observe(run.provider_id, CompactionObservation::RequestStarted)?;
-    run.provider
-        .stream_cancellable(request, run.cancellation, &mut |event| {
-            run.cancellation.check()?;
-            observe(
-                run.provider_id,
-                CompactionObservation::ProviderEvent(&event),
+    let cached = cached
+        .map(|request| {
+            let prompt = load_compact_prompt(
+                Some(&run.paths.prompts),
+                crate::agent::SessionPromptContext {
+                    session_id: Some(run.session.id()),
+                    cwd: run.cwd,
+                },
             )?;
-            match event {
-                ProviderEvent::TextDelta(delta) => raw_summary.push_str(&delta),
-                ProviderEvent::ServiceTier(tier) => returned_service_tier = Some(tier.clone()),
-                _ => {}
+            let mut instruction = format!(
+                "Summarize this session for continuation. Do not continue the task or call any tools. Return only the summary.\n\n{prompt}\n\n{}",
+                compaction_final_instruction(run.custom_instructions, run.additional_instructions),
+            );
+            if let Some(note) = crate::sessions::effects::ExecutionEffects::from_events(
+                run.session.id(), &snapshot_events,
+            ).provider_note() {
+                instruction.push_str("\n\n");
+                instruction.push_str(&note);
             }
-            run.cancellation.check()?;
-            Ok(())
-        })?;
-    run.cancellation.check()?;
-    let Some(summary) = sanitize_compaction_summary(&raw_summary) else {
-        return Ok(None);
+            Ok::<_, anyhow::Error>(request.with_appended_user_message(instruction))
+        })
+        .transpose()?
+        .filter(|request| ensure_compaction_request_fits(request, run.provider_id, run.context_budget).is_ok());
+    let requested_service_tier = run.provider.requested_service_tier().map(str::to_string);
+    let mut summary_and_tier = None;
+    if let Some(request) = cached {
+        match stream_compaction_summary(&run, request, observe) {
+            Ok(result) => summary_and_tier = result,
+            Err(error)
+                if error
+                    .downcast_ref::<crate::providers::error::ProviderError>()
+                    .is_some_and(crate::providers::error::ProviderError::is_prompt_too_long) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let (summary, returned_service_tier) = match summary_and_tier {
+        Some(result) => result,
+        None => {
+            ensure_compaction_request_fits(&fallback, run.provider_id, run.context_budget)?;
+            let Some(result) = stream_compaction_summary(&run, fallback, observe)? else {
+                return Ok(None);
+            };
+            result
+        }
     };
+    run.cancellation.check()?;
     let rotation_warning =
         match crate::sessions::record_session_compaction_at_byte_offset_with_snapshot(
             run.session,
@@ -284,6 +328,21 @@ pub(crate) fn build_compaction_request_from_events(
     {
         conversation.push(ProviderConversationItem::Message(ChatMessage::user(note)));
     }
+    let final_instruction =
+        compaction_final_instruction(custom_instructions, additional_instructions);
+    conversation.push(ProviderConversationItem::Message(ChatMessage::user(
+        final_instruction,
+    )));
+    Ok(
+        ProviderRequest::from_conversation_without_tools(model.to_string(), conversation)
+            .with_conversation_id(crate::providers::conversation_id_for_session(session_id)),
+    )
+}
+
+fn compaction_final_instruction(
+    custom_instructions: Option<&str>,
+    additional_instructions: Option<&str>,
+) -> String {
     let mut final_instruction = custom_instructions
         .map(str::trim)
         .filter(|instructions| !instructions.is_empty())
@@ -300,13 +359,47 @@ pub(crate) fn build_compaction_request_from_events(
         final_instruction.push_str("\n\n");
         final_instruction.push_str(additional_instructions);
     }
-    conversation.push(ProviderConversationItem::Message(ChatMessage::user(
-        final_instruction,
-    )));
-    Ok(
-        ProviderRequest::from_conversation_without_tools(model.to_string(), conversation)
-            .with_conversation_id(crate::providers::conversation_id_for_session(session_id)),
-    )
+    final_instruction
+}
+
+fn stream_compaction_summary(
+    run: &CompactionProviderRun<'_>,
+    request: ProviderRequest,
+    observe: &mut dyn FnMut(&str, CompactionObservation<'_>) -> anyhow::Result<()>,
+) -> anyhow::Result<Option<(String, Option<String>)>> {
+    run.cancellation.check()?;
+    let mut raw_summary = String::new();
+    let mut returned_service_tier = None;
+    let mut called_tools = false;
+    observe(run.provider_id, CompactionObservation::RequestStarted)?;
+    run.provider
+        .stream_cancellable(request, run.cancellation, &mut |event| {
+            run.cancellation.check()?;
+            observe(
+                run.provider_id,
+                CompactionObservation::ProviderEvent(&event),
+            )?;
+            match event {
+                ProviderEvent::TextDelta(delta) => raw_summary.push_str(&delta),
+                ProviderEvent::ServiceTier(tier) => returned_service_tier = Some(tier),
+                ProviderEvent::ToolCall(_) | ProviderEvent::ToolCallRejected { .. } => {
+                    called_tools = true
+                }
+                ProviderEvent::ResponseItem(item)
+                    if item.get("type").and_then(serde_json::Value::as_str)
+                        == Some("function_call") =>
+                {
+                    called_tools = true
+                }
+                _ => {}
+            }
+            run.cancellation.check()
+        })?;
+    run.cancellation.check()?;
+    if called_tools {
+        return Ok(None);
+    }
+    Ok(sanitize_compaction_summary(&raw_summary).map(|summary| (summary, returned_service_tier)))
 }
 
 fn ensure_compaction_request_fits(

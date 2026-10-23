@@ -287,6 +287,7 @@ fn usage_observation(event: &ProviderEvent) -> Option<UsageObservation> {
 #[derive(Default)]
 pub(crate) struct CompactionUsage {
     latest: Option<(Usage, crate::providers::UsagePresence)>,
+    previous_total: u64,
     pub(crate) total: Option<u64>,
 }
 
@@ -299,6 +300,8 @@ impl CompactionUsage {
         sink: &mut Option<&mut dyn AgentOutputSink>,
     ) -> anyhow::Result<()> {
         let crate::compaction::CompactionObservation::ProviderEvent(event) = observation else {
+            self.previous_total = self.total.unwrap_or_default();
+            self.latest = None;
             // Record the request before streaming, even if no provider events arrive.
             if let Some(sink) = sink.as_deref_mut() {
                 sink.output_event(OutputEvent::UsageSnapshot {
@@ -317,9 +320,12 @@ impl CompactionUsage {
         let Some((usage, presence)) = &self.latest else {
             return Ok(());
         };
-        self.total = known_usage_total(provider, usage, *presence);
+        let request_total = known_usage_total(provider, usage, *presence);
+        self.total = request_total
+            .map(|total| self.previous_total.saturating_add(total))
+            .or(self.total);
         if let Some(sink) = sink.as_deref_mut() {
-            if let Some(total) = self.total {
+            if let Some(total) = request_total {
                 sink.request_token_total(sequence, total)?;
             }
             if presence.input {

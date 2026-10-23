@@ -62,6 +62,7 @@ impl AgentSession {
         request_sequence: u64,
         request_input_tokens: usize,
     ) -> Result<ProviderStreamResult, ProviderStreamFailure> {
+        state.last_provider_request = Some(request.clone());
         collect_provider_events(
             provider,
             request,
@@ -79,6 +80,38 @@ impl AgentSession {
                 request_input_tokens,
             },
         )
+    }
+
+    /// Capture only settled, durably recorded conversation boundaries, never failed streams.
+    pub(super) fn remember_compaction_request(
+        &self,
+        state: &mut PrintTurnState<'_>,
+        run: &AgentRunRequest<'_, '_>,
+    ) {
+        if state.session_persistence.is_degraded()
+            || state.output.auto_compaction_blocked_by_recovery
+            || run.cancellation.is_canceled()
+        {
+            return;
+        }
+        let (Some(session), Some(previous)) = (run.session, &state.last_provider_request) else {
+            return;
+        };
+        state.turn_state.finish_text_action_for_continuation();
+        let candidate = self.request_from_shared_conversation(
+            Arc::clone(&state.base_conversation),
+            state.turn_state.request_items_slice(),
+            run.semantic_progress_timeout,
+            state.prompt_cache_key.as_deref(),
+            &state.tool_request_configuration,
+        );
+        if let Some(request) = previous.with_extended_conversation(&candidate) {
+            crate::compaction::CachedCompactionRequest::remember(
+                session,
+                &self.provider_id,
+                request,
+            );
+        }
     }
 
     pub(super) fn project_prompt_for_preflight(
