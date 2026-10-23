@@ -6,6 +6,7 @@ mod bash;
 mod bash_file_tracking;
 mod capability;
 mod ceiling;
+pub(crate) mod client;
 pub(crate) mod contract;
 pub(crate) mod dispatch;
 mod exa;

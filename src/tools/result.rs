@@ -21,7 +21,9 @@ impl ToolResult {
     pub(crate) fn structured_content(&self) -> Option<&Value> {
         match self.tool_name.as_str() {
             "read" | "find" => self.metadata.get("structured_result"),
-            name if name.starts_with("mcp__") => self.metadata.get("structured_result"),
+            name if name.starts_with("mcp__") || name.starts_with(super::client::PREFIX) => {
+                self.metadata.get("structured_result")
+            }
             _ => None,
         }
     }

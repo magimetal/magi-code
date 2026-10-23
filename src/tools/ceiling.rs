@@ -12,6 +12,8 @@ pub(crate) struct ToolCeiling {
     disabled_tools: BTreeSet<String>,
     #[serde(default)]
     code_mode_disabled_tools: Option<BTreeSet<String>>,
+    #[serde(default)]
+    client_tools: std::collections::BTreeMap<String, String>,
     read_absolute_paths: bool,
     view_image_absolute_paths: bool,
     hashline_absolute_paths: bool,
@@ -57,6 +59,21 @@ impl ToolCeiling {
                     .into_iter()
                     .collect(),
             ),
+            client_tools: tools
+                .client_tools
+                .as_ref()
+                .map(|run| {
+                    run.registry
+                        .fingerprints()
+                        .into_iter()
+                        .filter(|(name, _)| {
+                            !tools.is_tool_disabled(name)
+                                || (crate::code_mode::catalog::code_mode_available(tools)
+                                    && !tools.for_code_mode().is_tool_disabled(name))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             read_absolute_paths: tools.read_absolute_paths,
             view_image_absolute_paths: tools.view_image_absolute_paths,
             hashline_absolute_paths: tools.hashline_absolute_paths,
@@ -101,6 +118,18 @@ impl ToolCeiling {
                 );
             }
         }
+        anyhow::ensure!(
+            self.client_tools.len() <= super::client::MAX_TOOLS,
+            "oversized client tool ceiling"
+        );
+        for (name, fingerprint) in &self.client_tools {
+            anyhow::ensure!(
+                super::client::valid_name(name)
+                    && fingerprint.len() == 64
+                    && fingerprint.bytes().all(|c| c.is_ascii_hexdigit()),
+                "invalid client tool ceiling"
+            );
+        }
         Ok(())
     }
 
@@ -115,6 +144,11 @@ impl ToolCeiling {
             "delegated task cwd differs from its saved capability ceiling; start a separately authorized task"
         );
         tools.restrict_to_inspection(self.inspection);
+        let mut ceiling = self.client_tools.clone();
+        if let Some(inherited) = &tools.client_ceiling {
+            ceiling.retain(|name, fingerprint| inherited.get(name) == Some(fingerprint));
+        }
+        tools.client_ceiling = Some(ceiling);
         let mut disabled = tools.disabled_tool_names()?;
         disabled.extend(self.disabled_tools.iter().cloned());
         disabled.extend(

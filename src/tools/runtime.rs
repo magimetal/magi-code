@@ -62,6 +62,9 @@ pub struct ToolRuntime {
     pub(super) restricted_tools: HashSet<String>,
     pub(super) inspection: bool,
     pub(crate) task_scope: Option<Arc<Mutex<crate::sessions::task_scope::TaskScope>>>,
+    pub(crate) client_tools: Option<Arc<super::client::ClientToolRun>>,
+    pub(crate) client_task: Option<(String, String)>,
+    pub(super) client_ceiling: Option<BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for ToolRuntime {
@@ -169,6 +172,9 @@ impl ToolRuntime {
             lsp_manager: None,
             inspection: false,
             task_scope: None,
+            client_tools: None,
+            client_task: None,
+            client_ceiling: None,
         })
     }
 
@@ -272,6 +278,9 @@ impl ToolRuntime {
     }
 
     pub(crate) fn canonical_disabled_key(name: &str) -> anyhow::Result<String> {
+        if super::client::valid_name(name) {
+            return Ok(name.to_owned());
+        }
         if name == "jev" {
             return Ok(name.to_string());
         }
@@ -303,6 +312,16 @@ impl ToolRuntime {
 
     pub(crate) fn is_tool_disabled(&self, name: &str) -> bool {
         if self.inspection && !super::ceiling::inspection_allows(name) {
+            return true;
+        }
+        if name.starts_with(super::client::PREFIX)
+            && let Some(ceiling) = &self.client_ceiling
+            && self
+                .client_tools
+                .as_ref()
+                .and_then(|run| run.registry.fingerprint(name))
+                != ceiling.get(name)
+        {
             return true;
         }
         let Ok(key) = Self::canonical_disabled_key(name) else {
@@ -449,6 +468,9 @@ impl ToolRuntime {
             lsp_manager,
             inspection: self.inspection,
             task_scope: None,
+            client_tools: self.client_tools.clone(),
+            client_task: self.client_task.clone(),
+            client_ceiling: self.client_ceiling.clone(),
         })
     }
 
@@ -529,23 +551,26 @@ impl ToolRuntime {
         if self.inspection {
             return Vec::new();
         }
-        self.mcp
+        let mut definitions: Vec<Value> = self
+            .mcp
             .as_ref()
             .and_then(|manager| {
-                manager.lock().ok().map(|manager| {
-                    manager
-                        .provider_tool_definitions()
-                        .into_iter()
-                        .filter(|definition| {
-                            definition
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .is_some_and(|name| !self.is_tool_disabled(name))
-                        })
-                        .collect()
-                })
+                manager
+                    .lock()
+                    .ok()
+                    .map(|manager| manager.provider_tool_definitions())
             })
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(run) = &self.client_tools {
+            definitions.extend(run.registry.definitions());
+        }
+        definitions.retain(|definition| {
+            definition
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| !self.is_tool_disabled(name))
+        });
+        definitions
     }
 }
 

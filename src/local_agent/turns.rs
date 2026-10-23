@@ -62,12 +62,14 @@ pub(super) struct TurnWorker {
     events: sink::Events,
     approvals: Arc<approvals::Approvals>,
     worker: Option<JoinHandle<(RuntimeContext, Value)>>,
+    client_tools: Option<Arc<crate::tools::client::ClientToolRun>>,
 }
 impl TurnWorker {
     pub(super) fn start(
         runtime: RuntimeContext,
         prompt: String,
         rich_cards: bool,
+        client_tools: Option<(Arc<crate::tools::client::Registry>, String)>,
     ) -> Result<Self, (Box<RuntimeContext>, &'static str)> {
         let session_id = runtime
             .attachment
@@ -86,11 +88,22 @@ impl TurnWorker {
             run_id.clone(),
             rich_cards,
         );
+        let client_tools = client_tools.map(|(registry, instance_id)| {
+            let emitter = events.clone();
+            Arc::new(crate::tools::client::ClientToolRun::new(
+                registry,
+                instance_id,
+                session_id.clone(),
+                run_id.clone(),
+                move |name, data| emitter.emit(name, data, true),
+            ))
+        });
         let approvals = Arc::new(approvals::Approvals::default());
         let owned_events = events.clone();
         let owned_approvals = Arc::clone(&approvals);
         let slot = Arc::new(Mutex::new(Some(runtime)));
         let owned = Arc::clone(&slot);
+        let owned_client_tools = client_tools.clone();
         let worker = std::thread::Builder::new()
             .name("local-agent-turn".into())
             .spawn(move || {
@@ -107,7 +120,7 @@ impl TurnWorker {
                     runtime.validate_effort_for_turn().map_err(RunFailure)?;
                     runtime.attachment.as_mut().expect("admitted attachment")
                         .validate_for_turn().map_err(RunFailure)?;
-                    let options = runtime.run_options(&prompt, Some(&session), Some(&mut sink), cancel);
+                    let options = runtime.run_options(&prompt, Some(&session), Some(&mut sink), cancel, owned_client_tools);
                     crate::agent::runner::run_provider_once_streaming_with_steering(
                         runtime.effective_config(), &runtime.launch.instructions, &runtime.policy.skills,
                         options, crate::agent::steering::AgentSteering::default(),
@@ -179,6 +192,7 @@ impl TurnWorker {
                 events,
                 approvals,
                 worker: Some(worker),
+                client_tools,
             }),
             Err(_) => Err((
                 Box::new(
@@ -203,11 +217,17 @@ impl TurnWorker {
     pub(super) fn cancel(&self) {
         self.events.cancel();
     }
+    pub(super) fn shutdown(&self) {
+        if let Some(tools) = &self.client_tools {
+            tools.shutdown();
+        }
+        self.cancel();
+    }
     pub(super) fn answer(&self, id: &str, allow: bool) -> Result<(), &'static str> {
         self.approvals.answer(id, allow, &self.events.cancellation)
     }
     pub(super) fn finish(mut self) {
-        self.cancel();
+        self.shutdown();
         if let Some(worker) = self.worker.take() {
             drop(worker.join());
         }

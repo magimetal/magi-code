@@ -239,6 +239,22 @@ impl AgentSession {
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<Option<ToolRuntime>> {
         let Some(scope) = self.task_scope_for_run(session, tools)? else {
+            // Legacy delegated sessions never recorded permission for client execution.
+            if tools.is_some_and(ToolRuntime::is_subagent)
+                || session.is_some_and(|session| {
+                    session
+                        .path()
+                        .parent()
+                        .and_then(|path| path.file_name())
+                        .is_some_and(|name| name == "subagents")
+                })
+            {
+                return Ok(tools.map(|tools| {
+                    let mut tools = tools.clone();
+                    tools.client_tools = None;
+                    tools
+                }));
+            }
             return Ok(None);
         };
         let tools = tools.ok_or_else(|| {

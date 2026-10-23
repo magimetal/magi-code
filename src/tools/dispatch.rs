@@ -108,6 +108,24 @@ impl ToolRuntime {
                 "Scope limitation: inspection task cannot invoke '{name}'. Return partial findings or request a separately authorized execution task; do not retry through another tool."
             );
         }
+        if name.starts_with(super::client::PREFIX) {
+            anyhow::ensure!(
+                !self.is_tool_disabled(name),
+                "tool disabled for this session: {name}"
+            );
+            let run = self
+                .client_tools
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("client_tool_unavailable"))?;
+            return run
+                .call(
+                    name,
+                    arguments,
+                    &context.cancellation,
+                    self.client_task.as_ref(),
+                )
+                .map(ToolDispatchOutcome::result_only);
+        }
         let explicit_path = explicit_path_for_dispatch(name, &arguments);
         if name.starts_with(MCP_TOOL_PREFIX) {
             if self.is_tool_disabled(name) {

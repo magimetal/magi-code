@@ -118,7 +118,7 @@ fn prepare_with_codex_auth<'config>(
         .lock()
         .map(|disabled| disabled.clone())
         .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
-    let base_tools = ToolRuntime::new_with_full_settings_and_mcp_with_disabled_tools(
+    let mut base_tools = ToolRuntime::new_with_full_settings_and_mcp_with_disabled_tools(
         options.cwd,
         config.paths.clone(),
         settings.clone(),
@@ -126,6 +126,7 @@ fn prepare_with_codex_auth<'config>(
         Arc::clone(&disabled_tools),
     )?
     .with_skills(skills);
+    base_tools.client_tools = options.client_tools.clone();
     let herdr_reporter = options.herdr_reporter.clone();
     let context_budget = super::context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();

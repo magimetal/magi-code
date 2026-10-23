@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add startup-registered client tools to `serve --stdio` through the negotiated `client.tools` extension. Support direct calls, Code Mode, and permitted subagents with bounded requests/results, scoped replies, cancellation, timeouts, and saved descriptor permissions.
+
 ### Changed
 
 - Preserve compatible live request prefixes during session compaction, including instructions, tools, reasoning settings, and cache identity. Fall back once to tool-free replay for unavailable or incompatible snapshots, oversized requests, input-limit rejections, empty summaries, or tool-call responses; never execute summary tool calls.
@@ -17,6 +21,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Document cache-preserving compaction, fallback behavior, and provider-dependent cache savings; regenerate website documentation.
+- Document client-tool registration, execution ownership, result handling, permission limits, and independent tool-card negotiation; regenerate website documentation.
 
 ## [0.98.1] - 2026-10-17
 
