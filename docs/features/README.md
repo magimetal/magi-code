@@ -59,6 +59,7 @@ This reference defines exact settings, limits, storage behavior, integration con
 - [Local-agent extensions](local-agent-extensions.md): optional refresh, discovery, and cancellation operations.
 - [Display tool cards](local-agent-tool-cards-handoff.md): integrate live and saved tool activity.
 - [Tool-card schema](local-agent-tool-cards.md): negotiated display-only fields.
+- [Client-provided tools](local-agent-client-tools.md): register client-executed tools with bounded calls and scoped replies.
 
 ## Tool-card contracts
 

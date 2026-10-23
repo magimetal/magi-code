@@ -8,11 +8,13 @@ Implemented: `initialize`, `status`, `shutdown`, `session.create`, `session.open
 
 The transport requires Unix pipes (macOS/Linux). Windows serving, TTYs, regular files, and sockets are unsupported. Other launch flags cannot accompany `serve`.
 
-The client chooses the working directory and owns the child process. The backend resolves normal `MC_HOME` storage independently, owns history, and executes tools. The client owns drafts, display state, and its selected durable session ID. Tool access is not an OS sandbox; do not fall back to client-side execution.
+The client chooses the working directory and owns the child process. The backend resolves normal `MC_HOME` storage independently, owns history, and executes tools. The client owns drafts, display state, and its selected durable session ID. Tool access is not an OS sandbox; do not fall back to client-side execution. The explicitly negotiated `client.tools` extension is the only exception: clients execute their own startup-registered tools, never built-ins or MCP tools.
 
 See [Connect a local client](local-agent-handoff.md) for setup. Configure authentication and enabled models through Mission Control before launching the child. Do not copy credentials or add authentication UI to this protocol.
 
 Explicit `tool.cards` negotiation adds live and saved display cards plus one capability and its schema descriptor. Base-only clients keep the original sixteen capabilities and event/history shapes. See [tool cards](local-agent-tool-cards.md).
+
+Explicit `client.tools` negotiation registers immutable client-provided tools, adds one capability and its descriptor, and enables `client.tool.call`, `client.tool.cancel` and `client.tool.result`. It works independently of `tool.cards`. See [client-provided tools](local-agent-client-tools.md) for schemas, identity, permissions, bounds and lifecycle.
 
 ## Frames, correlation and compatibility
 
@@ -32,7 +34,7 @@ Protocol/version mismatch emits `protocol_mismatch`, then closes. Clients must f
 
 ## Implemented operations
 
-- `initialize`: params exactly `{ "required_capabilities": [string, ...] }`, at most 16 names. Unsupported required capability → `unsupported_capability`; no settings/auth reads or filesystem/startup effects. Accepted initialization starts one worker and returns only after readiness or failure. Success contains `capabilities`, `limits`, `status`. Another initialization after admission, including failure, → `already_initialized`; restart to retry.
+- `initialize`: base params exactly `{ "required_capabilities": [string, ...] }`, at most 16 names. Negotiated `client.tools` additionally requires `client_tools` and permits at most 18 names; see its extension contract. Unsupported required capability → `unsupported_capability`; no settings/auth reads or filesystem/startup effects. Accepted initialization starts one worker and returns only after readiness or failure. Success contains `capabilities`, `limits`, `status`. Another initialization after admission, including failure, → `already_initialized`; restart to retry.
 - `status`: params exactly `{}`; requires admitted initialization. While pending: `state="starting"`, `readiness="initializing"`, with null provider/model/context. Success: `{ "state":"idle"|"running", "readiness":"ready", "provider":"<effective-provider>", "model":"<effective-model>", "context_id":"<digest>", "session_id":string|null, "run_id":string|null }`. Running state retains the active run ID until worker completion and event draining. Selection and session identity reflect the last completed attachment, including during an operation. Failure: `state="failed"`, readiness equals safe startup error code; selection/context may be available. Never performs a provider request.
 - `shutdown`: params exactly `{}`; allowed before initialization. Result `{ "state":"stopping" }`; no later input admitted. Cancels startup, session/history work or active turn and resolves a pending startup/session request with `startup_cancelled` or `operation_cancelled`, then drains output and cleans resources under separate bounds. Run terminal delivery remains subject to transport deadlines. Cancellation does not promise rollback of already admitted work.
 
@@ -174,7 +176,7 @@ See [Select a local-agent model](local-agent-selection-handoff.md) for the clien
 
 ## Turns, approvals and events
 
-One attached session and one active run; no queued turns, steering, frontend tools/skills or auth mutations. Session/history work also rejects overlap with an active run.
+One attached session and one active run; no queued turns, steering, frontend skills or auth mutations. Frontend tools require startup-only `client.tools` negotiation. Session/history work also rejects overlap with an active run.
 
 - `turn.start`, params `{ "session_id":string, "prompt":string }`: result `{ "run_id":string, "accepted":true }` means admission **only**, not persisted user input or successful execution. UUID run IDs scope to child + session. Missing/wrong session → `session_missing`/`stale_session`; another run/cleanup → `busy`; preflight rejection emits no persisted acknowledgement. Existing complete runner performs provider/tools/Code Mode/MCP/subagents/compaction.
 - `turn.cancel`, params `{ "session_id":string, "run_id":string }`: result `{ "cancellation_requested":true }`; idempotent for the active run, no guarantee tools roll back. Wrong/finished run → `stale_run`. Terminal event follows cleanup, not this acknowledgement.

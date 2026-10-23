@@ -16,12 +16,14 @@ Built-in contracts, routing, filesystem policy and external bridges.
 | Process execution and inferred file activity | `bash.rs`, `process.rs`, `bash_file_tracking.rs` |
 | Public search/page cache/protected fetch | `exa.rs`, `url_fetch.rs` |
 | Discovered skills/local images | `skill.rs`, `view_image.rs`, `view_image/requests.rs` |
+| Immutable client registry, bounded calls/replies | `client.rs`, `client/broker.rs` |
 
 ## Local contracts
 
 - `MVP_TOOL_CAPABILITIES` is canonical registry, not directory inventory. Align ordered names/aliases, arguments, dispatch, descriptions and schemas.
 - `ceiling.rs` intersects persisted task permissions with runtime; inspection is deny-by-default in both schemas/dispatch, including aliases/MCP. Text or command matching cannot relax it; trusted hooks/runtime storage lie outside tool-level guarantee.
 - Direct and Code Mode exclusions are independent. `ToolRuntime::for_code_mode` changes availability only; retain profile/inspection restrictions and saved per-surface ceilings. No nested `magi_control` or recursive `code_mode`.
+- Client tools retain normal hooks/protection/persistence but never use MCP approvals. Enforce argument limits after hooks; preserve child/run/task identity and bounded pending replies. Saved client names/fingerprints intersect current permissions; missing legacy grants deny all.
 - Use each tool's absolute-path settings/filesystem policy, not blanket root-only or string-prefix checks. Mutation locks use canonical paths, lexical normalization when absent, final-symlink rejection, cross-process locks and atomic writes. Parent rechecks after creation reduce races, not an OS sandbox.
 - Prose protection assesses prepared before/after content under mutation locks in `fs.rs` and `hash_edit/tool.rs` before writes, not raw patch syntax. Service failure is not a prose defect.
 - Provider content stays separate from local `ToolResultDisplay`. Bash inference is bounded/background/local: never promote guesses into touched/changed paths, snapshots or provider content; keep inferred replay labels.

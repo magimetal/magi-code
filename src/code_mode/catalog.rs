@@ -52,9 +52,12 @@ pub(crate) fn effective_catalog(runtime: &ToolRuntime, surface: ToolCatalogSurfa
         )
         .filter(|definition| match surface {
             ToolCatalogSurface::DirectProviderFull => true,
-            ToolCatalogSurface::DirectProviderCompact => definition["name"]
-                .as_str()
-                .is_some_and(|name| COMPACT_DIRECT_TOOLS.contains(&name)),
+            ToolCatalogSurface::DirectProviderCompact => {
+                definition["name"].as_str().is_some_and(|name| {
+                    COMPACT_DIRECT_TOOLS.contains(&name)
+                        || name.starts_with(crate::tools::client::PREFIX)
+                })
+            }
             ToolCatalogSurface::CodeModeInternal => definition["name"] != "magi_control",
         })
         .collect();

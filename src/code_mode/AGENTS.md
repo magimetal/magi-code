@@ -20,6 +20,7 @@ Synchronous JavaScript sandbox, internal tool catalog, resource accounting and h
 - QuickJS uses one joined scoped worker and zero-capacity request/response channels. Host tools run on caller through guarded lifecycle; never detach tool execution.
 - Scripts are synchronous function bodies, not promises. Filesystem/process/network/environment access comes only through permitted host tools. Capture native bridge/serialization helpers before scripts can replace globals.
 - Internal availability comes from `ToolRuntime::for_code_mode`, not direct catalog. Preserve MCP aliases/schemas; recursive `code_mode` and `magi_control` remain unavailable internally.
+- Registered client tools remain visible in compact direct catalogs; MCP compact visibility is unchanged. Both surfaces enforce saved client fingerprint ceilings, including nested runtime clones.
 - Charge QuickJS allocator and native JSON buffers against shared memory. Bound source, calls, individual/cumulative results, return bytes and computation; zero never means unlimited. Host-tool waiting does not spend JavaScript runtime budget.
 - Execution budgets reset per engine call and `SessionPersistence::nested`; only durable session-history space is shared. `tools.budget()` consumes no call, result-byte allowance or history append; history headroom is advisory.
 - Resource exhaustion/cancellation terminates even through caught JavaScript exceptions. Retain original cause: session-history exhaustion requires compaction; batch exhaustion requires splitting. Never replay completed mutations automatically.

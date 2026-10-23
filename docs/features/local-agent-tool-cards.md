@@ -6,13 +6,13 @@ Both projections use [shared tool-card facts](tool-card-projection.md), independ
 
 ## Negotiation and advertisement
 
-`initialize` params remain exactly `{ "required_capabilities": [string, ...] }`, at most **16 request names**. A client supporting this entire schema requests `tool.cards` alongside needed existing names. There is no speculative event subscription or second initialization after admission.
+Without `client.tools`, `initialize` params are exactly `{ "required_capabilities": [string, ...] }`, at most **16 request names**. A client supporting this entire schema requests `tool.cards` alongside needed existing names. Independently negotiating [client-provided tools](local-agent-client-tools.md) requires `client_tools` and permits 18 request names. There is no speculative event subscription or second initialization after admission.
 
 An implementing backend must:
 
 1. Validate parameters and all required capabilities before configuration, authentication, filesystem creation, MCP startup or any other startup effect. Unknown `tool.cards` support returns the existing `unsupported_capability` response and leaves initialization unadmitted.
-2. Without a `tool.cards` request, return the existing ordered sixteen-capability list, unchanged. Do not include `tool.cards`, its descriptor, rich events or rich history fields. This rule applies even when other extensions were requested.
-3. With a supported `tool.cards` request, return that same list followed by `tool.cards` (seventeen **response names**) and `extensions["tool.cards"]` below. Only this client has opted into the larger advertised list and schema. Existing `limits` values do not change.
+2. Without a `tool.cards` request, omit `tool.cards`, its descriptor, rich events and rich history fields. Base-only clients receive the existing ordered sixteen-capability list; separately negotiated extensions follow their own advertisement contracts.
+3. With a supported `tool.cards` request, append `tool.cards` to that base list and include `extensions["tool.cards"]` below. This yields seventeen response names, or eighteen when `client.tools` is also negotiated. Existing `limits` values do not change.
 4. Admit initialization once. An admitted startup, including one that later fails, cannot be retried in the same child; `already_initialized` and normal restart rules apply.
 
 Descriptor fields are required; values are fixed for schema 1:
@@ -21,7 +21,7 @@ Descriptor fields are required; values are fixed for schema 1:
 {"schema_version":1,"event":"tool.card","history_field":"tool_card","snapshot_parts":1,"card_bytes":16384,"core_bytes":2048,"cards_per_run":4096,"snapshots_per_run":16384,"run_snapshot_bytes":33554432,"retained_card_bytes":8388608,"blocks_per_card":16,"rows_per_block":32,"diff_lines_per_block":128,"children_per_block":32,"children_depth":8,"string_bytes":1024,"title_bytes":256,"metadata_bytes":512,"preview_bytes":4096}
 ```
 
-Request-name count and advertised-response count are separate. A rich client must accept exactly the negotiated semantics and a bounded response list of at most seventeen names, not raise the request limit. Future capabilities beyond this contract need a separately agreed advertisement policy. Duplicate required names do not gain additional capacity; clients send unique names.
+Request-name count and advertised-response count are separate. A rich client must accept exactly the negotiated semantics and a response list bounded to seventeen names, or eighteen with `client.tools`. Other capabilities need a separately agreed advertisement policy. Duplicate required names do not gain additional capacity; clients send unique names.
 
 After successful rich initialization, the client validates all required capability names and the schema-1 descriptor before admitting turns or history display. Missing/mismatched descriptor or bounds fail closed; successful admission is not an effect-free refusal and cannot trigger same-child base fallback.
 

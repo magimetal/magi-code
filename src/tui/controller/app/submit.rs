@@ -658,6 +658,7 @@ impl MissionControlApp {
                         disabled_subagent_profiles: Some(Arc::clone(&disabled_subagent_profiles)),
                         subagent_profile_discovery: Some(subagent_profile_discovery.clone()),
                         mcp: mcp.clone(),
+                        client_tools: None,
                     },
                 )
             } else {
@@ -681,6 +682,7 @@ impl MissionControlApp {
                         disabled_subagent_profiles: Some(Arc::clone(&disabled_subagent_profiles)),
                         subagent_profile_discovery: Some(subagent_profile_discovery.clone()),
                         mcp: mcp.clone(),
+                        client_tools: None,
                     },
                     thread_steering,
                 )

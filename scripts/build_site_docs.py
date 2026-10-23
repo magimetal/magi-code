@@ -42,6 +42,7 @@ CATEGORIES: list[tuple[str, list[str]]] = [
         "local-agent-handoff", "local-agent-discovery-handoff", "local-agent-selection-handoff",
         "local-agent-protocol", "local-agent-extensions",
         "local-agent-tool-cards-handoff", "local-agent-tool-cards",
+        "local-agent-client-tools",
     ]),
     ("Tool-card contracts", [
         "tool-card-projection", "resource-operation-card-facts",

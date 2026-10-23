@@ -114,6 +114,7 @@ impl RuntimeContext {
         session: Option<&'a crate::sessions::Session>,
         output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
         cancel: Arc<AtomicBool>,
+        client_tools: Option<Arc<crate::tools::client::ClientToolRun>>,
     ) -> crate::agent::runner::ProviderRunOptions<'a, 'sink> {
         crate::agent::runner::ProviderRunOptions {
             settings: Some(self.launch.settings.clone()),
@@ -140,6 +141,7 @@ impl RuntimeContext {
             ))),
             subagent_profile_discovery: Some(self.policy.subagent_profile_discovery.clone()),
             mcp: self.policy.mcp.clone(),
+            client_tools,
         }
     }
 }

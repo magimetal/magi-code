@@ -88,6 +88,15 @@ struct Request {
 #[serde(deny_unknown_fields)]
 struct Initialize {
     required_capabilities: Vec<String>,
+    #[serde(default, deserialize_with = "present_client_tools")]
+    client_tools: Option<Vec<crate::tools::client::Descriptor>>,
+}
+
+#[cfg(unix)]
+fn present_client_tools<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<crate::tools::client::Descriptor>>, D::Error> {
+    Vec::<crate::tools::client::Descriptor>::deserialize(deserializer).map(Some)
 }
 
 #[cfg(unix)]
@@ -126,6 +135,7 @@ struct Connection {
     request_ids: HashSet<String>,
     negotiated_capabilities: HashSet<String>,
     sequence: u64,
+    client_tools: Option<std::sync::Arc<crate::tools::client::Registry>>,
 }
 
 #[cfg(unix)]
@@ -150,6 +160,7 @@ impl Connection {
             request_ids: HashSet::new(),
             negotiated_capabilities: HashSet::new(),
             sequence: 0,
+            client_tools: None,
         })
     }
 
@@ -229,6 +240,7 @@ impl Connection {
             "turn.start" => self.start_turn(&request.params),
             "turn.cancel" => self.cancel_turn(&request.params),
             "approval.answer" => self.answer_approval(&request.params),
+            "client.tool.result" => self.answer_client_tool(&request.params),
             "status" if !self.initialized => Err("not_initialized"),
             "status" if empty_params(&request.params) => Ok(self.status()),
             "status" | "shutdown" => Err("invalid_params"),
@@ -246,7 +258,11 @@ impl Connection {
         }
         let params: Initialize =
             serde_json::from_str(params.get()).map_err(|_| "invalid_params")?;
-        if params.required_capabilities.len() > 16
+        let client_tools_enabled = params
+            .required_capabilities
+            .iter()
+            .any(|name| name == "client.tools");
+        if params.required_capabilities.len() > if client_tools_enabled { 18 } else { 16 }
             || params
                 .required_capabilities
                 .iter()
@@ -254,16 +270,22 @@ impl Connection {
         {
             return Err("invalid_params");
         }
-        if params
-            .required_capabilities
-            .iter()
-            .any(|name| name != "tool.cards" && !CAPABILITIES.contains(&name.as_str()))
-        {
+        if params.required_capabilities.iter().any(|name| {
+            name != "tool.cards" && name != "client.tools" && !CAPABILITIES.contains(&name.as_str())
+        }) {
             return Err("unsupported_capability");
         }
+        let registry = match (client_tools_enabled, params.client_tools) {
+            (true, Some(tools)) => Some(std::sync::Arc::new(crate::tools::client::Registry::new(
+                tools,
+            )?)),
+            (false, None) => None,
+            _ => return Err("invalid_params"),
+        };
         self.negotiated_capabilities = params.required_capabilities.into_iter().collect();
         self.startup =
             Some(startup::StartupWorker::start(self.cwd.clone()).map_err(|_| "startup_failed")?);
+        self.client_tools = registry;
         self.initialized = true;
         Ok(())
     }
@@ -310,6 +332,16 @@ impl Connection {
                 .expect("capability list")
                 .push(json!("tool.cards"));
             result["extensions"]["tool.cards"] = tool_cards::descriptor();
+        }
+        if let Some(registry) = &self.client_tools {
+            result["capabilities"]
+                .as_array_mut()
+                .expect("capability list")
+                .push(json!("client.tools"));
+            let descriptor = registry.descriptor();
+            result["client_tools"] =
+                json!({"tools":descriptor["tools"],"limits":descriptor["limits"]});
+            result["extensions"]["client.tools"] = descriptor;
         }
         result
     }
@@ -455,6 +487,9 @@ impl Connection {
             runtime,
             params.prompt,
             self.negotiated_capabilities.contains("tool.cards"),
+            self.client_tools
+                .clone()
+                .map(|registry| (registry, self.instance_id.clone())),
         ) {
             Ok(worker) => {
                 let result = json!({"run_id":worker.run_id,"accepted":true});
@@ -487,6 +522,15 @@ impl Connection {
         self.active_run(&params.session_id, &params.run_id)?
             .cancel();
         Ok(json!({"cancellation_requested":true}))
+    }
+    fn answer_client_tool(
+        &self,
+        params: &serde_json::value::RawValue,
+    ) -> Result<Value, &'static str> {
+        let registry = self.client_tools.as_ref().ok_or("unsupported_method")?;
+        self.require_ready()?;
+        registry.answer(turns::parse(params)?)?;
+        Ok(json!({"accepted":true}))
     }
     fn answer_approval(&self, params: &serde_json::value::RawValue) -> Result<Value, &'static str> {
         let params: turns::AnswerParams = turns::parse(params)?;
@@ -531,7 +575,7 @@ impl Connection {
             worker.cancel();
         }
         if let Some(worker) = &self.turn_worker {
-            worker.cancel();
+            worker.shutdown();
         }
     }
 
@@ -549,6 +593,7 @@ impl Connection {
 #[cfg(unix)]
 impl Drop for Connection {
     fn drop(&mut self) {
+        self.cancel_startup();
         if let Some(worker) = self.startup.take() {
             worker.cleanup(
                 self.runtime.take(),

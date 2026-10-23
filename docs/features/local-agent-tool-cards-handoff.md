@@ -1,6 +1,6 @@
 # Display local-agent tool cards
 
-Negotiate `tool.cards` explicitly to receive structured live and saved tool cards. The backend still owns execution, approvals, cancellation, and history. Cards are display data, not instructions or proof that an operation succeeded.
+Negotiate `tool.cards` explicitly to receive structured live and saved tool cards. The backend owns built-in/MCP execution, approvals, cancellation, and history; separately negotiated [client-provided tools](local-agent-client-tools.md) execute in the client. Cards are display data, not instructions or proof that an operation succeeded.
 
 ## Consume live cards
 

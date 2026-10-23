@@ -37,6 +37,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) subagent_profile_discovery:
         Option<crate::subagents::profiles::SubagentProfileDiscovery>,
     pub(crate) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+    pub(crate) client_tools: Option<Arc<crate::tools::client::ClientToolRun>>,
 }
 
 fn reborrow_output_sink<'a>(
