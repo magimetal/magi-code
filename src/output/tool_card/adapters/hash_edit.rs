@@ -130,6 +130,16 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
             })
             .unwrap_or_default();
         let mut rows = hash_edit_bounded_rows(operations);
+        rows.extend(
+            files
+                .into_iter()
+                .flatten()
+                .filter_map(|file| file["warnings"].as_array())
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .take(3)
+                .map(|warning| format!("Warning: {}", sanitized_single_line(warning))),
+        );
         let title = hash_edit_success_title(files, added, removed);
         if added
             .zip(removed)

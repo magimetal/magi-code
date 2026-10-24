@@ -122,6 +122,7 @@ fn file_metadata(item: &PreparedSection, status: &str, error: Option<&str>) -> s
         "added": if applied { item.added } else { 0 },
         "removed": if applied { item.removed } else { 0 },
         "stale_recovery": is_stale_recovery(item),
+        "warnings": item.warnings.iter().take(20).map(output::format_warning).collect::<Vec<_>>(),
         "error": error,
     })
 }

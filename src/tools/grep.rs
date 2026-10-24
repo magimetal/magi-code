@@ -30,7 +30,10 @@ impl GrepContext<'_> {
         let raw = mode == GrepMode::Raw || args.pattern.is_some();
         let limit = args.limit.unwrap_or(crate::tools::args::GREP_DEFAULT_LIMIT);
         let offset = args.offset.unwrap_or(0);
-        let context = args.context.unwrap_or(0);
+        let requested_context = args.context.unwrap_or(0);
+        let context = requested_context.min(super::args::GREP_MAX_CONTEXT);
+        let notice = (requested_context != context)
+            .then(|| format!("context clamped from {requested_context} to {context}"));
         let scan = engine::run(engine::GrepRequest {
             cwd: self.paths.cwd_canonical,
             walker: self.workspace_walker,
@@ -42,6 +45,7 @@ impl GrepContext<'_> {
             limit,
             offset,
             context,
+            notice: notice.as_deref(),
             raw,
             cancellation,
         })?;
@@ -90,16 +94,17 @@ impl GrepContext<'_> {
             .map_or(serde_json::Value::Null, |v| json!(v));
         metadata["has_more"] = scan.has_more.map_or(serde_json::Value::Null, |v| json!(v));
 
-        let content = if scan.lines.is_empty() && !scan.scan_complete {
-            let notice = format!(
+        let mut content = scan.lines.join("\n");
+        if scan.matches_returned == 0 && !scan.scan_complete {
+            if !content.is_empty() {
+                content.push('\n');
+            }
+            content.push_str(&format!(
                 "SEARCH INCOMPLETE: no matching lines returned; search coverage incomplete ({})",
                 scan.truncation_reasons.join(", ")
-            );
-            metadata["output_bytes"] = json!(notice.len());
-            notice
-        } else {
-            scan.lines.join("\n")
-        };
+            ));
+        }
+        metadata["output_bytes"] = json!(content.len());
         Ok(ToolResult {
             tool_name: tool_name::GREP.into(),
             success: true,

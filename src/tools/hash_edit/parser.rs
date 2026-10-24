@@ -21,6 +21,7 @@ struct PayloadRow {
 struct Pending {
     target: BlockTarget,
     line_num: usize,
+    delete_colon_removed: bool,
     payloads: Vec<PayloadRow>,
     deferred_blanks: Vec<PayloadRow>,
 }
@@ -50,7 +51,10 @@ impl Executor {
                 *line_num = token.line_num;
             }
         }
-        self.warnings.extend(token.warnings);
+        let delete_colon_removed = token.warnings.contains(&ParseWarning::DeleteColonRemoved);
+        for warning in token.warnings {
+            push_warning_once(&mut self.warnings, warning);
+        }
         match token.kind {
             TokenKind::EnvelopeBegin => self.consume_pending_skippable_comments(),
             TokenKind::EnvelopeEnd | TokenKind::Abort => {
@@ -106,6 +110,7 @@ impl Executor {
                         self.pending = Some(Pending {
                             target,
                             line_num: token.line_num,
+                            delete_colon_removed,
                             payloads: Vec::new(),
                             deferred_blanks: Vec::new(),
                         });
@@ -203,9 +208,7 @@ impl Executor {
             }
         })?;
         if matches!(pending.target, BlockTarget::Delete { .. }) {
-            return Err(format!(
-                "line {line_num}: `DEL` takes no body rows. Remove the colon and body rows."
-            ));
+            return Err(delete_body_error(pending, line_num));
         }
         if matches!(pending.target, BlockTarget::DeleteBlock { .. }) {
             return Err(format!("line {line_num}: `DEL.BLK` takes no body rows."));
@@ -230,9 +233,7 @@ impl Executor {
                 return Ok(());
             }
             if matches!(pending.target, BlockTarget::Delete { .. }) {
-                return Err(format!(
-                    "line {line_num}: `DEL` takes no body rows. Remove the colon and body rows."
-                ));
+                return Err(delete_body_error(pending, line_num));
             }
             if matches!(pending.target, BlockTarget::DeleteBlock { .. }) {
                 return Err(format!("line {line_num}: `DEL.BLK` takes no body rows."));
@@ -508,6 +509,21 @@ fn starts_with_del_colon(trimmed: &str) -> bool {
         return false;
     }
     trimmed.contains(':')
+}
+
+fn delete_body_error(pending: &Pending, line_num: usize) -> String {
+    let (line_num, message) = if pending.delete_colon_removed {
+        (
+            pending.line_num,
+            "`DEL N.=M` has no colon and no body. Remove the colon and body rows.",
+        )
+    } else {
+        (
+            line_num,
+            "`DEL` takes no body rows. Remove the colon and body rows.",
+        )
+    };
+    format!("line {line_num}: {message}")
 }
 
 fn commit_deferred_blanks(warnings: &mut Vec<ParseWarning>, pending: &mut Pending) {
