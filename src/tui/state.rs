@@ -254,10 +254,10 @@ pub(crate) struct MissionControlState {
     pub(crate) last_standalone_ctrl: Option<Instant>,
     // Display-only session state; Fast observations are never serialized.
     pub(crate) fast_observations: HashMap<(String, String), StoredFastObservation>,
-    pub(crate) fast_warning_keys: HashSet<crate::fast::FastWarningKey>,
+    pub(crate) fast_warning_keys: HashSet<crate::providers::FastWarningKey>,
     pub(crate) fast_observation_accept_sequence: u64,
     pub(crate) fast_mode_enabled: bool,
-    pub(crate) fast_mode_request_state: crate::fast::FastRequestState,
+    pub(crate) fast_mode_request_state: crate::providers::FastRequestState,
     pub(crate) fast_mode_capable: bool,
     pub(crate) fast_mode_effective: bool,
     pub(crate) color_enabled: bool,

@@ -596,7 +596,7 @@ fn generate(
         &selection,
         Path::new("."),
         settings,
-        crate::fast::FastWorkload::SessionTitle,
+        crate::providers::FastWorkload::SessionTitle,
     )?;
     let system = summary_prompt(settings);
     let previous = previous

@@ -26,9 +26,9 @@ use crate::{
     cancellation::AgentCancellation,
     config::{AutoCompactionSettings, EffectiveConfig, Settings},
     context::ContextBudget,
-    fast::FastWorkload,
     instructions::InstructionFile,
     output::{InvocationMode, OutputEvent},
+    providers::FastWorkload,
     providers::{
         Provider, ProviderSelection, provider_from_selection_with_settings_for_workload,
         provider_from_selection_with_settings_for_workload_with_resolved_auth,

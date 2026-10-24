@@ -21,7 +21,7 @@ use std::{collections::HashMap, path::PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShellFastObservation {
-    pub(crate) observation: crate::fast::FastObservation,
+    pub(crate) observation: crate::providers::FastObservation,
     pub(crate) prompt_order: u64,
 }
 
@@ -84,7 +84,7 @@ impl ShellState {
         provider_id: &str,
         model: &str,
     ) -> Option<&ShellFastObservation> {
-        let key = crate::fast::canonical_fast_observation_key(provider_id, model);
+        let key = crate::providers::canonical_fast_observation_key(provider_id, model);
         self.fast_observations.get(&key)
     }
 
@@ -93,11 +93,11 @@ impl ShellState {
         provider_id: &str,
         model: &str,
         requested_service_tier: &str,
-        outcome: &crate::fast::FastOutcome,
+        outcome: &crate::providers::FastOutcome,
         prompt_order: u64,
         request_sequence: u64,
     ) -> bool {
-        let key = crate::fast::canonical_fast_observation_key(provider_id, model);
+        let key = crate::providers::canonical_fast_observation_key(provider_id, model);
         // CLI prompts run sequentially; child request sequences remain metadata.
         if self
             .fast_observations
@@ -109,7 +109,7 @@ impl ShellState {
         self.fast_observations.insert(
             key,
             ShellFastObservation {
-                observation: crate::fast::FastObservation {
+                observation: crate::providers::FastObservation {
                     requested_service_tier: requested_service_tier.to_string(),
                     outcome: outcome.clone(),
                     request_sequence,
@@ -267,18 +267,18 @@ fn handle_fast_mode_builtin(
         .ok_or_else(|| anyhow::anyhow!("/fast requires loaded runtime config"))?;
     let provider = config.provider_id();
     let model = &state.model;
-    let capability = crate::fast::resolve_fast_capability(
+    let capability = crate::providers::resolve_fast_capability(
         &settings,
         provider,
         model,
         &config.paths,
         config.custom_providers.get(provider),
-        crate::fast::FastWorkload::Primary,
+        crate::providers::FastWorkload::Primary,
     );
     let observation = state
         .fast_observation(provider, model)
         .map(|stored| stored.observation.clone());
-    Ok(crate::fast::speed_command_status(
+    Ok(crate::providers::speed_command_status(
         &settings.fast,
         ultrafast,
         provider,

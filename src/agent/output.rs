@@ -77,7 +77,7 @@ pub struct AgentRunOutput {
     pub text: String,
     pub usage: Option<Usage>,
     pub total_tokens: Option<u64>,
-    pub(crate) fast_outcome: crate::fast::FastOutcome,
+    pub(crate) fast_outcome: crate::providers::FastOutcome,
     pub tool_results: Vec<ToolResult>,
     pub(crate) persistence_degraded: bool,
     pub(crate) recovered_incomplete_stream: bool,

@@ -9,6 +9,7 @@ pub(crate) use codex_session::CodexTurnContext;
 pub(crate) mod codex_usage;
 pub(crate) mod error;
 mod factory;
+mod fast;
 mod openai;
 mod openai_stream;
 mod replay_trace;
@@ -23,6 +24,12 @@ pub(crate) use factory::{
     anthropic_thinking_level, provider_from_selection_with_settings_for_workload,
     provider_from_selection_with_settings_for_workload_with_resolved_auth,
     supported_custom_provider,
+};
+pub(crate) use fast::{
+    FastObservation, FastObservationOrder, FastOutcome, FastRequestState, FastWarningKey,
+    FastWorkload, canonical_fast_observation_key, canonical_fast_warning_key,
+    compare_fast_observation_order, fast_observation_warning, fast_outcome,
+    resolve_fast_capability, speed_command_status,
 };
 pub(crate) use openai::{
     CODEX_MODEL_CATALOG_CLIENT_VERSION, ModelCatalogRequestFailure, codex_account_id_for,

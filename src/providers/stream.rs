@@ -288,7 +288,7 @@ impl StreamParser {
         let returned_tier = value
             .get("service_tier")
             .or_else(|| value.pointer("/response/service_tier"))
-            .and_then(crate::fast::parse_returned_service_tier);
+            .and_then(crate::providers::fast::parse_returned_service_tier);
         if let Some(tier) = returned_tier
             && self.returned_service_tier.as_deref() != Some(tier.as_str())
         {

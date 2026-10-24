@@ -678,14 +678,14 @@ impl MissionControlApp {
     fn current_fast_request_state(
         &self,
         ui_state: &state::MissionControlState,
-    ) -> crate::fast::FastRequestState {
-        crate::fast::resolve_fast_capability(
+    ) -> crate::providers::FastRequestState {
+        crate::providers::resolve_fast_capability(
             &self.settings,
             &ui_state.provider,
             &ui_state.model,
             &self.config.paths,
             self.config.custom_providers.get(&ui_state.provider),
-            crate::fast::FastWorkload::Primary,
+            crate::providers::FastWorkload::Primary,
         )
     }
 
@@ -698,7 +698,7 @@ impl MissionControlApp {
         let observation = ui_state
             .selected_fast_observation()
             .map(state::StoredFastObservation::to_fast_observation);
-        crate::fast::speed_command_status(
+        crate::providers::speed_command_status(
             &self.settings.fast,
             ultrafast,
             &ui_state.provider,

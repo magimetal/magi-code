@@ -97,7 +97,7 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         &selection,
         &job.cwd,
         &job.settings,
-        crate::fast::FastWorkload::SessionTitle,
+        crate::providers::FastWorkload::SessionTitle,
     )?;
     job.cancellation.check()?;
     let Some(title) = generate_title_cancellable_with_verbosity(

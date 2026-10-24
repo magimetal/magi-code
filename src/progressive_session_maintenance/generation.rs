@@ -33,7 +33,7 @@ pub(crate) fn summarize_records(
         &selection,
         cwd,
         settings,
-        crate::fast::FastWorkload::ProgressiveSessionMaintenance,
+        crate::providers::FastWorkload::ProgressiveSessionMaintenance,
     )?;
     let request = ProviderRequest::new_without_tools(
         selection.model,

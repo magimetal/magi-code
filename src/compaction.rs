@@ -40,7 +40,7 @@ pub(crate) struct CompactionResult {
     pub(crate) provider: String,
     pub(crate) model: String,
     pub(crate) requested_service_tier: Option<String>,
-    pub(crate) fast_outcome: crate::fast::FastOutcome,
+    pub(crate) fast_outcome: crate::providers::FastOutcome,
     pub(crate) rotation_warning: Option<String>,
 }
 
@@ -77,7 +77,7 @@ pub(crate) fn compact_session_observed(
         &selection,
         &job.cwd,
         &job.settings,
-        crate::fast::FastWorkload::Compaction,
+        crate::providers::FastWorkload::Compaction,
     )?;
     let budget = compaction_context_budget(
         &job.settings,
@@ -286,7 +286,7 @@ fn compact_session_with_provider_and_timeout(
             }
             Err(error) => return Err(error.into()),
         };
-    let fast_outcome = crate::fast::fast_outcome(
+    let fast_outcome = crate::providers::fast_outcome(
         run.provider_id,
         requested_service_tier.as_deref(),
         returned_service_tier.as_deref(),

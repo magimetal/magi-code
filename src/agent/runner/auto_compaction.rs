@@ -636,7 +636,10 @@ fn merge_turn_output(
     }
     combined.text.push_str(&output.text);
     combined.usage = output.usage;
-    if !matches!(output.fast_outcome, crate::fast::FastOutcome::NotRequested) {
+    if !matches!(
+        output.fast_outcome,
+        crate::providers::FastOutcome::NotRequested
+    ) {
         combined.fast_outcome = output.fast_outcome;
     }
     combined.total_tokens = match (combined.total_tokens, output.total_tokens) {

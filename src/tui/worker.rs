@@ -349,7 +349,7 @@ pub(super) fn apply_worker_final_event(
                         result
                             .requested_service_tier
                             .as_deref()
-                            .map(|requested_service_tier| crate::fast::FastObservation {
+                            .map(|requested_service_tier| crate::providers::FastObservation {
                                 requested_service_tier: requested_service_tier.to_string(),
                                 outcome: result.fast_outcome.clone(),
                                 request_sequence: 1,
@@ -374,7 +374,7 @@ pub(super) fn apply_worker_final_event(
                             fast_observation
                                 .as_ref()
                                 .and_then(|observation| {
-                                    crate::fast::fast_observation_warning(
+                                    crate::providers::fast_observation_warning(
                                         &result.provider,
                                         &result.model,
                                         observation,

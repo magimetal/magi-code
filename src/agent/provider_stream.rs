@@ -689,7 +689,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
             cancelled: true,
         });
     }
-    let fast_outcome = crate::fast::fast_outcome(
+    let fast_outcome = crate::providers::fast_outcome(
         collector.provider_id,
         provider.requested_service_tier(),
         returned_service_tier.as_deref(),

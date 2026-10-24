@@ -6,7 +6,7 @@ use super::{
 use crate::{
     auth::ProviderCredential,
     config::{CustomProviderConfig, EffectiveConfig, Settings},
-    fast::FastWorkload,
+    providers::FastWorkload,
 };
 use anyhow::Result;
 use std::{path::Path, sync::Arc};
@@ -40,7 +40,7 @@ fn custom_provider_from_config<T>(
     api_key: Option<String>,
     custom: &CustomProviderConfig,
     transport: T,
-    fast: crate::fast::FastRequestState,
+    fast: crate::providers::fast::FastRequestState,
 ) -> OpenAiCompatibleProvider<T> {
     OpenAiCompatibleProvider::custom(
         provider_id.to_string(),
@@ -123,7 +123,7 @@ fn provider_from_selection_with_settings_for_workload_with_auth(
     resolve_auth: impl FnOnce(&EffectiveConfig) -> Result<ProviderCredential>,
 ) -> Result<Arc<dyn Provider>> {
     let selected_custom_provider = supported_custom_provider(config, selection)?;
-    let fast = crate::fast::resolve_fast_capability(
+    let fast = crate::providers::fast::resolve_fast_capability(
         settings,
         &selection.provider,
         &selection.model,
