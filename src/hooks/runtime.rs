@@ -130,11 +130,14 @@ impl HookRuntime {
     }
 
     pub(crate) fn is_inert(&self) -> bool {
-        !self.settings.enabled
-            || (self.settings.before_tool.is_empty()
-                && self.settings.after_tool.is_empty()
-                && self.settings.after_assistant.is_empty()
-                && self.settings.after_reasoning.is_empty())
+        !self.settings.enabled || !self.has_configured_hooks()
+    }
+
+    pub(crate) fn has_configured_hooks(&self) -> bool {
+        !self.settings.before_tool.is_empty()
+            || !self.settings.after_tool.is_empty()
+            || !self.settings.after_assistant.is_empty()
+            || !self.settings.after_reasoning.is_empty()
     }
 
     pub(crate) fn injected_content_settings(&self) -> InjectedContentSettings {

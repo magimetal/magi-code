@@ -33,6 +33,7 @@ pub struct ToolRuntime {
     path_search: Arc<find::FindSearchService>,
     fs_cache: Arc<fs_cache::FsCache>,
     hashline_snapshots: Arc<Mutex<HashlineSnapshotStore>>,
+    pending_read_snapshots: Option<Arc<Mutex<Vec<super::fs::ReadSnapshot>>>>,
     workspace_walker: Arc<workspace::WorkspaceWalker>,
     skills: Arc<BTreeMap<String, crate::skills::DiscoveredSkill>>,
     subagents: Option<Arc<super::subagents::SubagentsRunner>>,
@@ -149,6 +150,7 @@ impl ToolRuntime {
             path_search: Arc::new(find::FindSearchService),
             fs_cache: Arc::new(fs_cache::FsCache::default()),
             hashline_snapshots: Arc::new(Mutex::new(HashlineSnapshotStore::default())),
+            pending_read_snapshots: None,
             workspace_walker: Arc::new(workspace::WorkspaceWalker::default()),
             skills: Arc::new(BTreeMap::new()),
             subagents: None,
@@ -424,6 +426,7 @@ impl ToolRuntime {
             path_search: Arc::clone(&self.path_search),
             fs_cache: Arc::clone(&self.fs_cache),
             hashline_snapshots: Arc::clone(&self.hashline_snapshots),
+            pending_read_snapshots: None,
             workspace_walker: Arc::clone(&self.workspace_walker),
             skills: Arc::clone(&self.skills),
             subagents: None,
@@ -624,11 +627,39 @@ impl ToolRuntime {
         }
     }
 
+    /// Capture read coverage per call; the lifecycle commits it in provider order.
+    pub(crate) fn for_parallel_call(&self) -> Self {
+        let mut runtime = self.clone();
+        runtime.pending_read_snapshots = Some(Arc::new(Mutex::new(Vec::new())));
+        runtime
+    }
+
+    pub(crate) fn record_parallel_read_snapshots(&self, source: &Self) -> anyhow::Result<()> {
+        let Some(pending) = &source.pending_read_snapshots else {
+            return Ok(());
+        };
+        let mut pending = pending
+            .lock()
+            .map_err(|_| anyhow::anyhow!("pending read snapshot mutex poisoned"))?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let mut store = self
+            .hashline_snapshots
+            .lock()
+            .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?;
+        for snapshot in pending.drain(..) {
+            store.record(snapshot.path, snapshot.text, snapshot.seen_lines);
+        }
+        Ok(())
+    }
+
     pub(super) fn read_context(&self) -> super::fs::ReadContext<'_> {
         super::fs::ReadContext {
             paths: self.path_context(),
             settings: &self.settings.read,
             hashline_snapshots: &self.hashline_snapshots,
+            pending_snapshots: self.pending_read_snapshots.as_deref(),
             skills: self.skill_context(),
         }
     }

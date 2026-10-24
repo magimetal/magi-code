@@ -24,6 +24,14 @@ Availability depends on settings, agent permissions, and approved MCP servers. D
 
 Every built-in and MCP tool requires a top-level `intent`: a nonblank string briefly explaining why the call is needed. This includes `code_mode`, `magi_control`, and each built-in or MCP call inside Code Mode; an outer batch intent does not replace inner-call intents. Missing, non-string, empty, or whitespace-only intent fails before tool execution. Subagent task objectives remain separate from the batch intent. MCP calls put server inputs in a separate `arguments` object; only that object reaches the server, preserving any server-owned `intent` field. Client-registered tools retain their own schemas and do not require harness intent.
 
+## Concurrent direct calls
+
+Consecutive direct calls to `read`, `find`, `list_files`, `grep`, `ast_grep`, `web`, and `view_image` from one provider response run with at most four scoped workers. Calls outside this list, rejected calls, and mutation tools form barriers: earlier calls finish before the barrier runs, and later reads observe its changes. Calls inside Code Mode remain synchronous. MCP and client tools do not run in this parallel path.
+
+Any configured hook keeps the response sequential, including hooks for other phases and disabled hook configurations. Tool permissions, inspection ceilings, per-surface exclusions, and argument validation still apply through normal dispatch.
+
+All calls in a concurrent run are recorded and shown as started before dispatch. Results, execution evidence, read-snapshot coverage, instruction loading, provider context, and finish events are committed in original call order on the lifecycle thread. Cancellation reaches every worker; workers join before ordered result/cancel delivery and turn termination. Completed results remain recorded; unfinished calls receive failed results rather than dangling call records. A slow earlier call can delay display of later results.
+
 ## Shell commands
 
 `bash` requires `command` and a nonblank `intent` that briefly explains why the command is needed. The transcript card shows intent above command, then result summary. `timeout` is optional (1–600 seconds, default 600). Omit it for the full ten-minute allowance; set a shorter timeout only when needed. Runtime aliases `shell` and `cmd` also require intent.

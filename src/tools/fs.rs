@@ -23,10 +23,17 @@ pub(super) use mutation::MutationContext;
 pub(super) use path_policy::{ExistingPathPolicy, PathContext, resolve_existing_path_with_policy};
 use read_format::{MultiReadAppend, append_multi_read_section};
 
+pub(super) struct ReadSnapshot {
+    pub(super) path: PathBuf,
+    pub(super) text: String,
+    pub(super) seen_lines: Vec<usize>,
+}
+
 pub(super) struct ReadContext<'a> {
     pub(super) paths: PathContext<'a>,
     pub(super) settings: &'a crate::config::ReadToolSettings,
     pub(super) hashline_snapshots: &'a Mutex<super::hash_edit::HashlineSnapshotStore>,
+    pub(super) pending_snapshots: Option<&'a Mutex<Vec<ReadSnapshot>>>,
     pub(super) skills: super::skill::SkillContext<'a>,
 }
 
