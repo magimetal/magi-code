@@ -92,7 +92,7 @@ Use one operation per call. Omit unused fields or set them to null:
 - Query: 1 to 512 characters after trimming. URL: at most 2,048 UTF-8 bytes. Search results: 1 to 10, default 5.
 - Search-only `domainFilter` accepts at most 20 bare ASCII domains (253 characters per domain, 63 per label). Prefix `-` to exclude. Schemes, ports, paths, whitespace, empty labels, and leading/trailing label hyphens are rejected. Entries are trimmed. Includes/excludes map to Exa `includeDomains`/`excludeDomains`. `recencyFilter` accepts `day`, `week`, `month`, or `year`, mapped to `startPublishedDate` at the current UTC date minus 1, 7, 30, or 365 days. It filters publication date, not crawl freshness. For open, omit filters or set them to null. Aliases and query batches are unsupported.
 - Only public HTTP(S) URLs are accepted. Credentials and sensitive URL parameters are rejected. URL open uses the DNS-pinned transport in `url_fetch.rs`, which rejects private/local destinations and redirects. Exa result URLs are also validated; Exa controls retrieval of search extracts.
-- Exa search text requests are capped at 10,000 characters per page and responses at 2 MiB, with 5s/20s connect/request timeouts. Direct URL open downloads at most 512 KiB with 5s/15s connect/request timeouts and a 5,000-token text budget. Both check cancellation, cache at most 40,000 bytes per page, and cap output at 48 KiB with truncation metadata.
+- Exa search text requests are capped at 10,000 characters per page and responses at 2 MiB, with 5s/20s connect/request timeouts. Direct URL open extracts from at most the first 512 KiB (reads one extra byte to detect truncation) with 5s/15s connect/request timeouts and a 5,000-token text budget. Oversized pages return prefix-extracted text, `truncated: true`, and a visible `page exceeded 512 KiB; content extracted from the first 512 KiB` notice instead of failing. Both check cancellation, cache at most 40,000 bytes per page, and cap output at 48 KiB with truncation metadata.
 - Exa search shows source URLs, stable references, and bounded excerpts. Cached open returns stored text.
 - Runtime stores up to 64 immutable page snapshots and evicts the oldest. Runtime clones share this cache. Sessions do not persist or restore it. An expired or unknown reference fails without network work; reopen the public URL for a new reference.
 - URL open makes a direct GET and returns readable text, which may omit page content. Cached open returns the same snapshot without refreshing. Output gives no publication, crawl, or fetch timestamps; do not infer them from a reference.
@@ -130,6 +130,8 @@ Use `paths` for known local files or skills:
 - Aggregate-clipped reads authorize only fully returned anchor lines; omitted files and partially returned lines do not gain edit authorization.
 
 
+Missing `read`, `list_files`, `grep`, and `find` paths remain failures but may suggest up to three existing permitted paths. Suggestions compare the next missing component case-insensitively, then by edit distance up to two, scanning at most 1,000 entries in the deepest existing ancestor (up to 32 ancestor steps and a cooperative 100 ms deadline). Symlink targets outside the allowed root are never suggested. Suggestions do not execute a different path.
+
 ## Finding paths
 
 Discover paths without reading contents:
@@ -161,7 +163,7 @@ Rules:
 - `patterns` is required, accepts 1 to 8 exact strings, and uses OR semantics.
 - Each pattern is matched as a case-sensitive regex after common brace/parenthesis repairs; failed compilation falls back to literal matching. The original pattern bytes are preserved for matching diagnostics and display.
 - Ranked mode is the default: it emits `grouped_v1` path headers, `[def-like]`, `[match]`, and `[import]` primary labels, and deduplicated context rows. Raw mode emits flat deterministic `path:line:content` rows and uses one extra match as a pagination lookahead.
-- `limit` and `offset` apply to primary matching lines; `context` adds at most 20 lines on either side and does not consume the primary limit. Ranked mode keeps at most five primary hits per file and reports omitted hits with `truncated` and `per_file` metadata.
+- `limit` and `offset` apply to primary matching lines; `context` adds at most 20 lines on either side and does not consume the primary limit. Larger `context` values are clamped to 20 with a visible `context clamped from N to 20` notice; the schema still advertises a maximum of 20. Ranked mode keeps at most five primary hits per file and reports omitted hits with `truncated` and `per_file` metadata.
 - Reads are capped at 4 MiB per file and 128 MiB per invocation; traversal is capped at 10,000 files and 10 seconds. The provider-visible output is capped at 65,536 UTF-8 bytes and records are added atomically.
 - Hidden, ignored, `.git`, `target`, binary, special, and unreadable files are skipped as applicable. Metadata reports scan byte/file limits, per-file limits, recovery skips, binary/invalid-UTF-8 counts, matcher adjustments/fallbacks, exact-match status, and truncation reasons.
 
@@ -178,6 +180,7 @@ Rules:
 - Each file section starts `[PATH#TAG]`; `TAG` must come from latest current-session hashline `read` output or previous successful `hash_edit` response.
 - Supported ops: `SWAP`, `SWAP.BLK`, `DEL`, `DEL.BLK`, `INS.PRE`, `INS.POST`, `INS.BLK.POST`, `INS.HEAD`, `INS.TAIL`, `MV`, and `REM`.
 - Body-taking ops end with `:` and accept only `+TEXT` rows. Literal leading plus/minus content still needs the body prefix: `++value`, `+- item`.
+- A bodyless `DEL N:` or `DEL N.=M:` is accepted with a trailing-colon warning. A following body row remains an error; it is never interpreted as replacement text.
 - Stale tag or surprising result: re-read file, then reissue patch with fresh tag/line anchors.
 - `hash_edit` does not create new files; use `write` for creation.
 

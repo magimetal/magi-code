@@ -18,6 +18,7 @@ use std::{
 
 mod mutation;
 mod path_policy;
+mod path_suggestions;
 mod read_format;
 pub(super) use mutation::MutationContext;
 pub(super) use path_policy::{ExistingPathPolicy, PathContext, resolve_existing_path_with_policy};

@@ -15,6 +15,7 @@ Keep tool output focused and bounded; tool output context is included in every f
 - Discover unknown paths before reading them. Use `find` or `list_files`, rather than constructing plausible filenames
 - Inspect every requested file’s outcome. Outer success is insufficient when a request contains several files
 - Keep partial coverage explicit. An excerpt can support a local conclusion, not a claim about an entire file
+- `grep` context above 20 is clamped with a notice. Oversized `web` pages return text extracted from the first 512 KiB with a truncation notice; neither result implies full coverage. Missing filesystem paths may suggest nearby permitted paths without executing them.
 - Never re-read a file already in context unless it has changed
 - Filter large output commands (build, test, lint, format, install) to failures/summaries- not full log
 - Use `web` search/open for public research, including programming documentation and direct public URL text. Browser interaction is not built in.

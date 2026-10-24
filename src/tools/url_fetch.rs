@@ -121,6 +121,7 @@ struct FetchHttpResponse {
     status: StatusCode,
     content_type: String,
     bytes: Vec<u8>,
+    body_truncated: bool,
 }
 
 fn is_html_content_type(content_type: &str) -> bool {
@@ -466,17 +467,29 @@ fn blocking_fetch_response(client: Client, url: Url) -> anyhow::Result<FetchHttp
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default()
         .to_string();
-    if response
-        .content_length()
-        .is_some_and(|length| length > URL_FETCH_MAX_BYTES as u64)
-    {
+    let (bytes, body_truncated) = read_bounded_body(response)?;
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let is_text = media_type.is_empty()
+        || media_type.starts_with("text/")
+        || media_type.ends_with("+xml")
+        || media_type.ends_with("+json")
+        || matches!(
+            media_type.as_str(),
+            "application/json" | "application/xml" | "application/javascript"
+        );
+    if body_truncated && !is_text {
         anyhow::bail!("url_fetch response exceeded {URL_FETCH_MAX_BYTES} byte limit");
     }
-    let bytes = read_bounded_body(response)?;
     Ok(FetchHttpResponse {
         status,
         content_type,
         bytes,
+        body_truncated,
     })
 }
 
@@ -508,7 +521,8 @@ fn fetch_with_response(
     let byte_count = response.bytes.len();
     let raw = decode_response_body(&response.bytes, &content_type);
     if !status.is_success() {
-        let (content, truncated) = sanitize_and_bound(&raw, args.max_tokens());
+        let (content, truncated) =
+            sanitize_and_bound(&raw, args.max_tokens(), response.body_truncated);
         return Ok(result(FetchResultParts {
             success: false,
             content,
@@ -517,12 +531,13 @@ fn fetch_with_response(
             content_type: &content_type,
             title: None,
             bytes: byte_count,
-            truncated,
+            truncated: truncated || response.body_truncated,
         }));
     }
     let extracted = extract_content(&raw, &content_type, url.as_str());
     cancellation.check()?;
-    let (content, truncated) = sanitize_and_bound(&extracted.text, args.max_tokens());
+    let (content, truncated) =
+        sanitize_and_bound(&extracted.text, args.max_tokens(), response.body_truncated);
     cancellation.check()?;
     Ok(result(FetchResultParts {
         success: true,
@@ -532,7 +547,7 @@ fn fetch_with_response(
         content_type: &content_type,
         title: extracted.title.as_deref(),
         bytes: byte_count,
-        truncated,
+        truncated: truncated || response.body_truncated,
     }))
 }
 
@@ -562,17 +577,16 @@ fn result(parts: FetchResultParts<'_>) -> UrlFetchOutput {
     }
 }
 
-fn read_bounded_body(mut response: reqwest::blocking::Response) -> anyhow::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
+fn read_bounded_body(mut response: reqwest::blocking::Response) -> anyhow::Result<(Vec<u8>, bool)> {
+    let mut bytes = Vec::with_capacity(URL_FETCH_MAX_BYTES + 1);
     response
         .by_ref()
         .take((URL_FETCH_MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|error| anyhow::anyhow!("url_fetch response read failed: {error}"))?;
-    if bytes.len() > URL_FETCH_MAX_BYTES {
-        anyhow::bail!("url_fetch response exceeded {URL_FETCH_MAX_BYTES} byte limit");
-    }
-    Ok(bytes)
+    let truncated = bytes.len() > URL_FETCH_MAX_BYTES;
+    bytes.truncate(URL_FETCH_MAX_BYTES);
+    Ok((bytes, truncated))
 }
 
 fn extract_content(body: &str, content_type: &str, url: &str) -> ExtractedContent {
@@ -607,16 +621,22 @@ fn readability_extract(html: &str, url: &str) -> Option<ExtractedContent> {
     Some(ExtractedContent { text, title })
 }
 
-fn sanitize_and_bound(text: &str, max_tokens: u64) -> (String, bool) {
+fn sanitize_and_bound(text: &str, max_tokens: u64, body_truncated: bool) -> (String, bool) {
     let cap = URL_FETCH_OUTPUT_MAX_BYTES.min(max_tokens.saturating_mul(4) as usize);
     let mut truncated = false;
+    let notice = if body_truncated {
+        "page exceeded 512 KiB; content extracted from the first 512 KiB\n\n"
+    } else {
+        ""
+    };
+    let cap = cap.saturating_sub(notice.len());
     let mut content = truncate_with_marker(text.trim(), cap, &mut truncated);
     content = redact_sensitive_text(&content);
     if content.len() > cap {
         truncated = true;
         content = truncate_with_marker(&content, cap, &mut truncated);
     }
-    (content, truncated)
+    (format!("{notice}{content}"), truncated)
 }
 
 fn truncate_with_marker(text: &str, max_bytes: usize, truncated: &mut bool) -> String {

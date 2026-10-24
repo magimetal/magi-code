@@ -305,9 +305,10 @@ fn scan_hunk_anchor(
     }
     if let Some(next) = scan_keyword(line, cursor, end, "DEL") {
         let range = scan_header_range(line, next, end, true)?;
-        let next = skip_stray_dot(line, skip_ws(line, range.next_index, end), end, warnings);
-        if next < end && line.as_bytes()[next] == b':' {
-            return None;
+        let mut next = skip_stray_dot(line, skip_ws(line, range.next_index, end), end, warnings);
+        if next + 1 == end && line.as_bytes()[next] == b':' {
+            warnings.push(ParseWarning::DeleteColonRemoved);
+            next = end;
         }
         return Some((BlockTarget::Delete { range: range.range }, next));
     }

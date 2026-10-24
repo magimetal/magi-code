@@ -69,6 +69,7 @@ pub(super) struct GrepRequest<'a> {
     pub(super) limit: usize,
     pub(super) offset: usize,
     pub(super) context: usize,
+    pub(super) notice: Option<&'a str>,
     pub(super) raw: bool,
     pub(super) cancellation: &'a AgentCancellation,
 }
@@ -197,11 +198,13 @@ struct OutputBuilder {
 }
 
 impl OutputBuilder {
-    fn with_mandatory_bytes(mandatory_remaining_bytes: usize) -> Self {
-        Self {
-            mandatory_remaining_bytes,
-            ..Self::default()
+    fn with_mandatory_bytes(mandatory_remaining_bytes: usize, notice: Option<&str>) -> Self {
+        let mut output = Self::default();
+        if let Some(notice) = notice {
+            output.push(OutputRecord::auxiliary(notice.to_owned()));
         }
+        output.mandatory_remaining_bytes = mandatory_remaining_bytes;
+        output
     }
 
     fn push(&mut self, record: OutputRecord) -> bool {
@@ -505,9 +508,9 @@ pub(super) fn run(r: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
         (&ranked_hits[start_index..end_index], ranked_candidate_count)
     };
     if r.raw {
-        render_raw(page_hits, r.cwd, &mut scan);
+        render_raw(page_hits, r.cwd, &mut scan, r.notice);
     } else {
-        render_grouped(page_hits, r.cwd, &mut scan);
+        render_grouped(page_hits, r.cwd, &mut scan, r.notice);
     }
 
     let rendered_page_matches = scan.matches_returned;
@@ -629,7 +632,7 @@ fn raw_row_text(display_path: &str, row: &RenderRow) -> String {
     )
 }
 
-fn render_raw(hits: &[Hit], cwd: &Path, scan: &mut GrepScan) {
+fn render_raw(hits: &[Hit], cwd: &Path, scan: &mut GrepScan, notice: Option<&str>) {
     let mut files = BTreeMap::<PathBuf, BTreeMap<usize, RenderRow>>::new();
     for hit in hits {
         let rows = files.entry(hit.path.clone()).or_default();
@@ -656,7 +659,7 @@ fn render_raw(hits: &[Hit], cwd: &Path, scan: &mut GrepScan) {
             .filter(|row| row.kind.is_some())
             .map(move |row| raw_row_text(&display_path, row).len())
     }));
-    let mut output = OutputBuilder::with_mandatory_bytes(mandatory_bytes);
+    let mut output = OutputBuilder::with_mandatory_bytes(mandatory_bytes, notice);
     'files: for (path, rows) in files {
         let display_path = display_path(cwd, &path);
         for (_, row) in rows {
@@ -687,7 +690,7 @@ struct RenderGroup {
     primary_lines: HashSet<usize>,
 }
 
-fn render_grouped(hits: &[Hit], cwd: &Path, scan: &mut GrepScan) {
+fn render_grouped(hits: &[Hit], cwd: &Path, scan: &mut GrepScan, notice: Option<&str>) {
     let mut groups = Vec::<RenderGroup>::new();
     let mut group_indices = HashMap::<PathBuf, usize>::new();
     for hit in hits {
@@ -737,7 +740,7 @@ fn render_grouped(hits: &[Hit], cwd: &Path, scan: &mut GrepScan) {
         });
         std::iter::once(header_len).chain(primary_lengths)
     }));
-    let mut output = OutputBuilder::with_mandatory_bytes(mandatory_bytes);
+    let mut output = OutputBuilder::with_mandatory_bytes(mandatory_bytes, notice);
     'groups: for group in groups {
         let display_path = display_path(cwd, &group.path);
         let mut first = true;

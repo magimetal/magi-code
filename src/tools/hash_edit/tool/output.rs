@@ -59,10 +59,13 @@ pub(super) fn line_stats(before: &str, after: &str, deleted: bool) -> (usize, us
         })
 }
 
-fn format_warning(warning: &ParseWarning) -> String {
+pub(super) fn format_warning(warning: &ParseWarning) -> String {
     match warning {
         ParseWarning::BareBodyAutoPiped => {
             "bare body rows were treated as payload lines".to_string()
+        }
+        ParseWarning::DeleteColonRemoved => {
+            "trailing colon removed from bodyless DEL header".to_string()
         }
         ParseWarning::StrayDotSkipped { line_num } => {
             format!("stray dot skipped at line {line_num}")

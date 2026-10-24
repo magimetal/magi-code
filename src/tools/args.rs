@@ -232,9 +232,6 @@ impl GrepArgs {
         if self.offset.is_some_and(|n| n > GREP_MAX_OFFSET) {
             anyhow::bail!("offset must be at most {GREP_MAX_OFFSET}");
         }
-        if self.context.is_some_and(|n| n > GREP_MAX_CONTEXT) {
-            anyhow::bail!("context must be at most {GREP_MAX_CONTEXT}");
-        }
         Ok(self)
     }
 }

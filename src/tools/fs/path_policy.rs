@@ -72,7 +72,14 @@ pub(in crate::tools) fn resolve_existing_path_with_policy(
     } else {
         cwd.join(user_path)
     };
-    let canonical = candidate.canonicalize()?;
+    let canonical = candidate.canonicalize().map_err(|error| {
+        super::path_suggestions::with_suggestions(
+            error,
+            &candidate,
+            cwd_canonical,
+            is_absolute && policy.allow_absolute_paths,
+        )
+    })?;
     if (!is_absolute || !policy.allow_absolute_paths) && !canonical.starts_with(cwd_canonical) {
         anyhow::bail!(
             "path '{}' escapes cwd '{}' ({} does not allow this path)",

@@ -78,6 +78,7 @@ pub(crate) enum BlockResolutionOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ParseWarning {
     BareBodyAutoPiped,
+    DeleteColonRemoved,
     StrayDotSkipped { line_num: usize },
     ApplyRepair { message: String },
 }
