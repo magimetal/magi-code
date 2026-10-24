@@ -30,6 +30,7 @@ impl LaunchContext {
         overrides: CliConfigOverrides,
     ) -> anyhow::Result<Self> {
         paths.ensure_runtime_dirs()?;
+        crate::sessions::prepare_session_root(&paths.sessions)?;
         let (config, settings, appearance_settings, session_settings) =
             crate::config::load_startup_config_with_settings(paths.clone(), overrides)?;
         let instructions = discover_agents_with_additional_markdown(
