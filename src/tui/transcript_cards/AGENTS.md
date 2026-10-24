@@ -13,7 +13,7 @@ Typed display cards, bounded visual windows and source-text copy mapping.
 | Wrapped lines/history windows/bodies | `visual_lines.rs`, `visual_lines/{scrollback,card,body}.rs` |
 | Text/width/streaming cursors | `visual_lines/{user_prompt,assistant,subagent,width,streaming}.rs` |
 | Display-to-source copy positions/ranges | `copy_mapping.rs`, `visual_lines/{types,copy_ranges}.rs` |
-| Selection-aware orchestration | `../transcript_projection.rs` |
+| Selection-aware orchestration | `selection_projection.rs` |
 
 ## Local contracts
 

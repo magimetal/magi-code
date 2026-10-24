@@ -1,5 +1,6 @@
 mod copy_mapping;
 mod projection;
+mod selection_projection;
 mod visual_lines;
 pub(crate) use visual_lines::StreamingBody;
 
@@ -9,6 +10,7 @@ pub(crate) use projection::profiling_support::{
     project_entry_count_for_profiling, reset_project_entry_count_for_profiling,
 };
 pub(crate) use projection::{TranscriptActivityLink, TranscriptCard};
+pub(in crate::tui) use selection_projection::visible_transcript_lines;
 #[cfg(test)]
 pub(crate) use visual_lines::cached_visual_lines_ref;
 #[cfg(test)]

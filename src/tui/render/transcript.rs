@@ -31,7 +31,7 @@ pub(super) fn draw_transcript(frame: &mut Frame<'_>, area: Rect, state: &Mission
         welcome::draw_welcome(frame, text_area, state);
         return;
     }
-    let visible = crate::tui::transcript_projection::visible_transcript_lines(
+    let visible = crate::tui::transcript_cards::visible_transcript_lines(
         state,
         transcript_scroll_view_content_width(text_area).max(1),
         text_area.height,

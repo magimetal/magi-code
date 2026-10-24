@@ -54,7 +54,7 @@ fn transcript_projection_and_thinking_measurement() {
         crate::tui::selection::TextPosition::new(20, 0, 20),
     );
     let started = std::time::Instant::now();
-    let selected = crate::tui::transcript_projection::visible_transcript_lines(&state, 80, 20);
+    let selected = crate::tui::transcript_cards::visible_transcript_lines(&state, 80, 20);
     eprintln!(
         "transcript_scenario name=selection elapsed_us={} visible_lines={} width=80 backend=projection physical_terminal=false",
         started.elapsed().as_micros(),
