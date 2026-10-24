@@ -27,6 +27,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Clamp excessive grep context, accept bodyless `DEL` headers with trailing colons, and extract oversized web-page prefixes with visible notices. Suggest up to three nearby permitted paths for missing filesystem targets using bounded scans.
 - Bind MCP approval to a versioned HMAC-SHA-256 fingerprint of the displayed, unexpanded server definition and canonical source/name. Reject stale saves and changed definitions before launch; show redacted inspection and approval reasons. Existing `true` approvals require explicit renewal in `/mcp`; `false` revocations remain disabled. Keep the new private `$MC_HOME/mcp-approval.key` out of backups shared with others.
 - Read model catalog caches through protected regular-file reads. A symlinked or FIFO cache file is now rejected as unavailable instead of being followed or blocking the read; the 2 MiB bound is unchanged.
+- Update `rustls-webpki` to 0.103.16 and `webpki-root-certs` to 1.0.10 to reject distrusted emSign certificate chains (RUSTSEC-2026-0382, RUSTSEC-2026-0383). Update Tokio to 1.53.3 for the AsyncFd I/O safety fix (RUSTSEC-2026-0386), and replace yanked `clipboard-win` 5.4.1 with 5.4.3.
 
 ### Documentation
 
