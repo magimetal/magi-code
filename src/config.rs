@@ -141,7 +141,7 @@ impl EffectiveConfig {
         let model = cli.model.or(model);
         let provider_id = provider
             .as_deref()
-            .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER);
+            .unwrap_or(crate::provider_ids::OPENAI_CODEX_PROVIDER);
         reject_retired_provider_selection(provider_id, model.as_deref().unwrap_or(""))?;
         let auth_file = read_auth(&paths)?;
         let auth = resolve_provider_credential(
@@ -185,7 +185,7 @@ impl EffectiveConfig {
         &self,
         prepare_codex_auth: impl FnOnce(&McPaths) -> anyhow::Result<ProviderCredential>,
     ) -> anyhow::Result<ProviderCredential> {
-        if self.provider_id() == crate::providers::ANTHROPIC_PROVIDER {
+        if self.provider_id() == crate::provider_ids::ANTHROPIC_PROVIDER {
             // Long-lived configs must not reuse a stored key after logout or replacement.
             return resolve_provider_credential(
                 self.provider_id(),
@@ -196,7 +196,7 @@ impl EffectiveConfig {
             .ok_or_else(|| self.missing_auth_error().into());
         }
 
-        if self.provider_id() == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+        if self.provider_id() == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
             return resolve_provider_credential(
                 self.provider_id(),
                 &read_auth(&self.paths)?,
@@ -205,7 +205,7 @@ impl EffectiveConfig {
             )?
             .ok_or_else(|| self.missing_auth_error().into());
         }
-        if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
+        if self.provider_id() != crate::provider_ids::OPENAI_CODEX_PROVIDER {
             return self.require_auth().map_err(Into::into);
         }
 
@@ -225,7 +225,7 @@ impl EffectiveConfig {
     pub(crate) fn provider_id(&self) -> &str {
         self.provider
             .as_deref()
-            .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER)
+            .unwrap_or(crate::provider_ids::OPENAI_CODEX_PROVIDER)
     }
 }
 
@@ -298,13 +298,13 @@ fn missing_auth_error(
                 "missing auth: custom provider '{provider}' is configured for no-auth but could not be prepared"
             ),
         }
-    } else if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+    } else if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
         "Claude subscription unavailable: on Unix, install Claude Code and run `claude auth login`; API keys are not used".to_string()
-    } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
+    } else if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         format!(
             "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in {auth_path}"
         )
-    } else if provider == crate::providers::ANTHROPIC_PROVIDER {
+    } else if provider == crate::provider_ids::ANTHROPIC_PROVIDER {
         format!(
             "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in {auth_path}; OPENAI_API_KEY, MC_API_KEY, and --api-key are not used for Anthropic"
         )

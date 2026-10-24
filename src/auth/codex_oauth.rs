@@ -3,7 +3,7 @@ use super::readiness::{
 };
 use crate::config::McPaths;
 use crate::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
-use crate::providers::OPENAI_CODEX_PROVIDER;
+use crate::provider_ids::OPENAI_CODEX_PROVIDER;
 use anyhow::Context;
 use chrono::Utc;
 use serde::Deserialize;

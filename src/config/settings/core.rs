@@ -552,7 +552,7 @@ impl Default for Settings {
 
 impl Settings {
     pub(crate) fn text_verbosity_for(&self, provider: &str) -> Option<TextVerbosity> {
-        if provider == crate::providers::OPENAI_CODEX_PROVIDER {
+        if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
             return Some(
                 self.openai_responses
                     .text_verbosity

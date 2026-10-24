@@ -549,7 +549,8 @@ fn summary_selection(
     let model = identifier(settings.summarizer.model.as_deref())
         .or(inherited_model)
         .or_else(|| match provider {
-            crate::providers::ANTHROPIC_PROVIDER | crate::providers::OPENAI_CODEX_PROVIDER => {
+            crate::provider_ids::ANTHROPIC_PROVIDER
+            | crate::provider_ids::OPENAI_CODEX_PROVIDER => {
                 Some(crate::providers::default_model_for_provider(provider))
             }
             _ => None,

@@ -45,7 +45,7 @@ pub(crate) fn fast_outcome(
     match returned {
         // ChatGPT-authenticated Codex routes Fast server-side; these generic
         // response tiers neither confirm Fast nor establish a downgrade.
-        Some("default" | "auto") if provider_id == crate::providers::OPENAI_CODEX_PROVIDER => {
+        Some("default" | "auto") if provider_id == crate::provider_ids::OPENAI_CODEX_PROVIDER => {
             FastOutcome::Unconfirmed
         }
         Some(returned) if returned == requested => FastOutcome::Confirmed,
@@ -260,7 +260,7 @@ impl FastProjection {
                 "{mode} requested, but {provider}/{model} reported tier \"{}\".",
                 display_service_tier(returned_service_tier)
             ),
-            Self::Unconfirmed { .. } if provider == crate::providers::OPENAI_CODEX_PROVIDER => {
+            Self::Unconfirmed { .. } if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER => {
                 format!(
                     "{mode} mode on. {provider}/{model} requested {mode} routing. Codex response tiers do not reliably confirm {mode} processing."
                 )
@@ -314,7 +314,7 @@ pub(crate) fn resolve_fast_capability(
     custom: Option<&crate::config::CustomProviderConfig>,
     workload: FastWorkload,
 ) -> FastRequestState {
-    let capability = if provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
+    let capability = if provider_id == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         let tier = if settings.fast.ultrafast {
             crate::model_catalog::cached_codex_ultrafast_service_tier(paths, model)
         } else {
@@ -393,7 +393,7 @@ pub(crate) fn fast_observation_warning(
     model: &str,
     observation: &FastObservation,
 ) -> Option<String> {
-    if provider == crate::providers::OPENAI_CODEX_PROVIDER
+    if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER
         && observation.outcome == FastOutcome::Unconfirmed
     {
         return None;

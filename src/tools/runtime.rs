@@ -190,7 +190,7 @@ impl ToolRuntime {
         let lsp_settings = settings.lsp.clone();
         let shared_text_verbosity = settings.openai_responses.text_verbosity;
         let codex_text_verbosity = settings
-            .text_verbosity_for(crate::providers::OPENAI_CODEX_PROVIDER)
+            .text_verbosity_for(crate::provider_ids::OPENAI_CODEX_PROVIDER)
             .expect("Codex text verbosity always resolves");
         let mut runtime =
             Self::new_with_settings_and_disabled_tools(cwd, settings.tools, disabled_tools)?;

@@ -33,6 +33,7 @@ mod profiling;
 mod progressive_session_maintenance;
 mod prompt_file;
 mod protection;
+mod provider_ids;
 mod providers;
 mod rendering;
 mod runtime_context;

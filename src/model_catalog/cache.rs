@@ -60,13 +60,13 @@ pub(crate) fn catalog_cache_path(paths: &McPaths, provider: &str) -> Option<Path
 pub(super) fn built_in_catalog_cache_fingerprint(provider: &str) -> CatalogCacheFingerprint {
     CatalogCacheFingerprint {
         enrichment_version: Some(match provider {
-            crate::providers::ANTHROPIC_PROVIDER => ANTHROPIC_ENRICHMENT_VERSION,
-            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER => {
+            crate::provider_ids::ANTHROPIC_PROVIDER => ANTHROPIC_ENRICHMENT_VERSION,
+            crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER => {
                 CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION
             }
             _ => ENRICHMENT_VERSION,
         }),
-        codex_client_version: (provider == crate::providers::OPENAI_CODEX_PROVIDER)
+        codex_client_version: (provider == crate::provider_ids::OPENAI_CODEX_PROVIDER)
             .then(|| crate::providers::CODEX_MODEL_CATALOG_CLIENT_VERSION.to_string()),
         ..Default::default()
     }

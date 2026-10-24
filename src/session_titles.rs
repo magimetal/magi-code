@@ -217,7 +217,7 @@ fn generate_title_cancellable_with_timeout(
         ],
     )
     .with_text_verbosity(text_verbosity);
-    if provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
+    if provider_id == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         request = request
             .with_thinking_level(crate::thinking::ThinkingLevel::Low)
             .with_default_reasoning_summary(true);

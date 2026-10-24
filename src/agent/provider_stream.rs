@@ -167,7 +167,7 @@ fn normalized_usage(
 }
 
 fn normalized_input_tokens(provider_id: &str, usage: &Usage) -> u64 {
-    if crate::providers::reports_anthropic_usage(provider_id) {
+    if crate::provider_ids::reports_anthropic_usage(provider_id) {
         usage
             .input
             .saturating_add(usage.cache_read)
@@ -179,7 +179,7 @@ fn normalized_input_tokens(provider_id: &str, usage: &Usage) -> u64 {
 fn coverage_known(provider_id: &str, presence: crate::providers::UsagePresence) -> bool {
     presence.input
         && presence.cache_read
-        && (!crate::providers::reports_anthropic_usage(provider_id) || presence.cache_write)
+        && (!crate::provider_ids::reports_anthropic_usage(provider_id) || presence.cache_write)
 }
 
 #[derive(Debug, Default)]

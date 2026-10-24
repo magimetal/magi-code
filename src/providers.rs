@@ -38,9 +38,9 @@ pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
 pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
 pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHttpTransport};
 
-pub const OPENAI_CODEX_PROVIDER: &str = "openai-codex";
-pub const ANTHROPIC_PROVIDER: &str = "anthropic";
-pub const CLAUDE_SUBSCRIPTION_PROVIDER: &str = "claude-subscription";
+pub(crate) use crate::provider_ids::{
+    ANTHROPIC_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER, OPENAI_CODEX_PROVIDER,
+};
 
 /// Conservative input ceiling for Claude CLI selections without extended context.
 pub(crate) const CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS: usize = 202_000;
@@ -84,13 +84,6 @@ pub(crate) fn claude_subscription_prompt_limit(model: &str) -> usize {
     }
 }
 
-/// Providers whose usage follows Anthropic semantics: `input_tokens` excludes cache reads/writes.
-pub(crate) fn reports_anthropic_usage(provider_id: &str) -> bool {
-    matches!(
-        provider_id,
-        ANTHROPIC_PROVIDER | CLAUDE_SUBSCRIPTION_PROVIDER
-    )
-}
 pub const DEFAULT_CODEX_MODEL: &str = "gpt-5.5";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-5-20250929";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";

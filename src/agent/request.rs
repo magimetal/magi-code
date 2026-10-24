@@ -16,7 +16,7 @@ impl AgentSession {
         if let Some(conversation_id) = state.conversation_id.as_deref() {
             request = request.with_conversation_id(conversation_id);
         }
-        if self.provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
+        if self.provider_id == crate::provider_ids::OPENAI_CODEX_PROVIDER {
             request.codex_turn_context = Some(state.codex_turn_context.clone());
         }
         let projection = if request.has_skill_read_provenance() {

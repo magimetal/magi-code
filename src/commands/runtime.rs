@@ -155,7 +155,7 @@ fn remove_provider_logout_target(
 }
 
 fn auth_after_local_logout(provider_id: &str) -> Option<ProviderCredential> {
-    if provider_id != crate::providers::ANTHROPIC_PROVIDER {
+    if provider_id != crate::provider_ids::ANTHROPIC_PROVIDER {
         return None;
     }
     std::env::var("ANTHROPIC_API_KEY")
@@ -169,7 +169,7 @@ fn set_effective_config_auth(
     provider_id: &str,
     credential: Option<&ProviderCredential>,
 ) {
-    if provider_id == crate::providers::ANTHROPIC_PROVIDER {
+    if provider_id == crate::provider_ids::ANTHROPIC_PROVIDER {
         config.auth = credential.cloned();
     } else {
         config.auth = None;

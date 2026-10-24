@@ -1,3 +1,4 @@
+use crate::provider_ids::OPENAI_CODEX_PROVIDER;
 fn reasoning_updates_enabled(
     selection: &crate::providers::ProviderSelection,
     custom: Option<&crate::config::CustomProviderConfig>,
@@ -6,7 +7,7 @@ fn reasoning_updates_enabled(
     if selection.model != "gpt-6-astra" {
         return false;
     }
-    if selection.provider == crate::providers::OPENAI_CODEX_PROVIDER {
+    if selection.provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         return settings.openai_codex.experimental_reasoning_updates;
     }
     custom.is_some_and(|custom| {
@@ -29,8 +30,7 @@ use crate::{
     instructions::InstructionFile,
     output::{InvocationMode, OutputEvent},
     providers::{
-        OPENAI_CODEX_PROVIDER, Provider, ProviderSelection,
-        provider_from_selection_with_settings_for_workload,
+        Provider, ProviderSelection, provider_from_selection_with_settings_for_workload,
         provider_from_selection_with_settings_for_workload_with_resolved_auth,
         supported_custom_provider,
     },

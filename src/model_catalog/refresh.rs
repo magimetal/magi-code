@@ -13,7 +13,7 @@ pub(crate) fn refresh_provider_catalog(
     let paths = &config.paths;
     let auth = &config.auth_state();
     let entries = match provider {
-        providers::OPENAI_CODEX_PROVIDER => {
+        crate::provider_ids::OPENAI_CODEX_PROVIDER => {
             let auth = crate::auth::refreshed_codex_auth_state(paths, auth)
                 .map_err(|_| "authentication_unavailable")?;
             check()?;
@@ -36,7 +36,7 @@ pub(crate) fn refresh_provider_catalog(
                 enrich_with_models_dev(entries)
             })
         }
-        providers::ANTHROPIC_PROVIDER => {
+        crate::provider_ids::ANTHROPIC_PROVIDER => {
             let AuthState::Ready {
                 credential: ProviderCredential::ApiKey { key },
                 ..
@@ -55,7 +55,7 @@ pub(crate) fn refresh_provider_catalog(
                 models_dev::enrich_anthropic_catalog(entries)
             })
         }
-        providers::CLAUDE_SUBSCRIPTION_PROVIDER => SharedModelsDevLookup::default()
+        crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER => SharedModelsDevLookup::default()
             .get()
             .map_err(anyhow::Error::from)
             .and_then(|value| claude_subscription_candidates(value).map_err(anyhow::Error::msg)),

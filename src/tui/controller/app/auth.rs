@@ -337,7 +337,7 @@ impl MissionControlApp {
                 Ok(Box::new(
                     move |app: &mut MissionControlApp, ui: &mut state::MissionControlState| {
                         app.active_run = false;
-                        if id == crate::providers::OPENAI_CODEX_PROVIDER {
+                        if id == crate::provider_ids::OPENAI_CODEX_PROVIDER {
                             app.codex_quota.invalidate();
                             ui.codex_quota_label = None;
                         }
@@ -386,17 +386,17 @@ impl MissionControlApp {
                 }
                 ui_state.status = "OpenAI preset: review fields and press [Enter] to save; export OPENAI_API_KEY before launching magi-code".to_string();
             }
-            crate::providers::ANTHROPIC_PROVIDER => {
+            crate::provider_ids::ANTHROPIC_PROVIDER => {
                 ui_state.start_connect_anthropic_guidance();
                 ui_state.status =
                     crate::auth::login::anthropic_api_key_setup_guidance().to_string();
             }
-            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER => {
+            crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER => {
                 let message = "Claude subscription uses CLI sign-in, not magi-code login. Run `claude auth login` if needed, refresh catalog in /settings → Models, then select claude-subscription/<model-name> in /model. Model access depends on your subscription.";
                 ui_state.start_connect_cli_guidance(provider_id, message);
                 ui_state.status = message.to_string();
             }
-            crate::providers::OPENAI_CODEX_PROVIDER => {
+            crate::provider_ids::OPENAI_CODEX_PROVIDER => {
                 self.codex_quota.invalidate();
                 ui_state.codex_quota_label = None;
                 ui_state.start_connect_oauth(provider_id.to_string());
@@ -449,7 +449,7 @@ impl MissionControlApp {
                 &sender,
                 &worker_outcome,
                 Some(WorkerFinalEvent::OAuthFinished {
-                    provider_id: crate::providers::OPENAI_CODEX_PROVIDER.to_string(),
+                    provider_id: crate::provider_ids::OPENAI_CODEX_PROVIDER.to_string(),
                     result,
                 }),
             );

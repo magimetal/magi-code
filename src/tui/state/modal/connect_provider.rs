@@ -333,7 +333,7 @@ impl MissionControlState {
 
     pub(crate) fn start_connect_anthropic_guidance(&mut self) {
         self.start_connect_cli_guidance(
-            crate::providers::ANTHROPIC_PROVIDER,
+            crate::provider_ids::ANTHROPIC_PROVIDER,
             crate::auth::login::anthropic_api_key_setup_guidance(),
         );
     }

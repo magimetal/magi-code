@@ -67,7 +67,8 @@ impl StartupResult {
             let selection = loaded.selection.as_ref().expect("selection captured above");
             crate::providers::supported_custom_provider(&launch.config, selection)
                 .map_err(|_| "provider_unavailable")?;
-            let ready = if launch.config.provider_id() == crate::providers::OPENAI_CODEX_PROVIDER {
+            let ready = if launch.config.provider_id() == crate::provider_ids::OPENAI_CODEX_PROVIDER
+            {
                 // Inspect expiry/refreshability without token exchange. The existing runner
                 // still rereads and refreshes credentials immediately before provider work.
                 let store = crate::auth::read_auth_store(&launch.config.paths)

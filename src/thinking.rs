@@ -96,17 +96,17 @@ struct ThinkingProfileMatch {
 
 const BUILT_IN_THINKING_PROFILES: &[ThinkingProfileMatch] = &[
     ThinkingProfileMatch {
-        provider: crate::providers::OPENAI_CODEX_PROVIDER,
+        provider: crate::provider_ids::OPENAI_CODEX_PROVIDER,
         model: ModelMatcher::Exact("gpt-5.5"),
         levels: &ThinkingLevel::EFFORT_FULL,
     },
     ThinkingProfileMatch {
-        provider: crate::providers::OPENAI_CODEX_PROVIDER,
+        provider: crate::provider_ids::OPENAI_CODEX_PROVIDER,
         model: ModelMatcher::Prefix("gpt-5"),
         levels: &ThinkingLevel::EFFORT_GENERIC,
     },
     ThinkingProfileMatch {
-        provider: crate::providers::OPENAI_CODEX_PROVIDER,
+        provider: crate::provider_ids::OPENAI_CODEX_PROVIDER,
         model: ModelMatcher::Prefix("o"),
         levels: &ThinkingLevel::EFFORT_GENERIC,
     },
@@ -226,7 +226,7 @@ fn resolve_capability_levels(
             default_thinking_levels()
         };
     }
-    if provider == crate::providers::OPENAI_CODEX_PROVIDER
+    if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER
         && matches!(scope, ThinkingCapabilityScope::BuiltIn)
         && catalog.and_then(|metadata| metadata.supports_reasoning) == Some(false)
     {

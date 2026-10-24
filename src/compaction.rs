@@ -92,7 +92,8 @@ pub(crate) fn compact_session_observed(
             cwd: &job.cwd,
             provider_id: &selection.provider,
             model: &selection.model,
-            required_thinking_level: (selection.provider == crate::providers::ANTHROPIC_PROVIDER)
+            required_thinking_level: (selection.provider
+                == crate::provider_ids::ANTHROPIC_PROVIDER)
                 .then(|| crate::providers::anthropic_thinking_level(&provider_config, &selection)),
             provider: provider.as_ref(),
             context_budget: &budget,

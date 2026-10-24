@@ -57,7 +57,7 @@ pub(crate) fn classify_provider_auth_record(
     };
     match (provider, record) {
         (
-            crate::providers::OPENAI_CODEX_PROVIDER,
+            crate::provider_ids::OPENAI_CODEX_PROVIDER,
             AuthProviderRecord::OAuth {
                 access,
                 refresh,
@@ -71,7 +71,7 @@ pub(crate) fn classify_provider_auth_record(
             account_id.as_deref(),
             now,
         ),
-        (crate::providers::ANTHROPIC_PROVIDER, AuthProviderRecord::ApiKey { key })
+        (crate::provider_ids::ANTHROPIC_PROVIDER, AuthProviderRecord::ApiKey { key })
             if !key.is_empty() =>
         {
             CredentialReadiness::Ready
@@ -242,15 +242,15 @@ impl ProviderCredential {
         custom_providers: &BTreeMap<String, CustomProviderConfig>,
     ) -> CredentialReadiness {
         match (provider, self) {
-            (crate::providers::OPENAI_CODEX_PROVIDER, Self::OAuth { access, account_id })
+            (crate::provider_ids::OPENAI_CODEX_PROVIDER, Self::OAuth { access, account_id })
                 if !access.is_empty() && account_id.as_ref().is_some_and(|id| !id.is_empty()) =>
             {
                 CredentialReadiness::Ready
             }
-            (crate::providers::ANTHROPIC_PROVIDER, Self::ApiKey { key }) if !key.is_empty() => {
+            (crate::provider_ids::ANTHROPIC_PROVIDER, Self::ApiKey { key }) if !key.is_empty() => {
                 CredentialReadiness::Ready
             }
-            (crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER, Self::NoAuth) => {
+            (crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER, Self::NoAuth) => {
                 CredentialReadiness::Ready
             }
             (provider, Self::ApiKey { key })
@@ -372,7 +372,7 @@ pub(crate) fn resolve_provider_credential_with_readiness(
     cli_api_key: Option<String>,
     custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<ResolvedAuth> {
-    if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+    if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
         let ready = cli_api_key.is_none()
             && crate::providers::claude_subscription::cli_subscription_ready();
         return Ok(ResolvedAuth {
@@ -403,7 +403,7 @@ pub(crate) fn resolve_provider_credential_with_readiness(
             credential,
         });
     }
-    if provider == crate::providers::ANTHROPIC_PROVIDER
+    if provider == crate::provider_ids::ANTHROPIC_PROVIDER
         && let Ok(key) = env::var("ANTHROPIC_API_KEY")
         && !key.is_empty()
     {
@@ -412,8 +412,8 @@ pub(crate) fn resolve_provider_credential_with_readiness(
             credential: Some(ProviderCredential::ApiKey { key }),
         });
     }
-    if provider != crate::providers::OPENAI_CODEX_PROVIDER
-        && provider != crate::providers::ANTHROPIC_PROVIDER
+    if provider != crate::provider_ids::OPENAI_CODEX_PROVIDER
+        && provider != crate::provider_ids::ANTHROPIC_PROVIDER
     {
         if let Some(key) = cli_api_key.filter(|key| !key.is_empty()) {
             return Ok(ResolvedAuth {

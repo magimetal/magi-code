@@ -1,3 +1,4 @@
+use crate::provider_ids::OPENAI_CODEX_PROVIDER;
 use crate::{
     agent::AgentSession,
     agent::steering::AgentSteering,
@@ -6,7 +7,7 @@ use crate::{
     context::ContextBudget,
     output::{HookContextMetadata, InvocationMode, OutputEvent, ToolDispatchContext},
     primary_agents::{PrimaryAgentProfile, render_primary_agent_prompt_append},
-    providers::{OPENAI_CODEX_PROVIDER, ProviderSelection, ToolCall},
+    providers::{ProviderSelection, ToolCall},
     sessions::Session,
 };
 use anyhow::Result;
@@ -141,8 +142,8 @@ fn apply_cached_context_window_if_eligible(
     selected_custom_provider: Option<&CustomProviderConfig>,
 ) {
     if selection.provider != OPENAI_CODEX_PROVIDER
-        && selection.provider != crate::providers::ANTHROPIC_PROVIDER
-        && selection.provider != crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER
+        && selection.provider != crate::provider_ids::ANTHROPIC_PROVIDER
+        && selection.provider != crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER
         && selected_custom_provider.is_none()
     {
         return;

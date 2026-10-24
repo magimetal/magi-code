@@ -86,7 +86,7 @@ impl AgentSessionConfig {
     }
 
     pub(super) fn for_model(model: impl Into<String>) -> Self {
-        Self::new(crate::providers::OPENAI_CODEX_PROVIDER, model)
+        Self::new(crate::provider_ids::OPENAI_CODEX_PROVIDER, model)
     }
 
     pub(crate) fn with_context_budget(mut self, budget: ContextBudget) -> Self {

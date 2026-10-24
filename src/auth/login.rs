@@ -4,7 +4,9 @@ use crate::auth::{
     OPENAI_CODEX_REDIRECT_URI as REDIRECT_URI,
 };
 use crate::config::{self, McPaths};
-use crate::providers::{ANTHROPIC_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER, OPENAI_CODEX_PROVIDER};
+use crate::provider_ids::{
+    ANTHROPIC_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER, OPENAI_CODEX_PROVIDER,
+};
 use anyhow::Context;
 use base64::Engine;
 use chrono::Utc;

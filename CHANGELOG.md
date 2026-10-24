@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Separate provider identities, Fast policy, credential resolution and shared tool data from runtime implementations to reduce module dependency cycles without changing runtime or storage contracts.
+
 ### Fixed
 
 - Read model catalog caches through protected regular-file reads. A symlinked or FIFO cache file is now rejected as unavailable instead of being followed or blocking the read; the 2 MiB bound is unchanged.

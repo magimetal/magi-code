@@ -165,9 +165,9 @@ pub(crate) fn validate_custom_provider_id(id: &str) -> anyhow::Result<String> {
     let id = id.trim();
     if matches!(
         id,
-        crate::providers::OPENAI_CODEX_PROVIDER
-            | crate::providers::ANTHROPIC_PROVIDER
-            | crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER
+        crate::provider_ids::OPENAI_CODEX_PROVIDER
+            | crate::provider_ids::ANTHROPIC_PROVIDER
+            | crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER
             | "claude-code"
     ) {
         anyhow::bail!("custom provider id '{id}' is reserved");

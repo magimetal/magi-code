@@ -138,7 +138,7 @@ fn load_startup_decorative_data(
     let context_max_tokens = crate::config::load_context_budget(&config)
         .map(|budget| budget.max_tokens)
         .unwrap_or_else(|_| crate::context::ContextBudget::default().max_tokens);
-    let fast_mode_service_tier = (provider == crate::providers::OPENAI_CODEX_PROVIDER)
+    let fast_mode_service_tier = (provider == crate::provider_ids::OPENAI_CODEX_PROVIDER)
         .then(|| crate::model_catalog::cached_codex_fast_service_tier(&config.paths, &model))
         .flatten();
     let footer_git_branch = crate::tui::sessions::commands::current_git_branch(&cwd);
