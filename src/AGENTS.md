@@ -11,7 +11,7 @@
 | Pipe protocol, sessions and turns | `local_agent.rs`, `local_agent/`; local guide owns wire constraints |
 | Slash grammar and runtime selection | `commands.rs`, `commands/runtime.rs` |
 | Turn provider selection/construction | `agent/runner/preparation.rs`, `providers/factory.rs` |
-| Provider credentials, readiness, login | `auth.rs`, `auth/{readiness,codex_oauth,login}.rs`; MCP login: `mcp/oauth.rs` |
+| Provider credentials, readiness, runtime resolution, login | `auth.rs`, `auth/{runtime,readiness,codex_oauth,login}.rs`; credential data: `credentials.rs`; MCP login: `mcp/oauth.rs` |
 | Cargo update bounds and restart | `updates.rs`, `updates/`; idle handoff: `tui/controller/app/updates.rs` |
 | Title provider work and summary observer/log | `session_titles.rs`, `summarizer.rs`; durable titles: `sessions/`; summary display: `tui/state/summary.rs` |
 | Passive event-summary scheduling/provider work | `progressive_session_maintenance.rs`, `progressive_session_maintenance/generation.rs`; durable batches: `sessions/progressive_summaries.rs` |
@@ -26,6 +26,35 @@
 | Jev requests/cache/evidence | `typesafe.rs`, `typesafe/evidence.rs`; feature policy: `protection/` and verifier owners |
 | Startup/touched-path instructions and skills | `instructions.rs`, `instructions/subdir.rs`, `skills.rs` |
 | Offline tool-output reports | `tool_output_measurement.rs`, `tool_output_measurement/{scanner,codecs}.rs` |
+
+## Allowed dependency directions
+
+- `provider_ids`, `credentials`, `tool_contract`, `cancellation` and `path_utils` have no subsystem dependencies. Use `provider_ids` directly outside providers; never import identity constants through provider execution.
+- `auth` → `config` for effective settings; credential data stays in `credentials`. Runtime credential resolution and provider selection belong in `auth/runtime.rs`, not config.
+- `config` → `provider_ids`, `credentials`, `thinking`, `persistence` and pure validation/default/catalog helpers. Its only allowed tools import is `tools::names::canonical_disabled_key`; never import `ToolRuntime`. No config → auth or sessions edges.
+- Startup (`runtime_context` and profiling startup) → config directory setup, then `sessions::prepare_session_root`. `McPaths::ensure_runtime_dirs` does not prepare session permissions.
+- `sessions` → config/persistence and shared output data; its tools dependency is limited to dispatch-name equivalence in chat reconciliation. Do not pull tool execution or subagent scheduling into storage.
+- `tools` and `subagents` → `output::{ToolResult, ToolResultDisplay, SubagentsOutput, SubagentStatus, MAX_SUBAGENT_TASKS}`. Result fields/serde contracts live in `output/{tool_result,subagent_result}.rs`; runtime validation/projection stays with execution owners.
+- `output` → `tool_contract` for argument/metadata names. Remaining tools access is pure capability classification and read-only hash-edit operation summaries; no output → subagents edge.
+- `context` → providers only for conversation/request semantics and prompt limits; provider IDs come from the leaf. Fast policy/observations live in `providers/fast.rs`, exposed through the provider facade.
+
+### Retained mutual dependencies
+
+These are bounded existing couplings, not permission to add unrelated reverse edges. The issue's literal `crate::<top>` scan misses grouped imports and is only a lower bound.
+
+| Pairs | Retained responsibility |
+| --- | --- |
+| agent ↔ subagents, compaction, herdr | Child execution, live compaction context, run reporting |
+| auth ↔ providers | Provider-specific readiness and credential refresh |
+| config ↔ appearance, thinking, model_catalog, providers | Settings defaults, reasoning protocols and cached model limits |
+| config ↔ tools, subagents, mcp, typesafe | Narrow name/depth/header/service validation helpers |
+| checkpoints ↔ sessions; compaction ↔ sessions; progressive_session_maintenance ↔ sessions | Rewind/retention, live request snapshots and durable maintenance observation |
+| code_mode ↔ tools, output | Guarded catalog/execution and display evidence |
+| context ↔ providers, output | Request budgeting and sanitized replay/display projections |
+| model_catalog ↔ providers; providers ↔ thinking | Catalog transport/capabilities and reasoning protocols |
+| mcp ↔ tools; providers ↔ tools; subagents ↔ tools | Schema conversion, tool advertisement/search and child tool policy |
+| output ↔ providers, protection, tools | Fast observations, protected replay, capability/patch presentation |
+| sessions ↔ tools | Saved-call dispatch-name equivalence only |
 
 ## Runtime contracts
 

@@ -6,7 +6,7 @@ Effective settings and storage paths; provider credentials belong to `../auth/`.
 
 | Change | Owner |
 | --- | --- |
-| Effective resolution and selection | `../config.rs` |
+| Effective settings data/defaults | `../config.rs`; runtime auth/selection: `../auth/runtime.rs` |
 | Home/project paths and scoped JSON | `paths.rs`, `settings_storage.rs` |
 | Private settings modules/public reexports | `settings.rs` |
 | Models/defaults/validation/wire shape | `settings/{core,agent,providers,services,tools,psm,validation,wire}.rs` |
@@ -19,6 +19,8 @@ Effective settings and storage paths; provider credentials belong to `../auth/`.
 ## Local contracts
 
 - Settings implementations stay private behind `settings.rs`. Keep checked-in schema aligned with `schemars::schema_for!(Settings)` in `settings/persistence.rs`.
+- Import provider identity from `../provider_ids.rs` and credential data from `../credentials.rs`. Never import auth or sessions; callers prepare the protected session root after `McPaths::ensure_runtime_dirs`.
+- Tool-name validation uses only `crate::tools::names::canonical_disabled_key`, not tool runtime construction.
 - `settings.json` is non-secret. Readiness inspection must not unexpectedly refresh credentials. Mutation helpers preserve unknown JSON fields rather than reserialize typed settings over files.
 - `/settings` patches allowed changed paths into latest scoped JSON under locks, validating complete merged result. Image provider/model edits save together. Global editing excludes project overrides; project editing includes inherited values.
 - `agent.side.provider` and `agent.side.model` are both set or both unset and saved together. Unset inherits at side creation, not each turn; edits require restart and side reset does not reload settings.
