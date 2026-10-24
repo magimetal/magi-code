@@ -13,9 +13,9 @@ git diff --check
 
 These checks establish formatting and compilation, not runtime correctness. Review changed behavior and perform relevant manual checks with isolated settings and synthetic data. Do not require live credentials for ordinary checks.
 
-## CI
+## Release checks
 
-[CI](../../.github/workflows/ci.yml) checks formatting, debug/release compilation, strict Clippy, dependencies and build/proc-macro inventory. Pull requests also check public Rust API compatibility against their base branch with `cargo semver-checks`. No automated test jobs or test-health artifacts.
+No CI workflows. Release-profile compilation, dependency policy, build/proc-macro inventory and public Rust API compatibility run locally during [release verification](../release.md#2-verify-once). No automated test jobs or test-health artifacts.
 
 New public exports require intended external use. Preserve runtime interfaces while removing test-only adapters.
 

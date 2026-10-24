@@ -35,15 +35,22 @@ Review the diff, run `git diff --check`, and commit the release changes when aut
 
 ## 2. Verify once
 
-Use observed passing CI or local results for candidate instead of repeating them. Reuse earlier-commit results only after confirming unchanged source, dependency versions and build configuration. Package-version, changelog or approved-note changes require fresh package dry-run, not repeated compilation checks. Run missing checks locally:
+No CI workflows run. Reuse earlier local results only after confirming unchanged source, dependency versions and build configuration. Package-version, changelog or approved-note changes require fresh package dry-run, not repeated compilation checks. Run missing checks locally:
 
 ```sh
 cargo fmt --check
 cargo check --locked
+cargo check --release --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo deny check --hide-inclusion-graph
+sh scripts/build-deps-inventory.sh
+PREVIOUS_TAG="$(git describe --tags --abbrev=0 --match 'v*')"
+cargo semver-checks check-release --baseline-rev "$PREVIOUS_TAG"
 ```
 
-Known failures must be fixed, not bypassed by older results. Existing [CI](../.github/workflows/ci.yml) also covers release-profile compilation and dependency checks; do not duplicate that work locally without a relevant change or failure.
+Install pinned tools once when missing: `cargo install cargo-deny --version 0.19.8 --locked` and `cargo install cargo-semver-checks --version 0.50.0 --locked`. A missing tool is an unrun check, not a pass. Review inventory output for new build-time code (see [inventory](build-proc-macro-inventory.md)). Public API breaks require a matching SemVer version bump or removal of the break.
+
+Known failures must be fixed, not bypassed by older results.
 
 From the clean candidate, confirm `VERSION` equals the Cargo package version and `NOTES_FILE` contains the agreed text, then run:
 

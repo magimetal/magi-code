@@ -4,7 +4,7 @@
 
 1. Read the [project guide](AGENTS.md) and the nearest `AGENTS.md` for the area you change.
 2. Follow [source setup](docs/features/installation-and-updates.md#build-or-install-from-source) to clone, build, and run the checkout.
-3. Use [verification](docs/features/verification.md#local-checks) for local checks and [profiling benchmarks](docs/features/profiling-benchmarks.md) for optional performance measurements. [CI](.github/workflows/ci.yml) defines automated checks.
+3. Use [verification](docs/features/verification.md#local-checks) for local checks and [profiling benchmarks](docs/features/profiling-benchmarks.md) for optional performance measurements. No CI workflows run; [release verification](docs/release.md#2-verify-once) owns release-profile, dependency and API checks.
 
 ## Find the right place
 

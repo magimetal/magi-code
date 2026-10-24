@@ -40,7 +40,7 @@ git diff --check
 
 Only co-located benchmark/profiling workloads and required support belong here. Do not add unit, integration or correctness tests, doctests, or test CI. Rust's test runner hosts ignored, opt-in profiling workloads; exact runners: `docs/features/profiling-benchmarks.md`.
 
-CI additionally checks release-profile compilation, dependency policy with `cargo-deny`, build/proc-macro inventory, and public API compatibility on pull requests. Commands: `.github/workflows/ci.yml`. Verification: `docs/features/verification.md`. Release checklist: `docs/release.md`. Compilation and measurements do not establish runtime correctness; ordinary checks require no live provider credentials.
+No CI workflows. Release verification adds release-profile compilation, dependency policy with `cargo-deny`, build/proc-macro inventory and public API compatibility with `cargo semver-checks`: `docs/release.md`. Verification: `docs/features/verification.md`. Compilation and measurements do not establish runtime correctness; ordinary checks require no live provider credentials.
 
 ## Shared boundaries
 

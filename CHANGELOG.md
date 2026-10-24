@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Read model catalog caches through protected regular-file reads. A symlinked or FIFO cache file is now rejected as unavailable instead of being followed or blocking the read; the 2 MiB bound is unchanged.
+
+### Documentation
+
+- Remove references to the deleted CI workflow. Release verification now runs release-profile compilation, `cargo deny`, the build/proc-macro inventory and `cargo semver-checks` locally, with pinned tool versions.
+
 ## [0.99.0] - 2026-10-24
 
 ### Added

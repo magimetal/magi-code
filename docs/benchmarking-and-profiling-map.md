@@ -50,7 +50,7 @@ Reading routes: [existing assets](#existing-measurement-assets) · [150-item cat
 | [fs_cache.rs](../src/tools/fs_cache.rs), [profile_harness.rs](../src/profiling/profile_harness.rs) | Large directory reuse; find cold/warm/filter comparisons; content-search comparisons | Retained name bytes are not total heap. Legacy `fffind`/`ffgrep` workload names are not current public tool names. Check result parity and scan completeness. |
 | [sessions/write.rs](../src/sessions/write.rs), [rendering/highlight.rs](../src/rendering/highlight.rs), [TUI workload guide](features/cpu-hotspot-profiling.md) | Session snapshot sizes, source highlighting, large streaming responses and text modals | Snapshot microbenchmarks do not establish complete session resume speed; TestBackend does not establish physical-terminal latency. |
 | [Prompt-cache audit](features/prompt-cache-audit-scripts.md), [tool-output measurement](features/tool-output-measurement.md) | Stable-prefix analysis, optional live checking, offline per-result compression estimates | Static stability is not a remote cache hit. Offline savings are sampled, unweighted local token estimates, not billing savings or evidence of model comprehension. |
-| [Verification](features/verification.md), [CI](../.github/workflows/ci.yml) | Formatting, debug/release compilation, strict Clippy, dependency and API checks | No correctness-test suites, test-health artifacts or statistical performance gate. Profiling workloads run manually. |
+| [Verification](features/verification.md), [release checks](release.md#2-verify-once) | Formatting, debug/release compilation, strict Clippy, dependency and API checks (local; no CI) | No correctness-test suites, test-health artifacts or statistical performance gate. Profiling workloads run manually. |
 
 ## 2. Known unknowns
 
@@ -408,7 +408,7 @@ Sources: [verification policy](features/verification.md), [tool safety](features
 
 ### V. Build, delivery, and measurement infrastructure
 
-Sources: [Cargo.toml](../Cargo.toml), [CI](../.github/workflows/ci.yml), [verification policy](features/verification.md), [build dependency inventory](build-proc-macro-inventory.md), [profiling scripts](../scripts).
+Sources: [Cargo.toml](../Cargo.toml), [release checks](release.md#2-verify-once), [verification policy](features/verification.md), [build dependency inventory](build-proc-macro-inventory.md), [profiling scripts](../scripts).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
