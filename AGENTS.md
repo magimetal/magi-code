@@ -7,22 +7,25 @@ Repository-aware coding-agent CLI: Rust 2024, minimum Rust 1.90. One binary, `sr
 
 Mission Control requires TTY stdin/stdout. `--prompt` queues initial input. No daemon, application service, text REPL, print mode, positional prompt, `--app`, `--tui`, or `--color`.
 
-`serve --stdio` is a Unix-pipe local-agent endpoint using shared startup and the existing agent runner, without terminal state. Contract: `docs/features/local-agent-protocol.md`.
+`serve --stdio` is a Unix-pipe local-agent endpoint using shared startup and the existing agent runner, without terminal state. Contract: [local-agent protocol](docs/features/local-agent-protocol.md).
 
 ## Where to look
 
-| Task | Owner |
+Paths below are relative to repository root. Child guides own subsystem-specific rules.
+
+| Task | Guide and owners |
 | --- | --- |
-| Runtime ownership, CLI, hooks, instructions, LSP, shell | `src/AGENTS.md`, `src/lib.rs` |
-| Shared startup and local-agent lifecycle | `src/runtime_context.rs`, `src/local_agent.rs`, `src/local_agent/` |
-| Agent turns, tools and continuation | `src/agent/` |
-| Provider requests, transport, authentication and streams | `src/providers/`; credentials: `src/auth.rs`, `src/auth/` |
-| Effective settings and durable file access | `src/config/`, `src/persistence.rs` |
-| History, replay and compaction | `src/sessions/`, `src/context/`, `src/compaction.rs` |
-| Built-in tools, MCP, child agents | `src/tools/`, `src/mcp/`, `src/subagents/` |
-| JavaScript sandbox and guarded host execution | `src/code_mode/`, `src/agent/code_mode.rs` |
-| Mission Control | `src/tui/`; layer and feature guides beneath it |
-| Static website | `site/` |
+| Runtime ownership, CLI, hooks, instructions, LSP, shell | [Source guide](src/AGENTS.md); `src/lib.rs` |
+| Shared startup and local-agent lifecycle | [Local agent](src/local_agent/AGENTS.md); `src/runtime_context.rs`, `src/local_agent.rs` |
+| Agent turns, tools and continuation | [Agent](src/agent/AGENTS.md) |
+| Provider requests, transport, authentication and streams | [Providers](src/providers/AGENTS.md); credentials: `src/auth.rs`, `src/auth/` |
+| Effective settings and durable file access | [Config](src/config/AGENTS.md); `src/persistence.rs` |
+| History, replay and compaction | [Sessions](src/sessions/AGENTS.md), [context](src/context/AGENTS.md); `src/compaction.rs` |
+| Built-in tools, MCP, child agents | [Tools](src/tools/AGENTS.md), [MCP](src/mcp/AGENTS.md), [subagents](src/subagents/AGENTS.md) |
+| JavaScript sandbox and guarded host execution | [Code Mode](src/code_mode/AGENTS.md); `src/agent/code_mode.rs` |
+| Shared output events and safe display facts | [Output](src/output/AGENTS.md) |
+| Mission Control | [TUI](src/tui/AGENTS.md); layer guides beneath it |
+| Static website | [Website](site/AGENTS.md); manual design reference: `site/DESIGN.md` |
 | Settings schema | `state/settings.schema.json` |
 | Profiling | Owning modules' `profiling` children; shared harness: `src/profiling/` |
 
@@ -38,9 +41,9 @@ cargo run --bin magi-code -- --help
 git diff --check
 ```
 
-Only co-located benchmark/profiling workloads and required support belong here. Do not add unit, integration or correctness tests, doctests, or test CI. Rust's test runner hosts ignored, opt-in profiling workloads; exact runners: `docs/features/profiling-benchmarks.md`.
+Only co-located benchmark/profiling workloads and required support belong here. Do not add unit, integration or correctness tests, doctests, or test CI. Rust's test runner hosts ignored, opt-in profiling workloads; exact runners: [profiling benchmarks](docs/features/profiling-benchmarks.md).
 
-No CI workflows. Release verification adds release-profile compilation, dependency policy with `cargo-deny`, build/proc-macro inventory and public API compatibility with `cargo semver-checks`: `docs/release.md`. Verification: `docs/features/verification.md`. Compilation and measurements do not establish runtime correctness; ordinary checks require no live provider credentials.
+No CI workflows. Release verification adds release-profile compilation, dependency policy with `cargo-deny`, build/proc-macro inventory and public API compatibility with `cargo semver-checks`: [release workflow](docs/release.md). Verification: [verification contract](docs/features/verification.md). Compilation and measurements do not establish runtime correctness; ordinary checks require no live provider credentials.
 
 ## Shared boundaries
 
@@ -72,5 +75,7 @@ No CI workflows. Release verification adds release-profile compilation, dependen
 `README.md` is overview; workflows belong in `docs/user/` and exact contracts in `docs/features/`. Current source outranks archived ADRs, PRDs, RFCs and plans. Do not add new ADRs, PRDs or plans.
 
 `site/docs/` is generated from `docs/features/**/*.md`: rerun `python3 scripts/build_site_docs.py` after technical-documentation changes. Use sanitized examples; keep current guidance free of upgrade history and compatibility notes, retaining that evidence in release notes and `docs/archive/`.
+
+This guide also covers `docs/`, `prompts/`, `scripts/` and `state/`; narrower source rules live in child guides.
 
 Regenerate with `$generate-agent-docs --mode=update --filename=AGENTS.md --create-symlink=false`.
