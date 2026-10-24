@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::auth::ProviderCredential;
 use crate::config::McPaths;
-use crate::http_body::read_bounded_response_text;
+use crate::support::http_body::read_bounded_response_text;
 
 const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);

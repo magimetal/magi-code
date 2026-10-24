@@ -3,7 +3,7 @@ use super::{
     parser::parse_patch,
     tokenizer::{TokenKind, Tokenizer, try_parse_header},
 };
-use crate::path_utils::lexical_normalize;
+use crate::support::path::lexical_normalize;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

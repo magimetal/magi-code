@@ -1,5 +1,5 @@
 use super::*;
-use crate::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
+use crate::support::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub(crate) struct TokenResponse {

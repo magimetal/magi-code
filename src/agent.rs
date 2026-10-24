@@ -79,7 +79,6 @@ use crate::{
         project_provider_conversation_items_tokens, project_provider_request_input_tokens,
     },
     herdr::{HerdrReporter, HerdrTurnReporter},
-    hex::lower_hex,
     hooks::{HookPhase, HookPolicyError, HookRuntime},
     instructions::InstructionFile,
     output::tool_display::format_tool_block,
@@ -92,6 +91,7 @@ use crate::{
     },
     sessions::{Session, SessionEventKind, SessionReadDiagnostic, TurnStatus},
     skills::SkillDiscovery,
+    support::hex::lower_hex,
     tools::{ToolResult, ToolRuntime},
 };
 use serde_json::json;

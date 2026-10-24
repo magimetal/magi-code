@@ -7,10 +7,9 @@ use super::{
 };
 use crate::{
     config::{HookDefinition, HookFailurePolicy, HookPayloadMode},
-    hex::lower_hex,
     output::{ToolDispatchContext, is_credential_like_key, redact_sensitive_text},
-    path_utils::lexical_normalize,
     providers::{ChatMessage, ProviderConversationItem, ToolCall},
+    support::{hex::lower_hex, path::lexical_normalize},
     tools::ToolResult,
 };
 use serde::Serialize;

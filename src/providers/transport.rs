@@ -351,7 +351,7 @@ pub(crate) fn join_provider_worker_with_timeout(
     handle: thread::JoinHandle<()>,
     timeout: Duration,
 ) -> bool {
-    crate::thread_join::join_with_timeout(handle, timeout).is_ok()
+    crate::support::thread_join::join_with_timeout(handle, timeout).is_ok()
 }
 
 fn recv_timeout_cancellable<T>(

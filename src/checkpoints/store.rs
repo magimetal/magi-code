@@ -467,5 +467,5 @@ fn validate_owned_directory(path: &std::path::Path) -> anyhow::Result<bool> {
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
-    crate::hex::lower_hex(digest)
+    crate::support::hex::lower_hex(digest)
 }

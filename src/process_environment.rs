@@ -1,4 +1,4 @@
-use crate::security::is_credential_like_key;
+use crate::support::security::is_credential_like_key;
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},

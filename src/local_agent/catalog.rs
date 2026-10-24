@@ -280,7 +280,7 @@ impl RuntimeContext {
                 );
                 let effort =
                     EffortOptions::for_model(&entry.provider, &entry.model, Some(&entry), scope);
-                let selection_id = crate::hex::lower_hex(Sha256::digest(
+                let selection_id = crate::support::hex::lower_hex(Sha256::digest(
                     serde_json::to_vec(&(&entry.provider, &entry.model))
                         .map_err(|_| "catalog_unavailable")?,
                 ));

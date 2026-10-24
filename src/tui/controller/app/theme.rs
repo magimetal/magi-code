@@ -266,7 +266,7 @@ impl MissionControlApp {
             // Catalogs only read files. Bound shutdown even if a filesystem read
             // stalls; persistence writes must finish before their owner exits.
             let joined = if worker.kind == ThemeWorkerKind::Catalog {
-                match crate::thread_join::join_with_timeout(
+                match crate::support::thread_join::join_with_timeout(
                     worker.handle,
                     Duration::from_millis(100),
                 ) {

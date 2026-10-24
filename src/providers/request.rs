@@ -172,10 +172,13 @@ pub(crate) fn conversation_id_for_session(session_id: &str) -> String {
     use sha2::{Digest, Sha256};
 
     let digest = Sha256::digest(session_id.as_bytes());
-    format!("magi-code-session-{}", crate::hex::lower_hex(digest))
-        .chars()
-        .take("magi-code-session-".len() + 32)
-        .collect()
+    format!(
+        "magi-code-session-{}",
+        crate::support::hex::lower_hex(digest)
+    )
+    .chars()
+    .take("magi-code-session-".len() + 32)
+    .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

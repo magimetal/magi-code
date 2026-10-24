@@ -602,7 +602,7 @@ fn hash_content_search_pattern(pattern: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(pattern.as_bytes());
-    crate::hex::lower_hex(hasher.finalize())[..16].to_string()
+    crate::support::hex::lower_hex(hasher.finalize())[..16].to_string()
 }
 
 #[derive(Debug)]

@@ -398,7 +398,9 @@ fn safe_error(error: &anyhow::Error) -> String {
 }
 
 fn fingerprint(event: &SessionEvent) -> anyhow::Result<u64> {
-    Ok(crate::hash::stable_hash(&serde_json::to_vec(event)?))
+    Ok(crate::support::hash::stable_hash(&serde_json::to_vec(
+        event,
+    )?))
 }
 
 type ActivityBatch = (String, BTreeMap<String, u64>, Vec<String>);

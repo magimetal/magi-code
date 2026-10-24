@@ -93,13 +93,13 @@ impl PromptInjectionAssessment {
         let mut metadata = self.metadata(enforcement_enabled);
         if self.assessed_bytes == assessed_content.len()
             && self.content_hash
-                == crate::hex::lower_hex(Sha256::digest(assessed_content.as_bytes()))
+                == crate::support::hex::lower_hex(Sha256::digest(assessed_content.as_bytes()))
         {
             // Session storage redacts string values without changing live tool output.
             let persisted = crate::output::redact_sensitive_text(assessed_content);
             metadata["persisted_content"] = serde_json::json!({
                 "bytes": persisted.len(),
-                "sha256": crate::hex::lower_hex(Sha256::digest(persisted.as_bytes())),
+                "sha256": crate::support::hex::lower_hex(Sha256::digest(persisted.as_bytes())),
             });
         }
         metadata
@@ -183,7 +183,7 @@ pub(crate) fn replay_projection(original: &str, metadata: &serde_json::Value) ->
         return None;
     }
     let action = metadata["action"].as_str().unwrap_or("unavailable");
-    let hash = crate::hex::lower_hex(Sha256::digest(original.as_bytes()));
+    let hash = crate::support::hex::lower_hex(Sha256::digest(original.as_bytes()));
     let complete = if let Some(persisted) = metadata.get("persisted_content") {
         metadata["assessed_bytes"]
             .as_u64()
@@ -235,7 +235,7 @@ impl PromptInjectionProtection {
     ) -> PromptInjectionAssessment {
         let source_class = classify_tool_result_source(tool_name);
         let original_bytes = content.len();
-        let content_hash = crate::hex::lower_hex(Sha256::digest(content.as_bytes()));
+        let content_hash = crate::support::hex::lower_hex(Sha256::digest(content.as_bytes()));
         if source_class == ToolResultSourceClass::TrustedControl || content.trim().is_empty() {
             return PromptInjectionAssessment {
                 action: PromptInjectionAction::Allow,

@@ -51,7 +51,7 @@ No CI workflows. Release verification adds release-profile compilation, dependen
 - JSONL sessions are durable truth; metadata and context caches are derived. UI focus, selection, layout, scroll and render caches never enter history or provider payloads.
 - Workers own execution; TUI owns display. Preserve bounded delivery, critical-event reconciliation and rendering as separate concerns.
 - Prompt, skill and profile inputs stay unique, ordered and bounded. Raw output and local display metadata reach providers only through explicit projection contracts.
-- Reuse `src/cancellation.rs` and `src/path_utils.rs`. Keep runtime internals private unless external-use evidence warrants public API.
+- Reuse `src/support/` helpers, including `src/support/path.rs`, and `src/cancellation.rs`. They must not import subsystem modules; single-caller helpers live with their caller. Keep runtime internals private unless external-use evidence warrants public API.
 - New modules use `foo.rs` + `foo/`, never `foo/mod.rs` or `#[path]`; `clippy::mod_module_files` enforces this.
 - Capabilities ship unconditionally. Add feature gates only with measured packaging value and a maintained verification matrix.
 - Do not add another binary, unbounded channels or unbounded tool/process work. Never bypass MCP approvals, credential protections, hook redaction or session append boundaries.

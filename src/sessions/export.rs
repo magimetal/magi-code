@@ -17,7 +17,7 @@ use crate::output::SubagentsOutput;
 #[cfg(unix)]
 use crate::persistence::CrossProcessFileLock;
 #[cfg(unix)]
-use crate::{hex::lower_hex, output::sanitize_display_text};
+use crate::{output::sanitize_display_text, support::hex::lower_hex};
 #[cfg(unix)]
 use archive::validate_destination;
 #[cfg(unix)]

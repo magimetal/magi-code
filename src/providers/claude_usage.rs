@@ -6,7 +6,7 @@ use std::time::Duration;
 use reqwest::{blocking::Client, redirect::Policy};
 use serde::Deserialize;
 
-use crate::http_body::read_bounded_response_text;
+use crate::support::http_body::read_bounded_response_text;
 #[cfg(target_os = "macos")]
 use crate::{
     cancellation::AgentCancellation,

@@ -168,7 +168,7 @@ impl SessionFiles {
             self.omitted = true;
             return;
         }
-        let path = crate::path_utils::lexical_normalize(&self.cwd.join(path));
+        let path = crate::support::path::lexical_normalize(&self.cwd.join(path));
         let path = path
             .strip_prefix(&self.cwd)
             .unwrap_or(&path)

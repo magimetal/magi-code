@@ -1,6 +1,7 @@
 use super::types::{CatalogSource, ModelCatalogEntry};
 use crate::{
-    config::CustomProviderConfig, http_body::read_bounded_response_text, thinking::ThinkingLevel,
+    config::CustomProviderConfig, support::http_body::read_bounded_response_text,
+    thinking::ThinkingLevel,
 };
 use std::{sync::OnceLock, time::Duration};
 

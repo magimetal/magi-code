@@ -15,7 +15,10 @@ fn join_decorative_startup_worker(worker: JoinHandle<()>) -> bool {
     // touches terminal state, so detaching is safer than allowing an optional
     // load to hold up fatal/quit cleanup.
     matches!(
-        crate::thread_join::join_with_timeout(worker, DECORATIVE_STARTUP_JOIN_GRACE_PERIOD),
+        crate::support::thread_join::join_with_timeout(
+            worker,
+            DECORATIVE_STARTUP_JOIN_GRACE_PERIOD
+        ),
         Ok(Err(_))
     )
 }
@@ -24,7 +27,7 @@ fn join_critical_or_provider_worker(worker: JoinHandle<()>, worker_name: &str) -
     // These workers own cloned startup/provider inputs and communicate through
     // channels. They never borrow the app or terminal, so a timed-out handle
     // can be safely detached after the grace period.
-    match crate::thread_join::join_with_timeout(worker, WORKER_EXIT_JOIN_TIMEOUT) {
+    match crate::support::thread_join::join_with_timeout(worker, WORKER_EXIT_JOIN_TIMEOUT) {
         Ok(Ok(())) => None,
         Ok(Err(_)) => Some(format!("{worker_name} panicked")),
         Err(_detached) => Some(format!(

@@ -1,4 +1,4 @@
-pub(crate) use crate::security::is_credential_like_key;
+pub(crate) use crate::support::security::is_credential_like_key;
 use regex::Regex;
 use std::sync::OnceLock;
 

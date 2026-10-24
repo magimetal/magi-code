@@ -23,13 +23,17 @@
 | Checkpoint rewind planning/mutation | `checkpoints/rewind.rs`, `checkpoints/rewind/` |
 | Active runtime and platform-shell spawning | `shell.rs`, `shell/runtime.rs`; bounded stdin: `shell/child_pipe_writer.rs` |
 | Protected file access | `persistence.rs` |
+| Shared leaf helpers (hashing, hex, paths, joins, HTTP bodies, prompt classification, credential keys) | `support.rs`, `support/`; cancellation: `cancellation.rs` |
 | Jev requests/cache/evidence | `typesafe.rs`, `typesafe/evidence.rs`; feature policy: `protection/` and verifier owners |
 | Startup/touched-path instructions and skills | `instructions.rs`, `instructions/subdir.rs`, `skills.rs` |
 | Offline tool-output reports | `tool_output_measurement.rs`, `tool_output_measurement/{scanner,codecs}.rs` |
 
 ## Allowed dependency directions
 
-- `provider_ids`, `credentials`, `tool_contract`, `cancellation` and `path_utils` have no subsystem dependencies. Use `provider_ids` directly outside providers; never import identity constants through provider execution.
+- `provider_ids`, `credentials` and `tool_contract` have no subsystem dependencies. Use `provider_ids` directly outside providers; never import identity constants through provider execution.
+- `support.rs`, `support/` and `cancellation.rs` must not import subsystem modules (`crate::config`, `crate::tools`, `crate::providers`, etc.). Reuse `support/path.rs` for lexical normalization. Single-caller helpers live with their caller.
+- Bash prompt classification stays in `support/bash_mode.rs` because both agent execution and TUI submission use it. Credential-key classification stays in `support/security.rs` so process-environment filtering does not depend on output and its execution dependencies.
+- Stable hashing stays in `support/hash.rs`: both summarizer event identity and transcript activity-link cache keys use it.
 - `auth` → `config` for effective settings; credential data stays in `credentials`. Runtime credential resolution and provider selection belong in `auth/runtime.rs`, not config.
 - `config` → `provider_ids`, `credentials`, `thinking`, `persistence` and pure validation/default/catalog helpers. Its only allowed tools import is `tools::names::canonical_disabled_key`; never import `ToolRuntime`. No config → auth or sessions edges.
 - Startup (`runtime_context` and profiling startup) → config directory setup, then `sessions::prepare_session_root`. `McPaths::ensure_runtime_dirs` does not prepare session permissions.
@@ -61,7 +65,7 @@ These are bounded existing couplings, not permission to add unrelated reverse ed
 - Keep title-provider work outside storage and durable/security-sensitive behavior outside display modules. Compaction summary generation uses its selected provider without a Jev check; optional Jev timing only decides whether to compact early.
 - Cache-preserving compaction captures settled live requests in `Session` memory. Match provider/model and history fingerprint; preserve instructions/tools and append summary instructions. Never dispatch summary tool calls. Fallback stays tool-free, cancellation stops both paths, and each provider attempt owns separate usage accounting.
 - `persistence::open_regular_file` and `read_regular_file_bounded` reject final symlinks and Unix FIFOs through held handles. Callers still own parent containment and byte bounds; lock renewal verifies ownership and updates time through the same handle.
-- Cancellation/path helpers cannot depend back on subsystems. CLI routing must not recreate provider, auth, tool or session policy.
+- CLI routing must not recreate provider, auth, tool or session policy.
 - Usage errors are `AppError::Usage` (exit 2); runtime failures are `AppError::Runtime` (exit 1). Clap owns parsing, `cli/validation.rs` owns cross-mode checks before side effects, configuration owns override precedence.
 - `serve --stdio` routes before terminal setup; detailed lifecycle belongs in `local_agent/AGENTS.md`.
 - `--update` is standalone before TTY/config/provider/session setup. TUI requests carry restart data only; execute update/restart after terminal cleanup, app drop, writer-lease release and Herdr release.

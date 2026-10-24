@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     config::{CustomProviderConfig, McPaths, read_settings},
-    http_body::DEFAULT_BOUNDED_BODY_MAX_BYTES,
     persistence::{open_regular_file, read_regular_file_bounded},
+    support::http_body::DEFAULT_BOUNDED_BODY_MAX_BYTES,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

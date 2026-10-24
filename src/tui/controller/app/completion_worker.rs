@@ -73,7 +73,7 @@ impl<T: Send + 'static> CompletionWorker<T> {
             receiver,
             consumed,
         } = self;
-        let joined = crate::thread_join::join_with_timeout(handle, timeout).ok()?;
+        let joined = crate::support::thread_join::join_with_timeout(handle, timeout).ok()?;
         Some(collect_completion_outcome(joined, &receiver, consumed))
     }
 }

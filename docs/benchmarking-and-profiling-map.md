@@ -380,7 +380,7 @@ Sources: [controller guide](../src/tui/controller/AGENTS.md), [diff review](feat
 
 ### T. Resource growth, contention, and stability
 
-Sources: [memory workflow](features/memory-usage-profiling.md), [runtime boundaries](../src/AGENTS.md), [thread_join.rs](../src/thread_join.rs), [persistence.rs](../src/persistence.rs).
+Sources: [memory workflow](features/memory-usage-profiling.md), [runtime boundaries](../src/AGENTS.md), [thread_join.rs](../src/support/thread_join.rs), [persistence.rs](../src/persistence.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |

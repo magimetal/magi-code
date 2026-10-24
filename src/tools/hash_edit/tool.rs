@@ -13,8 +13,8 @@ use crate::tools::{
 };
 use crate::{
     checkpoints::SnapshotTool,
-    path_utils::lexical_normalize,
     persistence::{CrossProcessFileLock, atomic_write},
+    support::path::lexical_normalize,
 };
 use anyhow::Context;
 use output::append_diff;
