@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.99.0] - 2026-10-24
+
 ### Added
 
 - Add startup-registered client tools to `serve --stdio` through the negotiated `client.tools` extension. Support direct calls, Code Mode, and permitted subagents with bounded requests/results, scoped replies, cancellation, timeouts, and saved descriptor permissions.
