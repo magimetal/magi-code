@@ -161,7 +161,7 @@ pub(crate) fn set_code_mode_tool_enabled(
     name: &str,
     enabled: bool,
 ) -> anyhow::Result<Settings> {
-    let canonical = crate::tools::ToolRuntime::canonical_disabled_key(name)?;
+    let canonical = crate::tools::names::canonical_disabled_key(name)?;
     update_editor_settings(paths, scope, |raw| {
         let effective = match scope {
             SettingsScope::Global => raw.clone(),
@@ -172,8 +172,7 @@ pub(crate) fn set_code_mode_tool_enabled(
         };
         let mut disabled = parse_editor_settings(effective)?.tools.code_mode.disabled;
         disabled.retain(|entry| {
-            crate::tools::ToolRuntime::canonical_disabled_key(entry)
-                .is_ok_and(|entry| entry != canonical)
+            crate::tools::names::canonical_disabled_key(entry).is_ok_and(|entry| entry != canonical)
         });
         if !enabled {
             disabled.push(canonical);

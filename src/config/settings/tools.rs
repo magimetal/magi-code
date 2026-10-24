@@ -137,7 +137,7 @@ impl CodeModeToolSettings {
             "capabilities.tools.code_mode.compact_direct_tools requires code_mode.enabled"
         );
         for name in &self.disabled {
-            let canonical = crate::tools::ToolRuntime::canonical_disabled_key(name)?;
+            let canonical = crate::tools::names::canonical_disabled_key(name)?;
             anyhow::ensure!(
                 !matches!(canonical.as_str(), "code_mode" | "magi_control"),
                 "{canonical} is never available inside Code Mode"

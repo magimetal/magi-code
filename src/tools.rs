@@ -16,6 +16,7 @@ mod fs_cache;
 mod grep;
 mod hash_edit;
 mod list_files;
+pub(crate) mod names;
 mod p4ignore;
 pub(crate) mod process;
 mod read_selector;
