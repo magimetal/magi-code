@@ -190,7 +190,7 @@ impl ToolRuntime {
         let lsp_settings = settings.lsp.clone();
         let shared_text_verbosity = settings.openai_responses.text_verbosity;
         let codex_text_verbosity = settings
-            .text_verbosity_for(crate::providers::OPENAI_CODEX_PROVIDER)
+            .text_verbosity_for(crate::provider_ids::OPENAI_CODEX_PROVIDER)
             .expect("Codex text verbosity always resolves");
         let mut runtime =
             Self::new_with_settings_and_disabled_tools(cwd, settings.tools, disabled_tools)?;
@@ -278,18 +278,7 @@ impl ToolRuntime {
     }
 
     pub(crate) fn canonical_disabled_key(name: &str) -> anyhow::Result<String> {
-        if super::client::valid_name(name) {
-            return Ok(name.to_owned());
-        }
-        if name == "jev" {
-            return Ok(name.to_string());
-        }
-        if let Some(tool) = crate::tools::ToolCapability::from_dispatch_name(name) {
-            return Ok(tool.canonical_name().to_string());
-        }
-        crate::mcp::QualifiedMcpToolName::parse(name)
-            .map(|qualified| qualified.to_string())
-            .map_err(|error| anyhow::anyhow!(error))
+        super::names::canonical_disabled_key(name)
     }
 
     pub(crate) fn disabled_tool_names(&self) -> anyhow::Result<HashSet<String>> {

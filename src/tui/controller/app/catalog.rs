@@ -22,7 +22,7 @@ fn run_model_selection_job(
     if cancel.load(Ordering::SeqCst) {
         return None;
     }
-    let config = match crate::config::load_effective_provider_selection(&paths, &provider, &model) {
+    let config = match crate::auth::load_effective_provider_selection(&paths, &provider, &model) {
         Ok(config) => config,
         Err(error) => return Some(Err(error.to_string())),
     };

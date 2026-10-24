@@ -1,10 +1,16 @@
 pub(crate) mod control;
 mod events;
 mod redaction;
+mod subagent_result;
 mod terminal_warnings;
 pub(crate) mod tool_card;
 pub(crate) mod tool_display;
+mod tool_result;
 mod tool_summary;
+pub(crate) use subagent_result::{
+    MAX_SUBAGENT_TASKS, SubagentStatus, SubagentTaskResult, SubagentsOutput, SubagentsSummary,
+};
+pub use tool_result::{ToolResult, ToolResultDisplay};
 
 pub(crate) use events::*;
 pub(crate) use redaction::{

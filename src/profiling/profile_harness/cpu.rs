@@ -6,6 +6,7 @@ fn seed_startup_fixture() -> anyhow::Result<(TempDir, McPaths, PathBuf)> {
     let repo_root = temp.path().join("repo");
     let paths = McPaths::from_root(mc_root.clone());
     paths.ensure_runtime_dirs()?;
+    crate::sessions::prepare_session_root(&paths.sessions)?;
     fs::create_dir_all(&paths.skills)?;
     fs::create_dir_all(&paths.prompts)?;
     fs::create_dir_all(repo_root.join(".agents/skills/repo-review"))?;

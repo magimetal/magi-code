@@ -158,7 +158,8 @@ pub(super) fn enrich_with_models_dev_namespace(
     namespace: &str,
 ) -> Vec<ModelCatalogEntry> {
     for entry in &mut entries {
-        let preserve_provider_reasoning = entry.provider == crate::providers::OPENAI_CODEX_PROVIDER;
+        let preserve_provider_reasoning =
+            entry.provider == crate::provider_ids::OPENAI_CODEX_PROVIDER;
         let provider_reasoning_efforts = preserve_provider_reasoning
             .then(|| entry.reasoning_efforts.clone())
             .flatten();
@@ -253,7 +254,7 @@ pub(super) fn claude_subscription_candidates(
     if names.is_empty() {
         return Err("models.dev Anthropic model list has no Claude candidates".into());
     }
-    let provider = crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    let provider = crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER;
     let entries = names
         .into_iter()
         .map(|name| {

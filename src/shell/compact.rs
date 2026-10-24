@@ -44,7 +44,7 @@ pub(super) fn handle_compact_builtin(
             }
             if let Some(requested_service_tier) = result.requested_service_tier.as_deref() {
                 let prompt_order = state.next_prompt_order();
-                let observation = crate::fast::FastObservation {
+                let observation = crate::providers::FastObservation {
                     requested_service_tier: requested_service_tier.to_string(),
                     outcome: result.fast_outcome.clone(),
                     request_sequence: 1,
@@ -58,7 +58,7 @@ pub(super) fn handle_compact_builtin(
                     prompt_order,
                     observation.request_sequence,
                 );
-                if let Some(warning) = crate::fast::fast_observation_warning(
+                if let Some(warning) = crate::providers::fast_observation_warning(
                     &result.provider,
                     &result.model,
                     &observation,

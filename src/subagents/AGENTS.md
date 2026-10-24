@@ -6,7 +6,7 @@ Bounded child runs with separate cwd/session/activity state and bounded results.
 
 | Change | Owner |
 | --- | --- |
-| Dispatch/task/result shape and limits | `../subagents.rs`, `dto.rs` |
+| Dispatch/task input and limits | `../subagents.rs`, `dto.rs`; shared result/status/batch bound: `../output/subagent_result.rs` |
 | Inheritance and canonical child cwd | `config.rs`, `cwd.rs` |
 | Identity profile discovery | `profiles.rs` |
 | Scheduling/waiting | `scheduler.rs` |
@@ -17,7 +17,7 @@ Bounded child runs with separate cwd/session/activity state and bounded results.
 
 ## Local contracts
 
-- `dto.rs` caps batches at 10 tasks and concurrency at 4; depth defaults to 2, configurable maximum 4. Check depth before scheduling and nested tool advertisement.
+- Shared `MAX_SUBAGENT_TASKS` caps batches at 10; `dto.rs` validates inputs and caps concurrency at 4. Depth defaults to 2, configurable maximum 4. Check depth before scheduling and nested tool advertisement.
 - Canonicalize child cwd before inherited absolute-path policy. Inherit settings/hooks/tool restrictions; identity filtering must affect provider schemas too.
 - `SubagentTask.identity` selects profile; `agent` is label/persona, never inferred identity. Profiles come from `$MC_HOME/subagents/*.md`; validate IDs and reject symlinked profile files before reads.
 - `mode: inspect` is independent of identity/label. Persist fixed task/tool ceiling before execution through `../sessions/task_scope.rs` and `../tools/ceiling.rs`. Summaries/steering cannot upgrade it; require a separately authorized task.

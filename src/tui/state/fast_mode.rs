@@ -6,12 +6,12 @@ pub(crate) struct StoredFastObservation {
     pub(crate) accept_sequence: u64,
     pub(crate) request_sequence: u64,
     pub(crate) requested_service_tier: String,
-    pub(crate) outcome: crate::fast::FastOutcome,
+    pub(crate) outcome: crate::providers::FastOutcome,
 }
 
 impl StoredFastObservation {
-    pub(crate) fn to_fast_observation(&self) -> crate::fast::FastObservation {
-        crate::fast::FastObservation {
+    pub(crate) fn to_fast_observation(&self) -> crate::providers::FastObservation {
+        crate::providers::FastObservation {
             requested_service_tier: self.requested_service_tier.clone(),
             outcome: self.outcome.clone(),
             request_sequence: self.request_sequence,
@@ -24,7 +24,7 @@ impl MissionControlState {
     pub(crate) fn refresh_fast_mode_state(
         &mut self,
         enabled: bool,
-        capability: &crate::fast::FastRequestState,
+        capability: &crate::providers::FastRequestState,
     ) {
         let capable = capability
             .service_tier()
@@ -41,7 +41,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn selected_fast_observation(&self) -> Option<&StoredFastObservation> {
-        let key = crate::fast::canonical_fast_observation_key(&self.provider, &self.model);
+        let key = crate::providers::canonical_fast_observation_key(&self.provider, &self.model);
         self.fast_observations.get(&key)
     }
 
@@ -50,7 +50,7 @@ impl MissionControlState {
         provider_id: &str,
         model: &str,
         requested_service_tier: &str,
-        outcome: &crate::fast::FastOutcome,
+        outcome: &crate::providers::FastOutcome,
         request_sequence: u64,
         run_order: Option<u64>,
     ) -> bool {
@@ -58,25 +58,25 @@ impl MissionControlState {
         self.fast_observation_accept_sequence =
             self.fast_observation_accept_sequence.saturating_add(1);
         let accept_sequence = self.fast_observation_accept_sequence;
-        let key = crate::fast::canonical_fast_observation_key(provider_id, model);
-        let candidate_order = crate::fast::FastObservationOrder {
+        let key = crate::providers::canonical_fast_observation_key(provider_id, model);
+        let candidate_order = crate::providers::FastObservationOrder {
             run_order,
             accept_sequence,
         };
         let current_order =
             self.fast_observations
                 .get(&key)
-                .map(|stored| crate::fast::FastObservationOrder {
+                .map(|stored| crate::providers::FastObservationOrder {
                     run_order: stored.run_order,
                     accept_sequence: stored.accept_sequence,
                 });
-        if crate::fast::compare_fast_observation_order(current_order, candidate_order)
+        if crate::providers::compare_fast_observation_order(current_order, candidate_order)
             != std::cmp::Ordering::Greater
         {
             return false;
         }
 
-        let observation = crate::fast::FastObservation {
+        let observation = crate::providers::FastObservation {
             run_order,
             request_sequence,
             requested_service_tier: requested_service_tier.to_string(),
@@ -93,13 +93,13 @@ impl MissionControlState {
             },
         );
         if let Some(warning) =
-            crate::fast::fast_observation_warning(provider_id, model, &observation)
+            crate::providers::fast_observation_warning(provider_id, model, &observation)
         {
             let warning = crate::output::sanitize_display_text(&warning);
             self.status = warning.clone();
             if self
                 .fast_warning_keys
-                .insert(crate::fast::canonical_fast_warning_key(
+                .insert(crate::providers::canonical_fast_warning_key(
                     provider_id,
                     model,
                     &observation,

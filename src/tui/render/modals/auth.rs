@@ -39,7 +39,7 @@ fn connect_provider_tabs(
         Saving => (&["Provider", "Details", "Save", "Result"], 2),
         AnthropicGuidance
             if connect.provider_id.as_deref()
-                == Some(crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER) =>
+                == Some(crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER) =>
         {
             (&["Provider", "CLI sign-in"], 1)
         }

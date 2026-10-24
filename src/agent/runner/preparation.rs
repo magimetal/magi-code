@@ -1,3 +1,4 @@
+use crate::provider_ids::OPENAI_CODEX_PROVIDER;
 fn reasoning_updates_enabled(
     selection: &crate::providers::ProviderSelection,
     custom: Option<&crate::config::CustomProviderConfig>,
@@ -6,7 +7,7 @@ fn reasoning_updates_enabled(
     if selection.model != "gpt-6-astra" {
         return false;
     }
-    if selection.provider == crate::providers::OPENAI_CODEX_PROVIDER {
+    if selection.provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         return settings.openai_codex.experimental_reasoning_updates;
     }
     custom.is_some_and(|custom| {
@@ -25,12 +26,11 @@ use crate::{
     cancellation::AgentCancellation,
     config::{AutoCompactionSettings, EffectiveConfig, Settings},
     context::ContextBudget,
-    fast::FastWorkload,
     instructions::InstructionFile,
     output::{InvocationMode, OutputEvent},
+    providers::FastWorkload,
     providers::{
-        OPENAI_CODEX_PROVIDER, Provider, ProviderSelection,
-        provider_from_selection_with_settings_for_workload,
+        Provider, ProviderSelection, provider_from_selection_with_settings_for_workload,
         provider_from_selection_with_settings_for_workload_with_resolved_auth,
         supported_custom_provider,
     },
@@ -335,7 +335,7 @@ fn prepare_with_codex_auth<'config>(
             let paths = config.paths.clone();
             let settings = settings.clone();
             move |selection: &ProviderSelection, cwd: &Path| {
-                let provider_config = crate::config::load_effective_provider_selection(
+                let provider_config = crate::auth::load_effective_provider_selection(
                     &paths,
                     &selection.provider,
                     &selection.model,

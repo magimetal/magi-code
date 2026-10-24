@@ -10,8 +10,8 @@ pub(super) fn subagents_safe_output(result: &ToolResult) -> String {
         )];
         for task in output.results.iter().take(10) {
             let status = match task.status {
-                crate::subagents::SubagentStatus::Completed => "completed",
-                crate::subagents::SubagentStatus::Failed => "failed",
+                crate::output::SubagentStatus::Completed => "completed",
+                crate::output::SubagentStatus::Failed => "failed",
             };
             let mut parts = vec![format!("{}={status}", task.id)];
             if let Some(identity) = task.identity.as_deref().filter(|value| !value.is_empty()) {

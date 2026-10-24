@@ -240,7 +240,7 @@ impl RuntimeContext {
         if provider != params.provider || model != params.model {
             return Err("selection_invalid");
         }
-        let mut config = crate::config::load_effective_provider_selection_with_settings(
+        let mut config = crate::auth::load_effective_provider_selection_with_settings(
             &self.launch.config.paths,
             &provider,
             &model,

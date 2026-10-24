@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn view_image_card(input: &ToolCardInput<'_>) -> CardDraft {
-    use crate::tools::contract::{arg_key, metadata_key};
+    use crate::tool_contract::{arg_key, metadata_key};
     let detail = input.detail;
     let body = input.body;
     let metadata = detail.map(|detail| &detail.metadata);

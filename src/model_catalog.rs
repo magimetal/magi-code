@@ -40,10 +40,10 @@ const MAX_CUSTOM_PROVIDER_CATALOG_WORKERS: usize = 4;
 
 pub fn validate_openai_codex_active(auth_state: &AuthState) -> Result<(), String> {
     let provider = auth_state.provider();
-    if provider != providers::OPENAI_CODEX_PROVIDER {
+    if provider != crate::provider_ids::OPENAI_CODEX_PROVIDER {
         return Err(format!(
             "/model requires active provider '{}'; current provider is '{provider}'",
-            providers::OPENAI_CODEX_PROVIDER
+            crate::provider_ids::OPENAI_CODEX_PROVIDER
         ));
     }
     Ok(())
@@ -90,25 +90,29 @@ fn load_aggregated_catalog_with_models_dev(
         }
     };
     let credential = crate::auth::resolve_provider_credential(
-        providers::OPENAI_CODEX_PROVIDER,
+        crate::provider_ids::OPENAI_CODEX_PROVIDER,
         &auth,
         None,
         &settings.custom_providers,
     )
     .ok()
     .flatten();
-    let openai_state =
-        AuthState::for_provider(providers::OPENAI_CODEX_PROVIDER, credential.as_ref());
+    let openai_state = AuthState::for_provider(
+        crate::provider_ids::OPENAI_CODEX_PROVIDER,
+        credential.as_ref(),
+    );
     let anthropic_credential = crate::auth::resolve_provider_credential(
-        providers::ANTHROPIC_PROVIDER,
+        crate::provider_ids::ANTHROPIC_PROVIDER,
         &auth,
         None,
         &settings.custom_providers,
     )
     .ok()
     .flatten();
-    let anthropic_state =
-        AuthState::for_provider(providers::ANTHROPIC_PROVIDER, anthropic_credential.as_ref());
+    let anthropic_state = AuthState::for_provider(
+        crate::provider_ids::ANTHROPIC_PROVIDER,
+        anthropic_credential.as_ref(),
+    );
     let shared_models_dev = Arc::new(models_dev);
     let mut custom_jobs = Vec::new();
     for (provider, custom) in settings.custom_providers {
@@ -235,7 +239,7 @@ fn load_claude_subscription_catalog(
     models_dev: &SharedModelsDevLookup,
     cli_ready: impl FnOnce() -> bool,
 ) -> Result<CatalogLoadResult, String> {
-    let provider = providers::CLAUDE_SUBSCRIPTION_PROVIDER;
+    let provider = crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER;
     if preference != CachePreference::RefreshAllowStale {
         let cached = read_catalog_cache(paths, provider);
         if preference == CachePreference::CacheOnly || cached.is_some() {
@@ -403,7 +407,7 @@ fn load_openai_codex_catalog_with_models_dev(
 ) -> Result<CatalogLoadResult, String> {
     validate_openai_codex_active(auth_state)?;
     if preference != CachePreference::RefreshAllowStale {
-        let cached = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER);
+        let cached = read_catalog_cache(paths, crate::provider_ids::OPENAI_CODEX_PROVIDER);
         if preference == CachePreference::CacheOnly || cached.is_some() {
             return Ok(load_cached_catalog(cached));
         }
@@ -415,9 +419,10 @@ fn load_openai_codex_catalog_with_models_dev(
             fetch_live_openai_codex_catalog_with_models_dev(&refreshed_auth_state, models_dev)
         })
         .and_then(|entries| {
-            write_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER, &entries).map_err(
-                |error| format!("openai-codex model catalog cache write failed: {error}"),
-            )?;
+            write_catalog_cache(paths, crate::provider_ids::OPENAI_CODEX_PROVIDER, &entries)
+                .map_err(|error| {
+                    format!("openai-codex model catalog cache write failed: {error}")
+                })?;
             Ok(entries)
         });
 
@@ -427,7 +432,8 @@ fn load_openai_codex_catalog_with_models_dev(
             entries,
         }),
         Err(error) => {
-            if let Some(cached) = read_catalog_cache(paths, providers::OPENAI_CODEX_PROVIDER)
+            if let Some(cached) =
+                read_catalog_cache(paths, crate::provider_ids::OPENAI_CODEX_PROVIDER)
                 && !cached.entries.is_empty()
             {
                 return Ok(CatalogLoadResult {
@@ -457,7 +463,7 @@ fn fetch_live_openai_codex_catalog_with_models_dev(
     else {
         return Err("provider auth is not configured".to_string());
     };
-    if provider != providers::OPENAI_CODEX_PROVIDER {
+    if provider != crate::provider_ids::OPENAI_CODEX_PROVIDER {
         return Err(format!(
             "provider '{provider}' does not support dynamic model discovery"
         ));
@@ -495,7 +501,7 @@ fn fetch_live_anthropic_catalog(auth_state: &AuthState) -> Result<Vec<ModelCatal
     else {
         return Err("provider auth is not configured".to_string());
     };
-    if provider != providers::ANTHROPIC_PROVIDER {
+    if provider != crate::provider_ids::ANTHROPIC_PROVIDER {
         return Err(format!(
             "provider '{provider}' does not support Anthropic model discovery"
         ));
@@ -520,13 +526,13 @@ pub fn load_anthropic_catalog(
     preference: CachePreference,
 ) -> Result<CatalogLoadResult, String> {
     if preference != CachePreference::RefreshAllowStale {
-        let cached = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER);
+        let cached = read_catalog_cache(paths, crate::provider_ids::ANTHROPIC_PROVIDER);
         if preference == CachePreference::CacheOnly || cached.is_some() {
             return Ok(load_cached_catalog(cached));
         }
     }
     let live_result = fetch_live_anthropic_catalog(auth_state).and_then(|entries| {
-        write_catalog_cache(paths, providers::ANTHROPIC_PROVIDER, &entries)
+        write_catalog_cache(paths, crate::provider_ids::ANTHROPIC_PROVIDER, &entries)
             .map_err(|error| format!("anthropic model catalog cache write failed: {error}"))?;
         Ok(entries)
     });
@@ -536,7 +542,7 @@ pub fn load_anthropic_catalog(
             source: CatalogSource::Live,
         }),
         Err(error) => {
-            if let Some(cached) = read_catalog_cache(paths, providers::ANTHROPIC_PROVIDER)
+            if let Some(cached) = read_catalog_cache(paths, crate::provider_ids::ANTHROPIC_PROVIDER)
                 && !cached.entries.is_empty()
             {
                 return Ok(CatalogLoadResult {
@@ -602,8 +608,8 @@ pub(crate) fn resolve_codex_fast_service_tier(
     model: &str,
     entry: &ModelCatalogEntry,
 ) -> Option<String> {
-    if provider != providers::OPENAI_CODEX_PROVIDER
-        || entry.provider != providers::OPENAI_CODEX_PROVIDER
+    if provider != crate::provider_ids::OPENAI_CODEX_PROVIDER
+        || entry.provider != crate::provider_ids::OPENAI_CODEX_PROVIDER
     {
         return None;
     }
@@ -621,7 +627,7 @@ pub(crate) fn resolve_codex_fast_service_tier_from_entries(
     model: &str,
     entries: Option<&[ModelCatalogEntry]>,
 ) -> Option<String> {
-    if provider != providers::OPENAI_CODEX_PROVIDER {
+    if provider != crate::provider_ids::OPENAI_CODEX_PROVIDER {
         return None;
     }
     let Some(entries) = entries else {
@@ -629,7 +635,7 @@ pub(crate) fn resolve_codex_fast_service_tier_from_entries(
     };
     let normalized = providers::normalize_codex_model(model);
     let Some(entry) = entries.iter().find(|entry| {
-        entry.provider == providers::OPENAI_CODEX_PROVIDER
+        entry.provider == crate::provider_ids::OPENAI_CODEX_PROVIDER
             && (entry.model == model
                 || entry.model == normalized
                 || providers::normalize_codex_model(&entry.model) == normalized)
@@ -648,19 +654,19 @@ pub(crate) fn resolve_codex_fast_service_tier_from_catalog_entries(
 }
 
 pub(crate) fn cached_codex_fast_service_tier(paths: &McPaths, model: &str) -> Option<String> {
-    let cached = metadata_entries_for_provider(paths, providers::OPENAI_CODEX_PROVIDER);
+    let cached = metadata_entries_for_provider(paths, crate::provider_ids::OPENAI_CODEX_PROVIDER);
     resolve_codex_fast_service_tier_from_entries(
-        providers::OPENAI_CODEX_PROVIDER,
+        crate::provider_ids::OPENAI_CODEX_PROVIDER,
         model,
         cached.as_deref(),
     )
 }
 
 pub(crate) fn cached_codex_ultrafast_service_tier(paths: &McPaths, model: &str) -> Option<String> {
-    let entries = metadata_entries_for_provider(paths, providers::OPENAI_CODEX_PROVIDER)?;
+    let entries = metadata_entries_for_provider(paths, crate::provider_ids::OPENAI_CODEX_PROVIDER)?;
     let normalized = providers::normalize_codex_model(model);
     let entry = entries.iter().find(|entry| {
-        entry.provider == providers::OPENAI_CODEX_PROVIDER
+        entry.provider == crate::provider_ids::OPENAI_CODEX_PROVIDER
             && providers::normalize_codex_model(&entry.model) == normalized
     })?;
     entry
@@ -719,7 +725,7 @@ pub fn cached_model_max_output_tokens(paths: &McPaths, provider: &str, model: &s
 }
 
 fn normalize_switch_model_id(model_id: ModelId) -> Result<ModelId, ModelIdError> {
-    if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
+    if model_id.provider() == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         let normalized = providers::normalize_codex_model(model_id.model());
         if normalized != model_id.model() {
             return ModelId::from_parts(model_id.provider(), normalized);
@@ -792,10 +798,10 @@ fn switch_model_with_settings(
             "cannot select disabled model: {normalized_model_id}; enable it in /settings → Models"
         );
     }
-    let catalog = if model_id.provider() == providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+    let catalog = if model_id.provider() == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
         load_cached_catalog(read_catalog_cache(
             paths,
-            providers::CLAUDE_SUBSCRIPTION_PROVIDER,
+            crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER,
         ))
     } else {
         let auth = crate::auth::read_auth(paths)?;
@@ -824,10 +830,10 @@ fn switch_model_with_settings(
             target_credential.as_ref(),
             &settings.custom_providers,
         );
-        if model_id.provider() == providers::OPENAI_CODEX_PROVIDER {
+        if model_id.provider() == crate::provider_ids::OPENAI_CODEX_PROVIDER {
             load_openai_codex_catalog(paths, &target_auth_state, CachePreference::CacheOnly)
                 .map_err(|e| anyhow::anyhow!(e))?
-        } else if model_id.provider() == providers::ANTHROPIC_PROVIDER {
+        } else if model_id.provider() == crate::provider_ids::ANTHROPIC_PROVIDER {
             load_anthropic_catalog(paths, &target_auth_state, CachePreference::CacheOnly)
                 .map_err(|e| anyhow::anyhow!(e))?
         } else if let Some(custom) = settings.custom_providers.get(model_id.provider()) {

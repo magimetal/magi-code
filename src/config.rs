@@ -10,10 +10,7 @@ pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
 pub(crate) use settings::{HeaderPanel, PanelLayoutSettings, set_panel_layout};
 use std::{collections::BTreeMap, env, fmt, io::IsTerminal};
 
-use crate::auth::{
-    AuthState, ProviderCredential, codex_credential_from_store, read_auth,
-    resolve_provider_credential,
-};
+use crate::credentials::ProviderCredential;
 pub use custom_provider_config::{
     CustomProviderConfig, CustomProviderFastMode, CustomProviderHeaderValue,
     CustomReasoningProtocol,
@@ -130,90 +127,6 @@ impl EffectiveConfig {
         )
     }
 
-    pub(crate) fn from_loaded_settings(
-        paths: McPaths,
-        cli: CliConfigOverrides,
-        settings: Settings,
-    ) -> anyhow::Result<Self> {
-        let (color_enabled, _) = resolve_output_style(&settings, cli.color);
-        let (provider, model) = Self::selected_provider_model(&settings);
-        let provider = cli.provider.or(provider);
-        let model = cli.model.or(model);
-        let provider_id = provider
-            .as_deref()
-            .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER);
-        reject_retired_provider_selection(provider_id, model.as_deref().unwrap_or(""))?;
-        let auth_file = read_auth(&paths)?;
-        let auth = resolve_provider_credential(
-            provider_id,
-            &auth_file,
-            cli.api_key,
-            &settings.custom_providers,
-        )?;
-        Ok(Self {
-            provider,
-            model,
-            no_color: !color_enabled,
-            file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
-            custom_providers: settings.custom_providers,
-            thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
-            auth,
-            paths,
-        })
-    }
-
-    pub(crate) fn auth_state(&self) -> AuthState {
-        AuthState::for_provider_with_custom(
-            self.provider_id(),
-            self.auth.as_ref(),
-            &self.custom_providers,
-        )
-    }
-
-    pub(crate) fn require_auth(&self) -> Result<ProviderCredential, ConfigError> {
-        self.auth_state()
-            .credential()
-            .cloned()
-            .ok_or_else(|| self.missing_auth_error())
-    }
-
-    pub(crate) fn resolve_provider_auth_for_runtime(&self) -> anyhow::Result<ProviderCredential> {
-        self.resolve_provider_auth_for_runtime_with(codex_credential_from_store)
-    }
-
-    fn resolve_provider_auth_for_runtime_with(
-        &self,
-        prepare_codex_auth: impl FnOnce(&McPaths) -> anyhow::Result<ProviderCredential>,
-    ) -> anyhow::Result<ProviderCredential> {
-        if self.provider_id() == crate::providers::ANTHROPIC_PROVIDER {
-            // Long-lived configs must not reuse a stored key after logout or replacement.
-            return resolve_provider_credential(
-                self.provider_id(),
-                &read_auth(&self.paths)?,
-                None,
-                &self.custom_providers,
-            )?
-            .ok_or_else(|| self.missing_auth_error().into());
-        }
-
-        if self.provider_id() == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
-            return resolve_provider_credential(
-                self.provider_id(),
-                &read_auth(&self.paths)?,
-                None,
-                &self.custom_providers,
-            )?
-            .ok_or_else(|| self.missing_auth_error().into());
-        }
-        if self.provider_id() != crate::providers::OPENAI_CODEX_PROVIDER {
-            return self.require_auth().map_err(Into::into);
-        }
-
-        // ProviderCredential intentionally omits expiry, so Codex runtime auth must come from
-        // the current store and be classified/refreshed before provider construction.
-        prepare_codex_auth(&self.paths)
-    }
-
     pub(crate) fn missing_auth_error(&self) -> ConfigError {
         ConfigError::missing_auth_for_custom_providers(
             self.provider_id(),
@@ -225,7 +138,7 @@ impl EffectiveConfig {
     pub(crate) fn provider_id(&self) -> &str {
         self.provider
             .as_deref()
-            .unwrap_or(crate::providers::OPENAI_CODEX_PROVIDER)
+            .unwrap_or(crate::provider_ids::OPENAI_CODEX_PROVIDER)
     }
 }
 
@@ -241,36 +154,6 @@ pub(crate) fn reject_retired_provider_selection(provider: &str, model: &str) -> 
     anyhow::bail!(
         "stale provider selection 'claude-code/{model}': the Claude Code provider was removed; select 'anthropic/{model}' instead, then set ANTHROPIC_API_KEY or configure a provider-keyed 'anthropic' API key; Claude Code OAuth/subscription credentials are not reused"
     );
-}
-
-pub(crate) fn load_effective_provider_selection(
-    paths: &McPaths,
-    provider: &str,
-    model: &str,
-) -> anyhow::Result<EffectiveConfig> {
-    load_effective_provider_selection_with_settings(paths, provider, model, &read_settings(paths)?)
-}
-
-pub(crate) fn load_effective_provider_selection_with_settings(
-    paths: &McPaths,
-    provider: &str,
-    model: &str,
-    settings: &Settings,
-) -> anyhow::Result<EffectiveConfig> {
-    reject_retired_provider_selection(provider, model)?;
-    let auth_file = read_auth(paths)?;
-    let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
-    let (color_enabled, _) = resolve_output_style(settings, None);
-    Ok(EffectiveConfig {
-        provider: Some(provider.to_string()),
-        model: Some(model.to_string()),
-        no_color: !color_enabled,
-        file_autocomplete_respects_gitignore: settings.file_autocomplete_respects_gitignore,
-        custom_providers: settings.custom_providers.clone(),
-        thinking_level: settings.selected_model.thinking_level.unwrap_or_default(),
-        auth,
-        paths: paths.clone(),
-    })
 }
 
 impl ConfigError {
@@ -298,13 +181,13 @@ fn missing_auth_error(
                 "missing auth: custom provider '{provider}' is configured for no-auth but could not be prepared"
             ),
         }
-    } else if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+    } else if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
         "Claude subscription unavailable: on Unix, install Claude Code and run `claude auth login`; API keys are not used".to_string()
-    } else if provider == crate::providers::OPENAI_CODEX_PROVIDER {
+    } else if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         format!(
             "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in {auth_path}"
         )
-    } else if provider == crate::providers::ANTHROPIC_PROVIDER {
+    } else if provider == crate::provider_ids::ANTHROPIC_PROVIDER {
         format!(
             "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in {auth_path}; OPENAI_API_KEY, MC_API_KEY, and --api-key are not used for Anthropic"
         )
@@ -319,7 +202,10 @@ fn missing_auth_error(
     }
 }
 
-fn resolve_output_style(settings: &Settings, cli_color: Option<ColorChoice>) -> (bool, bool) {
+pub(crate) fn resolve_output_style(
+    settings: &Settings,
+    cli_color: Option<ColorChoice>,
+) -> (bool, bool) {
     let stdout_is_tty = std::io::stdout().is_terminal();
     resolve_output_style_for_stdout(settings, cli_color, stdout_is_tty)
 }

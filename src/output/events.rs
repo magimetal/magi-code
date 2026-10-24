@@ -1,4 +1,4 @@
-use crate::{cancellation::AgentCancellation, providers::ToolCall, tools::ToolResult};
+use crate::{cancellation::AgentCancellation, output::ToolResult, providers::ToolCall};
 use std::{path::PathBuf, sync::Arc};
 
 use super::redact_sensitive_text;
@@ -133,7 +133,7 @@ pub(crate) enum OutputEvent {
         provider_id: String,
         model: String,
         requested_service_tier: String,
-        outcome: crate::fast::FastOutcome,
+        outcome: crate::providers::FastOutcome,
         request_sequence: u64,
         run_order: Option<u64>,
     },
@@ -408,7 +408,7 @@ pub(crate) enum ActivityEvent {
         provider_id: String,
         model: String,
         requested_service_tier: String,
-        outcome: crate::fast::FastOutcome,
+        outcome: crate::providers::FastOutcome,
         request_sequence: u64,
         run_order: Option<u64>,
     },

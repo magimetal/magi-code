@@ -1,6 +1,7 @@
+use crate::auth::load_effective_provider_selection;
 use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
-    config::{McPaths, SessionTitleConfig, load_effective_provider_selection},
+    config::{McPaths, SessionTitleConfig},
     providers::{
         ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection,
         provider_from_selection_with_settings_for_workload,
@@ -97,7 +98,7 @@ fn generate_and_persist(job: SessionTitleJob) -> anyhow::Result<Option<SessionTi
         &selection,
         &job.cwd,
         &job.settings,
-        crate::fast::FastWorkload::SessionTitle,
+        crate::providers::FastWorkload::SessionTitle,
     )?;
     job.cancellation.check()?;
     let Some(title) = generate_title_cancellable_with_verbosity(
@@ -217,7 +218,7 @@ fn generate_title_cancellable_with_timeout(
         ],
     )
     .with_text_verbosity(text_verbosity);
-    if provider_id == crate::providers::OPENAI_CODEX_PROVIDER {
+    if provider_id == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         request = request
             .with_thinking_level(crate::thinking::ThinkingLevel::Low)
             .with_default_reasoning_summary(true);

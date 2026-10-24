@@ -304,7 +304,7 @@ impl RequestTokenProjectionCache {
     }
 
     fn calibrate_anthropic_input_tokens(&mut self, estimated_tokens: usize, input_tokens: usize) {
-        if crate::providers::reports_anthropic_usage(&self.provider_id) {
+        if crate::provider_ids::reports_anthropic_usage(&self.provider_id) {
             self.calibrated_input_tokens = Some((estimated_tokens, input_tokens));
         }
     }

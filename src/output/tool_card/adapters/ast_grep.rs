@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn ast_grep_card(input: &ToolCardInput<'_>) -> CardDraft {
-    use crate::tools::contract::{arg_key, metadata_key};
+    use crate::tool_contract::{arg_key, metadata_key};
     let detail = input.detail;
     let body = input.body;
     let mut status = input_status(input);

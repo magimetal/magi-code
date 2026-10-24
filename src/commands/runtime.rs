@@ -47,8 +47,7 @@ pub(crate) fn refresh_runtime_provider_selection(
         state.model = model.to_string();
         return Ok(());
     };
-    let refreshed =
-        crate::config::load_effective_provider_selection(&config.paths, provider, model)?;
+    let refreshed = crate::auth::load_effective_provider_selection(&config.paths, provider, model)?;
     state.model = model.to_string();
     state.auth_state = refreshed.auth_state();
     state.config = Some(refreshed);
@@ -155,7 +154,7 @@ fn remove_provider_logout_target(
 }
 
 fn auth_after_local_logout(provider_id: &str) -> Option<ProviderCredential> {
-    if provider_id != crate::providers::ANTHROPIC_PROVIDER {
+    if provider_id != crate::provider_ids::ANTHROPIC_PROVIDER {
         return None;
     }
     std::env::var("ANTHROPIC_API_KEY")
@@ -169,7 +168,7 @@ fn set_effective_config_auth(
     provider_id: &str,
     credential: Option<&ProviderCredential>,
 ) {
-    if provider_id == crate::providers::ANTHROPIC_PROVIDER {
+    if provider_id == crate::provider_ids::ANTHROPIC_PROVIDER {
         config.auth = credential.cloned();
     } else {
         config.auth = None;

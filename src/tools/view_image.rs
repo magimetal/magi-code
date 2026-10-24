@@ -1,3 +1,4 @@
+use crate::provider_ids::{ANTHROPIC_PROVIDER, OPENAI_CODEX_PROVIDER};
 mod requests;
 use requests::build_vision_request;
 use requests::encode_image_base64;
@@ -14,9 +15,8 @@ use crate::{
     config::ViewImageVisionModelSettings,
     output::redact_sensitive_text,
     providers::{
-        ANTHROPIC_PROVIDER, CODEX_RESPONSES_URL, OPENAI_CODEX_PROVIDER, ProviderEvent,
-        StreamParser, codex_account_id_for, codex_sse_headers_with_routing_hint,
-        normalize_codex_model,
+        CODEX_RESPONSES_URL, ProviderEvent, StreamParser, codex_account_id_for,
+        codex_sse_headers_with_routing_hint, normalize_codex_model,
     },
 };
 use anyhow::Context;

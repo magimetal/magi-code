@@ -20,6 +20,7 @@ Durable JSONL events, bounded reads, metadata, scope, retention and export.
 
 ## Local contracts
 
+- Startup prepares protected session root after config directory setup. Shared tool/subagent result data comes from `../output/`, never execution owners; chat may use `ToolCapability` only for saved dispatch-name equivalence.
 - Validate IDs before constructing paths; new sessions may lack JSONL until first append. Use `Session::append_with_outcome`; `append_owned_batch` owns validation, redaction, locking, writes, rollback and metadata. Distinguish rolled-back from uncertain outcomes.
 - Every newly appended event gets a hexadecimal `event_id` from the durable root `event-id-sequence`, shared by primary and child sessions. Reserve IDs before JSONL writes; never reset or prune the sequence. Rewind copies get fresh IDs; compaction archives and retained suffixes keep theirs. Readers accept legacy records without IDs. IDs stay out of UI/provider projections.
 - Metadata validates session ID/schema/file length/modification time; stale sidecars rebuild from JSONL. Read limits count original line bytes, tolerant errors expose line numbers/safe errors rather than malformed content, unknown kinds remain readable. Provider replay belongs to context.

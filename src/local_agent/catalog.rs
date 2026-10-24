@@ -82,7 +82,7 @@ struct ProviderStatus {
 }
 
 pub(super) fn provider_ready(config: &EffectiveConfig) -> bool {
-    if config.provider_id() == crate::providers::OPENAI_CODEX_PROVIDER {
+    if config.provider_id() == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         crate::auth::read_auth_store(&config.paths)
             .ok()
             .is_some_and(|store| {
@@ -126,7 +126,7 @@ impl RuntimeContext {
         if let Some(stored) = self.catalog.as_mut() {
             stored.invalidated = true;
         }
-        let config = crate::config::load_effective_provider_selection_with_settings(
+        let config = crate::auth::load_effective_provider_selection_with_settings(
             &self.launch.config.paths,
             provider,
             "catalog-refresh",
@@ -167,9 +167,9 @@ impl RuntimeContext {
         let deadline = Instant::now() + Duration::from_secs(2);
         let settings = &self.launch.settings;
         let mut providers = vec![
-            crate::providers::OPENAI_CODEX_PROVIDER.to_owned(),
-            crate::providers::ANTHROPIC_PROVIDER.to_owned(),
-            crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER.to_owned(),
+            crate::provider_ids::OPENAI_CODEX_PROVIDER.to_owned(),
+            crate::provider_ids::ANTHROPIC_PROVIDER.to_owned(),
+            crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER.to_owned(),
         ];
         providers.extend(settings.custom_providers.keys().cloned());
         providers.sort();
@@ -212,7 +212,7 @@ impl RuntimeContext {
                 crate::model_catalog::ModelId::parse(id).is_ok_and(|id| id.provider() == provider)
             }) || self.effective_config().provider_id() == provider;
             let ready = relevant
-                && crate::config::load_effective_provider_selection_with_settings(
+                && crate::auth::load_effective_provider_selection_with_settings(
                     &self.launch.config.paths,
                     &provider,
                     "catalog-readiness",

@@ -229,7 +229,7 @@ impl ToolRuntime {
         context.cancellation.check()?;
         if args.operation != Operation::Search
             || context.hook_context.provider_id.as_deref()
-                != Some(crate::providers::OPENAI_CODEX_PROVIDER)
+                != Some(crate::provider_ids::OPENAI_CODEX_PROVIDER)
         {
             return self.web(args, &context.cancellation);
         }

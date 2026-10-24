@@ -70,7 +70,7 @@ impl ContextBudget {
     }
 
     pub(crate) fn apply_model_limits(&mut self, provider: &str, model: &str) {
-        if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+        if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
             // CLI capacity replaces published windows and the generic fallback.
             self.max_tokens = crate::providers::claude_subscription_prompt_limit(model);
         }
@@ -87,7 +87,7 @@ impl ContextBudget {
             }
         }
         // Catalog metadata and user overrides cannot raise the CLI transport limit.
-        if provider == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+        if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
             self.max_tokens = self
                 .max_tokens
                 .min(crate::providers::claude_subscription_prompt_limit(model));
@@ -123,7 +123,7 @@ pub(crate) fn project_provider_request_input_tokens(
             };
         projection.tokens = projection.tokens.saturating_add(tool_tokens);
     }
-    if provider_id == crate::providers::CLAUDE_SUBSCRIPTION_PROVIDER {
+    if provider_id == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
         projection.tokens = projection.tokens.saturating_add(
             project_text_tokens(
                 provider_id,
@@ -182,7 +182,7 @@ pub(crate) enum TokenEncodingFamily {
 }
 
 fn tokenizer_for_provider_model(provider_id: &str, model: &str) -> Option<TokenizerCounter> {
-    if provider_id != crate::providers::OPENAI_CODEX_PROVIDER {
+    if provider_id != crate::provider_ids::OPENAI_CODEX_PROVIDER {
         return None;
     }
     token_encoding_family_for_model(model).map(|_| TokenizerCounter)

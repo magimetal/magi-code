@@ -49,7 +49,7 @@ impl AppliedPreview {
         }
         selected
     }
-    pub(crate) fn apply(&self, result: &mut crate::tools::ToolResult) {
+    pub(crate) fn apply(&self, result: &mut crate::output::ToolResult) {
         result.display.edit_diff = Some(self.diff.clone());
         result.metadata["diff_truncated"] =
             Value::Bool(self.truncated || result.metadata["diff_truncated"] == true);
@@ -125,7 +125,7 @@ impl<'a> RecordedPreviews<'a> {
         &self,
         index: usize,
         event: &SessionEvent,
-        result: &mut crate::tools::ToolResult,
+        result: &mut crate::output::ToolResult,
     ) {
         let Some(id) = event.payload["display_id"].as_str() else {
             return;

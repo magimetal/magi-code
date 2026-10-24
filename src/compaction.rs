@@ -1,3 +1,4 @@
+use crate::auth::load_effective_provider_selection;
 mod cached_request;
 pub(crate) use cached_request::CachedCompactionRequest;
 
@@ -5,9 +6,7 @@ use crate::{
     agent::load_compact_prompt,
     auth::AuthState,
     cancellation::AgentCancellation,
-    config::{
-        EffectiveConfig, McPaths, Settings, TextVerbosity, load_effective_provider_selection,
-    },
+    config::{EffectiveConfig, McPaths, Settings, TextVerbosity},
     context::{
         ContextBudget, ConversationReplayLimits, build_conversation_replay_from_events,
         project_provider_request_input_tokens,
@@ -40,7 +39,7 @@ pub(crate) struct CompactionResult {
     pub(crate) provider: String,
     pub(crate) model: String,
     pub(crate) requested_service_tier: Option<String>,
-    pub(crate) fast_outcome: crate::fast::FastOutcome,
+    pub(crate) fast_outcome: crate::providers::FastOutcome,
     pub(crate) rotation_warning: Option<String>,
 }
 
@@ -77,7 +76,7 @@ pub(crate) fn compact_session_observed(
         &selection,
         &job.cwd,
         &job.settings,
-        crate::fast::FastWorkload::Compaction,
+        crate::providers::FastWorkload::Compaction,
     )?;
     let budget = compaction_context_budget(
         &job.settings,
@@ -92,7 +91,8 @@ pub(crate) fn compact_session_observed(
             cwd: &job.cwd,
             provider_id: &selection.provider,
             model: &selection.model,
-            required_thinking_level: (selection.provider == crate::providers::ANTHROPIC_PROVIDER)
+            required_thinking_level: (selection.provider
+                == crate::provider_ids::ANTHROPIC_PROVIDER)
                 .then(|| crate::providers::anthropic_thinking_level(&provider_config, &selection)),
             provider: provider.as_ref(),
             context_budget: &budget,
@@ -285,7 +285,7 @@ fn compact_session_with_provider_and_timeout(
             }
             Err(error) => return Err(error.into()),
         };
-    let fast_outcome = crate::fast::fast_outcome(
+    let fast_outcome = crate::providers::fast_outcome(
         run.provider_id,
         requested_service_tier.as_deref(),
         returned_service_tier.as_deref(),

@@ -193,7 +193,7 @@ impl MissionControlApp {
 
 fn connected_account(paths: &McPaths) -> Option<CodexAccountIdentity> {
     let store = auth::read_auth_store(paths).ok()?;
-    let provider = crate::providers::OPENAI_CODEX_PROVIDER;
+    let provider = crate::provider_ids::OPENAI_CODEX_PROVIDER;
     let readiness = auth::classify_provider_auth_record(
         provider,
         store.auth().providers.get(provider),

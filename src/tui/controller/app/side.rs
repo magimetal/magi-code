@@ -190,7 +190,7 @@ impl MissionControlApp {
             drop(previous_mcp);
             cancellation.check().map_err(|error| error.to_string())?;
             if let (Some(provider), Some(model)) = (selection.provider, selection.model) {
-                config = crate::config::load_effective_provider_selection(
+                config = crate::auth::load_effective_provider_selection(
                     &config.paths,
                     &provider,
                     &model,

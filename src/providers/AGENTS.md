@@ -15,10 +15,12 @@ Provider construction, request serialization, HTTP transport, catalogs and strea
 | Attempts/semantic timeout vs byte-idle transport | `openai_stream.rs` / `transport.rs` |
 | SSE and Chat/Responses assembly | `sse.rs`, `stream.rs`, `stream/` |
 | Duplicate-skill overlay / turn routing / live quota | `skill_projection.rs` / `codex_session.rs` / `codex_usage.rs` |
+| Fast capability, requested/returned tiers and observations | `fast.rs`; external callers use `../providers.rs` reexports |
 
 ## Local contracts
 
 - Preparation selects provider; factory validates/builds it. Keep provider-family auth headers separate and Chat Completions/Responses body builders distinct.
+- Provider IDs and pure usage-family predicates live in `../provider_ids.rs`. External callers import that leaf directly; provider facade reexports are only for provider-local compatibility.
 - Claude subscription launches installed `claude -p` with one placeholder prompt; relay supplies complete ordered host history. No SDK or native session replay. Keep CLI/inert MCP in Rust's process group; require native assistant/result/message_stop, accepted exit and complete upstream validation before tool release. Relay admits one official Messages request and fails closed on history replacement; headers stay memory-only. Retry flags do not replace admission enforcement. No mirrored sessions, API-key fallback or automatic billing/model changes. Exact model capacity policy lives in `providers.rs`; metadata cannot raise it. See `docs/features/claude-subscription.md`.
 - `prompts/claude-cli.md` appends subscription-only tool instructions; include it in request token estimates. Complete rejected tool calls become failed host tool results without dispatch. Preserve native call names for Claude replay, and strip Claude-only replay metadata from other providers' wire items.
 - Codex web search uses `openai/codex/web_search.rs` and existing transport/auth refresh. Bound raw SSE, require `response.completed`, retain citations and distinguish synthesis from page content. No experimental endpoint or Exa fallback.

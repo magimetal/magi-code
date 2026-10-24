@@ -2,8 +2,9 @@
 //! Snapshots retain the latest 200 entries; the protected JSONL log retains all batches.
 
 use crate::{
+    auth::load_effective_provider_selection,
     cancellation::{AgentCancellation, AgentCancellationHandle},
-    config::{EffectiveConfig, Settings, load_effective_provider_selection},
+    config::{EffectiveConfig, Settings},
     providers::{
         ChatMessage, ProviderEvent, ProviderRequest, ProviderSelection,
         provider_from_selection_with_settings_for_workload,
@@ -549,7 +550,8 @@ fn summary_selection(
     let model = identifier(settings.summarizer.model.as_deref())
         .or(inherited_model)
         .or_else(|| match provider {
-            crate::providers::ANTHROPIC_PROVIDER | crate::providers::OPENAI_CODEX_PROVIDER => {
+            crate::provider_ids::ANTHROPIC_PROVIDER
+            | crate::provider_ids::OPENAI_CODEX_PROVIDER => {
                 Some(crate::providers::default_model_for_provider(provider))
             }
             _ => None,
@@ -595,7 +597,7 @@ fn generate(
         &selection,
         Path::new("."),
         settings,
-        crate::fast::FastWorkload::SessionTitle,
+        crate::providers::FastWorkload::SessionTitle,
     )?;
     let system = summary_prompt(settings);
     let previous = previous

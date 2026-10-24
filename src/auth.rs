@@ -1,6 +1,11 @@
 mod codex_oauth;
 pub(crate) mod login;
 mod readiness;
+mod runtime;
+
+pub(crate) use runtime::{
+    load_effective_provider_selection, load_effective_provider_selection_with_settings,
+};
 
 pub(crate) use codex_oauth::{
     NormalizedToken, OPENAI_CODEX_CLIENT_ID, OPENAI_CODEX_REDIRECT_URI,
