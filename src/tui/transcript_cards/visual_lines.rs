@@ -1,9 +1,5 @@
 use assistant::wrap_assistant_spans_to_width;
 use copy_ranges::advance_copy_byte_range;
-#[cfg(test)]
-pub(crate) use scrollback::cached_visual_lines_ref;
-#[cfg(test)]
-use scrollback::scrollback_visual_lines;
 mod assistant;
 mod body;
 mod card;

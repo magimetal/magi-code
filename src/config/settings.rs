@@ -49,9 +49,7 @@ pub(crate) use mutations::{
     set_tool_disabled, toggle_fast_mode, upsert_custom_provider,
 };
 #[cfg(test)]
-pub(crate) use persistence::load_config_with_settings;
-#[cfg(test)]
-pub(crate) use persistence::{ensure_settings_schema_files, write_settings};
+pub(crate) use persistence::profiling_support;
 pub(crate) use persistence::{load_startup_config_with_settings, read_settings};
 pub(crate) use tools::{
     clamp_subagent_max_depth, validate_view_image_identifier, validate_view_image_max_image_bytes,

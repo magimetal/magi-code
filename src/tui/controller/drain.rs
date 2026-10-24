@@ -68,7 +68,7 @@ pub(crate) struct DrainResult {
 #[cfg(test)]
 mod profiling_support;
 #[cfg(test)]
-pub(crate) use profiling_support::*;
+pub(crate) use profiling_support::drain_tui_events_budgeted;
 
 /// Retained session-switch events precede newly queued events and share the
 /// same count/time budget. The snapshot never goes back through its sender.

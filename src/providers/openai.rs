@@ -41,7 +41,4 @@ pub trait Provider: Send + Sync {
     ) -> anyhow::Result<()>;
 }
 #[cfg(test)]
-pub(crate) use bodies::{
-    build_chat_completion_tools_json, chat_completion_tools_json,
-    openai_compatible_chat_completions_body,
-};
+pub(crate) mod profiling_support;

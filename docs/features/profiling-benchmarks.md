@@ -2,6 +2,8 @@
 
 Only ignored benchmark/profiling workloads belong in this repository. Keep workloads next to their owning code and retain only support they use. No unit, integration, doctest or correctness-test CI suites.
 
+Profiling hooks live in `profiling`/`profiling_support` child modules. Any `#[cfg(test)]` production struct field or hot-path block must name its consuming workload in a comment. Prefer deriving measurements from existing state; retained instrumentation means profiling builds can differ from release builds.
+
 ## Run one workload
 
 From repository root, copy an exact name from inventory. Confirm one workload ran rather than zero:
@@ -71,6 +73,8 @@ For isolated measurements, see [CPU profiling](cpu-hotspot-profiling.md), [memor
 | `tui::transcript_cards::profiling::cache::transcript_projection_and_thinking_measurement` | Measure cached frames, focus/width changes, selection and thinking deltas. |
 | `tui::transcript_cards::visual_lines::profiling::profile_large_response_first_display_and_resize` | Measure fresh/cached/retained-width projection for large ASCII and Unicode responses; check visible body and text preservation after resizing. |
 | `tui::transcript_cards::visual_lines::profiling::streaming_viewport_large_response_workload` | Compare visible-only projection, forced rebuild and full-format reference across small/large ASCII and Unicode responses. |
+| `tui::transcript_cards::visual_lines::profiling::profile_scroll_completed_reply` | Measure cached scrolling through a completed long reply. |
+| `tui::transcript_cards::visual_lines::profiling::profile_scroll_history_updates` | Measure history scrolling while the transcript tail changes. |
 
 ## Limits
 

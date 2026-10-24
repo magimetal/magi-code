@@ -705,6 +705,7 @@ impl MissionControlState {
         if visible_delta.is_empty() {
             return;
         }
+        // Profiling-only: transcript_projection_and_thinking_measurement; includes filtered bytes.
         #[cfg(test)]
         {
             self.thinking_append_work_bytes = self

@@ -25,9 +25,7 @@ pub(crate) use hooks::{
 };
 pub(crate) use paths::McPaths;
 #[cfg(test)]
-pub(crate) use settings::ensure_settings_schema_files;
-#[cfg(test)]
-pub(crate) use settings::load_config_with_settings;
+pub(crate) use settings::profiling_support;
 pub(crate) use settings::set_selected_model;
 pub(crate) use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashProtectionFailurePolicy,
@@ -243,5 +241,3 @@ pub(crate) fn load_context_budget(
     budget.apply_model_limits(provider, model);
     Ok(budget)
 }
-#[cfg(test)]
-pub(crate) use settings::write_settings;

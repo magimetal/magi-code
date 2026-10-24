@@ -59,12 +59,6 @@ impl ToolDispatchOutcome {
 }
 
 impl ToolRuntime {
-    // Profiling convenience wrapper; production dispatch carries cancellation context.
-    #[cfg(test)]
-    pub fn dispatch(&self, name: &str, arguments: Value) -> ToolResult {
-        self.dispatch_with_context(name, arguments, ToolDispatchContext::new(None, None))
-    }
-
     pub(crate) fn dispatch_with_context(
         &self,
         name: &str,

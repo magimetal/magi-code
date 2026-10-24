@@ -62,6 +62,4 @@ pub(crate) struct VisibleTranscriptVisualLines {
     pub(crate) lines: Vec<TranscriptVisualLine>,
     pub(crate) scroll_offset: usize,
     pub(crate) scrollbar: TranscriptScrollbarMetrics,
-    #[cfg(test)]
-    pub(crate) has_overflow_above: bool,
 }

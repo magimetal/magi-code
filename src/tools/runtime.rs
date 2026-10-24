@@ -533,18 +533,6 @@ impl ToolRuntime {
     }
 }
 
-// Test adapters need access to private runtime state and constructors.
-#[cfg(test)]
-impl ToolRuntime {
-    pub fn new_with_settings(
-        cwd: impl Into<PathBuf>,
-        settings: crate::config::ToolSettings,
-    ) -> anyhow::Result<Self> {
-        let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(&settings)));
-        Self::new_with_settings_and_disabled_tools(cwd, settings, disabled_tools)
-    }
-}
-
 impl ToolRuntime {
     pub(super) fn list_files_context(&self) -> super::list_files::ListFilesContext<'_> {
         super::list_files::ListFilesContext {

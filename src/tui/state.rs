@@ -230,6 +230,7 @@ pub(crate) struct MissionControlState {
     pub(crate) pending_compaction_transcript_index: Option<usize>,
     pub(crate) active_thinking_text: String,
     pub(crate) thinking_transcript_identities: HashMap<ThinkingTranscriptIdentity, usize>,
+    // Profiling-only: transcript_projection_and_thinking_measurement counts pre-sanitization bytes.
     #[cfg(test)]
     pub(crate) thinking_append_work_bytes: usize,
     pub(crate) active_thinking_redactor: StreamingRedactor,

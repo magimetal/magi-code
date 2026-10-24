@@ -1,3 +1,6 @@
+#[cfg(test)]
+pub(crate) mod profiling_support;
+
 use serde_json::Value;
 
 use crate::config::{
@@ -17,11 +20,6 @@ use super::{
     wire::{SettingsDocument, canonical_settings_value, session_settings_from_value},
 };
 
-#[cfg(test)]
-pub(crate) fn ensure_settings_schema_files(paths: &McPaths) -> anyhow::Result<()> {
-    ensure_settings_schema_files_and_load(paths).map(|_| ())
-}
-
 fn ensure_settings_schema_files_and_load(
     paths: &McPaths,
 ) -> anyhow::Result<Option<(serde_json::Value, SettingsDocument, SessionSettings)>> {
@@ -32,26 +30,6 @@ fn ensure_settings_schema_files_and_load(
     .map(|loaded| {
         loaded.map(|(raw, (document, session_settings))| (raw, document, session_settings))
     })
-}
-
-#[cfg(test)]
-pub(crate) fn load_config_with_settings(
-    paths: McPaths,
-    cli: CliConfigOverrides,
-) -> anyhow::Result<(
-    EffectiveConfig,
-    Settings,
-    AppearanceSettings,
-    SessionSettings,
-)> {
-    let (document, session_settings) = read_settings_document_with_session_settings(&paths)?;
-    let config = EffectiveConfig::from_loaded_settings(paths, cli, document.settings.clone())?;
-    Ok((
-        config,
-        document.settings,
-        document.appearance,
-        session_settings,
-    ))
 }
 
 pub(crate) fn load_startup_config_with_settings(
@@ -125,16 +103,6 @@ pub(super) fn parse_settings_document_with_session_settings(
     let document = SettingsDocument::from_value(&raw)?;
     validate_settings(&document.settings)?;
     Ok((document, session_settings))
-}
-
-#[cfg(test)]
-pub(crate) fn write_settings(paths: &McPaths, settings: &Settings) -> anyhow::Result<()> {
-    validate_settings(settings)?;
-    update_settings_json(paths, SettingsScope::Global, |raw| {
-        let before: Settings = serde_json::from_value(raw.clone())?;
-        update_raw_from_settings(raw, &before, settings, SettingsScope::Global)
-    })?;
-    Ok(())
 }
 
 pub(crate) fn update_settings_preserving_unknown_top_level_fields(

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod profiling_support;
+
 use crate::providers::{
     error::ProviderError,
     sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
@@ -177,11 +180,6 @@ impl StreamParser {
             gemma_inline_tool_calls_enabled: gemma_inline_tool_calls_enabled(provider_id, model),
             ..Self::default()
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn push_chunk(&mut self, chunk: &str) -> anyhow::Result<Vec<ProviderEvent>> {
-        Ok(self.push_chunk_outcome(chunk)?.events)
     }
 
     pub(crate) fn push_chunk_outcome(&mut self, chunk: &str) -> anyhow::Result<StreamParseOutcome> {

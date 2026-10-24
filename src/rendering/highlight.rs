@@ -63,17 +63,6 @@ impl<'a> SourceHighlightBudget<'a> {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn highlight_source_file(input: &str, language: Option<&str>) -> Vec<DisplayLine> {
-    highlight_source_with_budget(
-        input,
-        language,
-        &SourceHighlightBudget::new(&crate::cancellation::AgentCancellation::default()),
-    )
-    .unwrap()
-    .0
-}
-
 /// Worker-owned parser state. Deadlines pause parsing; they never discard progress.
 pub(crate) struct SourceHighlightJob {
     source: String,
@@ -176,21 +165,6 @@ impl SourceHighlightJob {
         }
         Ok(())
     }
-}
-
-#[cfg(test)]
-pub(crate) fn highlight_source_with_budget(
-    input: &str,
-    language: Option<&str>,
-    budget: &SourceHighlightBudget<'_>,
-) -> anyhow::Result<(Vec<DisplayLine>, bool)> {
-    let mut job = SourceHighlightJob::new(input.to_owned(), language);
-    job.advance(budget, usize::MAX)?;
-    let mut lines = (*job.display()).clone();
-    if input.is_empty() || input.ends_with('\n') {
-        lines.push(DisplayLine::from_span("", DisplayRole::FallbackCode));
-    }
-    Ok((lines, job.pending()))
 }
 
 fn load_assets() -> HighlightAssets {
@@ -303,6 +277,18 @@ fn fallback_code(input: &str) -> Vec<DisplayLine> {
 #[cfg(test)]
 mod profiling {
     use super::*;
+
+    fn highlight_source_file(input: &str, language: Option<&str>) -> Vec<DisplayLine> {
+        let cancellation = crate::cancellation::AgentCancellation::default();
+        let budget = SourceHighlightBudget::new(&cancellation);
+        let mut job = SourceHighlightJob::new(input.to_owned(), language);
+        job.advance(&budget, usize::MAX).unwrap();
+        let mut lines = (*job.display()).clone();
+        if input.is_empty() || input.ends_with('\n') {
+            lines.push(DisplayLine::from_span("", DisplayRole::FallbackCode));
+        }
+        lines
+    }
     #[test]
     #[ignore = "reports worker highlighting cost on repository source fixtures; run with --release --ignored --nocapture"]
     fn profile_source_highlighting() {
@@ -330,7 +316,14 @@ mod profiling {
                     lines.len(),
                     started.elapsed()
                 );
-                assert_eq!(super::super::plain_projection(&lines), source);
+                assert_eq!(
+                    lines
+                        .iter()
+                        .map(DisplayLine::plain_text)
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    source
+                );
             }
         }
     }

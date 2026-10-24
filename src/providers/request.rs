@@ -505,9 +505,4 @@ impl ProviderRequest {
 }
 
 #[cfg(test)]
-impl ProviderRequest {
-    // Message-only request constructor for profiling workloads.
-    pub fn new(model: impl Into<String>, messages: Vec<ChatMessage>) -> Self {
-        Self::from_messages(model, messages, ProviderToolMode::Enabled)
-    }
-}
+mod profiling_support;

@@ -612,19 +612,7 @@ fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
 }
 
 #[cfg(test)]
-pub(crate) fn secure_profiling_session_root(root: &Path) {
-    fs::create_dir_all(root).unwrap();
-    set_mode(root, SESSION_ROOT_MODE).unwrap();
-    for entry in fs::read_dir(root).unwrap().flatten() {
-        if entry
-            .file_type()
-            .map(|kind| kind.is_file())
-            .unwrap_or(false)
-        {
-            set_mode(&entry.path(), SESSION_FILE_MODE).unwrap();
-        }
-    }
-}
+pub(crate) mod profiling_support;
 
 #[cfg(unix)]
 fn create_quarantine(

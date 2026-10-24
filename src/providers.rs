@@ -97,7 +97,4 @@ pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/res
 pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 
 #[cfg(test)]
-pub(crate) use openai::{
-    build_chat_completion_tools_json, chat_completion_tools_json,
-    openai_compatible_chat_completions_body,
-};
+pub(crate) mod profiling_support;

@@ -2,15 +2,20 @@ use crate::auth::load_effective_provider_selection;
 use crate::{
     cancellation::AgentCancellation,
     config::{
-        CliConfigOverrides, CustomProviderConfig, McPaths, Settings, ensure_settings_schema_files,
-        load_config_with_settings, load_startup_config_with_settings, read_settings,
-        write_settings,
+        CliConfigOverrides, CustomProviderConfig, McPaths, Settings,
+        load_startup_config_with_settings,
+        profiling_support::{
+            ensure_settings_schema_files, load_config_with_settings, write_settings,
+        },
+        read_settings,
     },
     context::ContextBudget,
     providers::{
         ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection,
-        build_chat_completion_tools_json, chat_completion_tools_json,
-        openai_compatible_chat_completions_body,
+        profiling_support::{
+            build_chat_completion_tools_json, chat_completion_tools_json,
+            openai_compatible_chat_completions_body,
+        },
     },
     subagents::profiles::discover_subagent_profiles,
     subagents::{ResolvedProviderOverride, SubagentProviderOverride},

@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod profiling_support;
+
 use super::replay::{
     ConversationReplay, REPLAY_JSONL_MAX_BYTES, build_conversation_replay,
     build_conversation_replay_with_read_stats, map_replay_read_error,
@@ -141,11 +144,6 @@ impl ConversationReplayCache {
             .saturating_add(load.events_after_cutoff as u64);
         self.entry = Some(entry);
         Ok(&self.entry.as_ref().expect("entry just populated").replay)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn metrics(&self) -> ReplayCacheMetrics {
-        self.metrics
     }
 }
 

@@ -1,21 +1,13 @@
-#[cfg(test)]
-mod cache;
 mod code_mode;
 mod replay;
 mod replay_cache;
 mod tokens;
 
-#[cfg(test)]
-pub(crate) use cache::conversation_cache_material;
-#[cfg(test)]
-pub(crate) use replay::build_conversation_replay;
 pub(crate) use replay::{
     ConversationReplayLimits, REPLAY_JSONL_MAX_BYTES, REPLAY_JSONL_MAX_LINES,
     build_conversation_replay_from_events,
 };
 pub(crate) use replay_cache::ConversationReplayCache;
-#[cfg(test)]
-pub(crate) use replay_cache::ReplayCacheMetrics;
 pub(crate) use tokens::ContextBudget;
 pub(crate) use tokens::estimate_text_tokens;
 pub(crate) use tokens::{
@@ -26,8 +18,6 @@ pub(crate) use tokens::{
 
 use crate::sessions::{SessionEvent, SessionEventKind};
 use serde_json::Value;
-#[cfg(test)]
-pub(crate) use serde_json::json;
 
 pub(crate) fn is_local_only_session_event(event: &SessionEvent) -> bool {
     event.kind().is_some_and(SessionEventKind::is_local_only)

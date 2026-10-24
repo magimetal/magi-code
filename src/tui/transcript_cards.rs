@@ -12,7 +12,7 @@ pub(crate) use projection::profiling_support::{
 pub(crate) use projection::{TranscriptActivityLink, TranscriptCard};
 pub(in crate::tui) use selection_projection::visible_transcript_lines;
 #[cfg(test)]
-pub(crate) use visual_lines::cached_visual_lines_ref;
+pub(crate) use visual_lines::profiling_support::cached_visual_lines_ref;
 #[cfg(test)]
 pub(crate) use visual_lines::profiling_support::visible_scrollback_visual_lines;
 pub(crate) use visual_lines::{
