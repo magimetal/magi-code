@@ -25,6 +25,7 @@ pub(crate) use core::{
 };
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
 pub(crate) use editor::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
+pub(crate) use mcp::{McpApprovalIdentity, McpApprovalSnapshot};
 pub(crate) use services::DEFAULT_MCP_TIMEOUT_SECONDS;
 pub(crate) use services::{
     LspServerConfig, LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,

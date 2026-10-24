@@ -45,23 +45,19 @@ Example `.mcp.json`:
 }
 ```
 
-All servers are disabled until approved. An `enabled` field in `.mcp.json` cannot grant approval. In Mission Control, `/mcp` lists discovered definitions; `Up`/`Down` selects, `Enter` toggles approval, and `Esc` closes. Changes apply on the next launch, not immediately or after `/new`.
+All servers are disabled until approved. An `enabled` field in `.mcp.json` cannot grant approval. In Mission Control, `/mcp` shows each server's approval status and current redacted definition. `Up`/`Down` selects a server, `PageUp`/`PageDown` scrolls its definition, `Enter` approves or revokes it, and `Esc` closes. Changes apply on the next launch, not immediately or after `/new`.
 
-Approvals are booleans in global `settings.json` at `capabilities.mcp_approvals[canonical_source_path][name]`:
+Approvals live only in global `settings.json` at `capabilities.mcp_approvals[canonical_source_path][name]`. An approved entry contains `{"version": 1, "digest": "<64 lowercase hex characters>"}`. A revoked entry is `false`. Missing, malformed, unsupported-version, and unbound boolean approvals do not authorize execution. The view distinguishes never approved, revoked, definition changed, renewal required, and invalid approval states.
 
-```json
-{
-  "capabilities": {
-    "mcp_approvals": {
-      "/absolute/path/to/project/.mcp.json": { "filesystem": true }
-    }
-  }
-}
-```
+The digest is an HMAC-SHA-256 commitment to the parsed, unexpanded definition, canonical source path, and server name. Its random key lives separately in `$MC_HOME/mcp-approval.key`, with owner-only `0600` permissions on Unix. Do not share or commit this key. Losing or replacing it requires approval again. Approval records contain no definitions, credentials, or expanded environment values.
 
-Only global settings can approve servers. Project settings cannot approve themselves, and a global definition's approval does not approve a same-name project replacement. Moving a definition to another canonical source path requires approval there.
+The definition covers transport, command, ordered arguments, environment names and values, URL, header names and values, timeout, and all OAuth settings. Object order and document whitespace do not matter. Parser defaults, including omitted `type: stdio`, empty collections, and the 30-second timeout, normalize consistently. String contents, argument order, URL paths/queries, and environment reference names or fallback expressions remain significant. The definition's `enabled` field is excluded.
 
-Approval is tied only to the canonical source path and server name, not a definition fingerprint. Editing a definition at the same path and name retains approval; review those edits before the next launch.
+An approval action carries the displayed source and fingerprint. Saving re-reads the definition and rejects a stale action instead of approving changed contents. Failed saves refresh the view without claiming success. Historical definitions are not stored, so the view reports invalidation without a field-by-field change history. Project settings cannot approve servers. A same-name replacement in another source requires its own approval.
+
+Loading validates approval before expanding that same definition for launch. Newly loaded definitions must pass this check before startup or reconnection, including `serve --stdio`, which never prompts for MCP approval. Existing connections and already-started calls retain their snapshot until normal shutdown.
+
+Changing an environment value behind an unchanged reference does not invalidate approval, even when that changes the effective command or endpoint. This binds configuration, not runtime identity: executable contents, `PATH` resolution, DNS, and remote behavior are not pinned. It is not a sandbox.
 
 
 | Field | Behavior |

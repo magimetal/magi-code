@@ -84,12 +84,25 @@ pub(crate) enum InputAction {
     PreviewTheme(String),
     ConfirmTheme,
     CancelTheme,
-    SetSkillEnabled { name: String, enabled: bool },
+    SetSkillEnabled {
+        name: String,
+        enabled: bool,
+    },
     ToggleSkillsSettingsScope,
-    SetMcpServerEnabled { name: String, enabled: bool },
-    SetToolEnabled { name: String, enabled: bool },
+    SetMcpServerEnabled {
+        name: String,
+        enabled: bool,
+        snapshot: crate::config::McpApprovalIdentity,
+    },
+    SetToolEnabled {
+        name: String,
+        enabled: bool,
+    },
     ToggleToolsSettingsScope,
-    SetSubagentProfileEnabled { id: String, enabled: bool },
+    SetSubagentProfileEnabled {
+        id: String,
+        enabled: bool,
+    },
     ToggleSubagentsSettingsScope,
     PrimaryAgentSelectionChanged(Option<String>),
     ThinkingLevelSelectionChanged(crate::thinking::ThinkingLevel),
@@ -370,6 +383,10 @@ pub(crate) enum ModalCommand {
         kind: SettingsModalKind,
         down: bool,
         visible_rows: usize,
+    },
+    ScrollMcpDefinition {
+        down: bool,
+        viewport: SystemPromptViewport,
     },
     SetSettingRow {
         kind: SettingsModalKind,

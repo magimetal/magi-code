@@ -170,7 +170,7 @@ struct CapabilitiesSettingsSchema {
     tools: ToolSettings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(!skip_serializing_if)]
-    mcp_approvals: BTreeMap<String, BTreeMap<String, bool>>,
+    mcp_approvals: BTreeMap<String, BTreeMap<String, super::mcp::McpApproval>>,
     #[serde(default, skip_serializing_if = "LspSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     lsp: LspSettings,
@@ -569,6 +569,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
         custom_providers: providers.custom,
         mcp_servers: BTreeMap::new(),
         mcp_approvals: capabilities.mcp_approvals,
+        mcp_snapshots: BTreeMap::new(),
         lsp: capabilities.lsp,
         integrations: automation.integrations,
         tui: parse_group(

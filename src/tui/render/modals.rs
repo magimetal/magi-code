@@ -172,7 +172,7 @@ pub(crate) use auth::{
 };
 pub(super) use auth::{draw_connect_provider, draw_logout_confirmation, draw_logout_picker};
 pub(super) use mcp::draw_mcp_modal;
-pub(crate) use mcp::mcp_modal_list_area;
+pub(crate) use mcp::{mcp_definition_area, mcp_modal_list_area};
 pub(super) use model::draw_model_picker;
 pub(crate) use model::model_picker_list_area;
 pub(super) use rewind::draw_rewind_modal;

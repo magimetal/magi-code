@@ -739,6 +739,27 @@ fn apply_modal_command(
             ui_state.theme_picker_cursor_end();
             true
         }
+        input::ModalCommand::ScrollMcpDefinition { down, viewport } => {
+            if let Some(modal) = &mut ui_state.modals.mcp_modal
+                && let Some(row) = modal.rows.get(modal.selected)
+            {
+                let lines = ratatui::widgets::Paragraph::new(row.definition_display.as_str())
+                    .wrap(ratatui::widgets::Wrap { trim: false })
+                    .line_count(viewport.wrap_width.max(1));
+                let max = lines.saturating_sub(usize::from(viewport.visible_rows));
+                let offset = if down {
+                    usize::from(modal.definition_scroll)
+                        .saturating_add(usize::from(viewport.visible_rows.max(1)))
+                } else {
+                    usize::from(modal.definition_scroll)
+                        .saturating_sub(usize::from(viewport.visible_rows.max(1)))
+                };
+                modal.definition_scroll = u16::try_from(offset.min(max)).unwrap_or(u16::MAX);
+                true
+            } else {
+                false
+            }
+        }
         input::ModalCommand::MoveSettings {
             kind,
             down,

@@ -47,7 +47,14 @@ fn run_list_with_paths(
         };
         let auth = oauth_status_label(paths, name, config, &mut *stderr);
         if !config.enabled() {
-            writeln!(stdout, "  {name} ({server_type}{auth}): disabled")?;
+            let status = settings
+                .mcp_snapshots
+                .get(name)
+                .map_or("disabled", |snapshot| snapshot.status);
+            writeln!(
+                stdout,
+                "  {name} ({server_type}{auth}): disabled ({status})"
+            )?;
             continue;
         }
         match manager.statuses().get(name) {
@@ -92,6 +99,10 @@ pub(crate) fn run_login(
         .mcp_servers
         .get(server)
         .ok_or_else(|| anyhow::anyhow!("MCP server '{server}' is not configured"))?;
+    anyhow::ensure!(
+        config.enabled(),
+        "MCP server '{server}' requires approval in /mcp before login"
+    );
     let McpServerConfig::Http(http) = config else {
         anyhow::bail!("MCP server '{server}' is not an HTTP server")
     };

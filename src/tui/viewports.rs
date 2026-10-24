@@ -140,6 +140,12 @@ pub(crate) fn key_viewports(
         skills_modal: skills_modal_viewport,
         skills_scope_visible,
         mcp_modal: mcp_modal_viewport,
+        mcp_definition: render::mcp_definition_area(terminal_area).map(|area| {
+            input::SystemPromptViewport {
+                visible_rows: area.height,
+                wrap_width: area.width,
+            }
+        }),
         tools_modal: tools_modal_viewport,
         tools_scope_visible,
         subagents_modal: subagents_modal_viewport,

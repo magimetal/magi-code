@@ -85,7 +85,7 @@ Highest priority first:
 Exceptions:
 
 - `agent.fast` and `interface.appearance` are global-only. Project values cannot override them in either direction.
-- MCP definitions come from `.mcp.json`, not settings. `capabilities.mcp_approvals` is global-only; project settings cannot grant approval.
+- MCP definitions come from `.mcp.json`, not settings. Global-only `capabilities.mcp_approvals` binds canonical source/name to a versioned definition fingerprint; `false` revokes approval. Project settings cannot grant approval. The separate private `$MC_HOME/mcp-approval.key` protects fingerprints of secret-bearing configuration. See [MCP approval](mcp-stdio-tools.md#configuration-and-approval) for normalization and environment-reference limits.
 - Color follows `interface.no_color` > `NO_COLOR` > terminal detection. Unicode and animation settings are separate from color.
 - Codex requires its OAuth record and ignores API keys. Anthropic checks `ANTHROPIC_API_KEY`, then its saved API-key record; it ignores `--api-key`, `MC_API_KEY`, and OpenAI keys. A custom provider with `api_key_env_var` reads only that named variable.
 
