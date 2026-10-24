@@ -11,7 +11,7 @@ Terminal input, worker events and display projections. Cross-feature code belong
 | Loop/input capture/pacing/reconciliation | `controller/`, `worker.rs` |
 | Semantic input/state/drawing | `input/`, `state/`, `render/` |
 | Session picker/prune/display hydration | `sessions/commands.rs`, `sessions/history.rs`, `sessions/history/` |
-| Transcript store/cards/selection projection | `transcript.rs`, `transcript/`, `transcript_cards/`, `transcript_projection.rs` |
+| Transcript store/cards/selection projection | `transcript/`, `transcript_cards/` |
 | Activity detail/read summaries | `activity.rs`, `activity/read_metadata.rs` |
 | Changes refresh/comment saves | `diff.rs`, `diff/render.rs`, `diff/worker.rs` |
 | Settings drafts/fields/geometry | `settings_editor.rs`, `settings_editor/{fields,render}.rs` |

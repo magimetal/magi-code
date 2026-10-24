@@ -24,7 +24,6 @@ mod theme;
 mod toast;
 mod transcript;
 mod transcript_cards;
-pub(crate) mod transcript_projection;
 pub(crate) mod usage;
 mod usage_format;
 mod viewports;
