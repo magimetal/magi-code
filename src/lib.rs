@@ -46,6 +46,7 @@ mod subagents;
 mod summarizer;
 mod thinking;
 mod thread_join;
+mod tool_contract;
 mod tool_output_measurement;
 mod tools;
 mod tui;

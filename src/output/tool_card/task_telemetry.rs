@@ -241,7 +241,7 @@ impl TaskBatchTelemetry {
         let report: Self = serde_json::from_value(value.clone()).ok()?;
         if report.schema_version != 1
             || report.tasks.is_empty()
-            || report.tasks.len() > crate::subagents::MAX_SUBAGENT_TASKS
+            || report.tasks.len() > crate::output::MAX_SUBAGENT_TASKS
             || !report
                 .tasks
                 .iter()

@@ -86,7 +86,7 @@ fn grep_patterns(detail: Option<&crate::output::ToolActivityDetail>) -> Option<V
     let detail = detail?;
     if let Some(patterns) = detail
         .params
-        .get(crate::tools::contract::arg_key::PATTERNS)
+        .get(crate::tool_contract::arg_key::PATTERNS)
         .and_then(serde_json::Value::as_array)
     {
         let patterns = patterns
@@ -100,7 +100,7 @@ fn grep_patterns(detail: Option<&crate::output::ToolActivityDetail>) -> Option<V
     }
     detail
         .params
-        .get(crate::tools::contract::arg_key::PATTERN)
+        .get(crate::tool_contract::arg_key::PATTERN)
         .and_then(serde_json::Value::as_str)
         .filter(|pattern| !pattern.is_empty())
         .map(|pattern| vec![pattern])

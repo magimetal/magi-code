@@ -40,7 +40,7 @@ pub(super) fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, re
             push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
         }
         Some(ToolCapability::Bash) => {
-            for key in crate::tools::contract::BASH_COMMAND_ARG_KEYS {
+            for key in crate::tool_contract::BASH_COMMAND_ARG_KEYS {
                 push_arg_string(lines, label::COMMAND, &call.arguments, key);
             }
             push_arg_or_meta_u64(

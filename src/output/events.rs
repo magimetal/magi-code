@@ -1,4 +1,4 @@
-use crate::{cancellation::AgentCancellation, providers::ToolCall, tools::ToolResult};
+use crate::{cancellation::AgentCancellation, output::ToolResult, providers::ToolCall};
 use std::{path::PathBuf, sync::Arc};
 
 use super::redact_sensitive_text;

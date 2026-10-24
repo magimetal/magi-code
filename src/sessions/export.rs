@@ -13,9 +13,9 @@ use super::{
 };
 use crate::cancellation::AgentCancellation;
 #[cfg(unix)]
-use crate::persistence::CrossProcessFileLock;
+use crate::output::SubagentsOutput;
 #[cfg(unix)]
-use crate::subagents::SubagentsOutput;
+use crate::persistence::CrossProcessFileLock;
 #[cfg(unix)]
 use crate::{hex::lower_hex, output::sanitize_display_text};
 #[cfg(unix)]

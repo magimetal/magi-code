@@ -19,7 +19,7 @@ pub(super) fn bash_card(input: &ToolCardInput<'_>) -> CardDraft {
         .unwrap_or_default();
     let title = bash_title(status, timed_out, exit_code);
     let intent = detail
-        .and_then(|detail| detail.params.get(crate::tools::contract::arg_key::INTENT))
+        .and_then(|detail| detail.params.get(crate::tool_contract::arg_key::INTENT))
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
         .map(sanitized_single_line)

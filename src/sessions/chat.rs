@@ -52,13 +52,14 @@ pub(crate) fn tool_call(event: &SessionEvent) -> Option<crate::providers::ToolCa
 pub(crate) fn tool_result(
     event: &SessionEvent,
     calls: &std::collections::HashMap<String, crate::providers::ToolCall>,
-) -> Result<(crate::providers::ToolCall, crate::tools::ToolResult), String> {
+) -> Result<(crate::providers::ToolCall, crate::output::ToolResult), String> {
     let value = event.payload.get("result").ok_or_else(|| {
         "session replay warning: tool_result event missing result payload".to_owned()
     })?;
-    let result: crate::tools::ToolResult = serde_json::from_value(value.clone()).map_err(|_| {
-        "session replay warning: tool_result event has malformed result payload".to_owned()
-    })?;
+    let result: crate::output::ToolResult =
+        serde_json::from_value(value.clone()).map_err(|_| {
+            "session replay warning: tool_result event has malformed result payload".to_owned()
+        })?;
     let id = event
         .payload
         .get("call_id")

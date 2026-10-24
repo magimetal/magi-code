@@ -40,18 +40,16 @@ use summary::task_count_label;
 
 use crate::{
     output::{
-        ActivityStatus, ToolActivityDetail, ToolStatus, is_credential_like_key,
-        redact_sensitive_text, sanitize_display_controls, sanitize_display_text,
+        ActivityStatus, SubagentsOutput, ToolActivityDetail, ToolResult, ToolStatus,
+        is_credential_like_key, redact_sensitive_text, sanitize_display_controls,
+        sanitize_display_text,
     },
     providers::ToolCall,
-    subagents::SubagentsOutput,
-    tools::{
-        ToolCapability, ToolResult,
-        contract::{
-            REDACTED_METADATA_KEYS, arg_key, display_label as label, metadata_key as meta,
-            summary_metadata_label as summary_label,
-        },
+    tool_contract::{
+        REDACTED_METADATA_KEYS, arg_key, display_label as label, metadata_key as meta,
+        summary_metadata_label as summary_label,
     },
+    tools::ToolCapability,
 };
 use serde_json::Value;
 use std::sync::Arc;
