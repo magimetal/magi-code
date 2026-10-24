@@ -80,3 +80,35 @@ fn valid_digest(value: &str) -> bool {
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
+
+pub(super) fn finalize_skill_provenance(
+    metadata: &mut serde_json::Map<String, Value>,
+    source: &str,
+    selector: &Value,
+    raw: bool,
+    selected: &str,
+) -> Option<SkillReadProvenance> {
+    let seed = metadata.remove("_skill_provenance")?;
+    if source.len() > 1024 || source.chars().any(char::is_control) {
+        return None;
+    }
+    let identity_material = serde_json::json!({
+        "version": 1,
+        "access_policy_version": seed.get("access_policy_version")?,
+        "descriptor_path_sha256": seed.get("descriptor_path_sha256")?,
+        "snapshot_sha256": seed.get("snapshot_sha256")?,
+        "skill": seed.get("skill")?,
+        "reference": seed.get("reference")?,
+        "selector": selector,
+        "raw": raw,
+    });
+    let encoded = serde_json::to_vec(&identity_material).ok()?;
+    Some(SkillReadProvenance {
+        version: 1,
+        identity: digest_hex(&encoded),
+        source: source.to_string(),
+        start: 0,
+        end: selected.len(),
+        sha256: digest_hex(selected.as_bytes()),
+    })
+}

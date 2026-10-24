@@ -1,5 +1,5 @@
 use super::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
+    ToolResult, ToolResultDisplay,
     args::{BASH_DEFAULT_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, BashArgs},
     contract::{metadata_key as meta, tool_name},
     process::{BoundedChildProcessLimits, run_bounded_child_process},
@@ -8,7 +8,19 @@ use crate::{cancellation::AgentCancellation, shell::runtime};
 use serde_json::json;
 use std::time::Duration;
 
-impl ToolRuntime {
+#[derive(Clone)]
+pub(super) struct BashState {
+    pub(super) protection: Option<crate::protection::bash::BashProtection>,
+    pub(super) file_tracking: Option<crate::typesafe::TypeSafeClient>,
+}
+
+pub(in crate::tools) struct BashContext<'a> {
+    pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
+    pub(in crate::tools) settings: &'a crate::config::BashToolSettings,
+    pub(in crate::tools) bash_file_tracking: &'a Option<crate::typesafe::TypeSafeClient>,
+}
+
+impl BashContext<'_> {
     pub(super) fn bash(
         &self,
         args: BashArgs,
@@ -21,15 +33,15 @@ impl ToolRuntime {
             .to_string();
         runtime::preflight_bash_cwd_scope(
             &command,
-            self.bash_absolute_paths,
-            self.bash_shell_expansion,
+            self.settings.absolute_paths,
+            self.settings.shell_expansion,
         )?;
         let timeout = Duration::from_secs(args.timeout.unwrap_or(BASH_DEFAULT_TIMEOUT_SECS));
-        let child = runtime::spawn_agent_shell(&command, &self.cwd)?;
+        let child = runtime::spawn_agent_shell(&command, self.paths.cwd)?;
         let file_tracking = self.bash_file_tracking.as_ref().map(|client| {
             super::bash_file_tracking::PendingFileTracking::start(
                 &command,
-                &self.cwd,
+                self.paths.cwd,
                 cancellation,
                 client.clone(),
             )

@@ -209,7 +209,7 @@ impl AgentSession {
         session: Option<&Session>,
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<Option<crate::sessions::task_scope::TaskScope>> {
-        let memory = tools.and_then(|tools| tools.task_scope.as_ref());
+        let memory = tools.and_then(|tools| tools.task_scope());
         if let Some(session) = session {
             let scope = self
                 .replay_cache
@@ -251,7 +251,7 @@ impl AgentSession {
             {
                 return Ok(tools.map(|tools| {
                     let mut tools = tools.clone();
-                    tools.client_tools = None;
+                    tools.set_client_tools(None);
                     tools
                 }));
             }

@@ -126,7 +126,7 @@ fn prepare_with_codex_auth<'config>(
         Arc::clone(&disabled_tools),
     )?
     .with_skills(skills);
-    base_tools.client_tools = options.client_tools.clone();
+    base_tools.set_client_tools(options.client_tools.clone());
     let herdr_reporter = options.herdr_reporter.clone();
     let context_budget = super::context_budget_for_selection(config, &settings, &selection);
     let model = selection.model.clone();

@@ -73,7 +73,7 @@ fn entry_json(entry: &OutlineEntry<'_>) -> serde_json::Value {
 }
 
 pub(super) fn run(
-    runtime: &ToolRuntime,
+    runtime: &AstGrepContext<'_>,
     args: &AstGrepArgs,
     resolved: &Path,
     cancellation: &AgentCancellation,
@@ -116,7 +116,7 @@ pub(super) fn run(
     let mut skipped = 0;
     let mut returned = 0;
     let limit = args.limit.unwrap_or(AST_GREP_DEFAULT_LIMIT);
-    let allow_outside = runtime.ast_grep_absolute_paths
+    let allow_outside = runtime.settings.absolute_paths
         && args
             .path
             .as_deref()
@@ -144,6 +144,7 @@ pub(super) fn run(
             return Ok(true);
         };
         let path = runtime
+            .paths
             .resolve_existing_path(path_text, ExistingPathPolicy::ast_grep(allow_outside))?;
         let Some(src) = read_source(&path, &mut bytes) else {
             skipped += 1;

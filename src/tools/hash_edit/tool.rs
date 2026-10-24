@@ -3,7 +3,7 @@ use output::hash_edit_success_content;
 use output::line_stats;
 
 use crate::tools::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
+    ToolResult, ToolResultDisplay,
     args::{
         FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES, FILE_WRITE_MAX_BYTES, HashEditArgs,
     },
@@ -283,7 +283,16 @@ fn filesystem_mutation_error(
     })
 }
 
-impl ToolRuntime {
+pub(in crate::tools) struct HashEditContext<'a> {
+    pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
+    pub(in crate::tools) mutation: crate::tools::fs::MutationContext<'a>,
+    pub(in crate::tools) settings: &'a crate::config::HashEditToolSettings,
+    pub(in crate::tools) hashline_snapshots: &'a Mutex<super::HashlineSnapshotStore>,
+    pub(in crate::tools) humanize_protection:
+        &'a Option<crate::protection::humanize::HumanizeProtection>,
+}
+
+impl HashEditContext<'_> {
     pub(in crate::tools) fn hash_edit_outcome(
         &self,
         args: HashEditArgs,
@@ -344,7 +353,7 @@ impl ToolRuntime {
         let sections = parse_input(
             &args.input,
             SplitOptions {
-                cwd: Some(self.cwd_canonical.clone()),
+                cwd: Some(self.paths.cwd_canonical.to_path_buf()),
                 path: None,
             },
         )
@@ -357,7 +366,7 @@ impl ToolRuntime {
         let lock_paths = collect_lock_paths(&resolved)?;
         let in_process_locks = lock_paths
             .iter()
-            .map(|path| self.file_lock(path))
+            .map(|path| self.mutation.file_lock(path))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let _in_process_guards = lock_in_process_paths(&lock_paths, &in_process_locks)?;
         let _cross_process_guards = lock_paths
@@ -412,7 +421,9 @@ impl ToolRuntime {
         }
         Ok(outcome)
     }
+}
 
+impl HashEditContext<'_> {
     fn resolve_hash_edit_sections(
         &self,
         sections: Vec<ParsedSection>,
@@ -461,7 +472,7 @@ impl ToolRuntime {
     }
 
     fn resolve_hash_edit_source(&self, path: &str) -> anyhow::Result<PathBuf> {
-        let candidate = candidate_path(&self.cwd, path);
+        let candidate = candidate_path(self.paths.cwd, path);
         if fs::symlink_metadata(&candidate)
             .map(|metadata| metadata.file_type().is_symlink())
             .unwrap_or(false)
@@ -471,9 +482,9 @@ impl ToolRuntime {
                 candidate.display()
             );
         }
-        let path = self.resolve_existing_path(
+        let path = self.paths.resolve_existing_path(
             path,
-            ExistingPathPolicy::hash_edit(self.hashline_absolute_paths),
+            ExistingPathPolicy::hash_edit(self.settings.absolute_paths),
         )?;
         let metadata = fs::metadata(&path)?;
         if metadata.is_dir() {
@@ -497,7 +508,7 @@ impl ToolRuntime {
         let candidate = if is_absolute {
             user_path
         } else {
-            self.cwd.join(user_path)
+            self.paths.cwd.join(user_path)
         };
         if let Ok(metadata) = fs::symlink_metadata(&candidate) {
             if metadata.file_type().is_symlink() {
@@ -509,13 +520,13 @@ impl ToolRuntime {
             anyhow::bail!("MV destination '{}' already exists", candidate.display());
         }
         let normalized = lexical_normalize(&candidate);
-        if (!is_absolute || !self.hashline_absolute_paths)
-            && !normalized.starts_with(&self.cwd_canonical)
+        if (!is_absolute || !self.settings.absolute_paths)
+            && !normalized.starts_with(self.paths.cwd_canonical)
         {
             anyhow::bail!(
                 "path '{}' escapes cwd '{}' (tools.hash_edit.absolute_paths is false)",
                 normalized.display(),
-                self.cwd_canonical.display()
+                self.paths.cwd_canonical.display()
             );
         }
         let parent = normalized
@@ -528,8 +539,9 @@ impl ToolRuntime {
             );
         }
         let parent_canonical = parent.canonicalize()?;
-        if !is_absolute || !self.hashline_absolute_paths {
-            self.ensure_inside_with_setting(&parent_canonical, "tools.hash_edit.absolute_paths")?;
+        if !is_absolute || !self.settings.absolute_paths {
+            self.paths
+                .ensure_inside_with_setting(&parent_canonical, "tools.hash_edit.absolute_paths")?;
         }
         Ok(parent_canonical.join(
             normalized
@@ -597,16 +609,17 @@ impl ToolRuntime {
                 );
             }
             if let Some(parent) = item.dest.as_ref().and_then(|path| path.parent()) {
-                self.ensure_inside_with_setting(parent, "tools.hash_edit.absolute_paths")
+                self.paths
+                    .ensure_inside_with_setting(parent, "tools.hash_edit.absolute_paths")
                     .or_else(|error| {
-                        if self.hashline_absolute_paths {
+                        if self.settings.absolute_paths {
                             Ok(())
                         } else {
                             Err(error)
                         }
                     })?;
             }
-            let pre_snapshot = self.pre_snapshot_bytes(&item.source)?;
+            let pre_snapshot = self.mutation.pre_snapshot_bytes(&item.source)?;
             let mut warnings = item.section.warnings.clone();
             warnings.extend(applied.warnings);
             let (added, removed) = line_stats(
@@ -631,6 +644,9 @@ impl ToolRuntime {
         }
         Ok(prepared)
     }
+}
+
+impl HashEditContext<'_> {
     fn commit_hash_edit_sections(
         &self,
         prepared: &[PreparedSection],
@@ -727,7 +743,7 @@ impl ToolRuntime {
                 }
                 cancellation.check()?;
                 fs::remove_file(&item.source)?;
-                self.record_file_snapshot(
+                self.mutation.record_file_snapshot(
                     SnapshotTool::Edit,
                     &item.source,
                     item.pre_snapshot.as_deref(),
@@ -776,13 +792,13 @@ impl ToolRuntime {
                         )),
                     };
                 }
-                self.record_file_snapshot(
+                self.mutation.record_file_snapshot(
                     SnapshotTool::Edit,
                     &item.source,
                     item.pre_snapshot.as_deref(),
                     None,
                 );
-                self.record_file_snapshot(
+                self.mutation.record_file_snapshot(
                     SnapshotTool::WriteFile,
                     dest,
                     None,
@@ -809,7 +825,7 @@ impl ToolRuntime {
             None => {
                 cancellation.check()?;
                 atomic_write(&item.source, item.persisted.as_bytes())?;
-                self.record_file_snapshot(
+                self.mutation.record_file_snapshot(
                     SnapshotTool::Edit,
                     &item.source,
                     item.pre_snapshot.as_deref(),

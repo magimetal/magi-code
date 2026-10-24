@@ -1,9 +1,6 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
-    args::{
-        AstGrepArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs, ReadArgs, SubagentsArgs,
-        ViewImageArgs,
-    },
+    args::{AstGrepArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs, ReadArgs, ViewImageArgs},
     exa::WebArgs,
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
@@ -103,7 +100,7 @@ impl ToolRuntime {
         context: ToolDispatchContext,
     ) -> anyhow::Result<ToolDispatchOutcome> {
         context.cancellation.check()?;
-        if self.inspection && !super::ceiling::inspection_allows(name) {
+        if self.inspection_enabled() && !super::ceiling::inspection_allows(name) {
             anyhow::bail!(
                 "Scope limitation: inspection task cannot invoke '{name}'. Return partial findings or request a separately authorized execution task; do not retry through another tool."
             );
@@ -114,16 +111,10 @@ impl ToolRuntime {
         );
         if name.starts_with(super::client::PREFIX) {
             let run = self
-                .client_tools
-                .as_ref()
+                .client_tools()
                 .ok_or_else(|| anyhow::anyhow!("client_tool_unavailable"))?;
             return run
-                .call(
-                    name,
-                    arguments,
-                    &context.cancellation,
-                    self.client_task.as_ref(),
-                )
+                .call(name, arguments, &context.cancellation, self.client_task())
                 .map(ToolDispatchOutcome::result_only);
         }
         let tool = ToolCapability::from_dispatch_name(name);
@@ -145,132 +136,51 @@ impl ToolRuntime {
             .expect("validated intent belongs to an argument object")
             .remove(super::contract::arg_key::INTENT);
         let result = match tool {
-            ToolCapability::Read => self.read(
+            ToolCapability::Read => self.read_context().read(
                 serde_json::from_value::<ReadArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::ViewImage => self.view_image(
+            ToolCapability::ViewImage => self.view_image_context().view_image(
                 serde_json::from_value::<ViewImageArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::Bash => {
-                self.bash(serde_json::from_value(arguments)?, &context.cancellation)
-            }
+            ToolCapability::Bash => self
+                .bash_context()
+                .bash(serde_json::from_value(arguments)?, &context.cancellation),
             ToolCapability::HashEdit => {
-                let outcome = self.hash_edit_outcome(
+                let outcome = self.hash_edit_context().hash_edit_outcome(
                     serde_json::from_value::<HashEditArgs>(arguments)?.validate()?,
                     &context.cancellation,
                 );
                 return Ok(self.filesystem_dispatch_outcome(outcome, TouchedPathKind::HashEdit));
             }
             ToolCapability::Write => {
-                let outcome = self.write_file_outcome(
+                let outcome = self.write_context().write_file_outcome(
                     serde_json::from_value(arguments)?,
                     &context.cancellation,
                 )?;
                 return Ok(self.filesystem_dispatch_outcome(outcome, TouchedPathKind::Write));
             }
-            ToolCapability::Grep => self.grep(
+            ToolCapability::Grep => self.grep_context().grep(
                 serde_json::from_value::<GrepArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::Find => self.find(
+            ToolCapability::Find => self.find_context().find(
                 serde_json::from_value::<FindArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::ListFiles => {
-                self.list_files(serde_json::from_value::<ListFilesArgs>(arguments)?.validate()?)
-            }
-            ToolCapability::Subagents => {
-                let tool_args: SubagentsArgs = serde_json::from_value(arguments)?;
-                let runtime_args = crate::subagents::SubagentsArgs::try_from(tool_args)?;
-                let arguments = serde_json::to_value(runtime_args)?;
-                self.subagents
-                    .as_ref()
-                    .map(|runner| runner(arguments, context))
-                    .ok_or_else(|| anyhow::anyhow!("subagents runtime is not configured"))
-            }
-            ToolCapability::Web => {
-                self.web_for_context(serde_json::from_value::<WebArgs>(arguments)?, &context)
-            }
-            ToolCapability::AstGrep => self.ast_grep(
+            ToolCapability::ListFiles => self
+                .list_files_context()
+                .list_files(serde_json::from_value::<ListFilesArgs>(arguments)?.validate()?),
+            ToolCapability::Subagents => self.subagents_context().run(arguments, context),
+            ToolCapability::Web => self
+                .exa_context()
+                .web_for_context(serde_json::from_value::<WebArgs>(arguments)?, &context),
+            ToolCapability::AstGrep => self.ast_grep_context().ast_grep(
                 serde_json::from_value::<AstGrepArgs>(arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::MagiControl => {
-                let object = arguments
-                    .as_object()
-                    .ok_or_else(|| anyhow::anyhow!("magi_control arguments must be an object"))?;
-                let action = object
-                    .get("action")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("magi_control action must be `compact` or `context_usage`")
-                    })?;
-                if object.keys().any(|key| key != "action" && key != "context") {
-                    anyhow::bail!("magi_control accepts only `action` and optional `context`");
-                }
-                match action {
-                    "compact" => {
-                        if !self.magi_control_compact {
-                            anyhow::bail!("magi_control action `compact` is disabled");
-                        }
-                        if let Some(context) = object.get("context") {
-                            let context = context.as_str().ok_or_else(|| {
-                                anyhow::anyhow!("magi_control context must be a nonblank string")
-                            })?;
-                            if context.trim().is_empty() {
-                                anyhow::bail!("magi_control context must be a nonblank string");
-                            }
-                            if context.chars().count()
-                                > super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS
-                            {
-                                anyhow::bail!(
-                                    "magi_control context exceeds maximum length of {} characters",
-                                    super::capability::MAGI_CONTROL_CONTEXT_MAX_CHARS
-                                );
-                            }
-                        }
-                        Ok(ToolResult {
-                            tool_name: crate::tools::contract::tool_name::MAGI_CONTROL.to_string(),
-                            success: true,
-                            content: "compaction requested; execution will continue automatically after compaction".to_string(),
-                            metadata: json!({"action": "compact"}),
-                            display: ToolResultDisplay::default(),
-                        })
-                    }
-                    "context_usage" => {
-                        let usage = context.context_window_usage.ok_or_else(|| {
-                            anyhow::anyhow!("current context-window usage is unavailable")
-                        })?;
-                        let percentage = if usage.max_tokens == 0 {
-                            0
-                        } else {
-                            usize::try_from(
-                                (usage.current_tokens as u128).saturating_mul(100)
-                                    / usage.max_tokens as u128,
-                            )
-                            .unwrap_or(usize::MAX)
-                        };
-                        Ok(ToolResult {
-                            tool_name: crate::tools::contract::tool_name::MAGI_CONTROL.to_string(),
-                            success: true,
-                            content: format!(
-                                "context window: {percentage}% used ({}/{}) tokens",
-                                usage.current_tokens, usage.max_tokens
-                            ),
-                            metadata: json!({
-                                "action": "context_usage",
-                                "percentage": percentage,
-                                "current_tokens": usage.current_tokens,
-                                "max_tokens": usage.max_tokens,
-                            }),
-                            display: ToolResultDisplay::default(),
-                        })
-                    }
-                    _ => anyhow::bail!("magi_control action must be `compact` or `context_usage`"),
-                }
-            }
+            ToolCapability::MagiControl => self.magi_control_context().run(arguments, context),
         }?;
         let touched_paths =
             self.touched_paths_for_dispatch(name, explicit_path.as_deref(), &result);
@@ -280,7 +190,9 @@ impl ToolRuntime {
             changed_paths: Vec::new(),
         })
     }
+}
 
+impl ToolRuntime {
     fn touched_paths_for_dispatch(
         &self,
         name: &str,
@@ -371,10 +283,10 @@ impl ToolRuntime {
         let resolved = if path_buf.is_absolute() {
             path_buf
         } else {
-            self.cwd.join(path_buf)
+            self.path_context().cwd.join(path_buf)
         };
         let canonical = resolved.canonicalize().ok()?;
-        let inside_root = canonical.starts_with(&self.cwd_canonical);
+        let inside_root = canonical.starts_with(self.path_context().cwd_canonical);
         let is_dir = canonical.is_dir();
         let self_authored_agents_md = self_authored_on_agents
             && canonical
@@ -410,8 +322,7 @@ impl ToolRuntime {
             .ok_or_else(|| anyhow::anyhow!("MCP calls require an arguments object"))?;
         let resolved_call = {
             let manager = self
-                .mcp
-                .as_ref()
+                .mcp_manager()
                 .ok_or_else(|| anyhow::anyhow!("MCP tool runtime is not configured"))?
                 .lock()
                 .map_err(|_| anyhow::anyhow!("MCP tool runtime lock poisoned"))?;

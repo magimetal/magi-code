@@ -8,7 +8,9 @@ Built-in contracts, routing, filesystem policy and external bridges.
 | --- | --- |
 | Canonical registry, descriptions, schemas and arguments | `capability.rs`, `../tool_contract.rs` (reexported as `contract`), `args.rs` |
 | Routing/runtime/task ceilings | `dispatch.rs`, `runtime.rs`, `ceiling.rs`, `../tools.rs` |
-| File policy, mutation, traversal/cache | `fs.rs`, `workspace.rs`, `fs_cache.rs` |
+| Compaction/context usage and subagent dispatch contexts | `control.rs`, `subagents.rs` |
+| Read/write facade, shared path policy and mutation | `fs.rs`, `fs/{path_policy,read_format,mutation}.rs` |
+| Traversal/cache and skill provenance | `workspace.rs`, `fs_cache.rs`, `skill_provenance.rs` |
 | Large raw line excerpts | `read_stream.rs`; no edit snapshots, separate scan/output bounds |
 | Content search | `grep.rs`; `grep/{engine,matcher,reader}.rs` |
 | Anchored editing | `hash_edit/`; local guide owns patch contracts |
@@ -22,6 +24,7 @@ Built-in contracts, routing, filesystem policy and external bridges.
 
 - `MVP_TOOL_CAPABILITIES` is canonical registry, not directory inventory. Align ordered names/aliases, arguments, dispatch, descriptions and schemas.
 - Shared result fields/serde belong in `../output/tool_result.rs`; `result.rs` retains runtime projection methods. Keep settings name normalization in `names.rs`, callable without constructing `ToolRuntime`.
+- Built-in bodies use borrowed per-tool contexts, constructed by `ToolRuntime` in `runtime.rs` and called by `dispatch.rs`; profiling enters through the same dispatch. Keep runtime fields private. Put tool-only state beside its context, borrow shared state explicitly, and reuse `fs::PathContext`/`MutationContext` for containment and mutation policy. Keep impl blocks below roughly 300 lines.
 - `ceiling.rs` intersects persisted task permissions with runtime; inspection is deny-by-default in both schemas/dispatch, including aliases/MCP. Text or command matching cannot relax it; trusted hooks/runtime storage lie outside tool-level guarantee.
 - Direct and Code Mode exclusions are independent. `ToolRuntime::for_code_mode` changes availability only; retain profile/inspection restrictions and saved per-surface ceilings. No nested `magi_control` or recursive `code_mode`.
 - Client tools retain normal hooks/protection/persistence but never use MCP approvals. Enforce argument limits after hooks; preserve child/run/task identity and bounded pending replies. Saved client names/fingerprints intersect current permissions; missing legacy grants deny all.

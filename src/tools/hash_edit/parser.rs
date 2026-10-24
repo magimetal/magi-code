@@ -188,7 +188,9 @@ impl Executor {
         }
         Ok(())
     }
+}
 
+impl Executor {
     fn handle_literal_payload(&mut self, text: String, line_num: usize) -> Result<(), String> {
         let pending = self.pending.as_mut().ok_or_else(|| {
             if self.file_op.is_some() {

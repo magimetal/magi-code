@@ -54,7 +54,7 @@ impl<'a> SessionPersistence<'a> {
     }
 
     pub(super) fn with_task_scope(mut self, tools: Option<&crate::tools::ToolRuntime>) -> Self {
-        self.task_scope = tools.and_then(|tools| tools.task_scope.clone());
+        self.task_scope = tools.and_then(|tools| tools.task_scope().cloned());
         self
     }
 

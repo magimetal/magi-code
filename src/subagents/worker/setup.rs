@@ -161,10 +161,10 @@ impl ChildRunSetup<'_> {
                 .clone_for_cwd_with_subagent_depth(cwd, config.depth + 1),
         }?;
         tools.restrict_to_inspection(task.mode == crate::subagents::SubagentMode::Inspect);
-        tools.client_task = Some((
+        tools.set_client_task(Some((
             self.id.to_owned(),
             self.task_activity_id.as_str().to_owned(),
-        ));
+        )));
         let scope = crate::sessions::task_scope::TaskScope::new(task, &tools)?;
         crate::sessions::record_session_event(
             session,

@@ -42,7 +42,7 @@ fn compile(args: &AstGrepArgs, lang: &SearchLanguage) -> anyhow::Result<Compiled
 }
 
 pub(super) fn run(
-    runtime: &ToolRuntime,
+    runtime: &AstGrepContext<'_>,
     args: &AstGrepArgs,
     resolved: &Path,
     cancellation: &AgentCancellation,
@@ -81,7 +81,7 @@ pub(super) fn run(
     let mut files = 0;
     let mut bytes = 0;
     let mut skipped = 0;
-    let allow_outside = runtime.ast_grep_absolute_paths
+    let allow_outside = runtime.settings.absolute_paths
         && args
             .path
             .as_deref()
@@ -124,6 +124,7 @@ pub(super) fn run(
         };
         // Recheck the original request's path policy immediately before reading.
         let path = runtime
+            .paths
             .resolve_existing_path(path_text, ExistingPathPolicy::ast_grep(allow_outside))?;
         let Some(src) = read_source(&path, &mut bytes) else {
             skipped += 1;
@@ -166,7 +167,7 @@ pub(super) fn run(
         let root = Root::doc(doc);
         let node = root.root();
         let display_path = path
-            .strip_prefix(&runtime.cwd)
+            .strip_prefix(runtime.paths.cwd)
             .unwrap_or(&path)
             .display()
             .to_string();

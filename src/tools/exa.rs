@@ -1,4 +1,4 @@
-use super::{ToolResult, ToolResultDisplay, ToolRuntime, url_fetch};
+use super::{ToolResult, ToolResultDisplay, url_fetch};
 use crate::{
     cancellation::AgentCancellation,
     output::{is_credential_like_key, redact_sensitive_text},
@@ -219,7 +219,12 @@ struct SearchResult {
     text: Option<String>,
 }
 
-impl ToolRuntime {
+pub(in crate::tools) struct WebContext<'a> {
+    pub(in crate::tools) paths: &'a Option<crate::config::McPaths>,
+    pub(in crate::tools) web_cache: &'a std::sync::Mutex<WebCache>,
+}
+
+impl WebContext<'_> {
     pub(super) fn web_for_context(
         &self,
         args: WebArgs,
@@ -243,7 +248,7 @@ impl ToolRuntime {
             .as_deref()
             .filter(|model| !model.trim().is_empty())
             .ok_or_else(|| anyhow::anyhow!("Codex web search requires the active model"))?;
-        let paths = self.view_image_paths.as_ref().ok_or_else(|| {
+        let paths = self.paths.as_ref().ok_or_else(|| {
             anyhow::anyhow!("Codex web search requires configured credential paths")
         })?;
         let crate::auth::ProviderCredential::OAuth { access, account_id } =
