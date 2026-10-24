@@ -27,6 +27,7 @@ pub(super) struct ModalKeyViewports {
     pub(super) skills_modal: Option<PickerViewport>,
     pub(super) skills_scope_visible: bool,
     pub(super) mcp_modal: Option<PickerViewport>,
+    pub(super) mcp_definition: Option<SystemPromptViewport>,
     pub(super) tools_modal: Option<PickerViewport>,
     pub(super) tools_scope_visible: bool,
     pub(super) subagents_modal: Option<PickerViewport>,
@@ -85,13 +86,28 @@ pub(super) fn classify_modal_key(
             viewports.skills_modal,
             viewports.skills_scope_visible,
         )),
-        ModalKind::Mcp => Some(classify_settings_modal_key(
-            key,
-            state,
-            super::SettingsModalKind::Mcp,
-            viewports.mcp_modal,
-            false,
-        )),
+        ModalKind::Mcp => Some(
+            if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) && key.modifiers.is_empty() {
+                viewports
+                    .mcp_definition
+                    .map_or(super::InputCommand::None, |viewport| {
+                        super::InputCommand::display(super::DisplayCommand::Modal(
+                            super::ModalCommand::ScrollMcpDefinition {
+                                down: key.code == KeyCode::PageDown,
+                                viewport,
+                            },
+                        ))
+                    })
+            } else {
+                classify_settings_modal_key(
+                    key,
+                    state,
+                    super::SettingsModalKind::Mcp,
+                    viewports.mcp_modal,
+                    false,
+                )
+            },
+        ),
         ModalKind::Tools => Some(classify_settings_modal_key(
             key,
             state,
@@ -623,12 +639,13 @@ fn classify_settings_modal_key(
                     .mcp_modal
                     .as_ref()
                     .and_then(|modal| modal.rows.get(modal.selected))
-                    .map(|row| (row.name.clone(), !row.enabled))
-                    .map(|(key, enabled)| {
+                    .map(|row| (row.name.clone(), !row.enabled, row.snapshot.identity()))
+                    .map(|(key, enabled, snapshot)| {
                         (
                             super::InputAction::SetMcpServerEnabled {
                                 name: key.clone(),
                                 enabled,
+                                snapshot,
                             },
                             super::ModalCommand::SetSettingRow { kind, key, enabled },
                         )

@@ -12,6 +12,8 @@ pub(crate) struct McpServerToggleRow {
     pub(crate) name: String,
     pub(crate) kind: &'static str,
     pub(crate) enabled: bool,
+    pub(crate) snapshot: crate::config::McpApprovalSnapshot,
+    pub(crate) definition_display: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +49,7 @@ impl SkillsModalState {
 pub(crate) struct McpModalState {
     pub(crate) rows: Vec<McpServerToggleRow>,
     pub(crate) selected: usize,
+    pub(crate) definition_scroll: u16,
 }
 
 impl McpModalState {
@@ -215,7 +218,11 @@ impl MissionControlState {
     }
 
     pub(crate) fn open_mcp_modal(&mut self, rows: Vec<McpServerToggleRow>, _visible: usize) {
-        let mut m = McpModalState { rows, selected: 0 };
+        let mut m = McpModalState {
+            rows,
+            selected: 0,
+            definition_scroll: 0,
+        };
         m.clamp();
         self.modals.mcp_modal = Some(m);
         self.set_scroll_offset(&self.scroll_views.mcp_modal, 0);
@@ -246,6 +253,9 @@ impl MissionControlState {
                 before_offset,
             );
             modal.selected = selected;
+            if before_selected != selected {
+                modal.definition_scroll = 0;
+            }
             (before_selected, selected, offset)
         };
         self.set_scroll_offset(&self.scroll_views.mcp_modal, offset);

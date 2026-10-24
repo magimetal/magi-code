@@ -12,6 +12,20 @@ fn mcp_server_kind(config: &crate::config::McpServerConfig) -> &'static str {
     }
 }
 
+fn mcp_definition_display(snapshot: &crate::config::McpApprovalSnapshot) -> String {
+    let mut text = format!(
+        "Source: {}\nApproval: {}\n{:#?}",
+        snapshot.source, snapshot.status, snapshot.definition
+    );
+    if let crate::config::McpServerConfig::Stdio(config) = &snapshot.definition {
+        text.push_str(&format!(
+            "\nEnvironment names: {:?}",
+            config.env.keys().collect::<Vec<_>>()
+        ));
+    }
+    crate::output::sanitize_display_text(&text)
+}
+
 impl MissionControlApp {
     fn scope_label(&self, scope: SettingsScope) -> String {
         match scope {
@@ -262,17 +276,23 @@ impl MissionControlApp {
                 return;
             }
         };
-        let rows = settings
-            .mcp_servers
-            .iter()
-            .map(|(name, config)| state::McpServerToggleRow {
-                name: name.clone(),
-                kind: mcp_server_kind(config),
-                enabled: config.enabled(),
-            })
-            .collect();
+        let rows = Self::mcp_rows(&settings);
         ui_state.open_mcp_modal(rows, mcp_modal_visible_rows(terminal_area));
         ui_state.status = "showing MCP servers".to_string();
+    }
+
+    pub(super) fn mcp_rows(settings: &crate::config::Settings) -> Vec<state::McpServerToggleRow> {
+        settings
+            .mcp_snapshots
+            .iter()
+            .map(|(name, snapshot)| state::McpServerToggleRow {
+                name: name.clone(),
+                kind: mcp_server_kind(&snapshot.definition),
+                enabled: snapshot.status == "approved",
+                snapshot: snapshot.clone(),
+                definition_display: mcp_definition_display(snapshot),
+            })
+            .collect()
     }
 
     pub(crate) fn open_tools_modal(
@@ -508,12 +528,14 @@ impl MissionControlApp {
         &mut self,
         name: &str,
         enabled: bool,
+        snapshot: crate::config::McpApprovalIdentity,
         ui_state: &mut state::MissionControlState,
     ) {
         self.start_settings_persistence(
             super::settings_persistence::SettingsChange::Mcp {
                 name: name.to_string(),
                 enabled,
+                snapshot,
             },
             ui_state,
         );

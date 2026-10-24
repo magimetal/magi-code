@@ -27,6 +27,7 @@ pub(super) enum SettingsChange {
     Mcp {
         name: String,
         enabled: bool,
+        snapshot: crate::config::McpApprovalIdentity,
     },
     PrimaryAgent(Option<String>),
     ResetJevCache,
@@ -80,9 +81,11 @@ impl SettingsChange {
                 }
                 return crate::config::save_settings_editor(paths, *scope, &changes);
             }
-            Self::Mcp { name, enabled } => {
-                crate::config::set_mcp_server_enabled(paths, name, *enabled)?
-            }
+            Self::Mcp {
+                name,
+                enabled,
+                snapshot,
+            } => crate::config::set_mcp_server_enabled(paths, name, *enabled, snapshot)?,
             Self::PrimaryAgent(id) => {
                 crate::config::set_selected_primary_agent(paths, id.as_deref())?;
             }
@@ -138,7 +141,7 @@ impl SettingsChange {
                     crate::code_mode::TOOL_NAME,
                     if saved { *enabled } else { !enabled },
                 ),
-            Self::Mcp { name, enabled } => {
+            Self::Mcp { name, enabled, .. } => {
                 ui.set_mcp_server_row_enabled(name, if saved { *enabled } else { !enabled })
             }
             _ => {}
@@ -149,7 +152,7 @@ impl SettingsChange {
 struct SettingsWorker {
     request_id: u64,
     change: SettingsChange,
-    handle: super::completion_worker::CompletionWorker<Settings>,
+    handle: super::completion_worker::CompletionWorker<(Settings, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -411,34 +414,48 @@ impl MissionControlApp {
             "magi-settings-persistence",
             self.events.clone(),
             move || {
-                panic::catch_unwind(panic::AssertUnwindSafe(|| -> anyhow::Result<Settings> {
-                    let settings = task.persist(&paths)?;
-                    if matches!(
-                        task,
-                        SettingsChange::Toggle {
-                            kind: SettingsListKind::Skills
-                                | SettingsListKind::Tools
-                                | SettingsListKind::Subagents,
-                            ..
-                        }
-                    ) {
-                        // Acquire both locks before changing either derived setting.
-                        let mut tools = disabled_tools
-                            .lock()
-                            .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
-                        let mut subagents = disabled_subagents.lock().map_err(|_| {
-                            anyhow::anyhow!("disabled subagent profiles lock poisoned")
-                        })?;
-                        *tools = crate::config::disabled_tool_names_from_settings(&settings)
-                            .into_iter()
-                            .collect();
-                        *subagents =
-                            crate::config::disabled_subagent_profile_names_from_settings(&settings)
+                panic::catch_unwind(panic::AssertUnwindSafe(
+                    || -> anyhow::Result<(Settings, Option<String>)> {
+                        let settings = match task.persist(&paths) {
+                            Ok(settings) => settings,
+                            Err(error) if matches!(task, SettingsChange::Mcp { .. }) => {
+                                // Refresh a stale approval view off-thread, including failed saves.
+                                return Ok((
+                                    crate::config::read_settings(&paths)?,
+                                    Some(error.to_string()),
+                                ));
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        if matches!(
+                            task,
+                            SettingsChange::Toggle {
+                                kind: SettingsListKind::Skills
+                                    | SettingsListKind::Tools
+                                    | SettingsListKind::Subagents,
+                                ..
+                            }
+                        ) {
+                            // Acquire both locks before changing either derived setting.
+                            let mut tools = disabled_tools
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+                            let mut subagents = disabled_subagents.lock().map_err(|_| {
+                                anyhow::anyhow!("disabled subagent profiles lock poisoned")
+                            })?;
+                            *tools = crate::config::disabled_tool_names_from_settings(&settings)
                                 .into_iter()
                                 .collect();
-                    }
-                    Ok(settings)
-                }))
+                            *subagents =
+                                crate::config::disabled_subagent_profile_names_from_settings(
+                                    &settings,
+                                )
+                                .into_iter()
+                                .collect();
+                        }
+                        Ok((settings, None))
+                    },
+                ))
                 .map_err(|_| "settings persistence worker panicked".to_string())
                 .and_then(|r| r.map_err(|e| e.to_string()))
             },
@@ -534,6 +551,19 @@ impl MissionControlApp {
         let Some(result) = result else {
             return editor_unblocked || catalog_changed;
         };
+        let result = match result {
+            Ok((settings, Some(error))) => {
+                if let Some(modal) = &mut ui.modals.mcp_modal {
+                    modal.rows = Self::mcp_rows(&settings);
+                    modal.selected = modal.selected.min(modal.rows.len().saturating_sub(1));
+                    modal.definition_scroll = 0;
+                }
+                ui.status = format!("MCP approval not saved: {error}; view refreshed");
+                return true;
+            }
+            Ok((settings, None)) => Ok(settings),
+            Err(error) => Err(error),
+        };
         if matches!(
             change,
             SettingsChange::EditorLoad(_) | SettingsChange::EditorSave { .. }
@@ -577,6 +607,13 @@ impl MissionControlApp {
             Ok(settings) => {
                 change.set_row(ui, true);
                 match &change {
+                    SettingsChange::Mcp { .. } => {
+                        if let Some(modal) = &mut ui.modals.mcp_modal {
+                            modal.rows = Self::mcp_rows(&settings);
+                            modal.selected = modal.selected.min(modal.rows.len().saturating_sub(1));
+                            modal.definition_scroll = 0;
+                        }
+                    }
                     SettingsChange::Toggle { kind, .. } => match kind {
                         SettingsListKind::Models => self.settings.models = settings.models,
                         _ => {

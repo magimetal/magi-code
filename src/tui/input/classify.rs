@@ -103,6 +103,7 @@ pub(super) fn classify_key_inner_at(
         skills_modal: skills_modal_viewport,
         skills_scope_visible: viewports.skills_scope_visible,
         mcp_modal: mcp_modal_viewport,
+        mcp_definition: viewports.mcp_definition,
         tools_modal: tools_modal_viewport,
         tools_scope_visible: viewports.tools_scope_visible,
         subagents_modal: subagents_modal_viewport,

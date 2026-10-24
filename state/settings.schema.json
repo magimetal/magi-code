@@ -307,7 +307,7 @@
           "additionalProperties": {
             "type": "object",
             "additionalProperties": {
-              "type": "boolean"
+              "$ref": "#/$defs/McpApproval"
             }
           },
           "default": {}
@@ -1171,6 +1171,36 @@
           "default": true
         }
       }
+    },
+    "McpApproval": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/McpDefinitionFingerprint"
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "McpDefinitionFingerprint": {
+      "description": "Only this version's normalized, unexpanded definition contract is accepted.",
+      "type": "object",
+      "properties": {
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "maximum": 1,
+          "minimum": 1
+        }
+      },
+      "required": [
+        "version",
+        "digest"
+      ]
     },
     "ModelsSettings": {
       "type": "object",

@@ -285,9 +285,10 @@ pub(crate) fn set_mcp_server_enabled(
     paths: &McPaths,
     name: &str,
     enabled: bool,
+    expected: &super::mcp::McpApprovalIdentity,
 ) -> anyhow::Result<()> {
     validate_mcp_server_name(name)?;
-    super::mcp::set_server_approval(paths, name, enabled)
+    super::mcp::set_server_approval(paths, name, enabled, expected)
 }
 
 pub(crate) fn set_selected_model(

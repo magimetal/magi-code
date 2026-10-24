@@ -1,3 +1,7 @@
+mod approval;
+
+pub(crate) use approval::{McpApproval, McpApprovalIdentity, McpApprovalSnapshot};
+
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -181,13 +185,33 @@ pub(super) fn load_mcp_servers(paths: &McPaths, settings: &mut Settings) -> anyh
         serde_json::from_value(read_settings_json_or_empty(&paths.settings_file)?)?;
     settings.mcp_approvals = global.mcp_approvals;
     let mut servers = McpServersSettings::new();
-    for (name, (source, mut config)) in read_server_sources(paths)? {
-        let approved = settings
+    settings.mcp_snapshots.clear();
+    let sources = read_server_sources(paths)?;
+    let key = (!sources.is_empty())
+        .then(|| approval::approval_key(&paths.root))
+        .transpose()?;
+    for (name, (source, mut config)) in sources {
+        let fingerprint = approval::fingerprint(
+            key.as_ref().expect("nonempty sources have a key"),
+            &source,
+            &name,
+            &config,
+        )?;
+        let status = settings
             .mcp_approvals
             .get(&source)
             .and_then(|names| names.get(&name))
-            .copied()
-            .unwrap_or(false);
+            .map_or("never approved", |record| record.status(&fingerprint));
+        settings.mcp_snapshots.insert(
+            name.clone(),
+            McpApprovalSnapshot {
+                source: source.clone(),
+                fingerprint,
+                status,
+                definition: config.clone(),
+            },
+        );
+        let approved = status == "approved";
         config.set_enabled(approved);
         if approved {
             expand_server(&mut config)
@@ -204,20 +228,34 @@ pub(super) fn set_server_approval(
     paths: &McPaths,
     name: &str,
     enabled: bool,
+    expected: &McpApprovalIdentity,
 ) -> anyhow::Result<()> {
-    let mut servers = read_server_sources(paths)?;
-    let (source, config) = servers
-        .get_mut(name)
-        .with_context(|| format!("mcp server not found: {name}"))?;
-    if enabled {
-        expand_server(config).with_context(|| format!("invalid MCP server {name} in {source}"))?;
-        super::validation::validate_mcp_server(name, config)?;
-    }
+    // Re-read under the settings mutation lock. A subsequent external edit still cannot
+    // authorize a new definition: only the compared fingerprint is persisted.
     update_settings_json(paths, SettingsScope::Global, |raw| {
+        let record = if enabled {
+            let mut servers = read_server_sources(paths)?;
+            let (source, config) = servers
+                .get_mut(name)
+                .context("MCP definition changed; refresh the approval view")?;
+            let key = approval::approval_key(&paths.root)?;
+            let current = approval::fingerprint(&key, source, name, config)?;
+            anyhow::ensure!(
+                source == &expected.source && current == expected.fingerprint,
+                "MCP definition changed; refresh the approval view"
+            );
+            expand_server(config)
+                .with_context(|| format!("invalid MCP server {name} in {source}"))?;
+            super::validation::validate_mcp_server(name, config)?;
+            serde_json::to_value(McpApproval::Definition(current))?
+        } else {
+            // Revocation always targets the displayed source, even if it disappeared.
+            Value::Bool(false)
+        };
         super::json::set_path(
             raw,
-            &["capabilities", "mcp_approvals", source, name],
-            Value::Bool(enabled),
+            &["capabilities", "mcp_approvals", &expected.source, name],
+            record,
         )?;
         Ok(())
     })?;

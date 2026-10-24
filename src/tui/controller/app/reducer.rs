@@ -266,8 +266,12 @@ impl MissionControlApp {
             input::InputAction::ToggleSkillsSettingsScope => {
                 self.toggle_skills_settings_scope(ui_state, context.last_area);
             }
-            input::InputAction::SetMcpServerEnabled { name, enabled } => {
-                self.set_mcp_server_enabled(&name, enabled, ui_state);
+            input::InputAction::SetMcpServerEnabled {
+                name,
+                enabled,
+                snapshot,
+            } => {
+                self.set_mcp_server_enabled(&name, enabled, snapshot, ui_state);
             }
             input::InputAction::SetToolEnabled { name, enabled } => {
                 self.set_tool_enabled(&name, enabled, ui_state);

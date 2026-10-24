@@ -154,6 +154,7 @@ pub(crate) struct KeyViewports {
     pub(crate) skills_modal: Option<PickerViewport>,
     pub(crate) skills_scope_visible: bool,
     pub(crate) mcp_modal: Option<PickerViewport>,
+    pub(crate) mcp_definition: Option<SystemPromptViewport>,
     pub(crate) tools_modal: Option<PickerViewport>,
     pub(crate) tools_scope_visible: bool,
     pub(crate) subagents_modal: Option<PickerViewport>,
