@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 // Keep nested audit traffic below replay's ceiling, independently of SDK output.
 // The session cap leaves room for pending context, the outer result and turn end.
 pub(crate) const MAX_BATCH_HISTORY_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_INNER_RESULT_PREVIEW_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_NESTED_SESSION_BYTES: usize = crate::context::REPLAY_JSONL_MAX_BYTES / 2;
 
 /// QuickJS heap and bridge budgets. Zero never means unlimited.

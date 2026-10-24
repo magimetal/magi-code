@@ -56,10 +56,18 @@ pub(crate) fn tool_result(
     let value = event.payload.get("result").ok_or_else(|| {
         "session replay warning: tool_result event missing result payload".to_owned()
     })?;
-    let result: crate::output::ToolResult =
+    let mut result: crate::output::ToolResult =
         serde_json::from_value(value.clone()).map_err(|_| {
             "session replay warning: tool_result event has malformed result payload".to_owned()
         })?;
+    if event.kind() == Some(super::SessionEventKind::CodeModeToolResult)
+        && value["content_preview"]["truncated"] == true
+    {
+        if !result.metadata.is_object() {
+            result.metadata = serde_json::json!({});
+        }
+        result.metadata["content_preview"] = value["content_preview"].clone();
+    }
     let id = event
         .payload
         .get("call_id")

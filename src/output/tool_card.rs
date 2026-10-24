@@ -87,6 +87,15 @@ pub(crate) fn project_tool_card(input: &ToolCardInput<'_>) -> ToolCard {
     public_facts::append_blocks(&mut blocks, input, draft.role);
     execution_facts::append_blocks(&mut blocks, input, draft.role, outcome);
     resource_facts::append_blocks(&mut blocks, input.detail);
+    let preview_truncated = input
+        .detail
+        .is_some_and(|detail| detail.metadata["content_preview"]["truncated"] == true);
+    if preview_truncated {
+        draft.metadata.push("preview truncated".into());
+        blocks.push(ToolBlock::Text {
+            lines: vec![TextLine::plain("preview truncated")],
+        });
+    }
     let public_protection = protection::public_protection(input, &draft.metadata);
     let mut card = ToolCard {
         role: draft.role,
@@ -101,6 +110,14 @@ pub(crate) fn project_tool_card(input: &ToolCardInput<'_>) -> ToolCard {
         omissions: Vec::new(),
         public_protection,
     };
+    if preview_truncated {
+        bounds::record_omission(
+            &mut card.omissions,
+            OmissionSubject::Text,
+            OmissionReason::SizeLimit,
+            None,
+        );
+    }
     if input.detail.is_none() {
         bounds::record_omission(
             &mut card.omissions,
