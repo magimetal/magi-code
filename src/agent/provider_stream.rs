@@ -10,7 +10,10 @@ use crate::{
     output::{ContextUsageSource, OutputEvent, redact_sensitive_text, sanitize_display_text},
     providers::{
         Provider, ProviderEvent, ProviderRequest, ReasoningSummary, Usage, UsageObservation,
-        error::{ProviderStreamTrace, incomplete_stream_error, provider_stream_trace_from_error},
+        error::{
+            ProviderStreamTrace, ToolArgumentWhitespaceRunaway, incomplete_stream_error,
+            provider_stream_trace_from_error,
+        },
     },
     sessions::SessionEventKind,
 };
@@ -73,6 +76,12 @@ pub(super) struct ProviderStreamFailure {
 }
 
 impl ProviderStreamFailure {
+    pub(super) fn tool_argument_whitespace_runaway(
+        &self,
+    ) -> Option<&ToolArgumentWhitespaceRunaway> {
+        self.error.downcast_ref()
+    }
+
     pub(super) fn recovery_payload(&self) -> Option<serde_json::Value> {
         if !self.observed_reasoning_delta && !self.unsafe_tool_call_progress {
             return None;
@@ -90,6 +99,9 @@ impl ProviderStreamFailure {
             && !summary.trim().is_empty()
         {
             payload["partial_tool_call_summary"] = json!(summary);
+        }
+        if let Some(runaway) = self.tool_argument_whitespace_runaway() {
+            payload["tool_argument_whitespace_runaway"] = json!(runaway);
         }
         Some(payload)
     }

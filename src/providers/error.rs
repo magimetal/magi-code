@@ -77,6 +77,16 @@ pub(crate) struct ProviderStreamTracePendingTool {
     pub(crate) argument_sha256: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, thiserror::Error)]
+#[error(
+    "provider tool call arguments degenerated into whitespace; tool={tool_name}; argument_bytes={argument_bytes}; whitespace_run_bytes={whitespace_run_bytes}"
+)]
+pub(crate) struct ToolArgumentWhitespaceRunaway {
+    pub(crate) tool_name: String,
+    pub(crate) argument_bytes: usize,
+    pub(crate) whitespace_run_bytes: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProviderErrorKind {
     HttpStatus { status: u16 },
@@ -204,11 +214,14 @@ pub(crate) fn codex_session_expired_provider_error(error: &anyhow::Error) -> boo
 }
 
 pub(crate) fn incomplete_stream_error(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<ProviderError>()
-            .is_some_and(ProviderError::is_stream_failed_incomplete)
-    })
+    error
+        .downcast_ref::<ProviderError>()
+        .is_some_and(ProviderError::is_stream_failed_incomplete)
+        || error.chain().any(|cause| {
+            cause
+                .downcast_ref::<ProviderError>()
+                .is_some_and(ProviderError::is_stream_failed_incomplete)
+        })
 }
 
 pub(crate) fn provider_stream_trace_from_error(

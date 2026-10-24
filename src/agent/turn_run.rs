@@ -192,7 +192,9 @@ impl AgentSession {
                         &mut state,
                         &mut run,
                     );
-                    terminal_try!(self.auto_continue_after_incomplete_stream(&mut state, &mut run));
+                    terminal_try!(
+                        self.auto_continue_after_incomplete_stream(&mut state, &mut run, &failure)
+                    );
                     state.output.recovered_incomplete_stream = true;
                     state.output.auto_compaction_blocked_by_recovery = true;
                     auto_continue_used = true;

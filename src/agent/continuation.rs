@@ -93,11 +93,28 @@ impl AgentSession {
         if failure.unsafe_tool_call_progress {
             message.push_str("; partial tool-call progress observed and raw arguments omitted");
         }
+        let runaway = failure.tool_argument_whitespace_runaway();
+        if let Some(runaway) = runaway {
+            message.push_str("; ");
+            message.push_str(&runaway.to_string());
+        }
+        let mut payload = json!({"level": "warning", "message": message});
+        if let Some(runaway) = runaway {
+            payload["tool_argument_whitespace_runaway"] = json!(runaway);
+        }
         state.session_persistence.try_record(
             SessionEventKind::Diagnostic,
-            json!({"level":"warning", "message": message}),
+            payload,
             &mut run.output_sink,
         )?;
+        if decision == "continuing"
+            && runaway.is_some()
+            && let Some(payload) = failure.recovery_payload()
+        {
+            state
+                .session_persistence
+                .record_abort_recovery(payload, &mut run.output_sink)?;
+        }
         if let Some(sink) = run.output_sink.as_deref_mut() {
             sink.output_event(OutputEvent::Diagnostic {
                 level: if decision == "continuing" {
@@ -177,13 +194,27 @@ impl AgentSession {
         &self,
         state: &mut PrintTurnState<'_>,
         run: &mut AgentRunRequest<'_, '_>,
+        failure: &ProviderStreamFailure,
     ) -> anyhow::Result<()> {
+        let (prompt, reason, diagnostic) = if failure.tool_argument_whitespace_runaway().is_some() {
+            (
+                "Your previous tool call arguments degenerated into repeated whitespace and were discarded. Re-issue the call with compact JSON arguments.",
+                "tool_argument_whitespace_runaway",
+                "Provider tool call arguments degenerated into whitespace; auto-continuing once with a corrective prompt.",
+            )
+        } else {
+            (
+                "Continue",
+                "incomplete_provider_stream",
+                "Provider stream ended before completion after partial response; auto-continuing once.",
+            )
+        };
         self.auto_continue_turn(
             state,
             run,
-            "Continue",
-            "incomplete_provider_stream",
-            "Provider stream ended before completion after partial response; auto-continuing once.",
+            prompt,
+            reason,
+            diagnostic,
             AutoContinuePersistence::Ephemeral,
         )
     }

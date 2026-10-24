@@ -5,7 +5,10 @@ use crate::providers::{
         ProviderStreamTracePendingTool, ProviderStreamTraceUsage,
     },
     sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
-    stream::{ReasoningSummary, StreamParseOutcome, is_semantic_progress_event},
+    stream::{
+        ReasoningSummary, StreamParseOutcome, is_semantic_progress_event,
+        tool_arguments::ToolArgumentWhitespaceState,
+    },
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -37,6 +40,7 @@ struct PendingAnthropicTool {
     id: String,
     name: String,
     arguments_text: String,
+    argument_whitespace: ToolArgumentWhitespaceState,
 }
 
 #[derive(Default)]
@@ -192,6 +196,7 @@ impl AnthropicStreamParser {
                                 id,
                                 name,
                                 arguments_text: String::new(),
+                                argument_whitespace: ToolArgumentWhitespaceState::default(),
                             },
                         );
                         semantic_progress = true;
@@ -301,8 +306,12 @@ impl AnthropicStreamParser {
                                 "provider tool call arguments exceeded maximum size of {MAX_TOOL_ARGUMENT_BYTES} bytes"
                             );
                         }
+                        semantic_progress = pending.argument_whitespace.observe(
+                            delta,
+                            pending.arguments_text.len(),
+                            Some(&pending.name),
+                        )?;
                         pending.arguments_text.push_str(delta);
-                        semantic_progress = true;
                     }
                 }
                 _ => {}
