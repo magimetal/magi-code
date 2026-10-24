@@ -1,6 +1,4 @@
-//! Supported public session API: `SessionManager`, `Session`, session-ID validation, and the
-//! latest-session title helper. Storage, events, diagnostics, pruning, metadata, and mutation
-//! helpers remain crate-private implementation details.
+//! Crate-private session storage, lifecycle, metadata and mutation helpers.
 
 pub(crate) mod active_time;
 pub(crate) mod chat;
@@ -28,10 +26,10 @@ mod writer;
 pub(crate) use event::SessionEvent;
 #[cfg(unix)]
 pub(crate) use manager::SessionWriterBusy;
-pub use manager::{Session, SessionManager};
-pub use metadata::latest_session_title;
+pub(crate) use manager::{Session, SessionManager};
+pub(crate) use metadata::latest_session_title;
 pub(crate) use metadata::session_user_input_count;
-pub use read::validate_session_id;
+pub(crate) use read::validate_session_id;
 pub(crate) use read::{BoundedReadError, SessionReadDiagnostic};
 pub(crate) use write::record_session_compaction_at_byte_offset_with_snapshot;
 pub(crate) use write::{

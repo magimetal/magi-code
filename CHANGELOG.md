@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- **Breaking Rust API change:** expose only `magi_code::run_from_env()` and `magi_code::run_from_env_with_exit_code()`. Make `config`, `context`, `sessions`, `ChatMessage`, `MessageRole`, `Usage` and `ThinkingLevel` internal. CLI behavior and settings/session file formats are unchanged. Ship this in a breaking release (at least 0.100.0, not a 0.99.x patch) and include the API removals in its release notes.
 - Move selection-aware transcript projection under transcript cards, preserving rendering and copy behavior.
 - Split filesystem policy, read formatting and mutation helpers, and give built-in tools narrow borrowed contexts without changing tool contracts.
 - Separate provider identities, Fast policy, credential resolution and shared tool data from runtime implementations to reduce module dependency cycles without changing runtime or storage contracts.

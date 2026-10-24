@@ -3,7 +3,7 @@
 
 ## Overview
 
-Repository-aware coding-agent CLI: Rust 2024, minimum Rust 1.90. One binary, `src/bin/magi-code.rs`; supported entrypoints in `src/lib.rs`: `run_from_env()` and `run_from_env_with_exit_code()`.
+Repository-aware coding-agent CLI: Rust 2024, minimum Rust 1.90. One binary, `src/bin/magi-code.rs`. The `magi_code` library exposes only `run_from_env()` and `run_from_env_with_exit_code()` from `src/lib.rs`; all modules and data types are internal.
 
 Mission Control requires TTY stdin/stdout. `--prompt` queues initial input. No daemon, application service, text REPL, print mode, positional prompt, `--app`, `--tui`, or `--color`.
 

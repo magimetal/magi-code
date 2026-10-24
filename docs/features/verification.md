@@ -17,7 +17,7 @@ These checks establish formatting and compilation, not runtime correctness. Revi
 
 No CI workflows. Release-profile compilation, dependency policy, build/proc-macro inventory and public Rust API compatibility run locally during [release verification](../release.md#2-verify-once). No automated test jobs or test-health artifacts.
 
-New public exports require intended external use. Preserve runtime interfaces while removing test-only adapters.
+The `magi_code` library exposes only `run_from_env()` and `run_from_env_with_exit_code()` for launching the CLI. Settings, context, sessions and provider data are internal implementation details, not supported library interfaces. New public exports require intended external use. Preserve runtime interfaces while removing test-only adapters.
 
 ## Performance measurements
 

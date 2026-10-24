@@ -2,7 +2,7 @@
 
 ## Ownership
 
-`lib.rs` defines private module boundaries and intentional public exports. `bin/magi-code.rs` delegates to supported entrypoints. Extract implementations behind owning facades; keep export changes explicit.
+`lib.rs` exposes only `run_from_env()` and `run_from_env_with_exit_code()` for CLI startup. All modules and data types are internal. `bin/magi-code.rs` delegates to supported entrypoints. Extract implementations behind owning facades; keep export changes explicit.
 
 | Change | Owner |
 | --- | --- |

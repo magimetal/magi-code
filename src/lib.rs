@@ -8,8 +8,8 @@ mod cli;
 mod code_mode;
 mod commands;
 mod compaction;
-pub mod config;
-pub mod context;
+mod config;
+mod context;
 mod credentials;
 mod diff_review;
 mod herdr;
@@ -33,7 +33,7 @@ mod providers;
 mod rendering;
 mod runtime_context;
 mod session_titles;
-pub mod sessions;
+mod sessions;
 mod shell;
 mod skills;
 mod subagents;
@@ -47,17 +47,8 @@ mod tui;
 mod typesafe;
 mod updates;
 
-// Intentional public API surface for the CLI crate. Keep additions and removals explicit:
-// - `run_from_env()` and `run_from_env_with_exit_code()` are the supported binary entrypoints.
-// - `config` exposes durable paths, settings, hooks, and custom-provider data.
-// - `context` exposes context-budget and token-estimation helpers.
-// - `sessions` exposes session managers, session IDs, and latest-title lookup.
-// - `ChatMessage`, `MessageRole`, `Usage`, and `ThinkingLevel` are shared data contracts.
-// Provider, auth, command, instruction, skill, agent, shell, subagent, TUI, rendering, and
-// persistence internals stay private to the crate.
-
-pub use providers::{ChatMessage, MessageRole, Usage};
-pub use thinking::ThinkingLevel;
+// The library only exposes the CLI entrypoints used by the binary.
+// Settings, context, sessions and provider data are crate-private implementation details.
 
 use anyhow::Result;
 use clap::Parser;

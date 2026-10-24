@@ -16,8 +16,8 @@ pub(crate) use replay::{
 pub(crate) use replay_cache::ConversationReplayCache;
 #[cfg(test)]
 pub(crate) use replay_cache::ReplayCacheMetrics;
+pub(crate) use tokens::ContextBudget;
 pub(crate) use tokens::estimate_text_tokens;
-pub use tokens::{ContextBudget, ContextBudgetOverride};
 pub(crate) use tokens::{
     ContextTokenCount, count_supported_provider_conversation_item_tokens,
     project_provider_conversation_items_tokens, project_provider_request_input_tokens,

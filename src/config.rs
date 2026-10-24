@@ -11,40 +11,34 @@ pub(crate) use settings::{HeaderPanel, PanelLayoutSettings, set_panel_layout};
 use std::{collections::BTreeMap, env, fmt, io::IsTerminal};
 
 use crate::credentials::ProviderCredential;
-pub use custom_provider_config::{
-    CustomProviderConfig, CustomProviderFastMode, CustomProviderHeaderValue,
-    CustomReasoningProtocol,
+pub(crate) use custom_provider_config::{
+    CustomProviderConfig, CustomProviderHeaderValue, CustomReasoningProtocol,
 };
 pub(crate) use custom_provider_config::{
     derive_custom_provider_id, looks_like_secret_value, make_custom_provider_config,
     normalize_custom_provider_base_url, normalized_extra_models, validate_custom_provider_id,
     validate_optional_env_var_name,
 };
-pub use hooks::{
+pub(crate) use hooks::{
     HookDefinition, HookFailurePolicy, HookPayloadMode, HookSettings, InjectedContentSettings,
     InjectedContentStyle,
 };
-pub use paths::McPaths;
+pub(crate) use paths::McPaths;
 #[cfg(test)]
 pub(crate) use settings::ensure_settings_schema_files;
 #[cfg(test)]
 pub(crate) use settings::load_config_with_settings;
 pub(crate) use settings::set_selected_model;
-pub use settings::{
+pub(crate) use settings::{
     AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashProtectionFailurePolicy,
     BashProtectionLevel, BashProtectionSettings, BashToolSettings, CodeModeToolSettings,
     CompactionSettings, CompactionTimingSettings, CompletionVerificationFailurePolicy,
     CompletionVerificationSettings, FastSettings, FindToolSettings, GrepToolSettings,
-    HashEditToolSettings, HerdrSettings, HumanizeProtectionFailurePolicy,
-    HumanizeProtectionSettings, InstructionsSettings, IntegrationsSettings, JevSettings,
-    ListFilesToolSettings, LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig,
-    McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig, ModelsSettings,
-    OpenAiCodexSettings, OpenAiResponsesSettings, ProgressiveSessionMaintenanceSettings,
-    PromptInjectionFailurePolicy, PromptInjectionProtectionLevel,
-    PromptInjectionProtectionSettings, ProviderStreamSettings, ReadToolSettings,
-    SelectedModelSettings, SessionTitleSettings, Settings, SideAgentSettings,
-    SkillSuggestionSettings, SkillsSettings, SubagentsSettings, SubagentsToolSettings,
-    SummarizerSettings, TextVerbosity, ToolSettings, TuiSettings, ViewImageToolSettings,
+    HashEditToolSettings, HerdrSettings, HumanizeProtectionSettings, ListFilesToolSettings,
+    LspServerConfig, LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
+    McpServersSettings, McpStdioServerConfig, PromptInjectionFailurePolicy,
+    PromptInjectionProtectionSettings, ReadToolSettings, Settings, SideAgentSettings,
+    SkillSuggestionSettings, TextVerbosity, ToolSettings, ViewImageToolSettings,
     ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
