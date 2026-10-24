@@ -76,14 +76,6 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
         });
     }
     let mut rows = Vec::new();
-    if let Some(intent) = detail
-        .and_then(|detail| detail.params.get("intent"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|intent| !intent.is_empty())
-    {
-        rows.push(compact_line(intent));
-    }
     if !running {
         if let Some(tokens) = detail
             .and_then(|detail| detail.metadata.get("code_mode_response_token_estimate"))

@@ -82,6 +82,8 @@ pub(crate) struct TranscriptCard {
     pub(crate) status: TranscriptCardStatus,
     pub(crate) title: String,
     pub(crate) metadata: Vec<String>,
+    /// Tool-call intent, rendered as a bordered `Intent:` box above the body.
+    pub(crate) intent: Option<String>,
     pub(crate) body: String,
     // Active assistant transcript cards keep this empty: their sanitized body
     // is wrapped through the viewport index, not a response-sized line vector.
@@ -268,6 +270,7 @@ pub(crate) fn project_cards(state: &MissionControlState) -> Vec<TranscriptCard> 
             status: TranscriptCardStatus::None,
             title: "Transcript".to_string(),
             metadata: Vec::new(),
+            intent: None,
             body: "Transcript will appear here. Type a prompt below.".to_string(),
             body_lines: Vec::new(),
             children: Vec::new(),
@@ -375,6 +378,7 @@ fn basic_card(
         },
         title: title.into(),
         metadata: Vec::new(),
+        intent: None,
         body,
         body_lines: Vec::new(),
         children: Vec::new(),
@@ -453,6 +457,7 @@ fn assistant_card(
             "Agent".to_string()
         },
         metadata: Vec::new(),
+        intent: None,
         body,
         body_lines,
         children: Vec::new(),

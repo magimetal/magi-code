@@ -141,18 +141,15 @@ fn push_bordered_text_box(
     );
 }
 
-fn card_has_bordered_intent(state: &MissionControlState, card: &TranscriptCard) -> bool {
-    matches!(
-        card.role,
-        TranscriptCardRole::Bash | TranscriptCardRole::CodeMode
-    ) && state
-        .transcript_absolute_index(card.id.entry_index)
-        .and_then(|index| state.transcript.activity_links().get(&index))
-        .and_then(|link| state.nodes.get(&link.activity_id))
-        .and_then(|node| node.tool_detail.as_ref())
-        .and_then(|detail| detail.params.get(crate::tools::contract::arg_key::INTENT))
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|intent| !intent.trim().is_empty())
+/// Bordered intent box replaces body rows that repeat the intent: Bash's leading
+/// intent row and Code Mode's `Code Mode intent` fact.
+fn body_row_repeats_intent(card: &TranscriptCard, index: usize, text: &str) -> bool {
+    card.intent.is_some()
+        && match card.role {
+            TranscriptCardRole::Bash => index == 0,
+            TranscriptCardRole::CodeMode => text.starts_with("Code Mode intent • "),
+            _ => false,
+        }
 }
 
 pub(super) fn append_card_body_lines(
@@ -168,7 +165,7 @@ pub(super) fn append_card_body_lines(
         append_subagent_card_body_lines(lines, state, card, active, width, body_style);
         return;
     }
-    let has_bordered_intent = card_has_bordered_intent(state, card);
+    let has_bordered_intent = card.intent.is_some();
     let metadata_style = theme.dim(active).bg(card_body_background(card.role, theme));
     let jev_metadata = card
         .metadata
@@ -197,7 +194,7 @@ pub(super) fn append_card_body_lines(
             body_style,
         );
     }
-    if has_bordered_intent && let Some(intent) = card.body.lines().next() {
+    if let Some(intent) = &card.intent {
         let intent_style = theme
             .transcript_tool_body()
             .bg(card_body_background(card.role, theme));
@@ -225,12 +222,16 @@ pub(super) fn append_card_body_lines(
         return;
     }
     if !card.body_lines.is_empty() {
-        let skip_intent = has_bordered_intent;
-        for line in card.body_lines.iter().skip(usize::from(skip_intent)) {
-            append_display_body_line(lines, card, line, theme, body_style, width);
+        for (index, line) in card.body_lines.iter().enumerate() {
+            if !body_row_repeats_intent(card, index, &line.plain_text()) {
+                append_display_body_line(lines, card, line, theme, body_style, width);
+            }
         }
     } else {
-        for body_line in card.body.lines().skip(usize::from(has_bordered_intent)) {
+        for (index, body_line) in card.body.lines().enumerate() {
+            if body_row_repeats_intent(card, index, body_line) {
+                continue;
+            }
             push_text_line(
                 lines,
                 card,

@@ -14,10 +14,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Preserve compatible live request prefixes during session compaction, including instructions, tools, reasoning settings, and cache identity. Fall back once to tool-free replay for unavailable or incompatible snapshots, oversized requests, input-limit rejections, empty summaries, or tool-call responses; never execute summary tool calls.
 - Require nonblank `intent` on built-in and MCP tool calls, including `code_mode` and its inner calls, through shared schema and validation code. Validate intent once and strip it from every built-in's tool arguments. MCP calls use `{intent, arguments}` and forward only `arguments` to the server. Saved history keeps the full call; subagent history replay ignores the call-level intent. Client-registered tools retain their declared schemas without an added intent requirement.
+- Show call intent in a bordered `Intent:` box on every Mission Control tool card, including MCP tools, `magi_control`, and subagent batches. Bash-mode responses show no intent box.
 
 ### Fixed
 
 - Account for each compaction provider attempt separately and retain total usage across fallback requests.
+- Show the Code Mode call intent once instead of three times, and restore the `Script outcome` row that the duplicate-intent skip hid.
 
 ### Documentation
 

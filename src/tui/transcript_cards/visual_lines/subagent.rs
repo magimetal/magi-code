@@ -90,6 +90,18 @@ pub(super) fn append_subagent_card_body_lines(
         return;
     };
     let theme = state.theme;
+    if let Some(intent) = &card.intent {
+        let intent_style = theme
+            .transcript_tool_body()
+            .bg(card_body_background(card.role, theme));
+        push_activity_card_text_box(
+            lines,
+            &format!("Intent: {intent}"),
+            intent_style,
+            width,
+            body_style,
+        );
+    }
     let selected_id = subagent_card.selected_task_id.as_deref();
     let ordered = card.children.iter().collect::<Vec<_>>();
     append_subagent_card_roster(

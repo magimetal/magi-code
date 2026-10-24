@@ -17,7 +17,10 @@ pub(super) fn sanitize_read_target(text: &str) -> String {
 
 pub(super) fn sanitize_tool_params(call: &ToolCall) -> Value {
     if ToolCapability::from_dispatch_name(&call.name) == Some(ToolCapability::MagiControl) {
-        return serde_json::json!({"action": crate::output::control::operation(&call.arguments)});
+        return serde_json::json!({
+            "action": crate::output::control::operation(&call.arguments),
+            (arg_key::INTENT): sanitize_detail_json(&call.arguments[arg_key::INTENT]),
+        });
     }
     if ToolCapability::from_dispatch_name(&call.name) == Some(ToolCapability::Read) {
         sanitize_read_params(&call.arguments)

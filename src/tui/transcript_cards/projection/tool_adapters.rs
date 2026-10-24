@@ -52,13 +52,14 @@ pub(super) fn project_tool_card(
             .and_then(TranscriptEntry::tool_data)
             .and_then(|data| data.identity.status())
     });
+    let bash_mode_response = is_bash_mode_response_card(state, id.entry_index, capability);
     let shared = tool_card::project_tool_card(&ToolCardInput {
         tool_name,
         detail: node.and_then(|node| node.tool_detail.as_ref()),
         status,
         interrupted: false,
         bash_command: node.and_then(|node| node.transcript_bash_command.as_deref()),
-        bash_mode_response: is_bash_mode_response_card(state, id.entry_index, capability),
+        bash_mode_response,
         preview: node
             .map(|node| node.preview.as_str())
             .filter(|preview| !preview.trim().is_empty())
@@ -101,12 +102,21 @@ pub(super) fn project_tool_card(
         )
     });
     let body_lines = shared.blocks.iter().flat_map(render_block).collect();
+    let intent = (!bash_mode_response)
+        .then(|| {
+            node?.tool_detail.as_ref()?.params[crate::tools::contract::arg_key::INTENT].as_str()
+        })
+        .flatten()
+        .map(str::trim)
+        .filter(|intent| !intent.is_empty())
+        .map(sanitized_single_line);
     TranscriptCard {
         id,
         role,
         status: terminal_status(shared.status),
         title: shared.title,
         metadata: shared.metadata,
+        intent,
         body: shared.body,
         body_lines,
         children,
