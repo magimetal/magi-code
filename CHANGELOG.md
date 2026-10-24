@@ -6,17 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.100.0] - 2026-10-24
+
 ### Changed
 
 - Collapse identical repeated local-file read bodies in provider requests using fully retained earlier witnesses. Preserve hashline headers, raw history and edit authorization; restore full output when witnesses disappear.
 - Run consecutive direct inspection, web and image calls with up to four workers, preserving ordered results, read coverage, mutation barriers and cancellation cleanup. Keep responses sequential when hooks are configured.
 - Store Code Mode inner results as redacted 16 KiB previews with full safe-body byte counts and SHA-256 digests. Preserve execution evidence and provider output; mark truncated history cards and retain child-session exports.
 - Contain profiling helpers in owning child modules, remove redundant test-only exports and derived fields, and document retained measurement-only instrumentation without changing release behavior.
-- **Breaking Rust API change:** expose only `magi_code::run_from_env()` and `magi_code::run_from_env_with_exit_code()`. Make `config`, `context`, `sessions`, `ChatMessage`, `MessageRole`, `Usage` and `ThinkingLevel` internal. CLI behavior and settings/session file formats are unchanged. Ship this in a breaking release (at least 0.100.0, not a 0.99.x patch) and include the API removals in its release notes.
+- **Breaking Rust API change:** expose only `magi_code::run_from_env()` and `magi_code::run_from_env_with_exit_code()`. Make `config`, `context`, `sessions`, `ChatMessage`, `MessageRole`, `Usage` and `ThinkingLevel` internal. CLI behavior and settings/session file formats are unchanged.
 - Move selection-aware transcript projection under transcript cards, preserving rendering and copy behavior.
 - Split filesystem policy, read formatting and mutation helpers, and give built-in tools narrow borrowed contexts without changing tool contracts.
 - Separate provider identities, Fast policy, credential resolution and shared tool data from runtime implementations to reduce module dependency cycles without changing runtime or storage contracts.
 - Group shared leaf helpers under `support`, reducing root module clutter without changing behavior or public API.
+- Update `magi-tokenizer` to 0.1.0.
 
 ### Fixed
 
