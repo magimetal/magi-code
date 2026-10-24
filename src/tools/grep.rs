@@ -2,22 +2,28 @@ mod engine;
 mod matcher;
 mod reader;
 use super::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
+    ToolResult, ToolResultDisplay,
     args::{GrepArgs, GrepMode},
     contract::tool_name,
 };
 use crate::cancellation::AgentCancellation;
 use serde_json::json;
-impl ToolRuntime {
+pub(in crate::tools) struct GrepContext<'a> {
+    pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
+    pub(in crate::tools) settings: &'a crate::config::GrepToolSettings,
+    pub(in crate::tools) workspace_walker: &'a super::workspace::WorkspaceWalker,
+}
+
+impl GrepContext<'_> {
     pub(super) fn grep(
         &self,
         args: GrepArgs,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<ToolResult> {
         let path_arg = args.path.clone().unwrap_or_else(|| ".".into());
-        let path = self.resolve_existing_path(
+        let path = self.paths.resolve_existing_path(
             &path_arg,
-            super::fs::ExistingPathPolicy::grep(self.grep_absolute_paths),
+            super::fs::ExistingPathPolicy::grep(self.settings.absolute_paths),
         )?;
         cancellation.check()?;
         let mode = args.mode.unwrap_or(GrepMode::Ranked);
@@ -26,8 +32,8 @@ impl ToolRuntime {
         let offset = args.offset.unwrap_or(0);
         let context = args.context.unwrap_or(0);
         let scan = engine::run(engine::GrepRequest {
-            cwd: &self.cwd_canonical,
-            walker: &self.workspace_walker,
+            cwd: self.paths.cwd_canonical,
+            walker: self.workspace_walker,
             patterns: args
                 .patterns
                 .as_ref()

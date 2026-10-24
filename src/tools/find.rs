@@ -1,5 +1,5 @@
 use super::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
+    ToolResult, ToolResultDisplay,
     args::{FIND_DEFAULT_LIMIT, FindArgs, FindKindArg},
     contract::{metadata_key as meta, tool_name},
     workspace,
@@ -270,7 +270,14 @@ impl PartialOrd for HeapScoredPathMatch {
     }
 }
 
-impl ToolRuntime {
+pub(in crate::tools) struct FindContext<'a> {
+    pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
+    pub(in crate::tools) settings: &'a crate::config::FindToolSettings,
+    pub(in crate::tools) path_search: &'a FindSearchService,
+    pub(in crate::tools) workspace_walker: &'a workspace::WorkspaceWalker,
+}
+
+impl FindContext<'_> {
     pub(super) fn find(
         &self,
         args: FindArgs,
@@ -290,9 +297,9 @@ impl ToolRuntime {
             .transpose()?;
 
         let result = self.path_search.path_search(
-            &self.workspace_walker,
+            self.workspace_walker,
             FindPathSearchRequest {
-                cwd: self.cwd_canonical.clone(),
+                cwd: self.paths.cwd_canonical.to_path_buf(),
                 query: args.query.clone(),
                 path_filter,
                 kind,
@@ -347,18 +354,19 @@ impl ToolRuntime {
     }
 
     fn find_path_filter(&self, path: &str) -> anyhow::Result<PathBuf> {
-        let resolved = self.resolve_existing_path(
+        let resolved = self.paths.resolve_existing_path(
             path,
-            super::fs::ExistingPathPolicy::find(self.find_absolute_paths),
+            super::fs::ExistingPathPolicy::find(self.settings.absolute_paths),
         )?;
         if !resolved.is_dir() {
             anyhow::bail!("find path must be a directory");
         }
-        if !resolved.starts_with(&self.cwd_canonical) && !self.find_absolute_paths {
-            self.ensure_inside_with_setting(&resolved, "tools.find.absolute_paths")?;
+        if !resolved.starts_with(self.paths.cwd_canonical) && !self.settings.absolute_paths {
+            self.paths
+                .ensure_inside_with_setting(&resolved, "tools.find.absolute_paths")?;
         }
         Ok(resolved
-            .strip_prefix(&self.cwd_canonical)
+            .strip_prefix(self.paths.cwd_canonical)
             .unwrap_or(&resolved)
             .to_path_buf())
     }

@@ -17,54 +17,35 @@ use std::{
 
 #[derive(Clone)]
 pub struct ToolRuntime {
-    pub(super) cwd: PathBuf,
-    pub(super) cwd_canonical: PathBuf,
-    pub(super) read_absolute_paths: bool,
-    pub(super) view_image_absolute_paths: bool,
-    pub(super) view_image_max_image_bytes: u64,
-    pub(super) view_image_vision_model: Option<crate::config::ViewImageVisionModelSettings>,
-    pub(super) view_image_custom_providers: BTreeMap<String, crate::config::CustomProviderConfig>,
-    pub(super) view_image_paths: Option<crate::config::McPaths>,
-    pub(super) view_image_text_verbosity: Option<crate::config::TextVerbosity>,
-    pub(super) view_image_codex_text_verbosity: crate::config::TextVerbosity,
-    pub(super) checkpoint_context: Arc<Mutex<Option<crate::checkpoints::SnapshotContext>>>,
-    pub(super) hashline_absolute_paths: bool,
-    pub(super) write_absolute_paths: bool,
-    pub(super) grep_absolute_paths: bool,
-    pub(super) find_absolute_paths: bool,
-    pub(super) list_files_absolute_paths: bool,
-    pub(super) ast_grep_absolute_paths: bool,
-    pub(super) bash_absolute_paths: bool,
-    pub(super) bash_shell_expansion: bool,
-    pub(super) bash_protection: Option<crate::protection::bash::BashProtection>,
-    pub(super) bash_file_tracking: Option<crate::typesafe::TypeSafeClient>,
-    pub(super) humanize_protection: Option<crate::protection::humanize::HumanizeProtection>,
-    pub(super) prompt_injection_protection:
+    view_image: super::view_image::ViewImageState,
+    settings: crate::config::ToolSettings,
+    cwd: PathBuf,
+    cwd_canonical: PathBuf,
+    paths: Option<crate::config::McPaths>,
+    checkpoint_context: Arc<Mutex<Option<crate::checkpoints::SnapshotContext>>>,
+    bash: super::bash::BashState,
+    humanize_protection: Option<crate::protection::humanize::HumanizeProtection>,
+    prompt_injection_protection:
         Option<crate::protection::prompt_injection::PromptInjectionProtection>,
-    pub(super) subagents_absolute_paths: bool,
-    pub(super) subagents_max_depth: usize,
-    pub(super) magi_control_compact: bool,
-    pub(crate) code_mode: crate::config::CodeModeToolSettings,
-    pub(super) subdir_discovery: bool,
-    pub(super) subagent_depth: usize,
-    pub(super) mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
-    pub(super) path_search: Arc<find::FindSearchService>,
-    pub(super) fs_cache: Arc<fs_cache::FsCache>,
-    pub(super) hashline_snapshots: Arc<Mutex<HashlineSnapshotStore>>,
-    pub(super) workspace_walker: Arc<workspace::WorkspaceWalker>,
-    pub(super) skills: Arc<BTreeMap<String, crate::skills::DiscoveredSkill>>,
-    pub(super) subagents:
-        Option<Arc<dyn Fn(Value, ToolDispatchContext) -> ToolResult + Send + Sync>>,
-    pub(super) web_cache: Arc<Mutex<WebCache>>,
-    pub(super) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+    subdir_discovery: bool,
+    subagent_depth: usize,
+    mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
+    path_search: Arc<find::FindSearchService>,
+    fs_cache: Arc<fs_cache::FsCache>,
+    hashline_snapshots: Arc<Mutex<HashlineSnapshotStore>>,
+    workspace_walker: Arc<workspace::WorkspaceWalker>,
+    skills: Arc<BTreeMap<String, crate::skills::DiscoveredSkill>>,
+    subagents: Option<Arc<super::subagents::SubagentsRunner>>,
+    web_cache: Arc<Mutex<WebCache>>,
+    mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
     lsp_manager: Option<Arc<LspManager>>,
-    pub(super) disabled_tools: Arc<Mutex<HashSet<String>>>,
-    pub(super) restricted_tools: HashSet<String>,
-    pub(super) inspection: bool,
-    pub(crate) task_scope: Option<Arc<Mutex<crate::sessions::task_scope::TaskScope>>>,
-    pub(crate) client_tools: Option<Arc<super::client::ClientToolRun>>,
-    pub(crate) client_task: Option<(String, String)>,
-    pub(super) client_ceiling: Option<BTreeMap<String, String>>,
+    disabled_tools: Arc<Mutex<HashSet<String>>>,
+    restricted_tools: HashSet<String>,
+    inspection: bool,
+    task_scope: Option<Arc<Mutex<crate::sessions::task_scope::TaskScope>>>,
+    client_tools: Option<Arc<super::client::ClientToolRun>>,
+    client_task: Option<(String, String)>,
+    client_ceiling: Option<BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for ToolRuntime {
@@ -73,34 +54,51 @@ impl std::fmt::Debug for ToolRuntime {
             .debug_struct("ToolRuntime")
             .field("cwd", &self.cwd)
             .field("cwd_canonical", &self.cwd_canonical)
-            .field("read_absolute_paths", &self.read_absolute_paths)
-            .field("view_image_absolute_paths", &self.view_image_absolute_paths)
+            .field("read_absolute_paths", &self.settings.read.absolute_paths)
+            .field(
+                "view_image_absolute_paths",
+                &self.settings.view_image.absolute_paths,
+            )
             .field(
                 "view_image_max_image_bytes",
-                &self.view_image_max_image_bytes,
+                &self.settings.view_image.max_image_bytes,
             )
             .field(
                 "view_image_vision_model",
                 &self
-                    .view_image_vision_model
+                    .settings
+                    .view_image
+                    .vision_model
                     .as_ref()
                     .map(|_| "<configured>"),
             )
             .field(
                 "view_image_custom_providers",
-                &self.view_image_custom_providers.keys().collect::<Vec<_>>(),
+                &self.view_image.custom_providers.keys().collect::<Vec<_>>(),
             )
-            .field("view_image_has_paths", &self.view_image_paths.is_some())
-            .field("hashline_absolute_paths", &self.hashline_absolute_paths)
-            .field("write_absolute_paths", &self.write_absolute_paths)
-            .field("grep_absolute_paths", &self.grep_absolute_paths)
-            .field("find_absolute_paths", &self.find_absolute_paths)
-            .field("list_files_absolute_paths", &self.list_files_absolute_paths)
-            .field("ast_grep_absolute_paths", &self.ast_grep_absolute_paths)
-            .field("bash_absolute_paths", &self.bash_absolute_paths)
-            .field("bash_shell_expansion", &self.bash_shell_expansion)
-            .field("subagents_absolute_paths", &self.subagents_absolute_paths)
-            .field("subagents_max_depth", &self.subagents_max_depth)
+            .field("view_image_has_paths", &self.paths.is_some())
+            .field(
+                "hashline_absolute_paths",
+                &self.settings.hash_edit.absolute_paths,
+            )
+            .field("write_absolute_paths", &self.settings.write.absolute_paths)
+            .field("grep_absolute_paths", &self.settings.grep.absolute_paths)
+            .field("find_absolute_paths", &self.settings.find.absolute_paths)
+            .field(
+                "list_files_absolute_paths",
+                &self.settings.list_files.absolute_paths,
+            )
+            .field(
+                "ast_grep_absolute_paths",
+                &self.settings.ast_grep.absolute_paths,
+            )
+            .field("bash_absolute_paths", &self.settings.bash.absolute_paths)
+            .field("bash_shell_expansion", &self.settings.bash.shell_expansion)
+            .field(
+                "subagents_absolute_paths",
+                &self.settings.subagents.absolute_paths,
+            )
+            .field("subagents_max_depth", &self.settings.subagents.max_depth)
             .field("subdir_discovery", &self.subdir_discovery)
             .field("subagent_depth", &self.subagent_depth)
             .field("path_index_count", &self.path_search.index_count())
@@ -121,41 +119,30 @@ impl std::fmt::Debug for ToolRuntime {
 impl ToolRuntime {
     fn new_with_settings_and_disabled_tools(
         cwd: impl Into<PathBuf>,
-        settings: crate::config::ToolSettings,
+        mut settings: crate::config::ToolSettings,
         disabled_tools: Arc<Mutex<HashSet<String>>>,
     ) -> anyhow::Result<Self> {
         let cwd = cwd.into();
         let cwd_canonical = cwd.canonicalize()?;
+        settings.subagents.max_depth =
+            crate::config::clamp_subagent_max_depth(settings.subagents.max_depth);
         Ok(Self {
+            settings,
             cwd: cwd_canonical.clone(),
             cwd_canonical: cwd_canonical.clone(),
-            read_absolute_paths: settings.read.absolute_paths,
-            view_image_absolute_paths: settings.view_image.absolute_paths,
-            view_image_max_image_bytes: settings.view_image.max_image_bytes,
-            view_image_vision_model: settings.view_image.vision_model.clone(),
-            view_image_custom_providers: BTreeMap::new(),
-            view_image_paths: None,
-            view_image_text_verbosity: None,
-            view_image_codex_text_verbosity: crate::config::TextVerbosity::Low,
+            view_image: super::view_image::ViewImageState {
+                custom_providers: BTreeMap::new(),
+                text_verbosity: None,
+                codex_text_verbosity: crate::config::TextVerbosity::Low,
+            },
+            paths: None,
             checkpoint_context: Arc::new(Mutex::new(None)),
-            hashline_absolute_paths: settings.hash_edit.absolute_paths,
-            write_absolute_paths: settings.write.absolute_paths,
-            grep_absolute_paths: settings.grep.absolute_paths,
-            find_absolute_paths: settings.find.absolute_paths,
-            list_files_absolute_paths: settings.list_files.absolute_paths,
-            ast_grep_absolute_paths: settings.ast_grep.absolute_paths,
-            bash_absolute_paths: settings.bash.absolute_paths,
-            bash_shell_expansion: settings.bash.shell_expansion,
-            bash_protection: None,
-            bash_file_tracking: None,
+            bash: super::bash::BashState {
+                protection: None,
+                file_tracking: None,
+            },
             humanize_protection: None,
             prompt_injection_protection: None,
-            subagents_absolute_paths: settings.subagents.absolute_paths,
-            subagents_max_depth: crate::config::clamp_subagent_max_depth(
-                settings.subagents.max_depth,
-            ),
-            magi_control_compact: settings.magi_control.compact,
-            code_mode: settings.code_mode,
             subdir_discovery: false,
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
@@ -195,13 +182,13 @@ impl ToolRuntime {
         let mut runtime =
             Self::new_with_settings_and_disabled_tools(cwd, settings.tools, disabled_tools)?;
         if settings.jev.enabled && settings.jev.bash_file_tracking.enabled {
-            runtime.bash_file_tracking =
+            runtime.bash.file_tracking =
                 Some(crate::typesafe::TypeSafeClient::for_background_inference(
                     super::bash_file_tracking::ASSESSMENT_TIMEOUT,
                 )?);
         }
         if settings.jev.enabled && settings.jev.bash_protection.enabled {
-            runtime.bash_protection = Some(crate::protection::bash::BashProtection::from_settings(
+            runtime.bash.protection = Some(crate::protection::bash::BashProtection::from_settings(
                 settings.jev.bash_protection.clone(),
             )?);
         }
@@ -219,8 +206,8 @@ impl ToolRuntime {
                 )?,
             );
         }
-        runtime.view_image_text_verbosity = shared_text_verbosity;
-        runtime.view_image_codex_text_verbosity = codex_text_verbosity;
+        runtime.view_image.text_verbosity = shared_text_verbosity;
+        runtime.view_image.codex_text_verbosity = codex_text_verbosity;
         if lsp_settings.enabled {
             runtime.lsp_manager = Some(Arc::new(LspManager::new(
                 lsp_settings,
@@ -237,8 +224,8 @@ impl ToolRuntime {
                 ),
             )));
         }
-        runtime.view_image_custom_providers = custom_providers;
-        runtime.view_image_paths = Some(paths);
+        runtime.view_image.custom_providers = custom_providers;
+        runtime.paths = Some(paths);
         runtime.subdir_discovery = settings.instructions.subdir_discovery;
         Ok(runtime)
     }
@@ -276,7 +263,9 @@ impl ToolRuntime {
         );
         Ok(cloned)
     }
+}
 
+impl ToolRuntime {
     pub(crate) fn canonical_disabled_key(name: &str) -> anyhow::Result<String> {
         super::names::canonical_disabled_key(name)
     }
@@ -328,6 +317,7 @@ impl ToolRuntime {
     pub(crate) fn for_code_mode(&self) -> Self {
         let mut runtime = self.clone();
         let disabled = self
+            .settings
             .code_mode
             .disabled
             .iter()
@@ -341,7 +331,8 @@ impl ToolRuntime {
         &self,
         command: &str,
     ) -> anyhow::Result<Option<crate::protection::bash::BashRiskAssessment>> {
-        self.bash_protection
+        self.bash
+            .protection
             .as_ref()
             .map(|protection| protection.assess(command, &self.cwd, &self.cwd_canonical))
             .transpose()
@@ -350,13 +341,15 @@ impl ToolRuntime {
     pub(crate) fn bash_protection_failure_policy(
         &self,
     ) -> Option<crate::config::BashProtectionFailurePolicy> {
-        self.bash_protection
+        self.bash
+            .protection
             .as_ref()
             .map(crate::protection::bash::BashProtection::failure_policy)
     }
 
     pub(crate) fn bash_protection_level(&self) -> Option<crate::config::BashProtectionLevel> {
-        self.bash_protection
+        self.bash
+            .protection
             .as_ref()
             .map(crate::protection::bash::BashProtection::protection_level)
     }
@@ -400,7 +393,9 @@ impl ToolRuntime {
         self.task_scope = Some(Arc::new(Mutex::new(scope)));
         Ok(self)
     }
+}
 
+impl ToolRuntime {
     pub fn clone_for_cwd_with_subagent_depth(
         &self,
         cwd: &Path,
@@ -413,34 +408,16 @@ impl ToolRuntime {
             None
         };
         Ok(Self {
+            settings: self.settings.clone(),
             cwd: cwd_canonical.clone(),
             cwd_canonical,
-            read_absolute_paths: self.read_absolute_paths,
-            view_image_absolute_paths: self.view_image_absolute_paths,
-            view_image_max_image_bytes: self.view_image_max_image_bytes,
-            view_image_vision_model: self.view_image_vision_model.clone(),
-            view_image_custom_providers: self.view_image_custom_providers.clone(),
-            view_image_paths: self.view_image_paths.clone(),
-            view_image_text_verbosity: self.view_image_text_verbosity,
-            view_image_codex_text_verbosity: self.view_image_codex_text_verbosity,
+            view_image: self.view_image.clone(),
+            paths: self.paths.clone(),
             // Each agent run sets its own session and turn before capturing mutations.
             checkpoint_context: Arc::new(Mutex::new(None)),
-            hashline_absolute_paths: self.hashline_absolute_paths,
-            write_absolute_paths: self.write_absolute_paths,
-            grep_absolute_paths: self.grep_absolute_paths,
-            find_absolute_paths: self.find_absolute_paths,
-            list_files_absolute_paths: self.list_files_absolute_paths,
-            ast_grep_absolute_paths: self.ast_grep_absolute_paths,
-            bash_absolute_paths: self.bash_absolute_paths,
-            bash_shell_expansion: self.bash_shell_expansion,
-            bash_protection: self.bash_protection.clone(),
-            bash_file_tracking: self.bash_file_tracking.clone(),
+            bash: self.bash.clone(),
             humanize_protection: self.humanize_protection.clone(),
             prompt_injection_protection: self.prompt_injection_protection.clone(),
-            subagents_absolute_paths: self.subagents_absolute_paths,
-            subagents_max_depth: self.subagents_max_depth,
-            magi_control_compact: self.magi_control_compact,
-            code_mode: self.code_mode.clone(),
             subdir_discovery: self.subdir_discovery,
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
@@ -464,15 +441,15 @@ impl ToolRuntime {
     }
 
     pub(crate) fn subagents_absolute_paths(&self) -> bool {
-        self.subagents_absolute_paths
+        self.settings.subagents.absolute_paths
     }
 
     pub(crate) fn subagents_max_depth(&self) -> usize {
-        self.subagents_max_depth
+        self.settings.subagents.max_depth
     }
 
     pub(crate) fn subagents_schema_enabled(&self) -> bool {
-        self.subagent_depth < self.subagents_max_depth
+        self.subagent_depth < self.settings.subagents.max_depth
             && !self.is_tool_disabled(crate::tools::contract::tool_name::SUBAGENTS)
     }
 
@@ -491,7 +468,7 @@ impl ToolRuntime {
     }
 
     pub(crate) fn checkpoint_paths(&self) -> Option<crate::config::McPaths> {
-        self.view_image_paths.clone()
+        self.paths.clone()
     }
 
     pub(crate) fn set_checkpoint_context(
@@ -504,13 +481,6 @@ impl ToolRuntime {
             .map_err(|_| anyhow::anyhow!("checkpoint context lock poisoned"))?;
         *slot = context;
         Ok(())
-    }
-
-    pub(crate) fn checkpoint_context(&self) -> Option<crate::checkpoints::SnapshotContext> {
-        self.checkpoint_context
-            .lock()
-            .ok()
-            .and_then(|slot| slot.clone())
     }
 
     pub(crate) fn cwd_canonical(&self) -> &Path {
@@ -572,5 +542,255 @@ impl ToolRuntime {
     ) -> anyhow::Result<Self> {
         let disabled_tools = Arc::new(Mutex::new(Self::settings_disabled_tool_names(&settings)));
         Self::new_with_settings_and_disabled_tools(cwd, settings, disabled_tools)
+    }
+}
+
+impl ToolRuntime {
+    pub(super) fn list_files_context(&self) -> super::list_files::ListFilesContext<'_> {
+        super::list_files::ListFilesContext {
+            paths: self.path_context(),
+            settings: &self.settings.list_files,
+            fs_cache: &self.fs_cache,
+        }
+    }
+
+    pub(super) fn grep_context(&self) -> super::grep::GrepContext<'_> {
+        super::grep::GrepContext {
+            paths: self.path_context(),
+            settings: &self.settings.grep,
+            workspace_walker: &self.workspace_walker,
+        }
+    }
+
+    pub(super) fn find_context(&self) -> super::find::FindContext<'_> {
+        super::find::FindContext {
+            paths: self.path_context(),
+            settings: &self.settings.find,
+            path_search: &self.path_search,
+            workspace_walker: &self.workspace_walker,
+        }
+    }
+
+    pub(super) fn ast_grep_context(&self) -> super::ast_grep::AstGrepContext<'_> {
+        super::ast_grep::AstGrepContext {
+            paths: self.path_context(),
+            settings: &self.settings.ast_grep,
+            workspace_walker: &self.workspace_walker,
+        }
+    }
+
+    pub(super) fn bash_context(&self) -> super::bash::BashContext<'_> {
+        super::bash::BashContext {
+            paths: self.path_context(),
+            settings: &self.settings.bash,
+            bash_file_tracking: &self.bash.file_tracking,
+        }
+    }
+
+    pub(super) fn view_image_context(&self) -> super::view_image::ViewImageContext<'_> {
+        super::view_image::ViewImageContext {
+            paths: self.path_context(),
+            settings: &self.settings.view_image,
+            view_image_custom_providers: &self.view_image.custom_providers,
+            credential_paths: &self.paths,
+            view_image_text_verbosity: self.view_image.text_verbosity,
+            view_image_codex_text_verbosity: self.view_image.codex_text_verbosity,
+        }
+    }
+
+    pub(super) fn exa_context(&self) -> super::exa::WebContext<'_> {
+        super::exa::WebContext {
+            paths: &self.paths,
+            web_cache: &self.web_cache,
+        }
+    }
+
+    pub(super) fn skill_context(&self) -> super::skill::SkillContext<'_> {
+        super::skill::SkillContext {
+            skills: &self.skills,
+        }
+    }
+
+    pub(super) fn hash_edit_context(&self) -> super::hash_edit::tool::HashEditContext<'_> {
+        super::hash_edit::tool::HashEditContext {
+            paths: self.path_context(),
+            mutation: self.mutation_context(),
+            settings: &self.settings.hash_edit,
+            hashline_snapshots: &self.hashline_snapshots,
+            humanize_protection: &self.humanize_protection,
+        }
+    }
+
+    pub(super) fn path_context(&self) -> super::fs::PathContext<'_> {
+        super::fs::PathContext {
+            cwd: &self.cwd,
+            cwd_canonical: &self.cwd_canonical,
+        }
+    }
+
+    fn mutation_context(&self) -> super::fs::MutationContext<'_> {
+        super::fs::MutationContext {
+            paths: self.path_context(),
+            mutation_locks: &self.mutation_locks,
+            checkpoint_context: &self.checkpoint_context,
+        }
+    }
+
+    pub(super) fn read_context(&self) -> super::fs::ReadContext<'_> {
+        super::fs::ReadContext {
+            paths: self.path_context(),
+            settings: &self.settings.read,
+            hashline_snapshots: &self.hashline_snapshots,
+            skills: self.skill_context(),
+        }
+    }
+
+    pub(super) fn write_context(&self) -> super::fs::WriteContext<'_> {
+        super::fs::WriteContext {
+            paths: self.path_context(),
+            settings: &self.settings.write,
+            mutation: self.mutation_context(),
+            humanize_protection: &self.humanize_protection,
+        }
+    }
+}
+
+impl ToolRuntime {
+    pub(super) fn capture_tool_ceiling(&self) -> anyhow::Result<super::ceiling::ToolCeiling> {
+        Ok(super::ceiling::ToolCeiling {
+            cwd: self.cwd_canonical.clone(),
+            inspection: self.inspection,
+            enabled_builtins: super::MVP_TOOL_CAPABILITIES
+                .iter()
+                .filter(|tool| !self.is_tool_disabled(tool.canonical_name()))
+                .map(|tool| tool.canonical_name().to_string())
+                .collect(),
+            disabled_tools: self.disabled_tool_names()?.into_iter().collect(),
+            code_mode_disabled_tools: Some(
+                self.for_code_mode()
+                    .disabled_tool_names()?
+                    .into_iter()
+                    .collect(),
+            ),
+            client_tools: self
+                .client_tools
+                .as_ref()
+                .map(|run| {
+                    run.registry
+                        .fingerprints()
+                        .into_iter()
+                        .filter(|(name, _)| {
+                            !self.is_tool_disabled(name)
+                                || (crate::code_mode::catalog::code_mode_available(self)
+                                    && !self.for_code_mode().is_tool_disabled(name))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            read_absolute_paths: self.settings.read.absolute_paths,
+            view_image_absolute_paths: self.settings.view_image.absolute_paths,
+            hashline_absolute_paths: self.settings.hash_edit.absolute_paths,
+            write_absolute_paths: self.settings.write.absolute_paths,
+            grep_absolute_paths: self.settings.grep.absolute_paths,
+            find_absolute_paths: self.settings.find.absolute_paths,
+            list_files_absolute_paths: self.settings.list_files.absolute_paths,
+            ast_grep_absolute_paths: self.settings.ast_grep.absolute_paths,
+            bash_absolute_paths: self.settings.bash.absolute_paths,
+            bash_shell_expansion: self.settings.bash.shell_expansion,
+            subagents_absolute_paths: self.settings.subagents.absolute_paths,
+            remaining_depth: self
+                .settings
+                .subagents
+                .max_depth
+                .saturating_sub(self.subagent_depth),
+        })
+    }
+
+    pub(super) fn apply_tool_ceiling(
+        &mut self,
+        ceiling: &super::ceiling::ToolCeiling,
+    ) -> anyhow::Result<()> {
+        ceiling.validate()?;
+        anyhow::ensure!(
+            self.cwd_canonical == ceiling.cwd,
+            "delegated task cwd differs from its saved capability ceiling; start a separately authorized task"
+        );
+        self.restrict_to_inspection(ceiling.inspection);
+        let mut client_ceiling = ceiling.client_tools.clone();
+        if let Some(inherited) = &self.client_ceiling {
+            client_ceiling.retain(|name, fingerprint| inherited.get(name) == Some(fingerprint));
+        }
+        self.client_ceiling = Some(client_ceiling);
+        let mut disabled = self.disabled_tool_names()?;
+        disabled.extend(ceiling.disabled_tools.iter().cloned());
+        disabled.extend(
+            super::MVP_TOOL_CAPABILITIES
+                .iter()
+                .filter(|tool| !ceiling.enabled_builtins.contains(tool.canonical_name()))
+                .map(|tool| tool.canonical_name().to_string()),
+        );
+        self.settings.code_mode.disabled.extend(
+            ceiling
+                .code_mode_disabled_tools
+                .as_ref()
+                .map(|names| names.iter().cloned().collect::<Vec<_>>())
+                .unwrap_or_else(|| disabled.iter().cloned().collect()),
+        );
+        self.disabled_tools = std::sync::Arc::new(std::sync::Mutex::new(disabled));
+        self.settings.read.absolute_paths &= ceiling.read_absolute_paths;
+        self.settings.view_image.absolute_paths &= ceiling.view_image_absolute_paths;
+        self.settings.hash_edit.absolute_paths &= ceiling.hashline_absolute_paths;
+        self.settings.write.absolute_paths &= ceiling.write_absolute_paths;
+        self.settings.grep.absolute_paths &= ceiling.grep_absolute_paths;
+        self.settings.find.absolute_paths &= ceiling.find_absolute_paths;
+        self.settings.list_files.absolute_paths &= ceiling.list_files_absolute_paths;
+        self.settings.ast_grep.absolute_paths &= ceiling.ast_grep_absolute_paths;
+        self.settings.bash.absolute_paths &= ceiling.bash_absolute_paths;
+        self.settings.bash.shell_expansion &= ceiling.bash_shell_expansion;
+        self.settings.subagents.absolute_paths &= ceiling.subagents_absolute_paths;
+        self.settings.subagents.max_depth = self
+            .settings
+            .subagents
+            .max_depth
+            .min(self.subagent_depth.saturating_add(ceiling.remaining_depth));
+        Ok(())
+    }
+}
+
+impl ToolRuntime {
+    pub(crate) fn code_mode_settings(&self) -> &crate::config::CodeModeToolSettings {
+        &self.settings.code_mode
+    }
+    pub(crate) fn task_scope(&self) -> Option<&Arc<Mutex<crate::sessions::task_scope::TaskScope>>> {
+        self.task_scope.as_ref()
+    }
+    pub(crate) fn set_client_tools(&mut self, tools: Option<Arc<super::client::ClientToolRun>>) {
+        self.client_tools = tools;
+    }
+    pub(crate) fn client_tools(&self) -> Option<&Arc<super::client::ClientToolRun>> {
+        self.client_tools.as_ref()
+    }
+    pub(crate) fn set_client_task(&mut self, task: Option<(String, String)>) {
+        self.client_task = task;
+    }
+    pub(super) fn client_task(&self) -> Option<&(String, String)> {
+        self.client_task.as_ref()
+    }
+    pub(super) fn inspection_enabled(&self) -> bool {
+        self.inspection
+    }
+    pub(super) fn mcp_manager(&self) -> Option<&Arc<Mutex<crate::mcp::manager::McpManager>>> {
+        self.mcp.as_ref()
+    }
+    pub(super) fn subagents_context(&self) -> super::subagents::SubagentsContext<'_> {
+        super::subagents::SubagentsContext {
+            runner: self.subagents.as_deref(),
+        }
+    }
+
+    pub(super) fn magi_control_context(&self) -> super::control::MagiControlContext<'_> {
+        super::control::MagiControlContext {
+            compact_enabled: &self.settings.magi_control.compact,
+        }
     }
 }

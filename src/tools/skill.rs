@@ -1,6 +1,5 @@
 use super::{
-    ToolRuntime, args::FILE_READ_MAX_BYTES, contract::metadata_key as meta,
-    skill_provenance::digest_hex,
+    args::FILE_READ_MAX_BYTES, contract::metadata_key as meta, skill_provenance::digest_hex,
 };
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
@@ -21,7 +20,12 @@ pub(super) struct LoadedSkillFile {
     pub(super) metadata: Map<String, Value>,
 }
 
-impl ToolRuntime {
+pub(in crate::tools) struct SkillContext<'a> {
+    pub(in crate::tools) skills:
+        &'a std::collections::BTreeMap<String, crate::skills::DiscoveredSkill>,
+}
+
+impl SkillContext<'_> {
     pub(super) fn load_skill_markdown(&self, name: &str) -> anyhow::Result<LoadedSkillFile> {
         let skill = self.skills.get(name).ok_or_else(|| {
             anyhow::anyhow!(

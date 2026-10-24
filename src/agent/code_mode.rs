@@ -50,7 +50,7 @@ pub(super) fn protected_result(
     )?;
     let structured = result.structured_result(provider_output);
     let limit = tools.map_or(1024 * 1024, |tools| {
-        tools.code_mode.limits.max_inner_result_bytes
+        tools.code_mode_settings().limits.max_inner_result_bytes
     });
     let size = crate::code_mode::engine::serialized_size(&structured, limit, cancellation)
         .map_err(|error| {
@@ -153,7 +153,7 @@ pub(super) fn execute(
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("code_mode requires JavaScript code"))?;
         let internal_tools = tools.for_code_mode();
-        QuickJsEngine.execute(source, &tools.code_mode.limits, cancellation, &mut |request| {
+        QuickJsEngine.execute(source, &tools.code_mode_settings().limits, cancellation, &mut |request| {
             cancellation.check()?;
             if request.operation == "budget" {
                 return nested.code_mode_budget();

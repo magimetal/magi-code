@@ -880,7 +880,7 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
                     .and_then(|tools| {
                         run.turn_state
                             .direct_tool_usage
-                            .observe(&tools.code_mode, &provider_result)
+                            .observe(tools.code_mode_settings(), &provider_result)
                     });
                 run.turn_state.append_tool_result(provider_result);
 

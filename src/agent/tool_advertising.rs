@@ -38,7 +38,7 @@ pub(super) fn tool_request_configuration(tools: Option<&ToolRuntime>) -> ToolReq
         tools.filter(|runtime| crate::code_mode::catalog::code_mode_available(runtime))
     {
         use crate::code_mode::catalog::{ToolCatalogSurface, effective_catalog};
-        let surface = if runtime.code_mode.compact_direct_tools {
+        let surface = if runtime.code_mode_settings().compact_direct_tools {
             ToolCatalogSurface::DirectProviderCompact
         } else {
             ToolCatalogSurface::DirectProviderFull

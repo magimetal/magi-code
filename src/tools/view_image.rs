@@ -4,7 +4,7 @@ use requests::build_vision_request;
 use requests::encode_image_base64;
 
 use super::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
+    ToolResult, ToolResultDisplay,
     args::{VIEW_IMAGE_RESPONSE_MAX_BYTES, ViewImageArgs},
     contract::{metadata_key as meta, tool_name},
     fs::ExistingPathPolicy,
@@ -122,7 +122,24 @@ pub(crate) fn read_local_preview_image(
     Ok(reader.decode()?)
 }
 
-impl ToolRuntime {
+#[derive(Clone)]
+pub(super) struct ViewImageState {
+    pub(super) custom_providers: BTreeMap<String, crate::config::CustomProviderConfig>,
+    pub(super) text_verbosity: Option<crate::config::TextVerbosity>,
+    pub(super) codex_text_verbosity: crate::config::TextVerbosity,
+}
+
+pub(in crate::tools) struct ViewImageContext<'a> {
+    pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
+    pub(in crate::tools) settings: &'a crate::config::ViewImageToolSettings,
+    pub(in crate::tools) view_image_custom_providers:
+        &'a BTreeMap<String, crate::config::CustomProviderConfig>,
+    pub(in crate::tools) credential_paths: &'a Option<crate::config::McPaths>,
+    pub(in crate::tools) view_image_text_verbosity: Option<crate::config::TextVerbosity>,
+    pub(in crate::tools) view_image_codex_text_verbosity: crate::config::TextVerbosity,
+}
+
+impl ViewImageContext<'_> {
     pub(super) fn view_image(
         &self,
         args: ViewImageArgs,
@@ -139,10 +156,10 @@ impl ToolRuntime {
     ) -> anyhow::Result<ToolResult> {
         cancellation.check()?;
         let max_image_bytes =
-            crate::config::validate_view_image_max_image_bytes(self.view_image_max_image_bytes)?;
-        let path = self.resolve_existing_path(
+            crate::config::validate_view_image_max_image_bytes(self.settings.max_image_bytes)?;
+        let path = self.paths.resolve_existing_path(
             &args.path,
-            ExistingPathPolicy::view_image(self.view_image_absolute_paths),
+            ExistingPathPolicy::view_image(self.settings.absolute_paths),
         )?;
         let config = self.resolve_vision_config()?;
         let image_format = image_format_for_path(&path)?;
@@ -202,14 +219,14 @@ impl ToolRuntime {
 
     fn resolve_vision_config(&self) -> anyhow::Result<VisionConfig> {
         let ViewImageVisionModelSettings { provider, model } =
-            self.view_image_vision_model.clone().ok_or_else(|| {
+            self.settings.vision_model.clone().ok_or_else(|| {
                 anyhow::anyhow!("missing tools.view_image.vision_model configuration")
             })?;
         let provider = crate::config::validate_view_image_identifier("provider", &provider)?;
         let model = crate::config::validate_view_image_identifier("model", &model)?;
         if provider == ANTHROPIC_PROVIDER {
             let paths = self
-                .view_image_paths
+                .credential_paths
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
             let auth = crate::auth::read_auth(paths)?;
@@ -217,12 +234,12 @@ impl ToolRuntime {
                 ANTHROPIC_PROVIDER,
                 &auth,
                 None,
-                &self.view_image_custom_providers,
+                self.view_image_custom_providers,
             )?
             .ok_or_else(|| {
                 crate::config::ConfigError::missing_auth_for_custom_providers(
                     ANTHROPIC_PROVIDER,
-                    &self.view_image_custom_providers,
+                    self.view_image_custom_providers,
                     &paths.auth_file,
                 )
             })?;
@@ -238,7 +255,7 @@ impl ToolRuntime {
         }
         if provider == OPENAI_CODEX_PROVIDER {
             let paths = self
-                .view_image_paths
+                .credential_paths
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
             let credential = resolve_openai_codex_view_image_credential(paths)?;
@@ -279,8 +296,8 @@ impl ToolRuntime {
                 .ok_or_else(|| {
                     crate::config::ConfigError::missing_auth_for_custom_providers(
                         &provider,
-                        &self.view_image_custom_providers,
-                        self.view_image_paths
+                        self.view_image_custom_providers,
+                        self.credential_paths
                             .as_ref()
                             .map(|paths| paths.auth_file.as_path())
                             .unwrap_or_else(|| std::path::Path::new("~/.magi-code/auth.json")),
@@ -323,7 +340,7 @@ impl ToolRuntime {
             return Ok(key);
         }
         let paths = self
-            .view_image_paths
+            .credential_paths
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
         let auth = crate::auth::read_auth(paths)?;
@@ -338,8 +355,8 @@ impl ToolRuntime {
         Err(
             crate::config::ConfigError::missing_auth_for_custom_providers(
                 "openai",
-                &self.view_image_custom_providers,
-                self.view_image_paths
+                self.view_image_custom_providers,
+                self.credential_paths
                     .as_ref()
                     .map(|paths| paths.auth_file.as_path())
                     .unwrap_or_else(|| std::path::Path::new("~/.magi-code/auth.json")),

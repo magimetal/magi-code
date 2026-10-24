@@ -1,5 +1,5 @@
 use super::{
-    ToolResult, ToolResultDisplay, ToolRuntime,
+    ToolResult, ToolResultDisplay,
     args::{AST_GREP_DEFAULT_LIMIT, AST_GREP_STDOUT_MAX_BYTES, AstGrepArgs, AstGrepOperation},
     contract::{metadata_key as meta, tool_name},
     fs::ExistingPathPolicy,
@@ -27,7 +27,13 @@ struct AstGrepRunState {
     workset_truncated: bool,
 }
 
-impl ToolRuntime {
+pub(in crate::tools) struct AstGrepContext<'a> {
+    pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
+    pub(in crate::tools) settings: &'a crate::config::AstGrepToolSettings,
+    pub(in crate::tools) workspace_walker: &'a super::workspace::WorkspaceWalker,
+}
+
+impl AstGrepContext<'_> {
     pub(super) fn ast_grep(
         &self,
         args: AstGrepArgs,
@@ -44,9 +50,9 @@ impl ToolRuntime {
     ) -> anyhow::Result<ToolResult> {
         let args = args.validate()?;
         let path_arg = args.path.clone().unwrap_or_else(|| ".".to_string());
-        let resolved = self.resolve_existing_path(
+        let resolved = self.paths.resolve_existing_path(
             &path_arg,
-            ExistingPathPolicy::ast_grep(self.ast_grep_absolute_paths),
+            ExistingPathPolicy::ast_grep(self.settings.absolute_paths),
         )?;
         cancellation.check()?;
         if args.operation == AstGrepOperation::Search {

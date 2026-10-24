@@ -21,7 +21,7 @@ pub(crate) enum ToolCatalogSurface {
 
 /// Enabled and permitted for this runtime; inspection-only agents cannot batch tools.
 pub(crate) fn code_mode_available(runtime: &ToolRuntime) -> bool {
-    runtime.code_mode.enabled && !runtime.is_tool_disabled(super::TOOL_NAME)
+    runtime.code_mode_settings().enabled && !runtime.is_tool_disabled(super::TOOL_NAME)
 }
 
 pub(crate) fn effective_catalog(runtime: &ToolRuntime, surface: ToolCatalogSurface) -> Vec<Value> {

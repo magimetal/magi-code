@@ -145,7 +145,7 @@ impl AgentSession {
         // Child launch/schema-recovery prompts are runtime-generated, not new authorization.
         if run.prompt_origin == crate::output::UserPromptOrigin::User
             && run.invocation_mode != InvocationMode::Subagent
-            && run.tools.is_some_and(|tools| tools.task_scope.is_some())
+            && run.tools.is_some_and(|tools| tools.task_scope().is_some())
         {
             payload["task_clarification"] = true.into();
         }

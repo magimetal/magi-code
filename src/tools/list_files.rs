@@ -1,7 +1,6 @@
 use serde_json::json;
 
 use super::{
-    ToolRuntime,
     args::ListFilesArgs,
     contract::{metadata_key as meta, tool_name},
     result::{ToolResult, ToolResultDisplay},
@@ -9,11 +8,17 @@ use super::{
 
 const MAX_FILES: usize = 1000;
 
-impl ToolRuntime {
+pub(in crate::tools) struct ListFilesContext<'a> {
+    pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
+    pub(in crate::tools) settings: &'a crate::config::ListFilesToolSettings,
+    pub(in crate::tools) fs_cache: &'a super::fs_cache::FsCache,
+}
+
+impl ListFilesContext<'_> {
     pub(super) fn list_files(&self, args: ListFilesArgs) -> anyhow::Result<ToolResult> {
-        let path = self.resolve_existing_path(
+        let path = self.paths.resolve_existing_path(
             &args.path,
-            super::fs::ExistingPathPolicy::list_files(self.list_files_absolute_paths),
+            super::fs::ExistingPathPolicy::list_files(self.settings.absolute_paths),
         )?;
         if !path.is_dir() {
             anyhow::bail!("list_files path must be a directory");
