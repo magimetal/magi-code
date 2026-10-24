@@ -47,8 +47,7 @@ pub(crate) fn refresh_runtime_provider_selection(
         state.model = model.to_string();
         return Ok(());
     };
-    let refreshed =
-        crate::config::load_effective_provider_selection(&config.paths, provider, model)?;
+    let refreshed = crate::auth::load_effective_provider_selection(&config.paths, provider, model)?;
     state.model = model.to_string();
     state.auth_state = refreshed.auth_state();
     state.config = Some(refreshed);

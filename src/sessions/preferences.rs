@@ -59,7 +59,7 @@ pub(crate) fn restore_with_settings(
         settings,
     )
     .and_then(|(provider, model, notice, _)| {
-        let config = crate::config::load_effective_provider_selection_with_settings(
+        let config = crate::auth::load_effective_provider_selection_with_settings(
             &destination.paths,
             &provider,
             &model,

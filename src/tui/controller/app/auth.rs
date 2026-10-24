@@ -677,11 +677,8 @@ impl MissionControlApp {
             .model
             .clone()
             .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string());
-        match crate::config::load_effective_provider_selection(
-            &self.config.paths,
-            &provider,
-            &model,
-        ) {
+        match crate::auth::load_effective_provider_selection(&self.config.paths, &provider, &model)
+        {
             Ok(refreshed) => {
                 self.config = refreshed.clone();
                 self.summarizer.refresh_config(&self.config, &self.settings);

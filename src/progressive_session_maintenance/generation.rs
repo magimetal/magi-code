@@ -21,7 +21,7 @@ pub(crate) fn summarize_records(
     status.batch(records.len(), raw_records.len() + 2);
     let mut selected = match (&settings.psm.provider, &settings.psm.model) {
         (Some(provider), Some(model)) => {
-            crate::config::load_effective_provider_selection(&config.paths, provider, model)?
+            crate::auth::load_effective_provider_selection(&config.paths, provider, model)?
         }
         _ => config.clone(),
     };

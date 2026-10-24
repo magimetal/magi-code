@@ -126,7 +126,7 @@ impl RuntimeContext {
         if let Some(stored) = self.catalog.as_mut() {
             stored.invalidated = true;
         }
-        let config = crate::config::load_effective_provider_selection_with_settings(
+        let config = crate::auth::load_effective_provider_selection_with_settings(
             &self.launch.config.paths,
             provider,
             "catalog-refresh",
@@ -212,7 +212,7 @@ impl RuntimeContext {
                 crate::model_catalog::ModelId::parse(id).is_ok_and(|id| id.provider() == provider)
             }) || self.effective_config().provider_id() == provider;
             let ready = relevant
-                && crate::config::load_effective_provider_selection_with_settings(
+                && crate::auth::load_effective_provider_selection_with_settings(
                     &self.launch.config.paths,
                     &provider,
                     "catalog-readiness",

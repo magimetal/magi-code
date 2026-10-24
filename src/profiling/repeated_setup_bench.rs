@@ -1,9 +1,10 @@
+use crate::auth::load_effective_provider_selection;
 use crate::{
     cancellation::AgentCancellation,
     config::{
         CliConfigOverrides, CustomProviderConfig, McPaths, Settings, ensure_settings_schema_files,
-        load_config_with_settings, load_effective_provider_selection,
-        load_startup_config_with_settings, read_settings, write_settings,
+        load_config_with_settings, load_startup_config_with_settings, read_settings,
+        write_settings,
     },
     context::ContextBudget,
     providers::{

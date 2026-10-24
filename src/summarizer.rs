@@ -2,8 +2,9 @@
 //! Snapshots retain the latest 200 entries; the protected JSONL log retains all batches.
 
 use crate::{
+    auth::load_effective_provider_selection,
     cancellation::{AgentCancellation, AgentCancellationHandle},
-    config::{EffectiveConfig, Settings, load_effective_provider_selection},
+    config::{EffectiveConfig, Settings},
     providers::{
         ChatMessage, ProviderEvent, ProviderRequest, ProviderSelection,
         provider_from_selection_with_settings_for_workload,

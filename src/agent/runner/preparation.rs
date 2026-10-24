@@ -335,7 +335,7 @@ fn prepare_with_codex_auth<'config>(
             let paths = config.paths.clone();
             let settings = settings.clone();
             move |selection: &ProviderSelection, cwd: &Path| {
-                let provider_config = crate::config::load_effective_provider_selection(
+                let provider_config = crate::auth::load_effective_provider_selection(
                     &paths,
                     &selection.provider,
                     &selection.model,

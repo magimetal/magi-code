@@ -1,3 +1,4 @@
+use crate::auth::load_effective_provider_selection;
 mod cached_request;
 pub(crate) use cached_request::CachedCompactionRequest;
 
@@ -5,9 +6,7 @@ use crate::{
     agent::load_compact_prompt,
     auth::AuthState,
     cancellation::AgentCancellation,
-    config::{
-        EffectiveConfig, McPaths, Settings, TextVerbosity, load_effective_provider_selection,
-    },
+    config::{EffectiveConfig, McPaths, Settings, TextVerbosity},
     context::{
         ContextBudget, ConversationReplayLimits, build_conversation_replay_from_events,
         project_provider_request_input_tokens,

@@ -1,6 +1,7 @@
+use crate::auth::load_effective_provider_selection;
 use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
-    config::{McPaths, SessionTitleConfig, load_effective_provider_selection},
+    config::{McPaths, SessionTitleConfig},
     providers::{
         ChatMessage, Provider, ProviderEvent, ProviderRequest, ProviderSelection,
         provider_from_selection_with_settings_for_workload,

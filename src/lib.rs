@@ -11,6 +11,7 @@ mod commands;
 mod compaction;
 pub mod config;
 pub mod context;
+mod credentials;
 mod diff_review;
 mod hash;
 mod herdr;
