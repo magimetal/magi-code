@@ -44,11 +44,23 @@ impl ReadContext<'_> {
             })
             .count();
         seen_lines.truncate(delivered_lines);
-        let tag = self
-            .hashline_snapshots
-            .lock()
-            .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?
-            .record(path, text, seen_lines.clone());
+        let tag = if let Some(pending) = self.pending_snapshots {
+            let tag = compute_file_hash(&text);
+            pending
+                .lock()
+                .map_err(|_| anyhow::anyhow!("pending read snapshot mutex poisoned"))?
+                .push(super::ReadSnapshot {
+                    path,
+                    text,
+                    seen_lines: seen_lines.clone(),
+                });
+            tag
+        } else {
+            self.hashline_snapshots
+                .lock()
+                .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?
+                .record(path, text, seen_lines.clone())
+        };
         resource
             .metadata
             .insert("hashline_tag".to_string(), json!(tag));

@@ -1,4 +1,5 @@
 mod hook_records;
+mod parallel;
 mod subdir_context;
 pub(super) use hook_records::emit_hook_context_injection_records;
 pub(super) use hook_records::emit_hook_lifecycle_records;
@@ -461,11 +462,7 @@ pub(crate) fn execute_tool_call(
         return Err(crate::protection::bash::BashProtectionDenied.into());
     }
 
-    let AgentDispatchOutcome {
-        dispatch: dispatch_outcome,
-        context_payloads,
-        fatal,
-    } = dispatch_agent_tool(
+    let mut outcome = dispatch_agent_tool(
         tools,
         hooks,
         session_persistence,
@@ -474,13 +471,42 @@ pub(crate) fn execute_tool_call(
         &call,
         &context,
     );
-    let mut result = dispatch_outcome.result;
     if let Some(display) = bash_protection_display {
+        let result = &mut outcome.dispatch.result;
         if !result.metadata.is_object() {
             result.metadata = json!({});
         }
         result.metadata["bash_protection"] = display.metadata();
     }
+    record_tool_dispatch(
+        tools,
+        hooks,
+        session_persistence,
+        output_sink,
+        subdir_instruction_state,
+        call,
+        context,
+        outcome,
+    )
+}
+
+#[expect(clippy::too_many_arguments)]
+fn record_tool_dispatch(
+    tools: Option<&ToolRuntime>,
+    hooks: Option<&HookRuntime>,
+    session_persistence: &mut SessionPersistence<'_>,
+    output_sink: &mut Option<&mut dyn AgentOutputSink>,
+    subdir_instruction_state: Option<&mut super::subdir_instructions::SubdirInstructionState>,
+    call: ToolCall,
+    context: ToolDispatchContext,
+    outcome: AgentDispatchOutcome,
+) -> anyhow::Result<ToolExecutionOutcome> {
+    let AgentDispatchOutcome {
+        dispatch: dispatch_outcome,
+        context_payloads,
+        fatal,
+    } = outcome;
+    let mut result = dispatch_outcome.result;
     let touched_paths = dispatch_outcome.touched_paths;
     maybe_append_lsp_diagnostics(
         tools,
@@ -777,138 +803,207 @@ pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> a
         && run.tool_calls.iter().any(|pending| {
             pending.rejection.is_none() && pending.call.name == tool_name::MAGI_CONTROL
         });
-    for (tool_index, PendingToolCall { call, rejection }) in run.tool_calls.into_iter().enumerate()
-    {
+    let mut calls = std::mem::take(&mut run.tool_calls)
+        .into_iter()
+        .enumerate()
+        .peekable();
+    while let Some((tool_index, pending)) = calls.next() {
         run.cancellation.check()?;
-        run.turn_state.register_tool_call(&call)?;
-        let call_payload = json!({"id":call.id,"name":call.name,"arguments":call.arguments});
-        run.session_persistence
-            .record_required(SessionEventKind::ToolCall, call_payload)
-            .map_err(|error| {
-                anyhow::anyhow!("failed to persist tool call before dispatch: {error}")
-            })?;
-        run.turn_state.append_function_call_if_missing(&call);
-        let activity = emit_tool_started(
-            run.output_sink,
-            run.turn_state.iteration(),
-            tool_index,
-            &call,
+        if !reject_control_batch && parallel::eligible(&run, &pending) {
+            let mut group = vec![(tool_index, pending)];
+            while calls
+                .peek()
+                .is_some_and(|(_, pending)| parallel::eligible(&run, pending))
+            {
+                group.push(calls.next().expect("peeked tool call"));
+            }
+            if group.len() > 1 {
+                parallel::run(&mut run, group)?;
+                continue;
+            }
+            let (tool_index, pending) = group.pop().expect("initial tool call");
+            let prepared = prepare_tool_call(&mut run, tool_index, pending)?;
+            run_prepared_tool_call(&mut run, prepared, reject_control_batch)?;
+        } else {
+            let prepared = prepare_tool_call(&mut run, tool_index, pending)?;
+            run_prepared_tool_call(&mut run, prepared, reject_control_batch)?;
+        }
+    }
+    Ok(())
+}
+
+struct PreparedToolCall {
+    call: ToolCall,
+    rejection: Option<String>,
+    activity: StartedToolActivity,
+    context: ToolDispatchContext,
+}
+
+fn prepare_tool_call(
+    run: &mut ToolLifecycleRun<'_, '_, '_, '_>,
+    tool_index: usize,
+    pending: PendingToolCall,
+) -> anyhow::Result<PreparedToolCall> {
+    let PendingToolCall { call, rejection } = pending;
+    run.turn_state.register_tool_call(&call)?;
+    let call_payload = json!({"id":call.id,"name":call.name,"arguments":call.arguments});
+    run.session_persistence
+        .record_required(SessionEventKind::ToolCall, call_payload)
+        .map_err(|error| anyhow::anyhow!("failed to persist tool call before dispatch: {error}"))?;
+    let activity = emit_tool_started(
+        run.output_sink,
+        run.turn_state.iteration(),
+        tool_index,
+        &call,
+    )?;
+    if let Some(reporter) = run.herdr_reporter {
+        reporter.report_tool(herdr_tool_name(&call.name));
+    }
+    let turn_id = format!("turn-{}", run.turn_state.iteration());
+    let message_id = format!("tool-{}", activity.activity_id.as_str());
+    let mut dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
+        Some(activity.activity_id.clone()),
+        activity.activity_sender.clone(),
+        run.hook_context.for_tool_call(turn_id, message_id),
+        run.cancellation.clone(),
+    );
+    dispatch_context.request_context = run.request_context.clone();
+    if let Some(usage) = run.context_window_usage {
+        dispatch_context = dispatch_context.with_context_window_usage(usage);
+    }
+    dispatch_context.provider_call_id = Some(call.id.clone());
+    Ok(PreparedToolCall {
+        call,
+        rejection,
+        activity,
+        context: dispatch_context,
+    })
+}
+
+fn run_prepared_tool_call(
+    run: &mut ToolLifecycleRun<'_, '_, '_, '_>,
+    prepared: PreparedToolCall,
+    reject_control_batch: bool,
+) -> anyhow::Result<()> {
+    let PreparedToolCall {
+        call,
+        rejection,
+        activity,
+        context: dispatch_context,
+    } = prepared;
+    run.turn_state.append_function_call_if_missing(&call);
+    let provider_rejected = rejection.is_some();
+    let rejection = rejection.or_else(|| {
+        reject_control_batch.then(|| {
+            "magi_control must be called alone; no tools in this batch were executed".to_string()
+        })
+    });
+    let outcome = if let Some(reason) = rejection {
+        let result = ToolResult {
+            tool_name: call.name.clone(),
+            success: false,
+            content: reason,
+            metadata: json!({"call_id": call.id.clone(), "batch_rejected": reject_control_batch, "provider_rejected": provider_rejected}),
+            display: ToolResultDisplay::default(),
+        };
+        run.session_persistence.record_required(
+            SessionEventKind::ToolResult,
+            json!({"call_id": call.id.clone(), "result": result.clone()}),
         )?;
-        if let Some(reporter) = run.herdr_reporter {
-            reporter.report_tool(herdr_tool_name(&call.name));
+        if let Some(sink) = run.output_sink.as_deref_mut() {
+            sink.output_event(OutputEvent::ToolResult {
+                summary: Box::new(tool_display_summary(&call, &result)),
+                call: Box::new(display_tool_result_call(&call, &dispatch_context)),
+                result: Box::new(result.clone()),
+                changed_paths: Vec::new(),
+            })?;
         }
-        let turn_id = format!("turn-{}", run.turn_state.iteration());
-        let message_id = format!("tool-{}", activity.activity_id.as_str());
-        let mut dispatch_context = ToolDispatchContext::new_with_hook_context_and_cancellation(
-            Some(activity.activity_id.clone()),
-            activity.activity_sender.clone(),
-            run.hook_context.for_tool_call(turn_id, message_id),
-            run.cancellation.clone(),
-        );
-        dispatch_context.request_context = run.request_context.clone();
-        if let Some(usage) = run.context_window_usage {
-            dispatch_context = dispatch_context.with_context_window_usage(usage);
-        }
-        let provider_rejected = rejection.is_some();
-        let rejection = rejection.or_else(|| {
-            reject_control_batch.then(|| {
-                "magi_control must be called alone; no tools in this batch were executed"
-                    .to_string()
-            })
-        });
-        let outcome = if let Some(reason) = rejection {
-            let result = ToolResult {
+        ToolExecutionOutcome::Dispatched {
+            provider_result: ProviderToolResult {
+                call_id: call.id.clone(),
                 tool_name: call.name.clone(),
                 success: false,
-                content: reason,
-                metadata: json!({"call_id": call.id.clone(), "batch_rejected": reject_control_batch, "provider_rejected": provider_rejected}),
-                display: ToolResultDisplay::default(),
-            };
-            run.session_persistence.record_required(
-                SessionEventKind::ToolResult,
-                json!({"call_id": call.id.clone(), "result": result.clone()}),
-            )?;
-            if let Some(sink) = run.output_sink.as_deref_mut() {
-                sink.output_event(OutputEvent::ToolResult {
-                    summary: Box::new(tool_display_summary(&call, &result)),
-                    call: Box::new(display_tool_result_call(&call, &dispatch_context)),
-                    result: Box::new(result.clone()),
-                    changed_paths: Vec::new(),
-                })?;
-            }
-            ToolExecutionOutcome::Dispatched {
-                provider_result: ProviderToolResult {
-                    call_id: call.id.clone(),
-                    tool_name: call.name.clone(),
-                    success: false,
-                    output: result.content.clone(),
-                    skill_reads: Vec::new(),
-                },
-                tool_result: Box::new(result),
-                after_hook_failure: None,
-                subdir_context_items: Vec::new(),
-                after_hook_context_items: Vec::new(),
-            }
-        } else {
-            execute_tool_call(
-                run.tools,
-                run.hooks,
-                run.session_persistence,
-                run.output_sink,
-                run.subdir_instruction_state.as_deref_mut(),
-                call.clone(),
-                dispatch_context,
-            )?
-        };
-        match outcome {
-            ToolExecutionOutcome::Dispatched {
-                provider_result,
-                tool_result,
-                after_hook_failure,
-                subdir_context_items,
-                mut after_hook_context_items,
-            } => {
+                output: result.content.clone(),
+                skill_reads: Vec::new(),
+            },
+            tool_result: Box::new(result),
+            after_hook_failure: None,
+            subdir_context_items: Vec::new(),
+            after_hook_context_items: Vec::new(),
+        }
+    } else {
+        execute_tool_call(
+            run.tools,
+            run.hooks,
+            run.session_persistence,
+            run.output_sink,
+            run.subdir_instruction_state.as_deref_mut(),
+            call.clone(),
+            dispatch_context,
+        )?
+    };
+    finish_tool_call(run, call, activity, outcome, false)
+}
+
+fn finish_tool_call(
+    run: &mut ToolLifecycleRun<'_, '_, '_, '_>,
+    call: ToolCall,
+    activity: StartedToolActivity,
+    outcome: ToolExecutionOutcome,
+    canceled: bool,
+) -> anyhow::Result<()> {
+    match outcome {
+        ToolExecutionOutcome::Dispatched {
+            provider_result,
+            tool_result,
+            after_hook_failure,
+            subdir_context_items,
+            mut after_hook_context_items,
+        } => {
+            if canceled {
+                emit_tool_canceled(run.output_sink, activity.activity_id.clone())?;
+            } else {
                 emit_tool_finished(
                     run.output_sink,
                     activity.activity_id.clone(),
                     &call,
                     &tool_result,
                 )?;
-                let nudge = run
-                    .tools
-                    .filter(|tools| crate::code_mode::catalog::code_mode_available(tools))
-                    .and_then(|tools| {
-                        run.turn_state
-                            .direct_tool_usage
-                            .observe(tools.code_mode_settings(), &provider_result)
-                    });
-                run.turn_state.append_tool_result(provider_result);
-
-                run.turn_state
-                    .append_provider_context_items(subdir_context_items);
-
-                // Persisted as user context so replay reproduces the hint.
-                after_hook_context_items.extend(nudge.map(|hint| {
-                    ProviderConversationItem::Message(crate::providers::ChatMessage::user(hint))
-                }));
-                for item in &after_hook_context_items {
-                    record_provider_context_item(run.session_persistence, run.output_sink, item)?;
-                }
-                run.turn_state
-                    .append_provider_context_items(after_hook_context_items);
-                run.output.tool_results.push((*tool_result).clone());
-
-                if let Some(diagnostic) = after_hook_failure {
-                    return Err(HookPolicyError::new(diagnostic).into());
-                }
             }
-            ToolExecutionOutcome::BeforeHookFailed {
-                diagnostic,
-                tool_result,
-            } => {
-                emit_tool_finished(run.output_sink, activity.activity_id, &call, &tool_result)?;
+            let nudge = run
+                .tools
+                .filter(|tools| crate::code_mode::catalog::code_mode_available(tools))
+                .and_then(|tools| {
+                    run.turn_state
+                        .direct_tool_usage
+                        .observe(tools.code_mode_settings(), &provider_result)
+                });
+            run.turn_state.append_tool_result(provider_result);
+
+            run.turn_state
+                .append_provider_context_items(subdir_context_items);
+
+            // Persisted as user context so replay reproduces the hint.
+            after_hook_context_items.extend(nudge.map(|hint| {
+                ProviderConversationItem::Message(crate::providers::ChatMessage::user(hint))
+            }));
+            for item in &after_hook_context_items {
+                record_provider_context_item(run.session_persistence, run.output_sink, item)?;
+            }
+            run.turn_state
+                .append_provider_context_items(after_hook_context_items);
+            run.output.tool_results.push((*tool_result).clone());
+
+            if let Some(diagnostic) = after_hook_failure {
                 return Err(HookPolicyError::new(diagnostic).into());
             }
+        }
+        ToolExecutionOutcome::BeforeHookFailed {
+            diagnostic,
+            tool_result,
+        } => {
+            emit_tool_finished(run.output_sink, activity.activity_id, &call, &tool_result)?;
+            return Err(HookPolicyError::new(diagnostic).into());
         }
     }
     Ok(())
