@@ -109,6 +109,8 @@ pub struct ProviderToolResult {
     pub output: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) skill_reads: Vec<crate::tools::skill_provenance::SkillReadProvenance>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) file_reads: Vec<super::file_read_provenance::FileReadProvenance>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

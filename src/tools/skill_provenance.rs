@@ -70,7 +70,7 @@ pub(crate) fn validated_skill_reads(
     reads
 }
 
-pub(super) fn digest_hex(bytes: &[u8]) -> String {
+pub(crate) fn digest_hex(bytes: &[u8]) -> String {
     crate::support::hex::lower_hex(Sha256::digest(bytes))
 }
 

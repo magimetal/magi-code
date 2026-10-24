@@ -10,6 +10,7 @@ pub(crate) mod codex_usage;
 pub(crate) mod error;
 mod factory;
 mod fast;
+pub(crate) mod file_read_provenance;
 mod openai;
 mod openai_stream;
 mod replay_trace;

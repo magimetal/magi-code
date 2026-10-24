@@ -25,6 +25,7 @@ fn optimization_harness_measures_large_chat_body_construction() {
             success: true,
             output: format!("file contents {index}"),
             skill_reads: Vec::new(),
+            file_reads: Vec::new(),
         }));
     }
     let request = ProviderRequest::from_conversation("model-a", items);
@@ -40,4 +41,54 @@ fn optimization_harness_measures_large_chat_body_construction() {
         messages.len()
     );
     assert_eq!(messages.len(), 1 + tool_pair_count * 2);
+
+    // Include request projection in a repeated-file workload, not just serialization.
+    let mut reads = Vec::new();
+    for index in 0..tool_pair_count {
+        let path = format!("/fixtures/{}.txt", index % 128);
+        let output = format!("[{path}#ABCD]\n1:{}", "read body ".repeat(100));
+        let metadata = json!({
+            "kind": "file", "path": path, "raw": false, "selector": null,
+            "hashline_tag": "ABCD",
+            "structured_result": {"files": [{"text": output, "success": true,
+                "complete": true, "request_complete": true}]}
+        });
+        reads.push(ProviderConversationItem::ResponseItem(json!({
+            "type": "function_call", "call_id": format!("read_{index}"),
+            "name": "read", "arguments": "{}"
+        })));
+        reads.push(ProviderConversationItem::ToolResult(ProviderToolResult {
+            call_id: format!("read_{index}"),
+            tool_name: "read".into(),
+            success: true,
+            file_reads: crate::providers::file_read_provenance::validated_file_reads(
+                "read", true, &output, &metadata,
+            ),
+            output,
+            skill_reads: Vec::new(),
+        }));
+    }
+    let mut raw = reads.clone();
+    for item in &mut raw {
+        if let ProviderConversationItem::ToolResult(result) = item {
+            result.file_reads.clear();
+        }
+    }
+    for (label, items) in [("raw_reads", raw), ("projected_reads", reads)] {
+        let started = std::time::Instant::now();
+        let request = ProviderRequest::from_conversation("model-a", items);
+        let body = openai_compatible_chat_completions_body("model-a", &request);
+        let elapsed = started.elapsed();
+        let encoded = serde_json::to_string(&body).unwrap();
+        println!(
+            "optimization_harness {label} tool_pairs={tool_pair_count} bytes={} elapsed={elapsed:?}",
+            encoded.len()
+        );
+        if label == "projected_reads" {
+            assert_eq!(
+                encoded.matches("[unchanged:").count(),
+                tool_pair_count - 128
+            );
+        }
+    }
 }
