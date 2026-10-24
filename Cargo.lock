@@ -2185,9 +2185,9 @@ dependencies = [
 
 [[package]]
 name = "magi-tokenizer"
-version = "0.0.1"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ccd3eb8c1444c16fc1b7e9f8e500d60429e903954846988d3a8632225b8bb3e5"
+checksum = "6451c40cc04176eeb8856304574672b238b5594fb0a433bb8c3b36e3b0d3c215"
 
 [[package]]
 name = "markup5ever"
