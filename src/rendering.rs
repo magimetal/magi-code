@@ -120,12 +120,3 @@ pub(crate) fn render_plain(input: &str) -> Vec<DisplayLine> {
     }
     input.split('\n').map(DisplayLine::plain).collect()
 }
-
-#[cfg(test)]
-pub(crate) fn plain_projection(lines: &[DisplayLine]) -> String {
-    lines
-        .iter()
-        .map(DisplayLine::plain_text)
-        .collect::<Vec<_>>()
-        .join("\n")
-}

@@ -1,5 +1,3 @@
-#[cfg(test)]
-pub(super) use super::payload::parse_provider_context_stdout;
 pub(super) use super::records::HookContextInjectionRecordInput;
 pub(crate) use super::records::{
     HookAction, HookContextInjectionRecord, HookContextInjectionStatus, HookDiagnostic,

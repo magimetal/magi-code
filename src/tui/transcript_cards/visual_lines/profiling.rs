@@ -157,7 +157,7 @@ fn profile_large_response_first_display_and_resize() {
                 let start = std::time::Instant::now();
                 let visible = visible_scrollback_visual_lines(&state, width, 24, 0);
                 let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-                assert!(visible.lines.len() <= 24 && visible.has_overflow_above);
+                assert!(visible.lines.len() <= 24 && visible.scrollbar.position > 0);
                 let text = visible
                     .lines
                     .iter()

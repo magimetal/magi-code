@@ -503,32 +503,6 @@ pub(crate) struct ToolDispatchContext {
 }
 
 impl ToolDispatchContext {
-    #[cfg(test)]
-    pub(crate) fn new(
-        parent_activity_id: Option<ActivityId>,
-        activity_sender: Option<ActivitySender>,
-    ) -> Self {
-        Self::new_with_hook_context(
-            parent_activity_id,
-            activity_sender,
-            HookContextMetadata::new(InvocationMode::Print),
-        )
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_with_hook_context(
-        parent_activity_id: Option<ActivityId>,
-        activity_sender: Option<ActivitySender>,
-        hook_context: HookContextMetadata,
-    ) -> Self {
-        Self::new_with_hook_context_and_cancellation(
-            parent_activity_id,
-            activity_sender,
-            hook_context,
-            AgentCancellation::default(),
-        )
-    }
-
     pub(crate) fn new_with_hook_context_and_cancellation(
         parent_activity_id: Option<ActivityId>,
         activity_sender: Option<ActivitySender>,

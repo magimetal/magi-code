@@ -154,8 +154,6 @@ pub(crate) fn visible_visual_lines_windowed(
             );
         }
         return VisibleTranscriptVisualLines {
-            #[cfg(test)]
-            has_overflow_above: visible_start > 0,
             lines: visible_lines,
             scroll_offset,
             scrollbar: TranscriptScrollbarMetrics::new(
@@ -201,8 +199,6 @@ pub(crate) fn visible_visual_lines_windowed(
         &mut scroll_offset,
     );
     VisibleTranscriptVisualLines {
-        #[cfg(test)]
-        has_overflow_above: visible_start > 0,
         lines: visible_lines,
         scroll_offset,
         scrollbar: TranscriptScrollbarMetrics::new(
@@ -393,10 +389,6 @@ pub(super) fn scrollback_visual_lines(
         visible_start,
         viewport_rows,
     );
-    #[cfg(test)]
-    {
-        visible.has_overflow_above = !reached_start || visible_start > 0;
-    }
     visible.scrollbar = TranscriptScrollbarMetrics::new(total_rows, position, viewport_length);
     visible
 }
@@ -554,8 +546,6 @@ fn visible_visual_lines_from_cached_blocks(
     VisibleTranscriptVisualLines {
         lines: visible_lines,
         scroll_offset,
-        #[cfg(test)]
-        has_overflow_above: visible_start > 0,
         scrollbar: TranscriptScrollbarMetrics {
             content_length: current_row,
             position: visible_start,

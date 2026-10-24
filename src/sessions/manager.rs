@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod profiling_support;
+
 use super::metadata::{SessionMetadataRecord, SessionMetadataSummary};
 use super::read::validate_session_id;
 use super::store::{prepare_session_root, primary_path};
@@ -51,15 +54,6 @@ impl SessionManager {
         super::store::open_existing_primary(&self.root, &session.id)?
             .ok_or_else(|| anyhow::anyhow!("session JSONL is missing"))?;
         Ok(session)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn list(&self) -> anyhow::Result<Vec<Session>> {
-        Ok(self
-            .list_metadata_summaries()?
-            .into_iter()
-            .map(|summary| summary.session)
-            .collect())
     }
 
     pub(crate) fn most_recent(&self) -> anyhow::Result<Option<Session>> {

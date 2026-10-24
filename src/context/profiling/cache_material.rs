@@ -1,4 +1,4 @@
-use super::canonical_json;
+use crate::context::canonical_json;
 use crate::providers::ProviderConversationItem;
 
 pub(crate) fn conversation_cache_material(

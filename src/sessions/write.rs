@@ -460,8 +460,6 @@ pub(crate) struct SessionSnapshot {
     prefix: Vec<u8>,
     digest: Option<[u8; 32]>,
     identity: Option<(u64, u64)>,
-    #[cfg(test)]
-    bytes_read: u64,
 }
 
 impl Session {
@@ -507,12 +505,6 @@ pub(crate) fn capture_session_snapshot(path: &Path) -> anyhow::Result<Option<Ses
         prefix,
         digest,
         identity,
-        #[cfg(test)]
-        bytes_read: if identity.is_some() {
-            metadata.len().min(4096)
-        } else {
-            metadata.len().saturating_add(metadata.len().min(4096))
-        },
     }))
 }
 

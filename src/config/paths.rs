@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod profiling_support;
+
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -55,14 +58,6 @@ impl McPaths {
             .exists()
             .then_some(project_settings_file.clone());
         Self::from_parts(root, project_settings_file, local_settings_file)
-    }
-
-    /// Test fixture root: uses the current process directory as the project directory and never
-    /// detects a local settings file, so tests stay hermetic.
-    #[cfg(test)]
-    pub(crate) fn from_root(root: PathBuf) -> Self {
-        let project_settings_file = project_settings_file_for(&current_project_dir());
-        Self::from_parts(root, project_settings_file, None)
     }
 
     fn from_parts(

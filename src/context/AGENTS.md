@@ -11,7 +11,7 @@ Reconstructs provider conversations from session history and estimates request b
 | Incomplete-stream recovery | `replay/recovery.rs` |
 | In-memory replay reuse | `replay_cache.rs` |
 | Local token projection | `tokens.rs` |
-| Profiling-only disk material/workloads | `cache.rs`, `profiling/` |
+| Profiling-only cache material/workloads | `profiling/cache_material.rs`, `profiling/` |
 
 ## Local contracts
 
@@ -21,6 +21,6 @@ Reconstructs provider conversations from session history and estimates request b
 - Replay `reasoning_selection` immediately before its user message, including partial turns. Compaction cutoff resets baseline with retained prefix.
 - Checkpoint `execution_effects` follows model summary as separate bounded evidence. Do not reconstruct checkpoint prefix from later results or infer no writes from clean final diff.
 - `ConversationReplayCache` validates session identity, generation, file stamps and content digest; file size alone cannot establish reuse.
-- `cache.rs` is profiling-only. Normal runs neither read nor write disk conversation snapshots; leave existing snapshots untouched.
+- Cache-material serialization lives under `profiling/` only. Normal runs neither read nor write disk conversation snapshots; leave existing snapshots untouched.
 - Token estimates are not observed usage; keep projection changes aligned with agent request construction.
 - `tokens.rs` uses `magi_tokenizer::count_ordinary` for supported Codex `o200k_base` models, preserving pre-tokenization and treating special-token strings as ordinary text. Other models/providers use the character-count fallback. Preserve fixed overhead and fallback provenance; offline measurement rejects unsupported models. Tables are embedded at build time, with no runtime initialization or download.

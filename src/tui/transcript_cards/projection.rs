@@ -9,8 +9,6 @@ use crate::{
         transcript::{self, TranscriptEntry, TranscriptEntryKind},
     },
 };
-#[cfg(test)]
-use std::cell::Cell;
 use std::sync::Arc;
 
 mod span_cache;
@@ -23,11 +21,6 @@ pub(crate) use span_cache::{
 
 #[cfg(test)]
 pub(crate) mod profiling_support;
-
-#[cfg(test)]
-thread_local! {
-    static PROJECT_ENTRY_COUNT: Cell<usize> = const { Cell::new(0) };
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct TranscriptCardId {
@@ -296,8 +289,10 @@ fn project_entry(
     state.perf.increment_projected_cards();
     #[cfg(not(any(test, debug_assertions)))]
     crate::tui::perf::increment_projected_cards();
+    // Profiling-only: transcript_projection_and_thinking_measurement and
+    // transcript_test_backend_measurement count actual projection work, including cache misses.
     #[cfg(test)]
-    PROJECT_ENTRY_COUNT.with(|count| count.set(count.get().saturating_add(1)));
+    profiling_support::record_projected_entry();
 
     let link = state
         .transcript_absolute_index(entry_index)

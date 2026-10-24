@@ -100,3 +100,4 @@ These are bounded existing couplings, not permission to add unrelated reverse ed
 - Results require valid identity/success and exactly one text field (`content` or legacy `output`). Compare candidates within the same Codex Responses-style item; local token estimates are not billing.
 - JSON minification removes whitespace outside strings without reserialization. Select only a unique smaller candidate; helpers are neither public API nor live compression.
 - Shared `profiling/profile_harness/` separates find/content/CPU/render workloads; mixed/scroll reuse render helpers. No profiling CI or correctness suite.
+- Profiling hooks live in `profiling`/`profiling_support` child modules. Any `#[cfg(test)]` production struct field or hot-path block must name its consuming workload in a comment.
