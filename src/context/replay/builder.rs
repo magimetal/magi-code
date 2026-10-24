@@ -596,6 +596,16 @@ impl ConversationReplayBuilder {
         self.push_tool_result_item(
             ProviderToolResult {
                 call_id: call_id.to_string(),
+                file_reads: if original_chars <= REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT {
+                    crate::providers::file_read_provenance::validated_file_reads(
+                        &tool_name,
+                        success,
+                        &output,
+                        result.get("metadata").unwrap_or(&Value::Null),
+                    )
+                } else {
+                    Vec::new()
+                },
                 tool_name,
                 success,
                 output,

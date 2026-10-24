@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Collapse identical repeated local-file read bodies in provider requests using fully retained earlier witnesses. Preserve hashline headers, raw history and edit authorization; restore full output when witnesses disappear.
 - Run consecutive direct inspection, web and image calls with up to four workers, preserving ordered results, read coverage, mutation barriers and cancellation cleanup. Keep responses sequential when hooks are configured.
 - Store Code Mode inner results as redacted 16 KiB previews with full safe-body byte counts and SHA-256 digests. Preserve execution evidence and provider output; mark truncated history cards and retain child-session exports.
 - Contain profiling helpers in owning child modules, remove redundant test-only exports and derived fields, and document retained measurement-only instrumentation without changing release behavior.

@@ -1,11 +1,10 @@
-//! Provider-only skill-body deduplication. Raw conversation storage is never rewritten.
+//! Provider-only read-body deduplication. Raw conversation storage is never rewritten.
 
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
 use super::{ProviderConversationItem, ProviderToolResult};
-use crate::tools::skill_provenance::SkillReadProvenance;
 
 const MAX_WITNESSES: usize = 256;
 const MAX_DESCRIPTORS: usize = 8;
@@ -23,8 +22,17 @@ struct CallEvidence {
     read_call_index: Option<usize>,
 }
 
+#[derive(Clone, Copy)]
+struct ReadBody<'a> {
+    identity: &'a str,
+    start: usize,
+    end: usize,
+    skill_source: Option<&'a str>,
+    tag: Option<&'a str>,
+}
+
 struct Witness<'a> {
-    provenance: &'a SkillReadProvenance,
+    read: ReadBody<'a>,
     body: &'a str,
     call_id: &'a str,
     section: usize,
@@ -137,8 +145,8 @@ pub(super) fn project<'a>(
 fn eligible_result(result: &ProviderToolResult) -> bool {
     result.success
         && result.tool_name == "read"
-        && !result.skill_reads.is_empty()
-        && result.skill_reads.len() <= MAX_DESCRIPTORS
+        && !(result.skill_reads.is_empty() && result.file_reads.is_empty())
+        && result.skill_reads.len() + result.file_reads.len() <= MAX_DESCRIPTORS
         && !result.call_id.is_empty()
         && result.call_id.len() <= MAX_CALL_ID_BYTES
         && !result
@@ -158,16 +166,37 @@ fn project_result<'a>(
     witnesses: &mut Vec<Witness<'a>>,
     remaining_bytes: &mut usize,
 ) -> Option<ProviderToolResult> {
-    let mut descriptors = result.skill_reads.iter().collect::<Vec<_>>();
-    if descriptors
+    if result
+        .skill_reads
         .iter()
         .any(|read| !read.validates(&result.output))
+        || result
+            .file_reads
+            .iter()
+            .any(|read| !read.validates(&result.output))
     {
         return None;
     }
+    let mut descriptors = result
+        .skill_reads
+        .iter()
+        .map(|read| ReadBody {
+            identity: &read.identity,
+            start: read.start,
+            end: read.end,
+            skill_source: Some(&read.source),
+            tag: None,
+        })
+        .chain(result.file_reads.iter().map(|read| ReadBody {
+            identity: &read.identity,
+            start: read.start,
+            end: read.end,
+            skill_source: None,
+            tag: Some(&read.tag),
+        }))
+        .collect::<Vec<_>>();
     descriptors.sort_by_key(|read| read.start);
-    // Reject overlapping metadata as a unit; otherwise an apparent witness could
-    // itself be removed by another descriptor in the same multi-read output.
+    // Overlaps could remove a section that was registered as a retained witness.
     if descriptors
         .windows(2)
         .any(|pair| pair[0].end > pair[1].start)
@@ -180,16 +209,25 @@ fn project_result<'a>(
     for (section, read) in descriptors.into_iter().enumerate() {
         let body = result.output.get(read.start..read.end)?;
         let witness = witnesses.iter().find(|witness| {
-            witness.provenance.identity == read.identity
-                && witness.provenance.sha256 == read.sha256
+            witness.read.identity == read.identity
+                && witness.read.tag == read.tag
                 // Do not rely on a digest alone to justify removing bytes.
                 && witness.body == body
         });
         if let Some(witness) = witness {
-            let marker = format!(
-                "[Unchanged skill body: see {:?}, tool call {:?}, skill section {}.]",
-                witness.provenance.source, witness.call_id, witness.section
-            );
+            let marker = if let Some(tag) = witness.read.tag {
+                format!(
+                    "[unchanged: identical to read result {} above, tag #{tag}; anchors from that result remain valid]",
+                    witness.call_id
+                )
+            } else {
+                format!(
+                    "[Unchanged skill body: see {:?}, tool call {:?}, skill section {}.]",
+                    witness.read.skill_source.unwrap_or_default(),
+                    witness.call_id,
+                    witness.section
+                )
+            };
             if marker.len() < body.len() {
                 output_len -= body.len() - marker.len();
                 edits.push((read.start, read.end, marker));
@@ -197,7 +235,7 @@ fn project_result<'a>(
         } else if witnesses.len() < MAX_WITNESSES {
             // Only full, retained bodies can witness later sections or results.
             witnesses.push(Witness {
-                provenance: read,
+                read,
                 body,
                 call_id: &result.call_id,
                 section: section + 1,
@@ -213,6 +251,11 @@ fn project_result<'a>(
             .skill_reads
             .iter()
             .map(|read| read.identity.len() + read.source.len() + read.sha256.len())
+            .sum::<usize>()
+        + result
+            .file_reads
+            .iter()
+            .map(|read| read.identity.len() + read.tag.len() + read.sha256.len())
             .sum::<usize>();
     let projected_bytes = output_len.checked_add(metadata_bytes)?;
     if projected_bytes > *remaining_bytes {
@@ -236,5 +279,6 @@ fn project_result<'a>(
         // Keep raw offsets: a reassembled view must still pass full span/digest
         // validation before it can witness another read.
         skill_reads: result.skill_reads.clone(),
+        file_reads: result.file_reads.clone(),
     })
 }

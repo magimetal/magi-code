@@ -158,6 +158,16 @@ Chat completions keeps each system message where it appears in the conversation.
 
 Prompt cache material includes provider id, model, system prompt, and conversation items, so changing templates, `AGENTS.md`, tools/skills text, or provider model changes cache identity.
 
+### Repeated read bodies
+
+Provider requests replace later identical skill and local-file read bodies with references to earlier bodies still fully present in that request. Stored tool output and hash-edit snapshots remain unchanged. Rebuilding after compaction, rewind or replay restores full bodies when their earlier witnesses disappear.
+
+Local-file witnesses require successful structured entries with `complete` and `request_complete` set, matching canonical path, selector and hashline tag, and byte-identical delivered bodies. Tags alone are not content identity: they are short, normalized hashes. The overlay preserves each `[PATH#TAG]` header and replaces only repeated section bodies. Raw reads, partial source reads, clipped replay, missing metadata and ambiguous call IDs retain full output. Mixed multi-path reads are handled per section.
+
+Native Chat Completions histories currently retain full bodies: their call representation does not satisfy the overlay's unambiguous-call guard. Responses histories can use the overlay.
+
+Only later occurrences change, keeping retained request prefixes stable. Shared limits are 256 witnesses, 4,096 candidate calls, eight sections per call and 1 MiB of owned replacement payloads; outputs without admitted evidence remain full. Code Mode inner results are not witnesses: its context items currently carry injected instructions or hook text, not structured read bodies. Arbitrary script return values are not parsed as trusted read evidence.
+
 ## Customization points
 
 - Edit `$MC_HOME/AGENTS.md` for user-wide behavior.

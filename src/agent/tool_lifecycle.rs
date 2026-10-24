@@ -398,6 +398,7 @@ pub(crate) fn execute_tool_call(
                     success: false,
                     output: result.content.clone(),
                     skill_reads: Vec::new(),
+                    file_reads: Vec::new(),
                 };
                 return Ok(ToolExecutionOutcome::Dispatched {
                     provider_result,
@@ -646,6 +647,12 @@ fn record_tool_dispatch(
         &result.metadata,
     );
     let provider_result = ProviderToolResult {
+        file_reads: crate::providers::file_read_provenance::validated_file_reads(
+            &result.tool_name,
+            result.success,
+            &provider_output,
+            &result.metadata,
+        ),
         call_id: call.id.clone(),
         tool_name: result.tool_name.clone(),
         success: result.success,
@@ -925,6 +932,7 @@ fn run_prepared_tool_call(
                 success: false,
                 output: result.content.clone(),
                 skill_reads: Vec::new(),
+                file_reads: Vec::new(),
             },
             tool_result: Box::new(result),
             after_hook_failure: None,
