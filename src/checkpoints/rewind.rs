@@ -64,7 +64,7 @@ use super::{
     store::{CheckpointStore, sha256_hex},
 };
 use crate::output::redact_sensitive_text;
-use crate::path_utils::lexical_normalize;
+use crate::support::path::lexical_normalize;
 pub(crate) use arguments::ParsedRewindTarget;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 #[cfg(unix)]

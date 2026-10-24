@@ -1,6 +1,5 @@
 use crate::{
     cancellation::AgentCancellation,
-    http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text},
     model_catalog::types::{ModelCatalogEntry, ModelCatalogServiceTier},
     providers::{
         HttpRequest,
@@ -9,6 +8,7 @@ use crate::{
             read_bounded_redacted_response_body, sanitize_provider_error_url,
         },
     },
+    support::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text},
     thinking::ThinkingLevel,
 };
 use serde_json::Value;

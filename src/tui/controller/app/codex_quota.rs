@@ -52,7 +52,7 @@ impl CodexQuotaRefresh {
         let worker = self.worker.take()?;
         // Like decorative startup, this worker owns only cloned paths/data and a
         // wake sender. HTTP has its own timeout; it never owns terminal state.
-        match crate::thread_join::join_with_timeout(worker, Duration::from_millis(50)) {
+        match crate::support::thread_join::join_with_timeout(worker, Duration::from_millis(50)) {
             Ok(Err(_)) => Some("Codex usage worker panicked".into()),
             _ => None,
         }

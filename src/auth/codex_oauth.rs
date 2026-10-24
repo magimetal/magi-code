@@ -2,8 +2,8 @@ use super::readiness::{
     self as auth, AuthProviderRecord, AuthState, CredentialReadiness, ProviderCredential,
 };
 use crate::config::McPaths;
-use crate::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
 use crate::provider_ids::OPENAI_CODEX_PROVIDER;
+use crate::support::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
 use anyhow::Context;
 use chrono::Utc;
 use serde::Deserialize;

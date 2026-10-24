@@ -494,7 +494,7 @@ impl MissionControlApp {
             .unwrap_or_else(|| self.config.clone());
         run_config.model = Some(self.state.model.clone());
         run_config.thinking_level = ui_state.thinking_level;
-        let is_bash_mode = crate::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
+        let is_bash_mode = crate::support::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
         let auth_snapshot = self.state.auth_state.clone();
         let mut settings = self.settings.clone();
         if invocation_mode == crate::output::InvocationMode::Side {

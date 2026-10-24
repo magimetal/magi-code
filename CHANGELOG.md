@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Separate provider identities, Fast policy, credential resolution and shared tool data from runtime implementations to reduce module dependency cycles without changing runtime or storage contracts.
+- Group shared leaf helpers under `support`, reducing root module clutter without changing behavior or public API.
 
 ### Fixed
 

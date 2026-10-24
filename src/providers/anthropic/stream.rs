@@ -554,7 +554,7 @@ impl crate::providers::openai_stream::ProviderStreamParser for AnthropicStreamPa
 }
 
 fn sha256_hex(text: &str) -> String {
-    crate::hex::lower_hex(Sha256::digest(text.as_bytes()))
+    crate::support::hex::lower_hex(Sha256::digest(text.as_bytes()))
 }
 
 fn event_index(value: &Value, event_context: &str) -> anyhow::Result<u64> {

@@ -1,7 +1,7 @@
 use crate::{
-    hash::stable_hash,
     output::{ActivityId, ActivityKind, ActivityStatus},
     rendering::{DisplayLine, RenderInputKind, render},
+    support::hash::stable_hash,
     tools::ToolCapability,
     tui::{
         normalize_inline_separators,

@@ -103,7 +103,7 @@ fn digest(salt: &[u8; 16], value: &Value) -> String {
     let mut hash = Sha256::new();
     hash.update(salt);
     add_json(&mut hash, value);
-    crate::hex::lower_hex(hash.finalize())
+    crate::support::hex::lower_hex(hash.finalize())
 }
 
 impl CodexTurnContext {
@@ -179,8 +179,8 @@ impl CodexTurnContext {
                 .previous
                 .as_ref()
                 .map(|last| prefix == Some(last.input) && configuration == last.configuration),
-            input_fingerprint: crate::hex::lower_hex(input_hash),
-            configuration_fingerprint: crate::hex::lower_hex(configuration),
+            input_fingerprint: crate::support::hex::lower_hex(input_hash),
+            configuration_fingerprint: crate::support::hex::lower_hex(configuration),
             instructions_fingerprint: digest(&state.salt, &request.body["instructions"]),
             tools_fingerprint: digest(&state.salt, &request.body["tools"]),
             affinity_fingerprint: digest(&state.salt, &request.body["prompt_cache_key"]),

@@ -194,7 +194,8 @@ fn run_bash_mode_once_inner(
     skills: &crate::skills::SkillDiscovery,
     mut options: ProviderRunOptions<'_, '_>,
 ) -> Result<crate::agent::AgentRunOutput> {
-    let Some(bash_prompt) = crate::bash_mode::parse_bash_mode_prompt(options.prompt) else {
+    let Some(bash_prompt) = crate::support::bash_mode::parse_bash_mode_prompt(options.prompt)
+    else {
         anyhow::bail!("bash-mode prompt must start with '!'");
     };
     let cancellation = options

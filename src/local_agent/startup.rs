@@ -54,7 +54,7 @@ impl StartupResult {
             use sha2::{Digest, Sha256};
             let identity = serde_json::to_vec(&(&launch.cwd, &canonical_root))
                 .map_err(|_| "configuration_invalid")?;
-            loaded.context_id = Some(crate::hex::lower_hex(Sha256::digest(identity)));
+            loaded.context_id = Some(crate::support::hex::lower_hex(Sha256::digest(identity)));
             loaded.selection = Some(ProviderSelection::from_config_without_auth(&launch.config));
             let policy = StartupPolicy::load(
                 &launch.settings,

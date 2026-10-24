@@ -196,7 +196,7 @@ where
     let cache_path = client.cache_dir.as_ref().map(|directory| {
         directory.join(format!(
             "{}.json",
-            crate::hex::lower_hex(Sha256::digest(&request_bytes))
+            crate::support::hex::lower_hex(Sha256::digest(&request_bytes))
         ))
     });
     let generation = if let Some(path) = &cache_path {
@@ -259,7 +259,7 @@ where
         anyhow::bail!("TypeSafe API returned HTTP {status}");
     };
     let response = serde_json::from_str::<SystemOneResponse<A>>(
-        &crate::http_body::read_bounded_response_text(response, 2 * 1024 * 1024)?,
+        &crate::support::http_body::read_bounded_response_text(response, 2 * 1024 * 1024)?,
     )?;
     if let Some(path) = cache_path
         && let Ok(guard) = CACHE_LOCK.get_or_init(|| Mutex::new(0)).lock()

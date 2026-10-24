@@ -82,7 +82,7 @@ impl Registry {
                 let bytes = serde_json::to_vec(tool).expect("descriptor serializes");
                 (
                     tool.name.clone(),
-                    crate::hex::lower_hex(Sha256::digest(bytes)),
+                    crate::support::hex::lower_hex(Sha256::digest(bytes)),
                 )
             })
             .collect();

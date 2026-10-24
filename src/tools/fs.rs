@@ -17,10 +17,10 @@ use crate::{
     checkpoints::{
         SnapshotEligibility, SnapshotTool, capture_file_snapshot, classify_snapshot_eligibility,
     },
-    path_utils::lexical_normalize,
     persistence::{
         CrossProcessFileLock, atomic_write, open_regular_file, read_regular_file_bounded,
     },
+    support::path::lexical_normalize,
 };
 use serde_json::{Map, Value, json};
 use std::{
