@@ -26,6 +26,31 @@ pub(crate) mod arg_key {
     pub(crate) const ACTION: &str = "action";
 }
 
+/// Shared call metadata for built-in and MCP tools, including Code Mode.
+pub(crate) fn with_required_intent(mut parameters: serde_json::Value) -> serde_json::Value {
+    parameters["properties"][arg_key::INTENT] = serde_json::json!({
+        "type": "string",
+        "minLength": 1,
+        "description": "Required nonblank, concise explanation of why this tool is being called."
+    });
+    parameters["required"]
+        .as_array_mut()
+        .expect("tool call schema has a required array")
+        .push(serde_json::json!(arg_key::INTENT));
+    parameters
+}
+
+pub(crate) fn validate_intent(arguments: &serde_json::Value) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        arguments
+            .get(arg_key::INTENT)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|intent| !intent.trim().is_empty()),
+        "intent is required and must be a nonblank string"
+    );
+    Ok(())
+}
+
 pub(crate) mod display_label {
     pub(crate) const PATH: &str = "PATH";
     pub(crate) const PATHS: &str = "PATHS";

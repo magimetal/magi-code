@@ -146,14 +146,9 @@ pub(super) fn execute(
             call.arguments.as_object().is_some_and(|args| args
                 .keys()
                 .all(|key| matches!(key.as_str(), "code" | "intent"))),
-            "code_mode accepts code and optional intent"
+            "code_mode accepts code and required intent"
         );
-        anyhow::ensure!(
-            call.arguments.get("intent").is_none_or(|intent| {
-                intent.as_str().is_some_and(|text| !text.trim().is_empty())
-            }),
-            "code_mode intent must be a nonblank string"
-        );
+        crate::tools::contract::validate_intent(&call.arguments)?;
         let source = call.arguments["code"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("code_mode requires JavaScript code"))?;

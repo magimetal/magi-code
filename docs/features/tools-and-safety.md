@@ -22,6 +22,8 @@ Choose a tool below, then check its path, output, and credential limits before u
 
 Availability depends on settings, agent permissions, and approved MCP servers. Direct tools and tools inside Code Mode have separate enable/disable lists.
 
+Every built-in and MCP tool requires a top-level `intent`: a nonblank string briefly explaining why the call is needed. This includes `code_mode`, `magi_control`, and each built-in or MCP call inside Code Mode; an outer batch intent does not replace inner-call intents. Missing, non-string, empty, or whitespace-only intent fails before tool execution. Subagent task objectives remain separate from the batch intent. MCP calls put server inputs in a separate `arguments` object; only that object reaches the server, preserving any server-owned `intent` field. Client-registered tools retain their own schemas and do not require harness intent.
+
 ## Shell commands
 
 `bash` requires `command` and a nonblank `intent` that briefly explains why the command is needed. The transcript card shows intent above command, then result summary. `timeout` is optional (1–600 seconds, default 600). Omit it for the full ten-minute allowance; set a shorter timeout only when needed. Runtime aliases `shell` and `cmd` also require intent.
@@ -42,11 +44,11 @@ Neither operation needs an installed CLI. Embedded AST libraries infer language 
 - Outline shares search's complete-file, file-count, scan-byte, and syntax-tree limits. Bundled rules cover Rust, TypeScript/TSX, JavaScript, Python, Go, Kotlin, Java, and Swift. Other languages are ignored.
 
 ```json
-{"operation":"outline","path":"src","language":"rust","limit":30}
+{"intent":"Inspect Rust symbols before reading implementations","operation":"outline","path":"src","language":"rust","limit":30}
 ```
 
 - For outline, omit `pattern` and `rewrite` or set them to JSON `null`. Other values, including empty strings and placeholders, are rejected. Outline-only fields are `items` (`structure` by default, or `exports`, `imports`, `all`), `view` (`digest` by default, or `names`, `signatures`, `expanded`), `name` (Rust regex over top-level name/signature/first source line), `symbol_type` (comma-separated lower camel case types), and `pub_members` (default false). For search, omit these fields or set them to `null`; `pub_members: false` does not count as absent. Filters do not select members directly. Name/type filters are capped at 512 bytes.
-- All fields except `operation` treat `null` as omission. Search still requires a nonempty `pattern`. If supplied, `operation` must be `search` or `outline`. Providers that require every key can use `"pattern":null,"rewrite":null` for outline and null outline-only fields for search. Invalid mode-specific arguments report offending fields with an omit-or-null example.
+- All fields except `intent` and `operation` treat `null` as omission. Search still requires a nonempty `pattern`. If supplied, `operation` must be `search` or `outline`. Providers that require every key can use `"pattern":null,"rewrite":null` for outline and null outline-only fields for search. Invalid mode-specific arguments report offending fields with an omit-or-null example.
 - Explicit `structure`/`digest` defaults retain internal symbols for directory and file requests. `names` omits members and computes only names, though name filtering still computes signatures. `signatures` includes top-level signatures; `digest` adds member names; `expanded` adds member signatures.
 - Each output line is a complete JSON object with `path`, `language`, and `item`. Items contain names, types, signatures, export/import flags, ranges, and direct members selected by the view. Lines and columns are 1-based; range ends are exclusive. Byte offsets are omitted.
 - `limit` counts top-level entries, not members or source lines (default 100, maximum 500). A parent and its selected members are kept or omitted together. Returned entry text is capped at 64 KiB.
@@ -71,9 +73,9 @@ URL open applies bounded readability extraction to substantial HTML and converts
 Use one operation per call. Omit unused fields or set them to null:
 
 ```json
-{"operation":"search","query":"Rust official release notes","limit":5,"domainFilter":["rust-lang.org","-old.rust-lang.org"],"recencyFilter":"month"}
-{"operation":"open","url":"https://www.rust-lang.org/"}
-{"operation":"open","reference":"web:<reference from a result>"}
+{"intent":"Find official Rust release notes","operation":"search","query":"Rust official release notes","limit":5,"domainFilter":["rust-lang.org","-old.rust-lang.org"],"recencyFilter":"month"}
+{"intent":"Read the Rust project homepage","operation":"open","url":"https://www.rust-lang.org/"}
+{"intent":"Read a cached research result","operation":"open","reference":"web:<reference from a result>"}
 ```
 
 - With active `openai-codex`, search uses the active model and existing Codex OAuth/refresh at `https://chatgpt.com/backend-api/codex/responses` with native `web_search`. Other providers use Exa `/search` and require environment-only `EXA_API_KEY`. URL open fetches directly without credentials or an Exa key. Search backends do not fall back to each other or MCP.
@@ -100,7 +102,7 @@ When opt-in LSP edit injection has fresh diagnostics, they are appended to the s
 Use `paths` for known local files or skills:
 
 ```json
-{ "paths": ["README.md:1-200"] }
+{ "intent": "Read project setup instructions", "paths": ["README.md:1-200"] }
 ```
 
 
@@ -125,7 +127,7 @@ Use `paths` for known local files or skills:
 Discover paths without reading contents:
 
 ```json
-{ "query": "lib", "kind": "mixed", "path": "src", "limit": 20, "offset": 0 }
+{ "intent": "Locate library source paths", "query": "lib", "kind": "mixed", "path": "src", "limit": 20, "offset": 0 }
 ```
 
 Rules:
@@ -144,7 +146,7 @@ Rules:
 ## Searching contents
 
 ```json
-{ "patterns": ["fn run"], "path": "src", "limit": 20, "context": 2 }
+{ "intent": "Locate the run function", "patterns": ["fn run"], "path": "src", "limit": 20, "context": 2 }
 ```
 
 - `grep` is fully in-process Rust search; it does not require search credentials.
@@ -160,7 +162,7 @@ Rules:
 Anchor patches to the latest read tags:
 
 ```json
-{ "input": "[README.md#A1B2]\nSWAP 10.=10:\n+new line" }
+{ "intent": "Update README instructions", "input": "[README.md#A1B2]\nSWAP 10.=10:\n+new line" }
 ```
 
 Rules:

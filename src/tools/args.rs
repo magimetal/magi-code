@@ -110,7 +110,6 @@ impl ListFilesArgs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct BashArgs {
-    pub(crate) intent: String,
     pub(crate) command: Option<String>,
     pub(crate) cmd: Option<String>,
     pub(crate) timeout: Option<u64>,
@@ -122,9 +121,6 @@ impl BashArgs {
     }
 
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
-        if self.intent.trim().is_empty() {
-            anyhow::bail!("intent must not be empty");
-        }
         let command = self
             .effective_command()
             .ok_or_else(|| anyhow::anyhow!("missing command"))?;
@@ -292,7 +288,7 @@ impl AstGrepArgs {
                 .collect::<Vec<_>>();
                 if !invalid_fields.is_empty() {
                     anyhow::bail!(
-                        "invalid search arguments: {}; these fields require operation outline. For search, omit them or set them to null (not empty strings or false). Example: {{\"operation\":\"search\",\"pattern\":\"fn $NAME() {{}}\",\"items\":null,\"view\":null,\"name\":null,\"symbol_type\":null,\"pub_members\":null}}",
+                        "invalid search arguments: {}; these fields require operation outline. For search, omit them or set them to null (not empty strings or false). Example: {{\"intent\":\"Locate function declarations\",\"operation\":\"search\",\"pattern\":\"fn $NAME() {{}}\",\"items\":null,\"view\":null,\"name\":null,\"symbol_type\":null,\"pub_members\":null}}",
                         invalid_fields.join(", ")
                     );
                 }
@@ -307,7 +303,7 @@ impl AstGrepArgs {
                 .collect::<Vec<_>>();
                 if !invalid_fields.is_empty() {
                     anyhow::bail!(
-                        "invalid outline arguments: {}; omit these fields or set them to null (not empty strings or placeholder patterns). Example: {{\"operation\":\"outline\",\"pattern\":null,\"rewrite\":null}}",
+                        "invalid outline arguments: {}; omit these fields or set them to null (not empty strings or placeholder patterns). Example: {{\"intent\":\"Inspect source symbols\",\"operation\":\"outline\",\"pattern\":null,\"rewrite\":null}}",
                         invalid_fields.join(", ")
                     );
                 }

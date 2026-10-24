@@ -679,9 +679,11 @@ fn run_grep_content_observation(
     for _ in 0..iterations {
         let arguments = match path {
             Some(path) => {
-                json!({"patterns": [pattern], "path": path, "limit": limit, "context": context})
+                json!({"intent": "Measure content search performance", "patterns": [pattern], "path": path, "limit": limit, "context": context})
             }
-            None => json!({"patterns": [pattern], "limit": limit, "context": context}),
+            None => {
+                json!({"intent": "Measure content search performance", "patterns": [pattern], "limit": limit, "context": context})
+            }
         };
         let started = Instant::now();
         let result = runtime.dispatch("grep", arguments);

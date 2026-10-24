@@ -14,10 +14,7 @@ fn subagent_tasks(event: &SessionEvent) -> Option<crate::subagents::SubagentsArg
     if event.payload["name"] != "subagents" {
         return None;
     }
-    let args: crate::subagents::SubagentsArgs =
-        serde_json::from_value(event.payload["arguments"].clone()).ok()?;
-    args.validated_concurrency().ok()?;
-    Some(args)
+    crate::subagents::SubagentsArgs::from_recorded_call(event.payload["arguments"].clone())
 }
 
 pub(in crate::local_agent) fn expand_tasks(

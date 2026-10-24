@@ -216,9 +216,7 @@ fn parse_bounded_subagents_args(arguments: &serde_json::Value) -> Option<Subagen
     if serialized.len() > MAX_SUBAGENT_REPLAY_JSON_BYTES {
         return None;
     }
-    let arguments: SubagentsArgs = serde_json::from_slice(&serialized).ok()?;
-    arguments.validated_concurrency().ok()?;
-    Some(arguments)
+    SubagentsArgs::from_recorded_call(arguments.clone())
 }
 
 fn parse_bounded_subagents_output(content: &str) -> Option<SubagentsOutput> {

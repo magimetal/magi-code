@@ -141,8 +141,12 @@ fn run_find_observation(
 
     for index in 0..iterations {
         let arguments = match path {
-            Some(path) => json!({"query": query, "kind": kind, "path": path, "limit": limit}),
-            None => json!({"query": query, "kind": kind, "limit": limit}),
+            Some(path) => {
+                json!({"intent": "Measure path search performance", "query": query, "kind": kind, "path": path, "limit": limit})
+            }
+            None => {
+                json!({"intent": "Measure path search performance", "query": query, "kind": kind, "limit": limit})
+            }
         };
         let started = Instant::now();
         let result = runtime.dispatch("find", arguments);
@@ -372,7 +376,7 @@ fn run_cwd_churn_scenario(
         let started = Instant::now();
         let result = cwd_runtime.dispatch(
             "find",
-            json!({"query": query, "kind": "files", "limit": cfg.limit}),
+            json!({"intent": "Measure path search after changing directories", "query": query, "kind": "files", "limit": cfg.limit}),
         );
         elapsed.push(started.elapsed());
         if !result.success {

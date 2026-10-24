@@ -33,11 +33,11 @@ Compact-hidden tools remain available inside Code Mode unless disabled in `code_
 
 ## JavaScript and tool discovery
 
-Call `code_mode` with `code`, containing a synchronous function body, and optional `intent`, a short nonblank description shown on its transcript card. Use an explicit `return`:
+Call `code_mode` with `code`, containing a synchronous function body, and required `intent`, a short nonblank explanation of the batch's purpose. Each built-in or MCP `tools.call` also requires its own nonblank `intent` in its arguments; the outer intent does not supply it. MCP calls use `{intent, arguments}`, with server inputs inside `arguments`; client-registered tools retain their own schemas. Discovery and budget SDK methods do not take intent. Use an explicit `return`:
 
 ```javascript
 const description = tools.describe("find");
-const result = tools.call("find", {query: "Cargo.toml", limit: 20});
+const result = tools.call("find", {intent: "Locate the Cargo manifest", query: "Cargo.toml", limit: 20});
 if (!result.success) return result;
 return {
   files: result.content.files,
@@ -73,7 +73,7 @@ Check before starting another work unit and reserve calls for saving progress:
 ```javascript
 let next = 0;
 while (next < paths.length && tools.budget().inner_calls.remaining > 1) {
-  const result = tools.call("read", {paths: [paths[next]]});
+  const result = tools.call("read", {intent: "Read the next source file", paths: [paths[next]]});
   if (!result.success) return {next, error: result.error};
   // Process result before advancing progress.
   next++;

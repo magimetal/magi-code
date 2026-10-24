@@ -15,14 +15,26 @@ pub(crate) fn provider_tool_definition(qualified: &QualifiedMcpToolName, tool: &
         "type": "function",
         "name": name,
         "description": description,
-        "parameters": object_schema_or_default(&tool.input_schema),
+        "parameters": crate::tools::contract::with_required_intent(json!({
+            "type": "object",
+            "properties": {"arguments": object_schema_or_default(&tool.input_schema, name)},
+            "required": ["arguments"],
+            "additionalProperties": false
+        })),
     })
 }
-fn object_schema_or_default(schema: &Value) -> Value {
+fn object_schema_or_default(schema: &Value, name: &str) -> Value {
     if schema.as_object().and_then(|object| object.get("type"))
         == Some(&Value::String("object".to_string()))
     {
-        schema.clone()
+        let mut schema = schema.clone();
+        // Keep local references rooted in the server schema when embedding it.
+        schema
+            .as_object_mut()
+            .expect("object schema")
+            .entry("$id")
+            .or_insert_with(|| json!(format!("urn:magi-code:mcp:{name}")));
+        schema
     } else {
         default_schema()
     }

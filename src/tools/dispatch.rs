@@ -99,7 +99,7 @@ impl ToolRuntime {
     fn dispatch_inner(
         &self,
         name: &str,
-        arguments: Value,
+        mut arguments: Value,
         context: ToolDispatchContext,
     ) -> anyhow::Result<ToolDispatchOutcome> {
         context.cancellation.check()?;
@@ -108,11 +108,11 @@ impl ToolRuntime {
                 "Scope limitation: inspection task cannot invoke '{name}'. Return partial findings or request a separately authorized execution task; do not retry through another tool."
             );
         }
+        anyhow::ensure!(
+            !self.is_tool_disabled(name),
+            "tool disabled for this session: {name}"
+        );
         if name.starts_with(super::client::PREFIX) {
-            anyhow::ensure!(
-                !self.is_tool_disabled(name),
-                "tool disabled for this session: {name}"
-            );
             let run = self
                 .client_tools
                 .as_ref()
@@ -126,20 +126,24 @@ impl ToolRuntime {
                 )
                 .map(ToolDispatchOutcome::result_only);
         }
-        let explicit_path = explicit_path_for_dispatch(name, &arguments);
+        let tool = ToolCapability::from_dispatch_name(name);
+        anyhow::ensure!(
+            tool.is_some() || name.starts_with(MCP_TOOL_PREFIX),
+            "unknown tool '{name}'"
+        );
+        super::contract::validate_intent(&arguments)?;
         if name.starts_with(MCP_TOOL_PREFIX) {
-            if self.is_tool_disabled(name) {
-                anyhow::bail!("tool disabled for this session: {name}");
-            }
             return self
                 .dispatch_mcp(name, arguments, &context)
                 .map(ToolDispatchOutcome::result_only);
         }
-        let tool = ToolCapability::from_dispatch_name(name)
-            .ok_or_else(|| anyhow::anyhow!("unknown tool '{name}'"))?;
-        if self.is_tool_disabled(tool.canonical_name()) {
-            anyhow::bail!("tool disabled for this session: {name}");
-        }
+        let tool = tool.expect("non-MCP dispatch resolves to a built-in tool");
+        let explicit_path = explicit_path_for_dispatch(name, &arguments);
+        // Keep call metadata in history/hooks, not in tool-specific argument payloads.
+        arguments
+            .as_object_mut()
+            .expect("validated intent belongs to an argument object")
+            .remove(super::contract::arg_key::INTENT);
         let result = match tool {
             ToolCapability::Read => self.read(
                 serde_json::from_value::<ReadArgs>(arguments)?.validate()?,
@@ -389,10 +393,21 @@ impl ToolRuntime {
     fn dispatch_mcp(
         &self,
         name: &str,
-        arguments: Value,
+        mut arguments: Value,
         context: &ToolDispatchContext,
     ) -> anyhow::Result<ToolResult> {
         context.cancellation.check()?;
+        anyhow::ensure!(
+            arguments.as_object().is_some_and(|args| args
+                .keys()
+                .all(|key| matches!(key.as_str(), "intent" | "arguments"))),
+            "MCP calls accept only intent and arguments"
+        );
+        let arguments = arguments
+            .get_mut("arguments")
+            .filter(|value| value.is_object())
+            .map(Value::take)
+            .ok_or_else(|| anyhow::anyhow!("MCP calls require an arguments object"))?;
         let resolved_call = {
             let manager = self
                 .mcp

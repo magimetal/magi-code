@@ -277,7 +277,7 @@ fn profile_cpu_discover_skills() {
     let first_read_started = Instant::now();
     let first_read = runtime.dispatch(
         "read",
-        json!({"path": format!("skill://{}", fixture.first_read_skill)}),
+        json!({"intent": "Measure first skill read performance", "path": format!("skill://{}", fixture.first_read_skill)}),
     );
     let first_read_elapsed = first_read_started.elapsed();
     assert!(first_read.success, "{}", first_read.content);

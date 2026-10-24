@@ -151,13 +151,13 @@ impl ToolCapability {
                 "**Tool Name**: `ast_grep`\nSearch source code by AST structure (operation search, the default), or inspect symbols before reading source (operation outline). Search, read-only rewrite previews, and outline are embedded; no CLI installation is needed. Search requires a nonempty pattern; omit outline-only fields or set them to null. For outline, omit pattern/rewrite or set both to null, never empty strings or placeholder patterns. Unused optional fields may be omitted or null. Outline defaults to items structure and view digest (including internal symbols), and returns bounded complete top-level entries with direct members and 1-based ranges. Narrow outline with name regex, symbol_type, items, view, and pub_members. Check partial/truncated metadata; files over byte/tree budgets are skipped. Deadlines are cooperative between bounded library calls. Project configs and custom extractors are disabled. Use grep for literal text, including comments and string contents."
             }
             Self::MagiControl => {
-                "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. Use `context_usage` to inspect current context-window use; pass only `action` for this action. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. For `compact` only, optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
+                "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. Use `context_usage` to inspect current context-window use; pass `action` and required `intent` for this action. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. For `compact` only, optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
             }
         }
     }
 
     fn parameters_json(self) -> Value {
-        match self {
+        let parameters = match self {
             Self::Read => json!({
                 "type": "object",
                 "properties": {
@@ -190,11 +190,6 @@ impl ToolCapability {
             Self::Bash => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::INTENT): {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "Required nonblank, concise explanation of why this command is being run. Shown to the user on the bash transcript card."
-                    },
                     (arg_key::COMMAND): {
                         "type": "string",
                         "minLength": 1,
@@ -202,7 +197,7 @@ impl ToolCapability {
                     },
                     (arg_key::TIMEOUT): {"type": "integer", "minimum": 1, "maximum": BASH_MAX_TIMEOUT_SECS, "description": format!("Timeout in seconds; defaults to {BASH_DEFAULT_TIMEOUT_SECS}. Use a shorter timeout only when needed.")}
                 },
-                "required": [arg_key::COMMAND, arg_key::INTENT],
+                "required": [arg_key::COMMAND],
                 "additionalProperties": false,
                 "x-stdoutMaxBytes": BASH_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": BASH_STDERR_MAX_BYTES,
@@ -377,7 +372,8 @@ impl ToolCapability {
                 "required": [arg_key::ACTION],
                 "additionalProperties": false
             }),
-        }
+        };
+        super::contract::with_required_intent(parameters)
     }
 
     pub(crate) fn provider_definition_json(self) -> Value {

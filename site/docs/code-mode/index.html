@@ -31,9 +31,9 @@
 <ul><li>Disabled: existing provider tool inventory.</li><li>Enabled, full: existing inventory plus <code>code_mode</code>.</li><li>Enabled, compact: enabled <code>read</code>, <code>hash_edit</code>, <code>bash</code>, <code>grep</code>, <code>view_image</code>, <code>subagents</code>, <code>web</code>, <code>magi_control</code>, registered <a href="/docs/local-agent-client-tools/">client-provided tools</a>, plus <code>code_mode</code>.</li></ul>
 <p>Compact-hidden tools remain available inside Code Mode unless disabled in <code>code_mode.disabled</code>. Inspection restrictions, profile restrictions, capability ceilings, and MCP approvals still apply on both surfaces. Inspection-only agents never receive <code>code_mode</code>, even when inherited settings enable it. <code>magi_control</code> stays direct-only; recursive <code>code_mode</code> calls are unavailable. Claude CLI uses this same inventory through its inventory-only MCP relay. Execution happens in the Magi-Code host, never in that relay.</p>
 <h2 id="javascript-and-tool-discovery"><a href="#javascript-and-tool-discovery" aria-label="Link to this section">JavaScript and tool discovery</a></h2>
-<p>Call <code>code_mode</code> with <code>code</code>, containing a synchronous function body, and optional <code>intent</code>, a short nonblank description shown on its transcript card. Use an explicit <code>return</code>:</p>
+<p>Call <code>code_mode</code> with <code>code</code>, containing a synchronous function body, and required <code>intent</code>, a short nonblank explanation of the batch's purpose. Each built-in or MCP <code>tools.call</code> also requires its own nonblank <code>intent</code> in its arguments; the outer intent does not supply it. MCP calls use <code>{intent, arguments}</code>, with server inputs inside <code>arguments</code>; client-registered tools retain their own schemas. Discovery and budget SDK methods do not take intent. Use an explicit <code>return</code>:</p>
 <pre tabindex="0"><code class="language-javascript">const description = tools.describe(&quot;find&quot;);
-const result = tools.call(&quot;find&quot;, {query: &quot;Cargo.toml&quot;, limit: 20});
+const result = tools.call(&quot;find&quot;, {intent: &quot;Locate the Cargo manifest&quot;, query: &quot;Cargo.toml&quot;, limit: 20});
 if (!result.success) return result;
 return {
   files: result.content.files,
@@ -51,7 +51,7 @@ return {
 <p>Check before starting another work unit and reserve calls for saving progress:</p>
 <pre tabindex="0"><code class="language-javascript">let next = 0;
 while (next &lt; paths.length &amp;&amp; tools.budget().inner_calls.remaining &gt; 1) {
-  const result = tools.call(&quot;read&quot;, {paths: [paths[next]]});
+  const result = tools.call(&quot;read&quot;, {intent: &quot;Read the next source file&quot;, paths: [paths[next]]});
   if (!result.success) return {next, error: result.error};
   // Process result before advancing progress.
   next++;

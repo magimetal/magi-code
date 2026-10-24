@@ -6,6 +6,8 @@ Ask the assistant to delegate independent tasks with the `subagents` tool. Each 
 
 ## Define independent tasks
 
+The `subagents` call requires a top-level nonblank `intent` explaining the batch. Each entry in `tasks` separately requires its own `intent` objective, described below.
+
 | Field or limit | Rule |
 | --- | --- |
 | `intent` | Required nonblank objective. |
@@ -27,7 +29,7 @@ At the depth limit, child schemas omit `subagents` and dispatch rejects direct r
 Select `mode: "inspect"` explicitly. A prose instruction such as "do not edit" does not enforce permissions:
 
 ```json
-{"tasks":[{"intent":"Investigate the settings flow and report findings without changes","mode":"inspect"}]}
+{"intent":"Delegate read-only settings investigation","tasks":[{"intent":"Investigate the settings flow and report findings without changes","mode":"inspect"}]}
 ```
 
 Inspection permits local-file/skill `read`, `find`, `list_files`, `grep`, and read-only `ast_grep`. It denies network tools, MCP tools, edits, shell commands, builds, Code Mode, and nested delegation. Calls remain denied even if a provider requests a tool absent from its schema. Inherited and profile restrictions still apply.

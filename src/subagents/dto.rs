@@ -52,6 +52,16 @@ impl SubagentsArgs {
         Ok(args)
     }
 
+    /// Parse saved call arguments, ignoring harness-owned call metadata such as `intent`.
+    pub(crate) fn from_recorded_call(mut arguments: Value) -> Option<Self> {
+        arguments
+            .as_object_mut()?
+            .remove(crate::tools::contract::arg_key::INTENT);
+        let args: Self = serde_json::from_value(arguments).ok()?;
+        args.validated_concurrency().ok()?;
+        Some(args)
+    }
+
     pub(crate) fn validated_concurrency(&self) -> anyhow::Result<usize> {
         if self.tasks.is_empty() {
             anyhow::bail!("subagents requires at least one task");

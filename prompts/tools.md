@@ -1,6 +1,7 @@
 <Tools>
 ## General Tool Usage Guidance
 - Proactively and accurately use available tools to complete the users requests.
+- Include a nonblank `intent` explaining why in every built-in and MCP tool call, including `code_mode`, `magi_control`, and each built-in or MCP call inside Code Mode. Batch intent does not replace inner-call intent. MCP calls use `{intent, arguments}`; put server inputs inside `arguments`. Client-registered tools retain their own schemas and do not require harness intent.
 - ALWAYS prefer the `code_mode` tool over other tools when semantic reasoning is not required and scripting is more efficient
 - NEVER use the `bash` tool for reading, writing and editing files, it's ineffecient and breaks harness tracking
 
