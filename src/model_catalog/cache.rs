@@ -4,7 +4,8 @@ use super::{
 };
 use crate::{
     config::{CustomProviderConfig, McPaths, read_settings},
-    http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_file_to_string},
+    http_body::DEFAULT_BOUNDED_BODY_MAX_BYTES,
+    persistence::{open_regular_file, read_regular_file_bounded},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -118,8 +119,9 @@ pub(super) fn read_catalog_cache_with_fingerprint(
     expected_fingerprint: &CatalogCacheFingerprint,
 ) -> Option<CachedCatalog> {
     let path = catalog_cache_path(paths, provider)?;
-    let text = read_bounded_file_to_string(path, DEFAULT_BOUNDED_BODY_MAX_BYTES)?;
-    let cache: CachedCatalog = serde_json::from_str(&text).ok()?;
+    let file = open_regular_file(&path, false).ok()?;
+    let bytes = read_regular_file_bounded(&file, DEFAULT_BOUNDED_BODY_MAX_BYTES).ok()?;
+    let cache: CachedCatalog = serde_json::from_slice(&bytes).ok()?;
     validate_catalog_cache(cache, provider, expected_fingerprint)
 }
 
