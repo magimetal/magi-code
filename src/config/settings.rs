@@ -13,36 +13,27 @@ mod tools;
 mod validation;
 mod wire;
 
+pub(crate) use agent::SideAgentSettings;
 pub(crate) use agent::{AutoCompactionLimit, DEFAULT_TUI_SUBAGENT_CARD_ROWS};
-pub use agent::{
-    AutoCompactionSettings, CompactionSettings, HerdrSettings, InstructionsSettings,
-    IntegrationsSettings, ModelsSettings, SessionTitleSettings, SkillsSettings, SubagentsSettings,
-    TuiSettings,
-};
+pub(crate) use agent::{AutoCompactionSettings, CompactionSettings, HerdrSettings};
 pub(crate) use agent::{HeaderPanel, PanelLayoutSettings};
-pub use agent::{SideAgentSettings, SummarizerSettings};
-pub use core::{
+pub(crate) use core::{
     AnthropicCacheTtl, BashProtectionFailurePolicy, BashProtectionLevel, BashProtectionSettings,
     CompactionTimingSettings, CompletionVerificationFailurePolicy, CompletionVerificationSettings,
-    FastSettings, HumanizeProtectionFailurePolicy, HumanizeProtectionSettings, JevSettings,
-    OpenAiCodexSettings, OpenAiResponsesSettings, PromptInjectionFailurePolicy,
-    PromptInjectionProtectionLevel, PromptInjectionProtectionSettings, Settings,
-    SkillSuggestionSettings, TextVerbosity,
+    FastSettings, HumanizeProtectionSettings, PromptInjectionFailurePolicy,
+    PromptInjectionProtectionSettings, Settings, SkillSuggestionSettings, TextVerbosity,
 };
 pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
 pub(crate) use editor::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
-pub use providers::{ProviderStreamSettings, SelectedModelSettings};
-pub use psm::ProgressiveSessionMaintenanceSettings;
 pub(crate) use services::DEFAULT_MCP_TIMEOUT_SECONDS;
-pub use services::{
-    LspServerConfig, LspServersSettings, LspSettings, McpHttpServerConfig, McpOAuthConfig,
-    McpServerConfig, McpServersSettings, McpStdioServerConfig,
+pub(crate) use services::{
+    LspServerConfig, LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
+    McpServersSettings, McpStdioServerConfig,
 };
-pub use tools::{
+pub(crate) use tools::{
     AstGrepToolSettings, BashToolSettings, CodeModeToolSettings, FindToolSettings,
-    GrepToolSettings, HashEditToolSettings, ListFilesToolSettings, ReadToolSettings,
-    SubagentsToolSettings, ToolSettings, ViewImageToolSettings, ViewImageVisionModelSettings,
-    WriteToolSettings,
+    GrepToolSettings, HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, ToolSettings,
+    ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use tools::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 

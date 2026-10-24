@@ -8,7 +8,7 @@ Effective settings and storage paths; provider credentials belong to `../auth/`.
 | --- | --- |
 | Effective settings data/defaults | `../config.rs`; runtime auth/selection: `../auth/runtime.rs` |
 | Home/project paths and scoped JSON | `paths.rs`, `settings_storage.rs` |
-| Private settings modules/public reexports | `settings.rs` |
+| Private settings modules/crate-private reexports | `settings.rs` |
 | Models/defaults/validation/wire shape | `settings/{core,agent,providers,services,tools,psm,validation,wire}.rs` |
 | Unknown-field-preserving writes and editor batches | `settings/{mutations,persistence,json,editor}.rs` |
 | MCP definitions and approvals | `settings/mcp.rs` |
