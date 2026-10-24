@@ -443,6 +443,30 @@ fn extract_child_references(
     warnings: &mut WarningCollector,
     graph_nodes: &mut usize,
 ) {
+    // Durable child edges survive truncated or interrupted subagent result bodies.
+    if event["event_type"] == "subagent_session" {
+        let Some(id) = event["payload"]["session_id"].as_str() else {
+            warnings.push("skipped child session reference without session_id");
+            return;
+        };
+        let Ok(session_id) = validate_session_id(id.to_owned()) else {
+            warnings.push("skipped child session reference with invalid session_id");
+            return;
+        };
+        if children.insert(session_id.clone()) {
+            *graph_nodes = graph_nodes.saturating_add(1);
+            if *graph_nodes > SESSION_EXPORT_MAX_MEMBERS {
+                children.remove(&session_id);
+                return;
+            }
+            relationships.insert(ExportRelationship {
+                relationship_type: "child_session",
+                parent_session_id: parent_session_id.to_owned(),
+                child_session_id: session_id,
+            });
+        }
+        return;
+    }
     if !matches!(
         event.get("event_type").and_then(Value::as_str),
         Some("tool_result" | "code_mode_tool_result")
@@ -454,6 +478,9 @@ fn extract_child_references(
     };
     if result.get("tool_name").and_then(Value::as_str) != Some("subagents") {
         return;
+    }
+    if result["content_preview"]["truncated"] == true {
+        return; // New runs publish child edges before execution; never parse partial JSON.
     }
     let Some(content) = result.get("content").and_then(Value::as_str) else {
         return;
@@ -477,6 +504,9 @@ fn extract_child_references(
             .join(format!("{session_id}.jsonl"));
         if path != expected {
             warnings.push("skipped child session reference with unexpected session_path");
+            continue;
+        }
+        if children.contains(&session_id) {
             continue;
         }
         *graph_nodes = graph_nodes.saturating_add(1);

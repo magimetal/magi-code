@@ -7,6 +7,7 @@ use crate::{
     },
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::path::Path;
 
 pub(super) struct SessionPersistence<'a> {
@@ -294,6 +295,9 @@ impl<'a> SessionPersistence<'a> {
                 self.code_mode_audit.borrow_mut().observe(kind, &payload);
             }
             if let Some(session) = self.session {
+                if observed_result {
+                    select_inner_result_preview(&mut payload);
+                }
                 let event = crate::sessions::SessionEvent::new_kind(
                     kind,
                     session.id().to_owned(),
@@ -361,6 +365,28 @@ impl<'a> SessionPersistence<'a> {
         }
         record_session_event(self.session, self.cwd, kind, payload).map(|_| ())
     }
+}
+
+fn select_inner_result_preview(payload: &mut Value) {
+    let Some(content) = payload["result"]["content"].as_str() else {
+        return;
+    };
+    // Redact before cutting: a boundary can split a secret's delimiters.
+    // Hash the safe body, never retain a fingerprint of unredacted credentials.
+    let mut preview = crate::output::sanitize_display_text(content);
+    let original_bytes = preview.len();
+    let sha256 = crate::support::hex::lower_hex(Sha256::digest(preview.as_bytes()));
+    let mut end = crate::code_mode::limits::MAX_INNER_RESULT_PREVIEW_BYTES.min(original_bytes);
+    while !preview.is_char_boundary(end) {
+        end -= 1;
+    }
+    preview.truncate(end);
+    payload["result"]["content"] = Value::String(preview);
+    payload["result"]["content_preview"] = serde_json::json!({
+        "original_bytes": original_bytes,
+        "sha256": sha256,
+        "truncated": end < original_bytes,
+    });
 }
 
 pub(super) fn emit_replay_diagnostics(

@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Store Code Mode inner results as redacted 16 KiB previews with full safe-body byte counts and SHA-256 digests. Preserve execution evidence and provider output; mark truncated history cards and retain child-session exports.
 - Contain profiling helpers in owning child modules, remove redundant test-only exports and derived fields, and document retained measurement-only instrumentation without changing release behavior.
 - **Breaking Rust API change:** expose only `magi_code::run_from_env()` and `magi_code::run_from_env_with_exit_code()`. Make `config`, `context`, `sessions`, `ChatMessage`, `MessageRole`, `Usage` and `ThinkingLevel` internal. CLI behavior and settings/session file formats are unchanged. Ship this in a breaking release (at least 0.100.0, not a 0.99.x patch) and include the API removals in its release notes.
 - Move selection-aware transcript projection under transcript cards, preserving rendering and copy behavior.

@@ -113,13 +113,16 @@ pub(crate) fn tool_activity_detail(
         metadata["code_mode_response_token_estimate"] =
             serde_json::json!(crate::context::estimate_text_tokens(&response));
     }
-    let output = if control {
+    let mut output = if control {
         crate::output::control::summary(&call.arguments, &metadata, status)
     } else if read && !result.success {
         sanitize_read_target(&result.content)
     } else {
         sanitize_detail_output(&result.content)
     };
+    if result.metadata["content_preview"]["truncated"] == true {
+        output.insert_str(0, "[preview truncated]\n");
+    }
     let mut detail = ToolActivityDetail {
         tool_name: Arc::from(sanitize_display_text(&call.name)),
         label: Arc::from(if control {
