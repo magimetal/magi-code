@@ -2,7 +2,10 @@ use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
     providers::{
         HttpRequest, HttpTransport, ProviderEvent,
-        error::{ProviderError, provider_stream_trace_from_error, retryable_provider_error},
+        error::{
+            ProviderError, ToolArgumentWhitespaceRunaway, provider_stream_trace_from_error,
+            retryable_provider_error,
+        },
         transport::provider_stream_deadline_after,
     },
 };
@@ -281,6 +284,15 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
         },
     );
     if let Err(error) = stream_result {
+        // A parser can reject the first chunk before returning its progress flags.
+        // The detector itself proves partial tool arguments, never a safe transport retry.
+        if error
+            .downcast_ref::<ToolArgumentWhitespaceRunaway>()
+            .is_some()
+        {
+            made_semantic_progress = true;
+            unsafe_recovery_progress = true;
+        }
         let error =
             incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
         attempt_events.discard();
@@ -490,7 +502,7 @@ fn incomplete_stream_error(
     if let Some(trace) = stream_trace {
         wrapped = wrapped.with_stream_trace(trace);
     }
-    wrapped.into()
+    error.context(wrapped)
 }
 
 fn contains_actionable_provider_error(error: &anyhow::Error) -> bool {

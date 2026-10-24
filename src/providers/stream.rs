@@ -13,6 +13,9 @@ mod chat_completions;
 mod inline_tools;
 mod openai_responses;
 mod reasoning;
+pub(super) mod tool_arguments;
+
+use tool_arguments::ToolArgumentWhitespaceState;
 
 use chat_completions::chat_finish_reason;
 use inline_tools::normalize_extra_quoted_tool_arguments;
@@ -154,6 +157,7 @@ struct PendingToolCall {
     call_id: Option<String>,
     name: Option<String>,
     arguments_text: String,
+    argument_whitespace: ToolArgumentWhitespaceState,
     emitted: bool,
     provider_index: Option<u64>,
     first_seen_sequence: u64,
@@ -507,8 +511,13 @@ impl StreamParser {
             ))
             .into());
         }
+        let semantic_progress = pending.argument_whitespace.observe(
+            delta,
+            pending.arguments_text.len(),
+            pending.name.as_deref(),
+        )?;
         pending.arguments_text.push_str(delta);
-        Ok(true)
+        Ok(semantic_progress)
     }
 
     fn set_tool_arguments_text(
@@ -524,8 +533,12 @@ impl StreamParser {
         if pending.arguments_text == arguments_text {
             return Ok(false);
         }
+        let mut argument_whitespace = ToolArgumentWhitespaceState::default();
+        let semantic_progress =
+            argument_whitespace.observe(&arguments_text, 0, pending.name.as_deref())?;
         pending.arguments_text = arguments_text;
-        Ok(true)
+        pending.argument_whitespace = argument_whitespace;
+        Ok(semantic_progress)
     }
     pub(crate) fn response_model(&self) -> Option<String> {
         self.response_model.clone()
@@ -560,17 +573,8 @@ fn merge_pending_tool_call(
     if !source.arguments_text.is_empty() {
         let target_arguments = std::mem::take(&mut target.arguments_text);
         target.arguments_text = source.arguments_text;
-        let next_len = target
-            .arguments_text
-            .len()
-            .saturating_add(target_arguments.len());
-        if next_len > MAX_TOOL_ARGUMENT_BYTES {
-            return Err(ProviderError::stream_terminal(format!(
-                "provider tool call arguments exceeded maximum size of {MAX_TOOL_ARGUMENT_BYTES} bytes"
-            ))
-            .into());
-        }
-        target.arguments_text.push_str(&target_arguments);
+        target.argument_whitespace = source.argument_whitespace;
+        StreamParser::push_tool_arguments_delta(target, &target_arguments)?;
     }
     target.emitted |= source.emitted;
     target.provider_index = target.provider_index.or(source.provider_index);
