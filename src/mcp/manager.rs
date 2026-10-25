@@ -1,10 +1,10 @@
 use crate::{
     cancellation::AgentCancellation,
     config::{McpServerConfig, McpServersSettings, validate_mcp_server_name},
-    mcp::tool_schema::provider_tool_definition,
     mcp::{CallToolResult, McpClient, McpError, McpResult, QualifiedMcpToolName, Tool},
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 #[derive(Debug)]
@@ -18,6 +18,10 @@ pub(crate) struct McpManager {
 #[derive(Debug)]
 pub(crate) struct McpServerHandle {
     client: Arc<McpClient>,
+    name: String,
+    tools_digest: [u8; 32],
+    retry_refresh: bool,
+    refreshing: bool,
     pub(crate) tools: Vec<Tool>,
 }
 
@@ -41,6 +45,7 @@ impl ResolvedMcpToolCall {
 #[derive(Debug, Clone)]
 pub(crate) enum McpServerStatus {
     Connected { tool_count: usize },
+    RefreshFailed { tool_count: usize },
     Failed { error: String, phase: String },
 }
 
@@ -71,6 +76,10 @@ impl McpManager {
                         Ok(routes) => {
                             manager.servers.push(McpServerHandle {
                                 client: Arc::new(client),
+                                name: server_name.clone(),
+                                tools_digest: tools_digest(&tools),
+                                retry_refresh: false,
+                                refreshing: false,
                                 tools,
                             });
                             manager.routes.extend(routes);
@@ -148,6 +157,10 @@ impl McpManager {
             };
             manager.servers.push(McpServerHandle {
                 client: Arc::new(client),
+                name: server_name.clone(),
+                tools_digest: tools_digest(&tools),
+                retry_refresh: false,
+                refreshing: false,
                 tools,
             });
             manager.routes.extend(routes);
@@ -215,7 +228,12 @@ impl McpManager {
         let mut routes = HashMap::new();
         for tool in tools {
             let qualified = QualifiedMcpToolName::new(server_name, &tool.name)?;
-            if self.routes.contains_key(&qualified) || routes.contains_key(&qualified) {
+            if self
+                .routes
+                .get(&qualified)
+                .is_some_and(|(index, _)| *index != server_index)
+                || routes.contains_key(&qualified)
+            {
                 return Err(McpError::Config(format!(
                     "duplicate MCP tool route '{qualified}'"
                 )));
@@ -238,6 +256,81 @@ impl McpManager {
                 phase: phase.into(),
             },
         );
+    }
+
+    /// Runs only at a new user-turn boundary. Network work never holds the manager lock.
+    pub(crate) fn refresh_stale_servers(
+        shared: &Arc<std::sync::Mutex<Self>>,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<()> {
+        let server_count = shared
+            .lock()
+            .map_err(|_| anyhow::anyhow!("MCP manager lock poisoned"))?
+            .servers
+            .len();
+        for index in 0..server_count {
+            cancellation.check()?;
+            let job = {
+                let mut manager = shared
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("MCP manager lock poisoned"))?;
+                if manager.shutting_down {
+                    return Ok(());
+                }
+                let server = &mut manager.servers[index];
+                if server.refreshing {
+                    continue;
+                }
+                let notified = server.client.take_tools_stale();
+                if !notified && !server.retry_refresh {
+                    continue;
+                }
+                let retry = !notified && server.retry_refresh;
+                server.retry_refresh = false;
+                server.refreshing = true;
+                (Arc::clone(&server.client), retry)
+            };
+            let result = job.0.list_tools_cancellable(cancellation);
+            let mut manager = shared
+                .lock()
+                .map_err(|_| anyhow::anyhow!("MCP manager lock poisoned"))?;
+            manager.servers[index].refreshing = false;
+            if manager.shutting_down {
+                return Ok(());
+            }
+            let name = manager.servers[index].name.clone();
+            let result = result.and_then(|tools| {
+                let routes = manager.validate_routes(index, &name, &tools)?;
+                Ok((tools, routes))
+            });
+            match result {
+                Ok((tools, routes)) => {
+                    let digest = tools_digest(&tools);
+                    if digest != manager.servers[index].tools_digest {
+                        manager
+                            .routes
+                            .retain(|_, (server_index, _)| *server_index != index);
+                        manager.routes.extend(routes);
+                        manager.servers[index].tools = tools;
+                        manager.servers[index].tools_digest = digest;
+                    }
+                    let tool_count = manager.servers[index].tools.len();
+                    manager
+                        .statuses
+                        .insert(name, McpServerStatus::Connected { tool_count });
+                }
+                Err(_) => {
+                    // Never expose server-controlled error bodies or credentials in refresh status.
+                    manager.servers[index].retry_refresh = !job.1;
+                    let tool_count = manager.servers[index].tools.len();
+                    manager
+                        .statuses
+                        .insert(name, McpServerStatus::RefreshFailed { tool_count });
+                }
+            }
+            cancellation.check()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn resolve(&self, qualified_name: &str) -> Option<(usize, String)> {
@@ -283,20 +376,6 @@ impl McpManager {
         definitions
     }
 
-    pub(crate) fn provider_tool_definitions(&self) -> Vec<Value> {
-        let mut definitions = self
-            .list_tool_definitions()
-            .into_iter()
-            .map(|(qualified, tool)| provider_tool_definition(&qualified, &tool))
-            .collect::<Vec<_>>();
-        definitions.sort_by(|left, right| {
-            left.get("name")
-                .and_then(Value::as_str)
-                .cmp(&right.get("name").and_then(Value::as_str))
-        });
-        definitions
-    }
-
     pub(crate) fn statuses(&self) -> &HashMap<String, McpServerStatus> {
         &self.statuses
     }
@@ -317,6 +396,12 @@ impl Drop for McpManager {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+fn tools_digest(tools: &[Tool]) -> [u8; 32] {
+    let mut sorted = tools.iter().collect::<Vec<_>>();
+    sorted.sort_by(|left, right| left.name.cmp(&right.name));
+    Sha256::digest(serde_json::to_vec(&sorted).expect("MCP tools serialize")).into()
 }
 
 fn bounded_error(mut error: String) -> String {

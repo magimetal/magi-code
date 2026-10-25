@@ -118,6 +118,9 @@ fn prepare_with_codex_auth<'config>(
         .lock()
         .map(|disabled| disabled.clone())
         .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+    if let Some(manager) = &options.mcp {
+        crate::mcp::manager::McpManager::refresh_stale_servers(manager, &cancellation)?;
+    }
     let mut base_tools = ToolRuntime::new_with_full_settings_and_mcp_with_disabled_tools(
         options.cwd,
         config.paths.clone(),

@@ -39,6 +39,8 @@ pub struct ToolRuntime {
     subagents: Option<Arc<super::subagents::SubagentsRunner>>,
     web_cache: Arc<Mutex<WebCache>>,
     mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
+    // Frozen for this run, including child/Code Mode clones. Other turns may refresh the manager.
+    mcp_definitions: Arc<Vec<(crate::mcp::QualifiedMcpToolName, crate::mcp::Tool)>>,
     lsp_manager: Option<Arc<LspManager>>,
     disabled_tools: Arc<Mutex<HashSet<String>>>,
     restricted_tools: HashSet<String>,
@@ -156,6 +158,7 @@ impl ToolRuntime {
             subagents: None,
             web_cache: Arc::new(Mutex::new(WebCache::default())),
             mcp: None,
+            mcp_definitions: Arc::new(Vec::new()),
             disabled_tools,
             restricted_tools: HashSet::new(),
             lsp_manager: None,
@@ -225,6 +228,14 @@ impl ToolRuntime {
                     Some(&paths.root),
                 ),
             )));
+        }
+        if let Some(manager) = &runtime.mcp {
+            runtime.mcp_definitions = Arc::new(
+                manager
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("MCP manager lock poisoned"))?
+                    .list_tool_definitions(),
+            );
         }
         runtime.view_image.custom_providers = custom_providers;
         runtime.paths = Some(paths);
@@ -432,6 +443,7 @@ impl ToolRuntime {
             subagents: None,
             web_cache: Arc::clone(&self.web_cache),
             mcp: self.mcp.clone(),
+            mcp_definitions: Arc::clone(&self.mcp_definitions),
             disabled_tools: Arc::clone(&self.disabled_tools),
             restricted_tools: self.restricted_tools.clone(),
             lsp_manager,
@@ -495,34 +507,24 @@ impl ToolRuntime {
     }
 
     pub(crate) fn dynamic_tool_output_schemas(&self) -> std::collections::HashMap<String, Value> {
-        self.mcp
-            .as_ref()
-            .and_then(|manager| manager.lock().ok())
-            .map(|manager| {
-                manager
-                    .list_tool_definitions()
-                    .into_iter()
-                    .filter_map(|(name, tool)| {
-                        tool.output_schema.map(|schema| (name.to_string(), schema))
-                    })
-                    .collect()
+        self.mcp_definitions
+            .iter()
+            .filter_map(|(name, tool)| {
+                tool.output_schema
+                    .clone()
+                    .map(|schema| (name.to_string(), schema))
             })
-            .unwrap_or_default()
+            .collect()
     }
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
         if self.inspection {
             return Vec::new();
         }
         let mut definitions: Vec<Value> = self
-            .mcp
-            .as_ref()
-            .and_then(|manager| {
-                manager
-                    .lock()
-                    .ok()
-                    .map(|manager| manager.provider_tool_definitions())
-            })
-            .unwrap_or_default();
+            .mcp_definitions
+            .iter()
+            .map(|(name, tool)| crate::mcp::tool_schema::provider_tool_definition(name, tool))
+            .collect();
         if let Some(run) = &self.client_tools {
             definitions.extend(run.registry.definitions());
         }

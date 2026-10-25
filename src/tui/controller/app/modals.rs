@@ -276,7 +276,29 @@ impl MissionControlApp {
                 return;
             }
         };
-        let rows = Self::mcp_rows(&settings);
+        let mut rows = Self::mcp_rows(&settings);
+        if let Some(manager) = &self.mcp
+            && let Ok(manager) = manager.try_lock()
+        {
+            for row in &mut rows {
+                let status = match manager.statuses().get(&row.name) {
+                    Some(crate::mcp::manager::McpServerStatus::Connected { tool_count }) => {
+                        format!("Connected: {tool_count} tools")
+                    }
+                    Some(crate::mcp::manager::McpServerStatus::RefreshFailed { tool_count }) => {
+                        format!("Tool snapshot stale: refresh failed; keeping {tool_count} tools")
+                    }
+                    Some(crate::mcp::manager::McpServerStatus::Failed { phase, error }) => {
+                        format!("Failed during {phase}: {error}")
+                    }
+                    None => continue,
+                };
+                row.definition_display.push_str(&format!(
+                    "\n{}",
+                    crate::output::sanitize_display_text(&status)
+                ));
+            }
+        }
         ui_state.open_mcp_modal(rows, mcp_modal_visible_rows(terminal_area));
         ui_state.status = "showing MCP servers".to_string();
     }

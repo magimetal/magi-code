@@ -179,6 +179,7 @@ impl LspStdioTransport {
                                 .send(Err(anyhow::anyhow!("LSP protocol error {code}: {message}")));
                         }
                     }
+                    JsonRpcMessage::IgnoredRequest => {}
                     JsonRpcMessage::Notification(notification) => {
                         let _ = notification_sender.try_send(notification);
                     }

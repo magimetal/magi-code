@@ -77,6 +77,8 @@ pub(crate) enum JsonRpcMessage {
     Error(JsonRpcError),
     Notification(JsonRpcNotification),
     Request(JsonRpcRequest),
+    /// A request whose ID cannot be safely echoed.
+    IgnoredRequest,
 }
 
 impl<'de> Deserialize<'de> for JsonRpcMessage {
@@ -90,19 +92,28 @@ impl<'de> Deserialize<'de> for JsonRpcMessage {
                 "JSON-RPC message missing jsonrpc \"2.0\"",
             ));
         }
+        if value.get("method").is_some()
+            && let Some(id) = value.get("id")
+        {
+            let usable = id.as_i64().is_some() || id.as_str().is_some_and(|id| id.len() <= 256);
+            if !usable {
+                return Ok(JsonRpcMessage::IgnoredRequest);
+            }
+            return serde_json::from_value(value)
+                .map(JsonRpcMessage::Request)
+                .map_err(de::Error::custom);
+        }
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum UntaggedMessage {
             Response(JsonRpcResponse),
             Error(JsonRpcError),
             Notification(JsonRpcNotification),
-            Request(JsonRpcRequest),
         }
         match UntaggedMessage::deserialize(value).map_err(de::Error::custom)? {
             UntaggedMessage::Response(message) => Ok(JsonRpcMessage::Response(message)),
             UntaggedMessage::Error(message) => Ok(JsonRpcMessage::Error(message)),
             UntaggedMessage::Notification(message) => Ok(JsonRpcMessage::Notification(message)),
-            UntaggedMessage::Request(message) => Ok(JsonRpcMessage::Request(message)),
         }
     }
 }
