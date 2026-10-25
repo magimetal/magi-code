@@ -33,6 +33,7 @@ pub enum ToolCapability {
     Read,
     ViewImage,
     Bash,
+    BashJob,
     HashEdit,
     Write,
     Grep,
@@ -44,12 +45,13 @@ pub enum ToolCapability {
     MagiControl,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 12] = MVP_TOOL_CAPABILITIES;
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 13] = MVP_TOOL_CAPABILITIES;
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 12] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
+    ToolCapability::BashJob,
     ToolCapability::HashEdit,
     ToolCapability::Write,
     ToolCapability::Grep,
@@ -87,6 +89,7 @@ impl ToolCapability {
             Self::Read => tool_name::READ,
             Self::ViewImage => tool_name::VIEW_IMAGE,
             Self::Bash => tool_name::BASH,
+            Self::BashJob => tool_name::BASH_JOB,
             Self::HashEdit => tool_name::HASH_EDIT,
             Self::Write => tool_name::WRITE,
             Self::Grep => tool_name::GREP,
@@ -125,6 +128,9 @@ impl ToolCapability {
             }
             Self::Bash => {
                 "**Tool Name**: `bash`\nRun non-interactive commands from cwd. Unix calls start Bash with pipefail so pipeline failures affect exit status. For HTTP, use this only for explicit/custom methods, headers, bodies, redirect control, binary/downloads, private/local services, or when the user explicitly requests `bash` or `curl`; prefer dedicated tools when available. Never block or rewrite `curl`. Use `hash_edit` for anchored changes to existing files and `write` for new files or complete replacements instead of shell-based editing. Excessive output can terminate the command."
+            }
+            Self::BashJob => {
+                "**Tool Name**: `bash_job`\nManage background bash jobs owned by this session. output reads only new stdout/stderr, optionally waiting up to 30 seconds for output or exit. status reports state, uptime and dropped bytes. stop terminates the process group and returns final output; list shows retained jobs. Turn cancellation only cancels waits. Stop jobs when finished. Jobs end on session switch or runtime exit; old and foreign IDs cannot be used."
             }
             Self::HashEdit => {
                 "**Tool Name**: `hash_edit`\nEdit existing files using current-session hashline tags and displayed anchors. Read targets without `:raw` first; use `write` for new files."
@@ -195,13 +201,24 @@ impl ToolCapability {
                         "minLength": 1,
                         "description": "Shell command to run."
                     },
-                    (arg_key::TIMEOUT): {"type": "integer", "minimum": 1, "maximum": BASH_MAX_TIMEOUT_SECS, "description": format!("Timeout in seconds; defaults to {BASH_DEFAULT_TIMEOUT_SECS}. Use a shorter timeout only when needed.")}
+                    "background": {"type": "boolean", "description": "Start a session-owned job and return after a 200 ms startup window (or exit). At most 4 running jobs; 256 KiB ring per stream. No lifetime timeout. Incompatible with timeout. Use bash_job to read output or stop; do not background with &/nohup."},
+                    (arg_key::TIMEOUT): {"type": ["integer", "null"], "minimum": 1, "maximum": BASH_MAX_TIMEOUT_SECS, "description": format!("Timeout in seconds; defaults to {BASH_DEFAULT_TIMEOUT_SECS}. Omit or set null for background jobs. Use a shorter timeout only when needed.")}
                 },
                 "required": [arg_key::COMMAND],
                 "additionalProperties": false,
                 "x-stdoutMaxBytes": BASH_STDOUT_MAX_BYTES,
                 "x-stderrMaxBytes": BASH_STDERR_MAX_BYTES,
                 "x-notSandboxed": true
+            }),
+            Self::BashJob => json!({
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["output", "status", "stop", "list"]},
+                    "job_id": {"type": ["string", "null"], "minLength": 1, "description": "Required except for list; omit or set null for list. Only IDs owned by this session are accepted."},
+                    "wait_seconds": {"type": ["integer", "null"], "minimum": 0, "maximum": 30, "description": "Only for output; omit or set null for other actions. Return early on new output or exit. Cancellation cancels this wait, not the job."}
+                },
+                "required": ["action"],
+                "additionalProperties": false
             }),
             Self::HashEdit => json!({
                 "type": "object",
@@ -396,6 +413,8 @@ fn build_tool_definitions_json(include_subagents: bool, disabled_tools: &HashSet
             .filter(|tool| {
                 (include_subagents || **tool != ToolCapability::Subagents)
                     && !disabled_tools.contains(tool.canonical_name())
+                    && (**tool != ToolCapability::BashJob
+                        || !disabled_tools.contains(tool_name::BASH))
             })
             .map(|tool| tool.provider_definition_json())
             .collect(),

@@ -22,6 +22,7 @@ pub(super) fn project_tool_card(input: &ToolCardInput<'_>) -> CardDraft {
         Some(ToolCapability::HashEdit) => hash_edit::hash_edit_card(input),
         Some(ToolCapability::Read) => read::read_card(input),
         Some(ToolCapability::Bash) if !input.bash_mode_response => bash::bash_card(input),
+        Some(ToolCapability::BashJob) => bash::job_card(input),
         Some(ToolCapability::AstGrep) => ast_grep::ast_grep_card(input),
         Some(ToolCapability::Grep) => grep::grep_card(input),
         Some(ToolCapability::ListFiles) => list_files::list_files_card(input),

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Start bounded session-owned shell jobs with `bash background:true`; read new output, inspect, list, and stop them with `bash_job`. Jobs survive turn cancellation and are cleaned up with their session or subagent.
+
 ### Changed
 
 - Hide detailed Bash, Code Mode, and Read metadata rows in Mission Control tool cards while preserving execution metadata, stored history, provider results, and local-agent card facts.

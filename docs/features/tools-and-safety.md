@@ -7,7 +7,8 @@ Choose a tool below, then check its path, output, and credential limits before u
 | Tool | Contract |
 | --- | --- |
 | `read` | Read local files and skills. Local reads supply tags and line anchors for `hash_edit`. |
-| `bash` | Run non-interactive shell commands with an intent, timeout, and bounded output. Aliases: `shell`, `cmd`. |
+| `bash` | Run non-interactive shell commands or bounded background jobs. Aliases: `shell`, `cmd`. |
+| `bash_job` | Read output, inspect, stop, or list this session's background jobs. |
 | `hash_edit` | Edit existing UTF-8 files using current read tags and visible line anchors. Supports block edits, moves, and deletion. |
 | `write` | Create or replace a UTF-8 file, up to 1 MiB. Creates parent directories and rejects final symlink targets. |
 | `grep` | Search file contents with regex or literal patterns, ranked or raw results, and pagination. |
@@ -38,6 +39,22 @@ All calls in a concurrent run are recorded and shown as started before dispatch.
 
 On Unix, agent shell calls start Bash with `pipefail`: a failed pipeline stage makes the pipeline fail even when its final filter succeeds. This does not enable `errexit` and does not change hook shell defaults. Commands can disable `pipefail` or mask status explicitly, so this is not a sandbox or proof that a build passed. Output truncation and timeouts remain separate from process exit status.
 
+### Background jobs
+
+Use `bash` with `background: true` for dev servers, watchers, and long builds. Do not add `&`, `nohup`, or `setsid`: the shell must stay in its managed process group. `timeout` is invalid with `background: true`; jobs have no lifetime timeout while their owner lives. The call observes up to 200 ms of startup, then returns JSON with `job_id`, `pid` (and Unix `pgid`), `status`, `exit_code`, uptime, stdout/stderr, and truncation metadata. Normal foreground commands keep their timeout and cleanup behavior.
+
+`bash_job` requires `intent` and `action`. Omit inapplicable optional fields or pass `null` (including `timeout` for background Bash calls):
+
+- `output` requires `job_id` and consumes only unread stdout/stderr. Optional `wait_seconds` (0–30) returns early on output or exit. Cancellation ends only the wait.
+- `status` requires `job_id` and reports state, exit code, uptime, and dropped-byte counts without consuming output.
+- `stop` requires `job_id`, terminates the process group, and returns the final bounded output tail plus cleanup warnings. Unread bytes omitted from that tail count as dropped.
+- `list` takes no job ID or wait and lists retained jobs owned by this session.
+
+Each owner permits four running jobs and retains at most sixteen jobs, evicting the oldest finished job when needed. A fifth running job fails with the running IDs. Each stream has a 256 KiB ring; old bytes are dropped and counted. Output calls stay within Bash's stdout/stderr limits and expose `has_more_output`. At most 64 background pipe-reader threads run per process; exhausting that bound fails job setup rather than creating more threads.
+
+Jobs survive turn completion and Esc. Stop them when finished. Session switch, `/new`, application exit, and local-agent connection close stop owned jobs; subagent completion stops its own jobs, inaccessible to its parent. Unix cleanup targets the whole process group. Processes that deliberately escape it are not managed. Non-Unix cleanup kills only the direct child. SIGKILL of magi-code can orphan jobs; startup does not reap them.
+
+Both tools use normal hooks, approvals, redaction, and permissions. Disabling `bash` also denies `bash_job` on that surface, including Code Mode, profiles, and task ceilings; inspection mode denies both. Code Mode jobs belong to the session, not the script. Background file activity is not inferred and never counts as confirmed changed paths. Calls/results are ordinary durable tool records, but live jobs are runtime-only: old, evicted, and foreign IDs return a not-found error rather than being replayed.
 
 ## AST search and outlines
 

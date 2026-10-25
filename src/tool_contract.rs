@@ -157,6 +157,7 @@ pub(crate) mod tool_name {
     pub(crate) const READ: &str = "read";
     pub(crate) const VIEW_IMAGE: &str = "view_image";
     pub(crate) const BASH: &str = "bash";
+    pub(crate) const BASH_JOB: &str = "bash_job";
     pub(crate) const HASH_EDIT: &str = "hash_edit";
     pub(crate) const WRITE: &str = "write";
     pub(crate) const GREP: &str = "grep";

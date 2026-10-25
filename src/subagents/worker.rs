@@ -148,6 +148,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             });
         }
     };
+    let _jobs_cleanup = tools.bash_jobs_cleanup_guard();
     let output_schema = resolve_output_schema_for_task(&task, config);
     let prompt = subagent_prompt(&id, &task, output_schema.as_ref());
     let request_sequence = Arc::new(AtomicU64::new(0));

@@ -141,6 +141,9 @@ impl ToolRuntime {
             ToolCapability::Bash => self
                 .bash_context()
                 .bash(serde_json::from_value(arguments)?, &context.cancellation),
+            ToolCapability::BashJob => {
+                self.bash_job(serde_json::from_value(arguments)?, &context.cancellation)
+            }
             ToolCapability::HashEdit => {
                 let outcome = self.hash_edit_context().hash_edit_outcome(
                     serde_json::from_value::<HashEditArgs>(arguments)?.validate()?,

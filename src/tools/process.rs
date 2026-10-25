@@ -559,3 +559,94 @@ pub(crate) fn combine_cleanup_warning(
     warnings.extend(extra_warnings.iter().map(|warning| (*warning).to_string()));
     (!warnings.is_empty()).then(|| warnings.join("; "))
 }
+
+// A stuck non-Unix reader retains its permit, so repeated jobs cannot create
+// unbounded detached threads. Unix readers are nonblocking and stoppable.
+static JOB_PIPE_READERS: AtomicUsize = AtomicUsize::new(0);
+const MAX_JOB_PIPE_READERS: usize = 64;
+
+struct JobReaderPermit;
+
+impl Drop for JobReaderPermit {
+    fn drop(&mut self) {
+        JOB_PIPE_READERS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn spawn_job_pipe_reader(
+    pipe: impl Read + std::os::fd::AsRawFd + Send + 'static,
+    state: Arc<super::bash_jobs::JobState>,
+    stderr: bool,
+) -> anyhow::Result<PipeReaderHandle> {
+    let fd = pipe.as_raw_fd();
+    set_nonblocking(fd)?;
+    spawn_job_reader(pipe, state, stderr, Some(fd))
+}
+
+#[cfg(not(unix))]
+pub(super) fn spawn_job_pipe_reader(
+    pipe: impl Read + Send + 'static,
+    state: Arc<super::bash_jobs::JobState>,
+    stderr: bool,
+) -> anyhow::Result<PipeReaderHandle> {
+    spawn_job_reader(pipe, state, stderr, None)
+}
+
+fn spawn_job_reader(
+    mut pipe: impl Read + Send + 'static,
+    state: Arc<super::bash_jobs::JobState>,
+    stderr: bool,
+    poll_fd: Option<i32>,
+) -> anyhow::Result<PipeReaderHandle> {
+    JOB_PIPE_READERS
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            (count < MAX_JOB_PIPE_READERS).then_some(count + 1)
+        })
+        .map_err(|_| {
+            anyhow::anyhow!("background pipe reader limit ({MAX_JOB_PIPE_READERS}) reached")
+        })?;
+    let permit = JobReaderPermit;
+    let (sender, receiver) = mpsc::sync_channel(1);
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader_stop = Arc::clone(&stop);
+    let join_handle = thread::Builder::new()
+        .name("bash-job-output".into())
+        .spawn(move || {
+            let _permit = permit;
+            let mut buffer = [0u8; 8192];
+            let mut stopped_before_eof = false;
+            loop {
+                if reader_stop.load(Ordering::Acquire) {
+                    stopped_before_eof = true;
+                    break;
+                }
+                match pipe.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => state.append(stderr, &buffer[..count]),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error)
+                        if poll_fd.is_some() && error.kind() == io::ErrorKind::WouldBlock =>
+                    {
+                        if !wait_for_pipe_retry(&reader_stop, poll_fd) {
+                            stopped_before_eof = true;
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        stopped_before_eof = true;
+                        break;
+                    }
+                }
+            }
+            let _ = sender.send(PipeReadOutput {
+                output: String::new(),
+                stopped_before_eof,
+            });
+        })?;
+    Ok(PipeReaderHandle {
+        receiver,
+        join_handle,
+        stop,
+    })
+}

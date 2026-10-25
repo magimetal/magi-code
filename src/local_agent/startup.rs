@@ -143,6 +143,11 @@ impl RuntimeContext {
             subagent_profile_discovery: Some(self.policy.subagent_profile_discovery.clone()),
             mcp: self.policy.mcp.clone(),
             client_tools,
+            bash_jobs: self
+                .attachment
+                .as_ref()
+                .map(|attachment| attachment.bash_jobs.clone())
+                .unwrap_or_default(),
         }
     }
 }

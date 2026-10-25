@@ -160,6 +160,7 @@ struct PendingSessionSwitch {
     request_id: u64,
     session_id: String,
     generation: u64,
+    new_session: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -578,6 +579,9 @@ impl MissionControlApp {
                         continue;
                     }
                     preserve_critical_tui_events(receiver, &mut self.pending_critical_events);
+                    // The switch worker already reaped jobs; retiring the owner cannot wait on them.
+                    self.state.bash_jobs.shutdown();
+                    self.state.bash_jobs = Default::default();
                     self.state.current_session = Some(loaded.session.clone());
                     self.state.clear_fast_observations();
                     self.session_generation = self.session_generation.saturating_add(1);
@@ -597,11 +601,19 @@ impl MissionControlApp {
                         &self.state.cwd,
                     );
                     ui_state.close_session_picker();
-                    ui_state.status = loaded.status.clone();
+                    ui_state.status = if pending.new_session {
+                        format!("new session: {}", loaded.session.id())
+                    } else {
+                        loaded.status.clone()
+                    };
                     if let Some(reporter) = self.state.herdr_reporter.as_ref() {
                         reporter.report_agent_session_with_source(
                             loaded.session.id(),
-                            crate::herdr::HerdrSessionStartSource::Select,
+                            if pending.new_session {
+                                crate::herdr::HerdrSessionStartSource::New
+                            } else {
+                                crate::herdr::HerdrSessionStartSource::Select
+                            },
                         );
                         reporter.report_title(loaded.latest_title.as_deref());
                     }

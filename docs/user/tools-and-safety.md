@@ -11,6 +11,7 @@ Magi-code uses tools to inspect repositories, edit files, run commands, research
 | `grep`, `ast_grep` | Search text or source structure. |
 | `write`, `hash_edit` | Create, replace, or edit files. |
 | `bash` | Run shell commands. |
+| `bash_job` | Read, inspect, stop, or list background shell jobs. |
 | `view_image` | Inspect a local image with a vision model. |
 | `web` | Search public sources or read a public page. |
 | `subagents` | Delegate independent work. |
@@ -28,6 +29,10 @@ Shell commands appear in Mission Control with an explanation of why they are bei
 ```
 
 Shell guardrails inspect commands and bound execution, but they are not an operating-system sandbox. Magi-code runs with your account's filesystem and process permissions. Use a container or virtual machine for untrusted repositories.
+
+For dev servers, watchers, or long builds, the agent can use `bash` with `background: true` and manage the returned ID through `bash_job`. Up to four jobs run per session, with bounded output buffers. `timeout` cannot accompany a background start. Jobs survive replies and Esc; stop them when finished. `/new`, switching sessions, quitting, or closing a local-agent connection stops them. Subagent jobs end with the subagent. Background file changes are not inferred.
+
+Unix cleanup stops the process group; non-Unix cleanup stops only the direct child. SIGKILL can orphan jobs. See [background job limits and arguments](../features/tools-and-safety.md#background-jobs).
 
 ## Batch tool calls with Code Mode
 

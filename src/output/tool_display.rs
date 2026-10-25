@@ -221,6 +221,9 @@ fn tool_label(call: &ToolCall) -> String {
             .or_else(|| string_arg(&call.arguments, arg_key::CMD))
             .map(|command| format!("{} {command}", call.name))
             .unwrap_or_else(|| call.name.clone()),
+        Some(ToolCapability::BashJob) => string_arg(&call.arguments, "action")
+            .map(|action| format!("bash_job {action}"))
+            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::HashEdit | ToolCapability::Write) => {
             string_arg(&call.arguments, arg_key::PATH)
                 .map(|path| format!("{} {path}", call.name))

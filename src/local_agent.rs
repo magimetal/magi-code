@@ -136,6 +136,7 @@ struct Connection {
     negotiated_capabilities: HashSet<String>,
     sequence: u64,
     client_tools: Option<std::sync::Arc<crate::tools::client::Registry>>,
+    bash_jobs: Option<crate::tools::bash_jobs::BashJobs>,
 }
 
 #[cfg(unix)]
@@ -161,6 +162,7 @@ impl Connection {
             negotiated_capabilities: HashSet::new(),
             sequence: 0,
             client_tools: None,
+            bash_jobs: None,
         })
     }
 
@@ -445,6 +447,10 @@ impl Connection {
             .attachment
             .as_ref()
             .map(|a| a.session.id().to_owned());
+        self.bash_jobs = runtime
+            .attachment
+            .as_ref()
+            .map(|attachment| attachment.bash_jobs.clone());
         self.selection = Some(
             crate::providers::ProviderSelection::from_config_without_auth(
                 runtime.effective_config(),
@@ -581,6 +587,9 @@ impl Connection {
 
     fn begin_shutdown(&mut self) -> Option<Vec<u8>> {
         self.cancel_startup();
+        if let Some(jobs) = &self.bash_jobs {
+            jobs.request_shutdown();
+        }
         if let Some(id) = self.initialize_request_id.take() {
             Some(self.response(Some(&id), Err("startup_cancelled")))
         } else {
@@ -594,6 +603,10 @@ impl Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         self.cancel_startup();
+        // Jobs must be reaped before exit even if provider/MCP teardown detaches.
+        if let Some(jobs) = &self.bash_jobs {
+            jobs.shutdown();
+        }
         if let Some(worker) = self.startup.take() {
             worker.cleanup(
                 self.runtime.take(),

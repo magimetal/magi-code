@@ -63,6 +63,22 @@ pub(super) fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, re
                 meta::CLEANUP_WARNING,
             );
         }
+        Some(ToolCapability::BashJob) => {
+            push_arg_string(lines, "ACTION", &call.arguments, "action");
+            push_arg_string(lines, "JOB_ID", &call.arguments, "job_id");
+            for key in [
+                "status",
+                "pid",
+                "pgid",
+                "exit_code",
+                "uptime_seconds",
+                "stdout_bytes_dropped",
+                "stderr_bytes_dropped",
+                "cleanup_warning",
+            ] {
+                push_meta_value(lines, &key.to_ascii_uppercase(), &result.metadata, key);
+            }
+        }
         Some(ToolCapability::HashEdit) => {
             if let Some(input) = call.arguments.get(arg_key::INPUT).and_then(Value::as_str) {
                 lines.push(format!("{}: {}", label::CONTENT_BYTES, input.len()));

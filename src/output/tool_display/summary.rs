@@ -266,6 +266,11 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 metadata.push(("jev".to_string(), summary));
             }
         }
+        Some(ToolCapability::BashJob) => {
+            for key in ["job_id", "status", "exit_code"] {
+                push_summary_meta(&mut metadata, key, &result.metadata, key);
+            }
+        }
         Some(ToolCapability::HashEdit) => {
             push_summary_meta(
                 &mut metadata,

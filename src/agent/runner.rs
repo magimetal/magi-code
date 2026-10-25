@@ -39,6 +39,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
         Option<crate::subagents::profiles::SubagentProfileDiscovery>,
     pub(crate) mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
     pub(crate) client_tools: Option<Arc<crate::tools::client::ClientToolRun>>,
+    pub(crate) bash_jobs: crate::tools::bash_jobs::BashJobs,
 }
 
 fn reborrow_output_sink<'a>(
@@ -243,7 +244,8 @@ fn run_bash_mode_once_inner(
         options.mcp.clone(),
         disabled_tools,
     )?
-    .with_skills(skills);
+    .with_skills(skills)
+    .with_bash_jobs(options.bash_jobs.clone());
     let hooks = crate::hooks::HookRuntime::new_with_tool_settings(
         options.cwd,
         hook_settings,

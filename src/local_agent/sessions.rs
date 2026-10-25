@@ -366,6 +366,7 @@ pub(super) struct Attachment {
     snapshot: Snapshot,
     notices: Vec<&'static str>,
     durable: bool,
+    pub(super) bash_jobs: crate::tools::bash_jobs::BashJobs,
 }
 impl Attachment {
     pub(super) fn validate_for_turn(&mut self) -> Result<(), &'static str> {
@@ -553,6 +554,9 @@ impl RuntimeContext {
             return Err("session_missing");
         }
         cancellation.check().map_err(|_| "operation_cancelled")?;
+        if let Some(previous) = &self.attachment {
+            previous.bash_jobs.shutdown();
+        }
         let attachment = Attachment {
             session,
             config,
@@ -560,6 +564,7 @@ impl RuntimeContext {
             snapshot,
             notices,
             durable,
+            bash_jobs: Default::default(),
         };
         let result = attachment.result();
         self.attachment = Some(attachment);
