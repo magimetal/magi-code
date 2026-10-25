@@ -1,26 +1,23 @@
-use crate::tui::{
-    modal_container::{draw_modal_container, modal_area},
-    state::MissionControlState,
-};
+use super::header_modal_block;
+use crate::tui::state::{MissionControlState, ModalKind};
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
     text::Line,
-    widgets::{List, ListItem, ListState, Paragraph},
+    widgets::{Clear, List, ListItem, ListState, Paragraph},
 };
 
 pub(super) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(modal) = &state.modals.background_jobs else {
-        return;
-    };
-    let inner = draw_modal_container(
-        frame,
-        modal_area(area, 60, 60),
-        "Background jobs · primary conversation",
+    let modal = &state.modals.background_jobs;
+    let block = header_modal_block(
+        state,
+        ModalKind::BackgroundJobs,
+        "Background Jobs",
         crate::tui::input::BACKGROUND_JOBS_HELP,
-        state.theme,
-        Some("[Esc] close"),
     );
+    let inner = super::super::pane_text_area(block.inner(area));
+    frame.render_widget(Clear, area);
+    frame.render_widget(block, area);
     let areas = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).split(inner);
     if modal.jobs.is_empty() {
         frame.render_widget(

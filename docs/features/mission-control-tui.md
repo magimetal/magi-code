@@ -74,11 +74,11 @@ Transcript occupies the body beside the tab rail. `Shift-Tab` or a rail click sw
 
 Bash, Code Mode, and Read transcript cards hide detailed metadata rows. Bash keeps its command and exit status; Code Mode keeps its outcome summary and recent calls; Read keeps resource paths. Execution metadata, stored history, provider results, and local-agent card facts remain unchanged.
 
-Header toggles open **Activity Tree** (`Alt-1`), **Session Files** (`Alt-2`), and **Summary** (`Alt-3`). They overlay the right side by default, at one third of transcript width with a 27-column minimum where space permits. Panels stack in opening order and share the available height. Closing one expands the others; reopening puts it last.
+Header row 1 shows `[Alt+`] Panels • [Alt-A] Pin`. Clicking **Panels** or pressing `Alt-`` shows or hides a small card below the header listing **Activities** (`Alt-1`), **Session Files** (`Alt-2`), **AI Summary** (`Alt-3`), and **Background Jobs** (`Alt-4`); `[•]` marks open panels and clicking a row toggles that panel. `Esc` or a click outside hides the card. `Alt-1`–`Alt-4` work whether the card is shown or not. Panels overlay the right side by default, at one third of transcript width with a 27-column minimum where space permits. Panels stack in opening order and share the available height. Closing one expands the others; reopening puts it last.
 
 **Pin** (`Alt-A`) reserves a column beside Transcript instead of covering it:
 
-- With no panels open, pinning opens all three. Unpinning then closes them.
+- With no panels open, pinning opens all four. Unpinning then closes them.
 - With panels already open, unpinning restores their overlays.
 - Closing the last panel turns pinning off.
 - Pinned panels hide on Changes and return on Transcript. On narrow terminals, at least half the body remains available to Transcript.
@@ -201,8 +201,9 @@ In-flight blocking HTTP MCP POST/body operations, including `notifications/initi
 | `Alt-P` | Cycle primary agent selection. |
 | `Esc` | Focus Prompt, close help/unpinned modal, or cancel a modal action; pinned column modals and provider Saving cannot be closed with Esc. |
 | `Tab` | Cycle Prompt/Transcript, including open pinned modals; in Changes without overlays, Prompt/Files/Original/Diff; accept autocomplete; move dialog focus. |
-| `Alt-1` / `Alt-2` | Show/hide Activity Tree / Session Files. |
-| `Alt-3` | Show/hide the right-side Summary modal. |
+| `` Alt-` `` | Show/hide the header Panels menu. |
+| `Alt-1` / `Alt-2` | Show/hide Activities / Session Files. |
+| `Alt-3` / `Alt-4` | Show/hide AI Summary / Background Jobs. |
 | `Alt-A` | Pin/unpin all column modals beside Transcript; pinned modals are hidden on Changes. |
 | `Shift-Tab` | Switch Transcript/Changes; pinned modals hide on Changes without closing. Other dialogs retain their own controls. |
 | `Ctrl-T` | Open Activity Tree. |

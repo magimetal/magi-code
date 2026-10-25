@@ -25,13 +25,14 @@ Find where configuration is loaded. Explain its precedence, then add support for
 
 The transcript shows your prompts and the agent's responses. Use `Shift-Tab` to switch between Transcript and Changes, which shows worktree changes and review comments. `Tab` moves between Prompt and Transcript, or between the Changes columns.
 
-Open a panel from the header or use its shortcut:
+Click **Panels** in the header, or press `` Alt-` ``, to show a menu of panels; click a row to open or close it. The shortcuts work whether the menu is shown or not:
 
-- `Alt-1`: Activity Tree. Select a tool call to inspect captured output.
+- `Alt-1`: Activities. Select a tool call to inspect captured output.
 - `Alt-2`: Session Files. See recorded reads, writes, and edits.
-- `Alt-3`: Summary. Start or stop optional progress summaries.
+- `Alt-3`: AI Summary. Start or stop optional progress summaries.
+- `Alt-4`: Background Jobs. See running background jobs; select one and press `k` to stop it.
 
-Panels stack in opening order. Click **Pin** or press `Alt-A` to place them beside Transcript instead of over it. If none are open, pinning opens all three; unpinning then closes them. Pinned panels hide on Changes and return on Transcript.
+Panels stack in opening order. Click **Pin** or press `Alt-A` to place them beside Transcript instead of over it. If none are open, pinning opens all four; unpinning then closes them. Pinned panels hide on Changes and return on Transcript.
 
 `Tab` moves focus through Prompt, Transcript, and pinned panels. Click Prompt or start typing to return to it. Close a panel with its header toggle or Hide control. `Esc` closes unpinned panels after dismissing autocomplete; pinned panels stay open.
 
@@ -103,7 +104,8 @@ Run `/help` for the complete list.
 | `Tab` | Move between panes. |
 | `Shift-Tab` | Switch Transcript/Changes. |
 | `F1` | Open help. |
-| `Alt-1` / `Alt-2` / `Alt-3` | Toggle Activity Tree / Session Files / Summary. |
+| `` Alt-` `` | Show/hide the Panels menu. |
+| `Alt-1` / `Alt-2` / `Alt-3` / `Alt-4` | Toggle Activities / Session Files / AI Summary / Background Jobs. |
 | `Alt-C` | Recall queued guidance or request cancellation. |
 | `Ctrl-D` | Exit. |
 | `Esc` | Close unpinned modal or return focus to prompt; pinned column modals stay open. |

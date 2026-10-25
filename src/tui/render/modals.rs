@@ -16,6 +16,7 @@ fn header_modal_close_hint(modal: ModalKind) -> &'static str {
         ModalKind::ActivityTree => "[Alt-1] Hide",
         ModalKind::SessionFiles => "[Alt-2] Hide",
         ModalKind::Summary => "[Alt-3] Hide",
+        ModalKind::BackgroundJobs => "[Alt-4] Hide",
         _ => "",
     }
 }
@@ -54,6 +55,7 @@ pub(super) fn draw_header_modals(frame: &mut Frame<'_>, area: Rect, state: &Miss
                 ModalKind::Summary => super::draw_summary(frame, area, state),
                 ModalKind::ActivityTree => super::activity::draw_tree(frame, area, state),
                 ModalKind::SessionFiles => super::draw_session_files(frame, area, state),
+                ModalKind::BackgroundJobs => background_jobs::draw(frame, area, state),
                 _ => {}
             }
         }
@@ -62,9 +64,12 @@ pub(super) fn draw_header_modals(frame: &mut Frame<'_>, area: Rect, state: &Miss
 
 pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
     match state.top_modal() {
-        Some(ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles) => {
-            draw_header_modals(frame, area, state);
-        }
+        Some(
+            ModalKind::Summary
+            | ModalKind::ActivityTree
+            | ModalKind::SessionFiles
+            | ModalKind::BackgroundJobs,
+        ) => draw_header_modals(frame, area, state),
         Some(ModalKind::ActivityDetail) => {
             super::activity::draw_detail(frame, super::activity_detail_modal_area(area), state)
         }
@@ -91,7 +96,6 @@ pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionC
         Some(ModalKind::Subagents) => draw_subagents_modal(frame, area, state),
         Some(ModalKind::Usage) => draw_usage_modal(frame, area, state),
         Some(ModalKind::SystemPrompt) => draw_system_prompt_modal(frame, area, state),
-        Some(ModalKind::BackgroundJobs) => background_jobs::draw(frame, area, state),
         Some(ModalKind::Rewind) => draw_rewind_modal(frame, area, state),
         Some(ModalKind::ConnectProvider) => draw_connect_provider(frame, area, state),
         Some(ModalKind::BashApproval) => bash_approval::draw_bash_approval(frame, area, state),
@@ -109,7 +113,10 @@ pub(crate) fn top_modal_close_control_area(
 ) -> Option<Rect> {
     let mut hint = Some("[Esc] close");
     let modal = match state.top_modal()? {
-        modal @ (ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles) => {
+        modal @ (ModalKind::Summary
+        | ModalKind::ActivityTree
+        | ModalKind::SessionFiles
+        | ModalKind::BackgroundJobs) => {
             return header_modal_close_control_area(
                 super::layout_for(area, state).header_modal_area(modal)?,
                 modal,
@@ -124,7 +131,6 @@ pub(crate) fn top_modal_close_control_area(
         ModalKind::ActivityDetail | ModalKind::SubagentViewer => modal_area(area, 60, 60),
         ModalKind::SessionPicker => modal_rect(area, SESSIONS_MODAL)?,
         ModalKind::SystemPrompt | ModalKind::Rewind => modal_rect(area, SYSTEM_PROMPT_MODAL)?,
-        ModalKind::BackgroundJobs => modal_area(area, 60, 60),
         ModalKind::Usage => modal_rect(area, usage::USAGE_MODAL)?,
         ModalKind::ConnectProvider => {
             hint = auth::connect_provider_hints(state.modals.connect_provider.as_ref()?.stage).1;

@@ -21,28 +21,39 @@ pub(super) fn classify_key_inner_at(
             InputCommand::display(DisplayCommand::Focus(FocusCommand::RightColumnTab(tab))),
         );
     }
-    if state.can_switch_main_tabs()
-        && action_for_key(key, KeyContext::Global) == Some(KeyCommand::ToggleHeaderModalsPinned)
-    {
-        return prepend_non_standalone_clear(
-            key,
-            InputCommand::display(DisplayCommand::ToggleHeaderModalsPinned),
-        );
+    if state.can_switch_main_tabs() {
+        let command = match action_for_key(key, KeyContext::Global) {
+            Some(KeyCommand::ToggleHeaderModalsPinned) => {
+                Some(DisplayCommand::ToggleHeaderModalsPinned)
+            }
+            Some(KeyCommand::ToggleHeaderPanelMenu) => Some(DisplayCommand::ToggleHeaderPanelMenu),
+            Some(KeyCommand::ToggleHeaderModal(modal)) => {
+                Some(DisplayCommand::ToggleHeaderModal(modal))
+            }
+            _ if state.header_panel_menu_visible()
+                && key.code == KeyCode::Esc
+                && key.modifiers.is_empty() =>
+            {
+                Some(DisplayCommand::ToggleHeaderPanelMenu)
+            }
+            _ => None,
+        };
+        if let Some(command) = command {
+            return prepend_non_standalone_clear(key, InputCommand::display(command));
+        }
     }
     if super::diff::owns_key(state, key) {
         return InputCommand::display(DisplayCommand::Diff(super::diff::DiffCommand::Key(key)));
     }
     if standalone_ctrl {
-        if matches!(
-            state.top_modal(),
-            Some(
-                super::state::ModalKind::SubagentViewer
-                    | super::state::ModalKind::ActivityDetail
-                    | super::state::ModalKind::Summary
-                    | super::state::ModalKind::ActivityTree
-                    | super::state::ModalKind::SessionFiles
-            )
-        ) {
+        if state.top_modal().is_some_and(|modal| {
+            modal.is_header_panel()
+                || matches!(
+                    modal,
+                    super::state::ModalKind::SubagentViewer
+                        | super::state::ModalKind::ActivityDetail
+                )
+        }) {
             return InputCommand::None;
         }
         return InputCommand::display(DisplayCommand::StandaloneCtrl {
@@ -113,21 +124,14 @@ pub(super) fn classify_key_inner_at(
     };
 
     if state.header_modal_visible() {
-        let toggle = match (key.code, key.modifiers) {
-            (KeyCode::Char('3'), KeyModifiers::ALT) => Some(DisplayCommand::ToggleSummaryModal),
-            (KeyCode::Char('1'), KeyModifiers::ALT) => {
-                Some(DisplayCommand::ToggleActivityTreeModal)
-            }
-            (KeyCode::Char('t'), KeyModifiers::CONTROL) => {
-                Some(DisplayCommand::Focus(FocusCommand::ActivityTree))
-            }
-            (KeyCode::Char('2'), KeyModifiers::ALT) => {
-                Some(DisplayCommand::ToggleSessionFilesModal)
-            }
-            _ => None,
-        };
-        if let Some(command) = toggle {
-            return InputCommand::display(command);
+        if key.code == KeyCode::Char('t') && key.modifiers == KeyModifiers::CONTROL {
+            return InputCommand::display(DisplayCommand::Focus(FocusCommand::ActivityTree));
+        }
+        if state.modals.focused_header_modal == Some(super::state::ModalKind::BackgroundJobs)
+            && key.code == super::BACKGROUND_JOB_KILL_KEY
+            && key.modifiers.is_empty()
+        {
+            return InputCommand::action(InputAction::BackgroundJobsKey(key));
         }
         if !state.prompt_accepts_input()
             && let Some(ch) =
@@ -155,12 +159,8 @@ pub(super) fn classify_key_inner_at(
             if state.modals.header_modals_pinned {
                 return InputCommand::None;
             }
-            return InputCommand::display(match state.top_modal() {
-                Some(super::state::ModalKind::Summary) => DisplayCommand::ToggleSummaryModal,
-                Some(super::state::ModalKind::ActivityTree) => {
-                    DisplayCommand::ToggleActivityTreeModal
-                }
-                _ => DisplayCommand::ToggleSessionFilesModal,
+            return state.top_modal().map_or(InputCommand::None, |modal| {
+                InputCommand::display(DisplayCommand::ToggleHeaderModal(modal))
             });
         }
     }
