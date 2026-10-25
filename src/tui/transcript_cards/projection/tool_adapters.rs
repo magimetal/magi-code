@@ -101,7 +101,24 @@ pub(super) fn project_tool_card(
             node,
         )
     });
-    let body_lines = shared.blocks.iter().flat_map(render_block).collect();
+    let body_lines: Vec<_> = shared
+        .blocks
+        .iter()
+        .flat_map(|block| render_block(block, shared.role))
+        .collect();
+    let body = if matches!(
+        shared.role,
+        ToolCardRole::Bash | ToolCardRole::CodeMode | ToolCardRole::Read
+    ) {
+        // Keep the plain-text fallback and copy source aligned with visible rows.
+        body_lines
+            .iter()
+            .map(DisplayLine::plain_text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        shared.body
+    };
     let intent = (!bash_mode_response)
         .then(|| {
             node?.tool_detail.as_ref()?.params[crate::tools::contract::arg_key::INTENT].as_str()
@@ -117,7 +134,7 @@ pub(super) fn project_tool_card(
         title: shared.title,
         metadata: shared.metadata,
         intent,
-        body: shared.body,
+        body,
         body_lines,
         children,
         activity_rows: shared
@@ -143,10 +160,25 @@ pub(super) fn terminal_status(status: CardStatus) -> TranscriptCardStatus {
     }
 }
 
-fn render_block(block: &ToolBlock) -> Vec<DisplayLine> {
+fn render_block(block: &ToolBlock, role: ToolCardRole) -> Vec<DisplayLine> {
     match block {
-        ToolBlock::Text { lines } | ToolBlock::Diff { lines, .. } => {
-            lines.iter().map(render_line).collect()
+        ToolBlock::Text { lines } | ToolBlock::Diff { lines, .. } => lines
+            .iter()
+            .filter(|line| {
+                !line
+                    .spans
+                    .iter()
+                    .any(|span| span.meaning == TextMeaning::Metadata)
+            })
+            .map(render_line)
+            .collect(),
+        ToolBlock::Results { .. }
+            if matches!(
+                role,
+                ToolCardRole::Bash | ToolCardRole::CodeMode | ToolCardRole::Read
+            ) =>
+        {
+            Vec::new()
         }
         ToolBlock::Results { rows } => rows
             .iter()
@@ -176,7 +208,7 @@ fn render_line(line: &TextLine) -> DisplayLine {
                 DisplaySpan::new(
                     &span.text,
                     match span.meaning {
-                        TextMeaning::Plain => DisplayRole::Plain,
+                        TextMeaning::Plain | TextMeaning::Metadata => DisplayRole::Plain,
                         TextMeaning::Resource => DisplayRole::InlineCode,
                         TextMeaning::Pattern => DisplayRole::String,
                         TextMeaning::Count => DisplayRole::Number,

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Hide detailed Bash, Code Mode, and Read metadata rows in Mission Control tool cards while preserving execution metadata, stored history, provider results, and local-agent card facts.
+
 ### Fixed
 
 - Retry HTTP 529 overloads and transient Anthropic stream errors before semantic progress. Honor bounded `retry-after-ms` and `retry-after` waits across API providers; fail immediately above 60 seconds and keep cancellation responsive. Preserve partial output when progress and an error share a network chunk.

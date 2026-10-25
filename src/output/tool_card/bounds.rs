@@ -148,7 +148,12 @@ fn bound_line(line: &mut TextLine, omissions: &mut Vec<DisplayOmission>) {
             .spans
             .first()
             .map(|span| span.meaning)
-            .filter(|meaning| matches!(meaning, TextMeaning::Added | TextMeaning::Removed))
+            .filter(|meaning| {
+                matches!(
+                    meaning,
+                    TextMeaning::Added | TextMeaning::Removed | TextMeaning::Metadata
+                )
+            })
             .unwrap_or(TextMeaning::Plain);
         *line = TextLine::from_span(text, meaning);
     }

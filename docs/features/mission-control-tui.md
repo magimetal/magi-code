@@ -72,6 +72,8 @@ Movement is character-based, not guaranteed grapheme-safe. Extremely long prompt
 
 Transcript occupies the body beside the tab rail. `Shift-Tab` or a rail click switches between Transcript and Changes without removing Prompt. The header shows session and branch information plus panel controls.
 
+Bash, Code Mode, and Read transcript cards hide detailed metadata rows. Bash keeps its command and exit status; Code Mode keeps its outcome summary and recent calls; Read keeps resource paths. Execution metadata, stored history, provider results, and local-agent card facts remain unchanged.
+
 Header toggles open **Activity Tree** (`Alt-1`), **Session Files** (`Alt-2`), and **Summary** (`Alt-3`). They overlay the right side by default, at one third of transcript width with a 27-column minimum where space permits. Panels stack in opening order and share the available height. Closing one expands the others; reopening puts it last.
 
 **Pin** (`Alt-A`) reserves a column beside Transcript instead of covering it:

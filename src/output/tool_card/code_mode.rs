@@ -112,6 +112,7 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
             ));
         }
     }
+    let metadata_row_count = rows.len();
     let has_warning = failed > 0 || (!running && unknown > 0) || !warnings.is_empty();
     let mut summary = if running {
         format!("{} completed", counted(succeeded + failed, "call", "calls"))
@@ -247,7 +248,20 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
         title,
         metadata: Vec::new(),
         body: rows.join("\n"),
-        body_lines: rows.into_iter().map(TextLine::plain).collect(),
+        body_lines: rows
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                TextLine::from_span(
+                    row,
+                    if index < metadata_row_count {
+                        TextMeaning::Metadata
+                    } else {
+                        TextMeaning::Plain
+                    },
+                )
+            })
+            .collect(),
         activity_rows,
     }
 }

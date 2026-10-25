@@ -137,9 +137,11 @@ Each new `code_mode_tool_result` stores at most 16 KiB of UTF-8 display text in 
 
 ## Transcript card
 
-The card shows the batch's intent, completed-call count, and four recent nested calls while running. Completed batches show tool counts, elapsed time, and up to three tracked changed paths. Inner failures and unknown outcomes stay visible even when the script completes successfully. Canceled or failed batches warn that completed actions remain applied. Activity details show arguments and live results; reopened inner results use stored previews.
+The card shows the batch's intent, completed-call count, and four recent nested calls while running. Completed batches show call counts, elapsed time, and up to three tracked changed paths. Inner failures and unknown outcomes stay visible even when the script completes successfully. Canceled or failed batches warn that completed actions remain applied. Activity details show arguments and live results; reopened inner results use stored previews.
 
-`Model response: ≈N tokens` estimates the outer response text prepared for the model, including its result envelope, execution evidence, and any protection notice. It does not sum nested outputs; those count only if the script returns them. The estimate excludes the model's script arguments, separate injected context, and provider message framing. It is not a billed token count or confirmation of delivery. Running batches show `pending`; history reconstructs the estimate from recorded output and protection metadata before historical truncation.
+Mission Control hides detailed execution fact rows, the model-response token estimate, and the per-tool count summary. The metadata and local-agent card facts remain available.
+
+The response token estimate measures the outer response text prepared for the model, including its result envelope, execution evidence, and any protection notice. It does not sum nested outputs; those count only if the script returns them. The estimate excludes the model's script arguments, separate injected context, and provider message framing. It is not a billed token count or confirmation of delivery. History reconstructs the estimate from recorded output and protection metadata before historical truncation.
 
 ## Advisory hints
 

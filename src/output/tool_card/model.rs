@@ -47,6 +47,7 @@ pub(crate) enum ToolCardRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TextMeaning {
     Plain,
+    Metadata,
     Resource,
     Pattern,
     Count,
