@@ -445,7 +445,7 @@ pub(crate) fn rebuild_session_metadata_from_jsonl(
     Ok(record)
 }
 
-/// Concurrent sidecar rebuilds (startup listing vs auto-prune) can race on the same file;
+/// Concurrent sidecar rebuilds (session listing vs manual pruning) can race on the same file;
 /// JSONL stays the source of truth and the in-memory record is already cached, so skip the warning.
 fn is_session_file_not_found(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
