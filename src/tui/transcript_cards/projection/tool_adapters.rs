@@ -180,6 +180,7 @@ fn render_block(block: &ToolBlock, role: ToolCardRole) -> Vec<DisplayLine> {
                     | ToolCardRole::Read
                     | ToolCardRole::Find
                     | ToolCardRole::Grep
+                    | ToolCardRole::ListFiles
             ) =>
         {
             Vec::new()

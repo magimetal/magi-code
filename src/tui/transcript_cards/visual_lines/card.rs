@@ -421,6 +421,7 @@ fn card_token_footer(
         TranscriptCardRole::Assistant => estimate(&card.body)
             .map(|tokens| format!("≈{} out", crate::tui::usage_format::compact_tokens(tokens))),
         TranscriptCardRole::Bash
+        | TranscriptCardRole::CodeMode
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
         | TranscriptCardRole::AstGrep
@@ -441,7 +442,11 @@ fn card_token_footer(
                         .and_then(|link| state.nodes.get(&link.activity_id))
                         .and_then(|node| node.tool_detail.as_ref())
                 })?;
-            let input = estimate(detail.output.as_ref());
+            let input = if card.role == TranscriptCardRole::CodeMode {
+                detail.metadata["code_mode_response_token_estimate"].as_u64()
+            } else {
+                estimate(detail.output.as_ref())
+            };
             let output = serde_json::to_string(&detail.params)
                 .ok()
                 .and_then(|params| estimate(&params));

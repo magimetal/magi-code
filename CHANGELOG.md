@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Hide detailed List Files metadata rows in Mission Control transcript cards without removing stored metadata or tool output.
+- Give Bash Job cards readable action titles, job and process identifiers, returned status, and bounded standard output and error previews.
+
+### Fixed
+
+- Show input and output token estimates in Code Mode transcript card footers, using the recorded response estimate rather than the compact card text.
+
 ## [0.101.0] - 2026-10-25
 
 ### Added
