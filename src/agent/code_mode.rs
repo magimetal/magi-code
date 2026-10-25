@@ -1,3 +1,5 @@
+mod batch;
+
 use super::{
     AgentOutputSink,
     session_persistence::SessionPersistence,
@@ -158,6 +160,20 @@ pub(super) fn execute(
             if request.operation == "budget" {
                 return nested.code_mode_budget();
             }
+            if request.operation == "call_all" {
+                let result = batch::execute(
+                    &internal_tools, hooks, &mut nested, &mut nested_sink,
+                    instructions.as_deref_mut(), call, context, &catalog, request,
+                );
+                return match result {
+                    Ok(value) => Ok(value),
+                    Err(error) if error.downcast_ref::<crate::code_mode::engine::ResourceLimitExceeded>().is_some() => Err(error),
+                    Err(error) => {
+                        fatal = Some(error);
+                        anyhow::bail!("Code Mode guarded host execution failed")
+                    }
+                };
+            }
             if request.operation != "call" {
                 return Ok(catalog.discover(&request.operation, &request.name));
             }
@@ -209,25 +225,8 @@ pub(super) fn execute(
                         return Err(error);
                     }
                 };
-                match outcome {
-                    ToolExecutionOutcome::Dispatched { tool_result, provider_result, after_hook_failure, after_hook_context_items, .. } => {
-                        tool_lifecycle::emit_tool_finished(&mut inner_sink, activity.activity_id, &inner, &tool_result)?;
-                        for item in &after_hook_context_items {
-                            tool_lifecycle::record_provider_context_item(&mut nested, &mut inner_sink, item)?;
-                        }
-                        if let Some(diagnostic) = after_hook_failure { return Err(HookPolicyError::new(diagnostic).into()); }
-                        cancellation.check()?;
-                        protected_result(Some(tools), &nested, &tool_result,
-                            &provider_result.output, &json!({
-                                "user_context": context.request_context,
-                                "tool_arguments": crate::typesafe::evidence::excerpt(&inner.arguments.to_string(), 4096),
-                            }), cancellation, &request.memory)
-                    }
-                    ToolExecutionOutcome::BeforeHookFailed { diagnostic, tool_result } => {
-                        tool_lifecycle::emit_tool_finished(&mut inner_sink, activity.activity_id, &inner, &tool_result)?;
-                        Err(HookPolicyError::new(diagnostic).into())
-                    }
-                }
+                finish_inner_call(tools, &mut nested, &mut inner_sink, &inner,
+                    activity.activity_id, context, &request.memory, outcome)
             })();
             match run {
                 Ok(value) => Ok(value),
@@ -268,6 +267,56 @@ pub(super) fn execute(
         },
         context_payloads: audit.contexts,
         fatal,
+    }
+}
+
+#[expect(clippy::too_many_arguments)]
+fn finish_inner_call(
+    tools: &ToolRuntime,
+    nested: &mut SessionPersistence<'_>,
+    sink: &mut Option<&mut dyn AgentOutputSink>,
+    inner: &ToolCall,
+    activity_id: ActivityId,
+    context: &ToolDispatchContext,
+    memory: &std::sync::Arc<crate::code_mode::engine::MemoryBudget>,
+    outcome: ToolExecutionOutcome,
+) -> anyhow::Result<Value> {
+    match outcome {
+        ToolExecutionOutcome::Dispatched {
+            tool_result,
+            provider_result,
+            after_hook_failure,
+            after_hook_context_items,
+            ..
+        } => {
+            tool_lifecycle::emit_tool_finished(sink, activity_id, inner, &tool_result)?;
+            for item in &after_hook_context_items {
+                tool_lifecycle::record_provider_context_item(nested, sink, item)?;
+            }
+            if let Some(diagnostic) = after_hook_failure {
+                return Err(HookPolicyError::new(diagnostic).into());
+            }
+            context.cancellation.check()?;
+            protected_result(
+                Some(tools),
+                nested,
+                &tool_result,
+                &provider_result.output,
+                &json!({
+                    "user_context": context.request_context,
+                    "tool_arguments": crate::typesafe::evidence::excerpt(&inner.arguments.to_string(), 4096),
+                }),
+                &context.cancellation,
+                memory,
+            )
+        }
+        ToolExecutionOutcome::BeforeHookFailed {
+            diagnostic,
+            tool_result,
+        } => {
+            tool_lifecycle::emit_tool_finished(sink, activity_id, inner, &tool_result)?;
+            Err(HookPolicyError::new(diagnostic).into())
+        }
     }
 }
 

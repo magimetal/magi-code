@@ -54,11 +54,29 @@ The SDK exposes:
 | `tools.search(query)` | Inventory entries matching all search words |
 | `tools.describe(name)` | Canonical definition, input parameters, available output schema; `null` when unavailable |
 | `tools.call(name, arguments)` | Protected structured result from normal guarded execution |
+| `tools.callAll([{name, args}, ...])` | Array of guarded results in input order, at most 32 calls |
 | `tools.budget()` | Host-owned snapshot of remaining execution and history budgets |
 
-Built-in dispatch aliases also work with `describe` and `call`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. Calls execute sequentially; promises and `await` are unsupported. No convenience methods such as `tools.read`.
+Built-in dispatch aliases also work with `describe`, `call` and `callAll`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. SDK calls are synchronous; promises and `await` are unsupported. No convenience methods such as `tools.read`.
 
 QuickJS has no host filesystem, process, environment, network, Node module, or timer APIs. Host access requires SDK calls. Each call retains hooks, bash approvals, cancellation, path policy, LSP diagnostics, and session recording.
+
+### Independent batches
+
+Use `tools.callAll` when entries do not need model reasoning or earlier results to form their arguments:
+
+```javascript
+return tools.callAll([
+  {name: "read", args: {intent: "Inspect package settings", paths: ["Cargo.toml"]}},
+  {name: "grep", args: {intent: "Locate entry points", patterns: ["fn main"], path: "src"}}
+]);
+```
+
+Consecutive eligible `read`, `find`, `list_files`, `grep`, `ast_grep`, `web` and `view_image` calls share the same four-worker path as direct calls. Other tools (including MCP and client tools) and unavailable entries form barriers. Earlier work finishes before each barrier; later reads see its changes. Any configured hook keeps the batch sequential. Use separate `tools.call` calls when later arguments depend on earlier results.
+
+Every entry requires its own nonblank `args.intent`. More than 32 entries, malformed entries, or a batch exceeding the remaining inner-call allowance are rejected before any dispatch. Each entry counts as one call; memory, individual/aggregate result bytes, history headroom, permissions and protected-result assessment retain their normal limits. An empty batch returns `[]` and consumes no calls. Check every result, not just the array.
+
+All batch calls are recorded and shown as started in input order before dispatch. Worker results, read coverage, instructions, nested previews and finish events are committed in input order on the host thread. Cancellation joins active workers and records failed results for undispatched entries. Required persistence failures can still leave incomplete records as described below. A batch is not a transaction.
 
 ### Remaining budgets
 

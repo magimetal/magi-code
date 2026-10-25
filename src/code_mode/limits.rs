@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) const MAX_BATCH_HISTORY_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MAX_INNER_RESULT_PREVIEW_BYTES: usize = 16 * 1024;
 pub(crate) const MAX_NESTED_SESSION_BYTES: usize = crate::context::REPLAY_JSONL_MAX_BYTES / 2;
+pub(crate) const MAX_CALL_ALL_ENTRIES: usize = 32;
 
 /// QuickJS heap and bridge budgets. Zero never means unlimited.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
