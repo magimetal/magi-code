@@ -11,6 +11,12 @@ const MAX_TREE_ROWS: usize = 8192;
 const MAX_TREE_BYTES: usize = 1024 * 1024;
 const OMITTED_NOTICE: &str = "Further file paths omitted (display limit).";
 
+#[derive(Debug, Default, Clone)]
+struct FileActivity {
+    labels: u8,
+    read_count: u64,
+}
+
 /// Confirmed dedicated-tool activity and separately labeled, display-only shell inference.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct SessionFiles {
@@ -19,7 +25,8 @@ pub(crate) struct SessionFiles {
     dirty: bool,
     omitted: bool,
     tree_omitted: bool,
-    paths: BTreeMap<String, u8>,
+    paths: BTreeMap<String, FileActivity>,
+    read_calls: BTreeSet<String>,
     skill_loads: BTreeMap<String, BTreeMap<String, u64>>,
     skill_calls: BTreeSet<String>,
     lines: Vec<(String, u8)>,
@@ -30,6 +37,7 @@ pub(crate) struct SessionFiles {
 impl SessionFiles {
     pub(crate) fn record(
         &mut self,
+        call_id: &str,
         name: &str,
         success: bool,
         metadata: &Value,
@@ -37,7 +45,7 @@ impl SessionFiles {
     ) {
         self.dirty = false;
         match name {
-            "read" => self.record_read_results(success, metadata),
+            "read" => self.record_read_results(call_id, success, metadata),
             "write" => {
                 if success
                     || metadata.get("outcome").and_then(Value::as_str)
@@ -121,7 +129,15 @@ impl SessionFiles {
         self.rebuild_tree();
     }
 
-    fn record_read_results(&mut self, success: bool, metadata: &Value) {
+    fn record_read_results(&mut self, call_id: &str, success: bool, metadata: &Value) {
+        if self.read_calls.contains(call_id) {
+            return;
+        }
+        if self.read_calls.len() >= 4096 {
+            self.omitted = true;
+            return;
+        }
+        self.read_calls.insert(call_id.to_owned());
         if let Some(results) = metadata.get("results").and_then(Value::as_array) {
             for item in results {
                 if item.get("success").and_then(Value::as_bool) == Some(true) {
@@ -178,9 +194,13 @@ impl SessionFiles {
             self.omitted = true;
             return;
         }
-        let labels = self.paths.entry(path).or_default();
-        self.dirty |= *labels & label == 0;
-        *labels |= label;
+        let activity = self.paths.entry(path).or_default();
+        self.dirty |= activity.labels & label == 0;
+        activity.labels |= label;
+        if label == 1 {
+            activity.read_count = activity.read_count.saturating_add(1);
+            self.dirty = true;
+        }
     }
 
     fn rebuild_tree(&mut self) {
@@ -188,8 +208,8 @@ impl SessionFiles {
         let mut nodes = 0;
         let mut bytes = 0;
         self.tree_omitted = false;
-        for (path, labels) in &self.paths {
-            if !tree.insert(path, *labels, &mut nodes, &mut bytes) {
+        for (path, activity) in &self.paths {
+            if !tree.insert(path, activity, &mut nodes, &mut bytes) {
                 self.tree_omitted = true;
                 break;
             }
@@ -292,10 +312,17 @@ pub(crate) fn file_reason_color(theme: MissionControlTheme, reasons: u8) -> Colo
 struct FileTree {
     children: BTreeMap<String, FileTree>,
     labels: u8,
+    read_count: u64,
 }
 
 impl FileTree {
-    fn insert(&mut self, path: &str, labels: u8, nodes: &mut usize, bytes: &mut usize) -> bool {
+    fn insert(
+        &mut self,
+        path: &str,
+        activity: &FileActivity,
+        nodes: &mut usize,
+        bytes: &mut usize,
+    ) -> bool {
         let mut node = self;
         let components = path
             .starts_with('/')
@@ -312,7 +339,8 @@ impl FileTree {
             }
             node = node.children.entry(component.to_string()).or_default();
         }
-        node.labels |= labels;
+        node.labels |= activity.labels;
+        node.read_count = activity.read_count;
         true
     }
 
@@ -342,7 +370,12 @@ impl FileTree {
             } else {
                 "/"
             };
-            let line = format!("{prefix}{branch}{name}{folder}{labels}");
+            let read_count = if node.read_count > 0 {
+                format!(" ({})", node.read_count)
+            } else {
+                String::new()
+            };
+            let line = format!("{prefix}{branch}{name}{folder}{read_count}{labels}");
             if lines.len() >= MAX_TREE_ROWS - 1 || *bytes + line.len() + 1 > MAX_TREE_BYTES {
                 return false;
             }

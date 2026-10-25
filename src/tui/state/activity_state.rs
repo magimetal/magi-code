@@ -408,6 +408,7 @@ impl MissionControlState {
                 );
             }
             self.session_files.record(
+                &id.0,
                 &detail.tool_name,
                 detail.status == ActivityStatus::Success,
                 &detail.metadata,

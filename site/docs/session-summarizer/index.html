@@ -18,6 +18,7 @@
 <p>The header toggle controls visibility only. Hiding Summary does not stop generation or clear entries. By default it overlays the right side below the header without resizing the transcript or changing tabs. <code>Alt-A</code> pins all column modals beside Transcript instead. Pinned modals hide on Changes and return on Transcript. Prompt stays available in either mode.</p>
 <h2 id="session-files-and-scrolling"><a href="#session-files-and-scrolling" aria-label="Link to this section">Session files and scrolling</a></h2>
 <p>Session Files is a separate panel (<code>Alt-2</code>) and works while summarizing is stopped. It shows recorded file-tool activity and, when enabled, <a href="/docs/jev-and-internal-tooling/#bash-file-tracking">inferred Bash activity</a>. It is not a full filesystem audit.</p>
+<p>Filenames show successful <code>read</code> counts in parentheses, such as <code>main.rs (3)</code>. Failed reads and inferred Bash reads do not increase these counts. Counts are restored from session history when you resume.</p>
 <p>Scroll Summary with arrows, Page Up/Down, or the mouse wheel. See <a href="/docs/mission-control-tui/#follow-activity">Mission Control</a> for panel focus, pinning, and visibility controls.</p>
 <h2 id="settings"><a href="#settings" aria-label="Link to this section">Settings</a></h2>
 <p>Set <code>agent.summarizer</code> in global or project <code>settings.json</code>; see <a href="/docs/configuration/#session-summarizer">Configuration</a> for an example and merge rules.</p>

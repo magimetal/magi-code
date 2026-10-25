@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Show successful per-file read counts beside filenames in Session Files, restored from session history without counting duplicate events, failed reads, or inferred Bash reads.
+
 ## [0.102.2] - 2026-10-25
 
 ### Fixed
