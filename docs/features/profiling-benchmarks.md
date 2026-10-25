@@ -27,7 +27,7 @@ PROFILE_TUI_RENDER_BACKEND=test cargo test --locked --release --lib -- \
   --ignored --nocapture --test-threads=1
 ```
 
-Batch selects 40 local workloads. Execution can take several minutes and uses temporary filesystem fixtures, repository reads and child processes. No benchmark CI workflow. Recheck inventory after changing workloads.
+Batch selects 41 local workloads. Execution can take several minutes and uses temporary filesystem fixtures, repository reads and child processes. No benchmark CI workflow. Recheck inventory after changing workloads.
 
 For isolated measurements, see [CPU profiling](cpu-hotspot-profiling.md), [memory profiling](memory-usage-profiling.md), [repeated setup](repeated-setup-benchmarks.md) and [session replay reuse](session-replay-reuse.md). Render aggregate overlaps individual scenarios intentionally; use `--exact` for isolated runs.
 
@@ -40,6 +40,7 @@ For isolated measurements, see [CPU profiling](cpu-hotspot-profiling.md), [memor
 | `providers::openai::profiling::optimization_harness_measures_large_chat_body_construction` | Build a 2,000-tool-pair request; checks message count without sending it. |
 | `rendering::highlight::profiling::profile_source_highlighting` | Measure cold/warm Rust and Markdown highlighting; checks lossless plain-text projection. |
 | `sessions::write::profiling::session_snapshot_size_measurement` | Measure snapshots of 64 KiB, 32 MiB and 128 MiB temporary files. |
+| `sessions::write::profiling::session_event_append_measurement` | Append 500 single-event streamed-output batches in a temporary session root; report total/per-append elapsed time and observed counter writes. Counter observations run outside timed appends. |
 | `profiling::profile_harness::content_search::content_search_benchmark_compares_ffgrep_native_and_candidate_engine` | Compare search engines; also checks synthetic match, limit, context and case-sensitivity scenarios before timing. |
 | `profiling::profile_harness::find::find_benchmark_measures_cold_warm_filtered_and_baseline` | Measure cold/warm path searches, filters, file/directory kinds and baseline traversal. |
 | `profiling::profile_harness::mixed::profile_mixed_massive_activity_render` | Measure 30,000 synthetic activity nodes; in-memory construction, not disk-history loading. |
