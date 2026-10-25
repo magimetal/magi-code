@@ -175,13 +175,27 @@ fn render_block(block: &ToolBlock, role: ToolCardRole) -> Vec<DisplayLine> {
         ToolBlock::Results { .. }
             if matches!(
                 role,
-                ToolCardRole::Bash | ToolCardRole::CodeMode | ToolCardRole::Read
+                ToolCardRole::Bash
+                    | ToolCardRole::CodeMode
+                    | ToolCardRole::Read
+                    | ToolCardRole::Find
+                    | ToolCardRole::Grep
             ) =>
         {
             Vec::new()
         }
         ToolBlock::Results { rows } => rows
             .iter()
+            .filter(|row| {
+                role != ToolCardRole::MagiControl
+                    || !matches!(
+                        row.label.as_str(),
+                        "Control operation"
+                            | "Context used tokens"
+                            | "Context maximum tokens"
+                            | "Context used percent"
+                    )
+            })
             .map(|row| {
                 DisplayLine::plain(format!(
                     "{} • {}",
