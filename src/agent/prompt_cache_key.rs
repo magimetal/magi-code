@@ -35,3 +35,14 @@ pub(super) fn prompt_cache_key_for_run(
             .map(|session| prompt_cache_key_for_session_id(session.id())),
     }
 }
+
+pub(super) fn prompt_cache_key_for_tools(key: &str, request: &ProviderRequest) -> String {
+    let mut digest = Sha256::new();
+    digest.update(key.as_bytes());
+    digest.update(b"\0tools\0");
+    digest.update(
+        serde_json::to_vec(&request.tool_definitions_json_if_enabled())
+            .expect("provider tools serialize"),
+    );
+    format!("magi-code-tools-{}", &lower_hex(digest.finalize())[..32])
+}

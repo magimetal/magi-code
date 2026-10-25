@@ -13,6 +13,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Retry HTTP 529 overloads and transient Anthropic stream errors before semantic progress. Honor bounded `retry-after-ms` and `retry-after` waits across API providers; fail immediately above 60 seconds and keep cancellation responsive. Preserve partial output when progress and an error share a network chunk.
+- Answer MCP server pings and unsupported requests on stdio and Streamable HTTP with bounded, serialized replies. Refresh advertised live tool lists at user-turn boundaries, retaining prior tools on failure and preserving approvals, tool permissions, and prompt-cache identity.
 
 ## [0.100.0] - 2026-10-24
 

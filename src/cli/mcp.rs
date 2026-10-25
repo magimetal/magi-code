@@ -64,6 +64,12 @@ fn run_list_with_paths(
                     "  {name} ({server_type}{auth}): connected ({tool_count} tools)"
                 )?;
             }
+            Some(McpServerStatus::RefreshFailed { tool_count }) => {
+                writeln!(
+                    stdout,
+                    "  {name} ({server_type}{auth}): tool refresh failed; keeping {tool_count} tools"
+                )?;
+            }
             Some(McpServerStatus::Failed { phase, error }) => {
                 writeln!(
                     stdout,

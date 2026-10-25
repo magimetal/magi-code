@@ -405,7 +405,9 @@ impl AgentSession {
             request = request.with_reasoning_updates(&self.provider_id);
         }
         if let Some(prompt_cache_key) = prompt_cache_key {
-            request = request.with_prompt_cache_key(prompt_cache_key);
+            let key =
+                super::prompt_cache_key::prompt_cache_key_for_tools(prompt_cache_key, &request);
+            request = request.with_prompt_cache_key(key);
         }
         match semantic_progress_timeout {
             Some(timeout) => request.with_semantic_progress_timeout(timeout),

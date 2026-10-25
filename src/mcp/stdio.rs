@@ -4,6 +4,7 @@ use crate::{
     mcp::{
         McpError, McpResult,
         jsonrpc::{ErrorData, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
+        server_messages::ServerMessages,
     },
     process_environment::{self, SubprocessEnvProfile},
     tools::process::{
@@ -36,6 +37,7 @@ pub(crate) struct StdioConnection {
     reader: Mutex<Option<StdioReader>>,
     timeout: Duration,
     closed: Arc<AtomicBool>,
+    pub(crate) server_messages: Arc<ServerMessages>,
 }
 
 struct StdioReader {
@@ -52,6 +54,9 @@ impl StdioConnection {
         let closed = Arc::new(AtomicBool::new(false));
         let reader_closed = Arc::clone(&closed);
         let reader_transport = transport.cleanup_handle();
+        let reader_writer = transport.writer();
+        let server_messages = Arc::new(ServerMessages::default());
+        let reader_messages = Arc::clone(&server_messages);
         let (reader_done_sender, reader_done) = mpsc::sync_channel(1);
         let reader_thread = thread::spawn(move || {
             let mut reader = reader;
@@ -99,7 +104,32 @@ impl StdioConnection {
                             let _ = sender.send(Err(McpError::Protocol { code, message }));
                         }
                     }
-                    JsonRpcMessage::Notification(_) | JsonRpcMessage::Request(_) => {}
+                    JsonRpcMessage::Notification(notification) => {
+                        reader_messages.notification(&notification);
+                    }
+                    JsonRpcMessage::Request(request) => {
+                        if reader_closed.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        if let Some(reply) = reader_messages.reply(request) {
+                            let result = encode_message(&reply).and_then(|bytes| {
+                                reader_writer
+                                    .write(
+                                        &bytes,
+                                        std::time::Instant::now() + Duration::from_secs(1),
+                                        None,
+                                    )
+                                    .map_err(McpError::transport)
+                            });
+                            if let Err(error) = result {
+                                reader_closed.store(true, Ordering::SeqCst);
+                                fail_pending(&reader_pending, error);
+                                reader_transport.terminate();
+                                break;
+                            }
+                        }
+                    }
+                    JsonRpcMessage::IgnoredRequest => {}
                 }
             }
             let _ = reader_done_sender.send(());
@@ -117,6 +147,7 @@ impl StdioConnection {
                     .unwrap_or(crate::config::DEFAULT_MCP_TIMEOUT_SECONDS),
             ),
             closed,
+            server_messages,
         })
     }
 

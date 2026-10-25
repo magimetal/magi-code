@@ -152,6 +152,18 @@ tools.call("mcp__filesystem__read_file", {
 
 The harness validates intent before execution and forwards only `arguments` to the MCP server. Server-owned fields, including any `intent` field inside `arguments`, remain unchanged. The outer call rejects fields other than `intent` and `arguments`. Session history and hooks retain the full call. Built-ins use the same intent validation without the MCP argument wrapper; client-registered tools keep their declared schemas without an added intent requirement.
 
+## Server messages and live tool discovery
+
+Servers may send requests while idle or during tool calls. `ping` receives an empty result; other methods receive `-32601 Method not found`. No roots, sampling, or elicitation capabilities are advertised. Replies preserve integer or string IDs (up to 256 bytes); unusable IDs are ignored. Each server is limited to 32 replies per one-second window. Stdio writes share the existing serialized writer; HTTP uses one blocking reply worker with at most 32 queued replies and the current session, protocol, and authentication headers.
+
+Servers advertising `capabilities.tools.listChanged: true` can send `notifications/tools/list_changed`. Notifications coalesce until the next user turn. Before preparing that turn, the worker repeats paginated `tools/list` with the normal timeout, cancellation, naming, schema conversion, and route validation. Other servers keep their startup snapshot.
+
+An invalid or failed refresh retains the previous snapshot and schedules one retry at the next user turn. Further attempts require another notification. `/mcp` shows the retained tool count and stale status. No refresh happens during provider requests or their continuations. Calls already dispatched may finish; later calls to removed names use the normal unknown-tool path.
+
+Each run and its children retain a frozen catalog, even if another conversation refreshes the shared manager. Refreshed tools still pass through configured permissions, task ceilings, inspection restrictions, subagent profiles, and independent direct/Code Mode exclusions. Sorted tool-definition digests avoid replacing an unchanged snapshot; the final advertised definitions contribute to the prompt-cache key.
+
+Approval covers the canonical source, server name, and unexpanded server definition—not discovered tools. Tool changes need no re-approval. Changing the server definition still requires approval renewal and restart.
+
 ## Diagnostics
 
 Diagnostics read the resolved configuration directory, global settings approvals, and both `.mcp.json` sources. They do not attach/create sessions or require provider auth.
@@ -183,6 +195,8 @@ Supported now:
 - `initialize`, `notifications/initialized`, `tools/list`, and `tools/call`.
 - HTTP `Mcp-Session-Id` tracking and `MCP-Protocol-Version` headers after initialize.
 - SSE parsing for Streamable HTTP responses.
+- Server-initiated `ping` and method-not-found replies on stdio and HTTP.
+- Turn-boundary tool refresh for servers advertising `tools.listChanged`.
 
 Not supported:
 
@@ -191,7 +205,6 @@ Not supported:
 - SSE transport other than Streamable HTTP response parsing.
 - WebSocket transport.
 - MCP resources, prompts, sampling, elicitation.
-- Live `tools/list_changed` route refresh.
 - magi-code-as-MCP-server mode.
 
 ## Related docs

@@ -72,6 +72,13 @@ impl McpConnection {
         }
     }
 
+    fn server_messages(&self) -> &crate::mcp::server_messages::ServerMessages {
+        match self {
+            Self::Stdio(connection) => &connection.server_messages,
+            Self::Http(connection) => &connection.server_messages,
+        }
+    }
+
     fn request_shutdown(&self) {
         match self {
             Self::Stdio(connection) => connection.request_shutdown(),
@@ -200,11 +207,22 @@ impl McpClient {
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
+        self.connection.server_messages().enable_list_changed(
+            result
+                .capabilities
+                .tools
+                .as_ref()
+                .is_some_and(|tools| tools.list_changed == Some(true)),
+        );
         self.send_notification(METHOD_INITIALIZED, None)?;
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
         Ok(result)
+    }
+
+    pub(crate) fn take_tools_stale(&self) -> bool {
+        self.connection.server_messages().take_tools_stale()
     }
 
     pub(crate) fn list_tools(&self) -> McpResult<Vec<Tool>> {

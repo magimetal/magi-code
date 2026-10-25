@@ -6,6 +6,7 @@ pub(crate) mod manager;
 pub(crate) mod names;
 pub(crate) mod oauth;
 pub(crate) mod protocol;
+mod server_messages;
 pub(crate) mod sse;
 pub(crate) mod stdio;
 pub(crate) use names::QualifiedMcpToolName;
