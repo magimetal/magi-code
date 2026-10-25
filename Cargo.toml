@@ -26,7 +26,7 @@ path = "src/bin/magi-code.rs"
 # transports as unconditional default capabilities. No feature gates are introduced until
 # there is measured packaging value and a maintained feature-matrix verification path.
 anyhow = "1.0"
-arboard = { version = "=3.6.1", default-features = false, features = ["image-data", "wayland-data-control"] }
+arboard = { version = "=3.7.0", default-features = false, features = ["image-data", "wayland-data-control"] }
 # Keep ast-grep crates aligned with the shared tree-sitter 0.27 runtime.
 ast-grep-core = "=0.51.0"
 ast-grep-language = "=0.51.0"
@@ -41,17 +41,17 @@ grep-regex = "0.1.14"
 grep-matcher = "0.1.8"
 crossterm = "0.29"
 ctrlc = "3.4"
-dirs = "6.0"
+dirs = "7.0"
 libc = "0.2"
 dom_smoothie = "0.18"
 encoding_rs = "0.8"
-# ponytail: ignore_cookies required for fast_html2md v0.0.62 compilation, cannot omit.
-fast_html2md = { version = "0.0.62", default-features = false, features = ["rewriter", "ignore_cookies"] }
+# ponytail: ignore_cookies required for fast_html2md v0.0.63 compilation, cannot omit.
+fast_html2md = { version = "0.0.63", default-features = false, features = ["rewriter", "ignore_cookies"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
-similar = "2"
+similar = "3.2"
 schemars = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
-jsonschema = "0.46"
+jsonschema = "0.60"
 # reqwest 0.13's `rustls` feature selects aws-lc-rs. `rustls-no-provider`
 # avoids that native chain, but requires installing a rustls CryptoProvider before
 # any Client construction; keep built-in provider to avoid runtime TLS panics.
@@ -66,7 +66,7 @@ pulldown-cmark = "0.13"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }
 tui-textarea = { package = "tui-textarea-2", version = "=0.13.2", default-features = false, features = ["no-backend", "search"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-opaline = { version = "=0.4.1", default-features = false, features = ["builtin-themes", "gradients"] }
+opaline = { version = "=0.4.2", default-features = false, features = ["builtin-themes", "gradients"] }
 tui-scrollview = "0.6.7"
 syntect = { version = "5.2", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = "2.0"
@@ -81,7 +81,7 @@ tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 zip = { version = "9.0.4", default-features = false, features = ["deflate-flate2"] }
-toml = "0.8"
+toml = "1.1"
 xxhash-rust = { version = "0.8", features = ["xxh32"] }
 semver = "1.0"
 tempfile = "3.10"
