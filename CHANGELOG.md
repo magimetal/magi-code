@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.102.1] - 2026-10-25
+
 ### Changed
 
 - Upgrade dependencies: `similar` 3.2 (about 4x faster line diffs, Git-style Myers splits that can change Diff Review hunk boundaries slightly), `toml` 1.1 (TOML 1.1 syntax, parser stack-overflow fixes), `jsonschema` 0.60 (subagent output schema errors now include the instance path), `dirs` 7.0, `arboard` 3.7, `opaline` 0.4.2, `fast_html2md` 0.0.63, plus compatible updates for `tokio`, `reqwest`, `regex`, `uuid`, `ignore`, `clap`, `serde_json` and others.
