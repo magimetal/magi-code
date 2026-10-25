@@ -123,26 +123,6 @@ pub(super) fn default_anthropic_cache_ttl() -> Option<AnthropicCacheTtl> {
     Some(AnthropicCacheTtl::default())
 }
 
-pub const DEFAULT_SESSION_RETENTION_DAYS: u64 = 30;
-
-fn default_session_retention_days() -> u64 {
-    DEFAULT_SESSION_RETENTION_DAYS
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct SessionSettings {
-    #[serde(default = "default_session_retention_days")]
-    pub retention_days: u64,
-}
-
-impl Default for SessionSettings {
-    fn default() -> Self {
-        Self {
-            retention_days: DEFAULT_SESSION_RETENTION_DAYS,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub(crate) struct AppearanceSettings {
     #[serde(

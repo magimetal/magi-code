@@ -31,7 +31,8 @@
       "minimum": 2
     },
     "sessions": {
-      "$ref": "#/$defs/SessionsSettingsSchema"
+      "$ref": "#/$defs/SessionsSettingsSchema",
+      "default": {}
     }
   },
   "required": [
@@ -1475,12 +1476,6 @@
             "enabled": false,
             "event_threshold": 20
           }
-        },
-        "retention_days": {
-          "type": "integer",
-          "format": "uint64",
-          "default": 30,
-          "minimum": 0
         },
         "titles": {
           "$ref": "#/$defs/SessionTitleSettings",

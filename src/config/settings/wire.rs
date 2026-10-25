@@ -14,7 +14,7 @@ use super::{
     },
     core::{
         AnthropicCacheTtl, AppearanceSettings, FastSettings, JevSettings, OpenAiCodexSettings,
-        OpenAiResponsesSettings, SessionSettings, Settings, default_anthropic_cache_ttl,
+        OpenAiResponsesSettings, Settings, default_anthropic_cache_ttl,
     },
     helpers::default_file_autocomplete_respects_gitignore,
     providers::{ProviderStreamSettings, SelectedModelSettings},
@@ -24,10 +24,6 @@ use super::{
 use crate::config::{CustomProviderConfig, HookSettings};
 
 pub(crate) const SETTINGS_SCHEMA_VERSION: u64 = 2;
-
-fn default_session_retention_days() -> u64 {
-    super::core::DEFAULT_SESSION_RETENTION_DAYS
-}
 
 #[expect(dead_code)]
 #[derive(Default, JsonSchema)]
@@ -213,18 +209,8 @@ struct AutomationSettingsSchema {
     integrations: IntegrationsSettings,
 }
 
-#[expect(dead_code)]
-#[derive(Default, JsonSchema)]
-struct SessionsSettingsSchema {
-    #[serde(default = "default_session_retention_days")]
-    pub retention_days: u64,
-    #[serde(flatten)]
-    titles: SessionTitlesWire,
-}
-
-// Retention belongs to SessionSettings, not the mutable Settings projection.
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
-struct SessionTitlesWire {
+struct SessionsSettingsSchema {
     #[serde(default, skip_serializing_if = "SessionTitleSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     titles: SessionTitleSettings,
@@ -352,18 +338,6 @@ impl SettingsDocument {
     }
 }
 
-pub(super) fn session_settings_from_value(value: &Value) -> anyhow::Result<SessionSettings> {
-    let root = value
-        .as_object()
-        .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?;
-    let sessions = group_object(root, "sessions", "sessions")?;
-    if sessions.is_empty() {
-        Ok(SessionSettings::default())
-    } else {
-        serde_json::from_value(Value::Object(sessions.clone())).map_err(Into::into)
-    }
-}
-
 pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Value> {
     let mut root = Map::new();
     root.insert(
@@ -443,7 +417,7 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
     insert_wire_group(
         &mut root,
         "sessions",
-        &SessionTitlesWire {
+        &SessionsSettingsSchema {
             titles: settings.session_titles.clone(),
             psm: settings.psm.clone(),
         },
@@ -539,7 +513,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
     let capabilities: CapabilitiesSettingsSchema = parse_group(root, "capabilities")?;
     let knowledge: KnowledgeSettingsSchema = parse_group(root, "knowledge")?;
     let automation: AutomationSettingsSchema = parse_group(root, "automation")?;
-    let sessions: SessionTitlesWire = parse_group(root, "sessions")?;
+    let sessions: SessionsSettingsSchema = parse_group(root, "sessions")?;
     let interface: InterfaceSettingsSchema = parse_group(root, "interface")?;
 
     let internal_tooling: InternalToolingSettingsSchema = parse_group(root, "internal_tooling")?;

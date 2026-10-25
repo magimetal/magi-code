@@ -17,7 +17,6 @@ pub(crate) struct LaunchContext {
     pub(crate) config: EffectiveConfig,
     pub(crate) settings: Settings,
     pub(crate) appearance_settings: AppearanceSettings,
-    pub(crate) retention_days: u64,
     pub(crate) instructions: Vec<InstructionFile>,
     pub(crate) discovered_skills: SkillDiscovery,
     pub(crate) skills: SkillDiscovery,
@@ -31,7 +30,7 @@ impl LaunchContext {
     ) -> anyhow::Result<Self> {
         paths.ensure_runtime_dirs()?;
         crate::sessions::prepare_session_root(&paths.sessions)?;
-        let (config, settings, appearance_settings, session_settings) =
+        let (config, settings, appearance_settings) =
             crate::config::load_startup_config_with_settings(paths.clone(), overrides)?;
         let instructions = discover_agents_with_additional_markdown(
             &paths.user_agents,
@@ -50,7 +49,6 @@ impl LaunchContext {
             config,
             settings,
             appearance_settings,
-            retention_days: session_settings.retention_days,
             instructions,
             discovered_skills,
             skills,

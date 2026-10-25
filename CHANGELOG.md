@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Remove automatic session pruning and the `sessions.retention_days` setting. Retain sessions until explicitly deleted; `/prune-sessions [days]` keeps its 30-day default and active-session protection.
+
 ## [0.103.0] - 2026-10-25
 
 ### Added
