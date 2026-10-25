@@ -16,7 +16,6 @@ mod herdr;
 mod hooks;
 mod instructions;
 mod local_agent;
-mod lsp;
 mod mcp;
 mod model_catalog;
 mod output;

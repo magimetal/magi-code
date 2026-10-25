@@ -294,15 +294,6 @@
     "CapabilitiesSettingsSchema": {
       "type": "object",
       "properties": {
-        "lsp": {
-          "$ref": "#/$defs/LspSettings",
-          "default": {
-            "diagnostics_wait_ms": 2000,
-            "enabled": false,
-            "idle_shutdown_minutes": 10,
-            "inject_diagnostics_on_edit": true
-          }
-        },
         "mcp_approvals": {
           "type": "object",
           "additionalProperties": {
@@ -1110,58 +1101,6 @@
         "absolute_paths": {
           "type": "boolean",
           "default": true
-        }
-      }
-    },
-    "LspServerConfig": {
-      "type": "object",
-      "properties": {
-        "args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "command": {
-          "type": "string"
-        },
-        "enabled": {
-          "type": "boolean",
-          "default": true
-        }
-      },
-      "required": [
-        "command"
-      ]
-    },
-    "LspSettings": {
-      "type": "object",
-      "properties": {
-        "diagnostics_wait_ms": {
-          "type": "integer",
-          "format": "uint64",
-          "default": 2000,
-          "minimum": 0
-        },
-        "enabled": {
-          "type": "boolean",
-          "default": false
-        },
-        "idle_shutdown_minutes": {
-          "type": "integer",
-          "format": "uint64",
-          "default": 10,
-          "minimum": 0
-        },
-        "inject_diagnostics_on_edit": {
-          "type": "boolean",
-          "default": true
-        },
-        "servers": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/LspServerConfig"
-          }
         }
       }
     },

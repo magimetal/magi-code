@@ -8,7 +8,6 @@ use super::{
     core::Settings,
     providers::{MAX_PROVIDER_STREAM_SEMANTIC_PROGRESS_TIMEOUT_SECONDS, ProviderStreamSettings},
     services::{
-        LspSettings, MAX_LSP_DIAGNOSTICS_WAIT_MS, MAX_LSP_IDLE_SHUTDOWN_MINUTES,
         MAX_MCP_TIMEOUT_SECONDS, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
         McpServersSettings,
     },
@@ -19,7 +18,6 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_custom_provider_settings(settings)?;
     validate_context_model_overrides(settings.context.as_ref())?;
     validate_mcp_servers_settings(&settings.mcp_servers)?;
-    validate_lsp_settings(&settings.lsp)?;
     settings.compaction.auto.validate()?;
     settings.summarizer.validate()?;
     settings.psm.validate()?;
@@ -137,36 +135,6 @@ fn validate_context_model_overrides(
                 "context.model_overrides.{key} must set at least one of max_tokens, reserve_tokens, or keep_recent_tokens"
             );
         }
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_lsp_settings(settings: &LspSettings) -> anyhow::Result<()> {
-    if !(1..=MAX_LSP_DIAGNOSTICS_WAIT_MS).contains(&settings.diagnostics_wait_ms) {
-        anyhow::bail!(
-            "lsp.diagnostics_wait_ms must be between 1 and {MAX_LSP_DIAGNOSTICS_WAIT_MS} milliseconds"
-        );
-    }
-    if !(1..=MAX_LSP_IDLE_SHUTDOWN_MINUTES).contains(&settings.idle_shutdown_minutes) {
-        anyhow::bail!(
-            "lsp.idle_shutdown_minutes must be between 1 and {MAX_LSP_IDLE_SHUTDOWN_MINUTES} minutes"
-        );
-    }
-    for (name, config) in &settings.servers {
-        validate_lsp_server_name(name)?;
-        if config.command.trim().is_empty() {
-            anyhow::bail!("lsp.servers.{name}.command must not be empty");
-        }
-    }
-    Ok(())
-}
-
-fn validate_lsp_server_name(name: &str) -> anyhow::Result<()> {
-    if name.trim().is_empty() {
-        anyhow::bail!("lsp server name must not be empty");
-    }
-    if name.contains("__") {
-        anyhow::bail!("lsp server name '{name}' must not contain '__'");
     }
     Ok(())
 }

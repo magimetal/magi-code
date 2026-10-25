@@ -81,13 +81,6 @@ Server `retry-after-ms` (milliseconds) or `retry-after` (seconds or HTTP-date) r
 
 Once progress arrives, this loop does not retry and partial text is kept. Anthropic message-start usage counts as progress. This policy covers API providers, including OpenAI-compatible endpoints and Codex, not Claude Subscription admission. No retry changes model, provider or billing path.
 
-## An edit has no LSP diagnostics
-
-- Confirm `capabilities.lsp.enabled` is `true`.
-- Confirm the language-server command is installed and on `PATH`.
-- Remember that only supported files changed through `write` or `hash_edit` trigger injection.
-- Run normal project checks when diagnostics are delayed, stale, or absent.
-
 ## An MCP server is unavailable
 
 ```sh

@@ -28,7 +28,6 @@ use crate::{
         HookLifecycleRecord, HookPhase, HookPolicyError, HookRuntime,
     },
     instructions::subdir::discover_subdir_instructions,
-    lsp::EditDiagnosticsRequest,
     output::{
         ActivityEvent, ActivityId, ActivityKind, ActivityMetadata, ActivitySender, ActivityStatus,
         ContextWindowUsage, HookContextMetadata, OutputEvent, ProviderContextInjectionDisplay,
@@ -37,17 +36,12 @@ use crate::{
     providers::{ChatMessage, ProviderConversationItem, ProviderToolResult, ToolCall},
     sessions::SessionEventKind,
     tools::{
-        ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
-        contract::tool_name,
-        dispatch::{ToolDispatchOutcome, TouchedPath, TouchedPathKind},
-        skill_provenance::validated_skill_reads,
+        ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime, contract::tool_name,
+        dispatch::ToolDispatchOutcome, skill_provenance::validated_skill_reads,
     },
 };
 use serde_json::json;
-use std::{
-    hash::{Hash, Hasher},
-    time::Instant,
-};
+use std::hash::{Hash, Hasher};
 use subdir_context::discover_and_record_subdir_context_items;
 
 pub(crate) struct StartedToolActivity {
@@ -509,13 +503,6 @@ pub(super) fn record_tool_dispatch(
     } = outcome;
     let mut result = dispatch_outcome.result;
     let touched_paths = dispatch_outcome.touched_paths;
-    maybe_append_lsp_diagnostics(
-        tools,
-        &call.name,
-        &mut result,
-        &touched_paths,
-        &context.cancellation,
-    );
     let enforcement = tools.and_then(|tools| tools.prompt_injection_enforcement(&result.tool_name));
     let result_id = enforcement.map(|_| uuid::Uuid::new_v4().to_string());
     if !result.metadata.is_object() {
@@ -728,51 +715,6 @@ pub(super) fn record_tool_dispatch(
         subdir_context_items,
         after_hook_context_items,
     })
-}
-
-fn maybe_append_lsp_diagnostics(
-    tools: Option<&ToolRuntime>,
-    tool_name: &str,
-    result: &mut ToolResult,
-    touched_paths: &[TouchedPath],
-    cancellation: &AgentCancellation,
-) {
-    if !result.success {
-        return;
-    }
-    if tool_name != tool_name::WRITE && tool_name != tool_name::HASH_EDIT {
-        return;
-    }
-    let Some(manager) = tools.and_then(ToolRuntime::lsp_manager) else {
-        return;
-    };
-    if !manager.is_enabled() || !manager.inject_diagnostics_on_edit() {
-        return;
-    }
-
-    let deadline = Instant::now() + manager.edit_budget();
-    for touched in touched_paths.iter().filter(|path| {
-        matches!(
-            path.kind,
-            TouchedPathKind::Write | TouchedPathKind::HashEdit
-        ) && path.success
-            && path.inside_root
-            && !path.is_dir
-    }) {
-        let path = &touched.canonical;
-        let Ok(content) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        if let Some(block) = manager.sync_and_wait_diagnostics(
-            EditDiagnosticsRequest { path, content },
-            deadline,
-            cancellation,
-        ) && !block.trim().is_empty()
-        {
-            result.content.push_str("\n\n");
-            result.content.push_str(&block);
-        }
-    }
 }
 
 pub(super) struct PendingToolCall {

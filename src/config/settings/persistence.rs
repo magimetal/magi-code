@@ -301,7 +301,6 @@ fn is_dynamic_map(path: &[&str]) -> bool {
         ["providers", "custom"]
             | ["capabilities", "mcp_approvals"]
             | ["capabilities", "mcp_approvals", _]
-            | ["capabilities", "lsp", "servers"]
             | ["agent", "context", "model_overrides"]
     )
 }

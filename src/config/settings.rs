@@ -28,8 +28,7 @@ pub(crate) use editor::{load_settings_editor, save_settings_editor, set_code_mod
 pub(crate) use mcp::{McpApprovalIdentity, McpApprovalSnapshot};
 pub(crate) use services::DEFAULT_MCP_TIMEOUT_SECONDS;
 pub(crate) use services::{
-    LspServerConfig, LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
-    McpServersSettings, McpStdioServerConfig,
+    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
 };
 pub(crate) use tools::{
     AstGrepToolSettings, BashToolSettings, CodeModeToolSettings, FindToolSettings,

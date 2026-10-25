@@ -19,7 +19,7 @@ Documentation for people using magi-code: available features, setup, configurati
 | Repository instructions, skills, prompts, and primary-agent profiles | [Customize agent behavior](customization.md) |
 | Side conversations and delegated subagents | [Side agents and parallel work](agents-and-delegation.md) |
 | Built-in tools, Code Mode, shell access, web research, images, and safety | [Tools and safety](tools-and-safety.md) |
-| MCP, LSP diagnostics, hooks, and Jev | [Integrations and automation](integrations.md) |
+| MCP, hooks, and Jev | [Integrations and automation](integrations.md) |
 | Themes, motion, panel layout, and terminal images | [Appearance and terminal features](appearance.md) |
 | Errors and recovery | [Troubleshooting](troubleshooting.md) |
 
