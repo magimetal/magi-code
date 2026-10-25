@@ -64,7 +64,7 @@
         <a href="#review"><span>05</span><b>Review and history</b><small>Diffs, comments, prompts</small></a>
         <a href="#customize"><span>06</span><b>Agent customization</b><small>Instructions, skills, profiles</small></a>
         <a href="#delegation"><span>07</span><b>Parallel work</b><small>Side agents and subagents</small></a>
-        <a href="#integrations"><span>08</span><b>Integrations</b><small>MCP, LSP, hooks, Jev</small></a>
+        <a href="#integrations"><span>08</span><b>Integrations</b><small>MCP, hooks, Jev</small></a>
         <a href="#appearance"><span>09</span><b>Appearance</b><small>Themes, motion, images</small></a>
         <a href="#configuration"><span>10</span><b>Configuration</b><small>Global, project, temporary</small></a>
         <a href="#troubleshooting"><span>11</span><b>Troubleshooting</b><small>Common fixes</small></a>
@@ -189,10 +189,9 @@ Combine findings without editing files.</code></pre><p>Say to use subagent <code
 
       <section class="feature-guide feature-guide-tinted" id="integrations" aria-labelledby="integrations-title">
         <div class="container feature-guide-inner">
-          <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">08 /</span> Extend the harness</p><h2 id="integrations-title">Integrations and automation</h2><p>Add external tools, post-edit diagnostics, trusted local automation, and optional semantic checks.</p></div>
-          <div class="feature-guide-body feature-guide-body-four">
+          <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">08 /</span> Extend the harness</p><h2 id="integrations-title">Integrations and automation</h2><p>Add external tools, trusted local automation, and optional semantic checks.</p></div>
+          <div class="feature-guide-body">
             <div><h3>MCP</h3><p>Define stdio or Streamable HTTP servers in <code>.mcp.json</code>, approve them with <code>/mcp</code>, then restart. Definitions never approve themselves; changing one requires approval renewal.</p></div>
-            <div><h3>LSP</h3><p>Enable LSP diagnostics in settings to append fresh errors and warnings after edits to supported Rust, TypeScript, JavaScript, Python, or Go files.</p></div>
             <div><h3>Hooks</h3><p>Run trusted local scripts before or after tools and messages. Hooks use your local permissions and may receive sensitive tool data.</p></div>
             <div><h3>Jev</h3><p>Set <code>TYPESAFE_API_KEY</code>, then enable Jev and selected checks under Optional Features. Optional Bash file tracking adds inferred file activity to Session Files. Enabled checks send bounded assessment state to TypeSafe.</p></div>
           </div>
@@ -205,12 +204,6 @@ Combine findings without editing files.</code></pre><p>Say to use subagent <code
     }
   }
 }</code></pre><p>Save globally at <code>~/.magi-code/.mcp.json</code> or locally at <code>.mcp.json</code>. Test with <code>magi-code mcp test example</code>.</p></div>
-            <div><h3>LSP setup</h3><pre tabindex="0"><code>{
-  "capabilities": { "lsp": {
-    "enabled": true,
-    "inject_diagnostics_on_edit": true
-  }}
-}</code></pre><p>Install the language server separately. Diagnostics supplement tests and builds; they do not replace them.</p></div>
           </div>
           <p class="feature-reference">Build your own client: <code>magi-code serve --stdio</code> runs the same agent over a local pipe. See the <a class="text-link" href="/docs/local-agent-protocol/">local-agent protocol <span aria-hidden="true">→</span></a></p>
           <a class="text-link feature-reference" href="/docs/mcp-stdio-tools/">MCP server configuration and contracts <span aria-hidden="true">→</span></a>
@@ -248,7 +241,7 @@ Combine findings without editing files.</code></pre><p>Say to use subagent <code
             <div><h3>Temporary</h3><p>Flags such as <code>--provider</code>, <code>--model</code>, and <code>--theme</code> override saved choices for the current process.</p></div>
           </div>
           <div class="feature-playbook">
-            <div><h3>Edit settings in Mission Control</h3><ol><li>Run <code>/settings</code>. Tabs: Agent settings, Knowledge, Models, Tools, Optional Features, TUI, PSM.</li><li>Use <kbd>Tab</kbd> between tabs.</li><li>Use <kbd>Ctrl-G</kbd> to change Global or Project scope.</li><li>Expand a category with <kbd>Enter</kbd> or <kbd>Space</kbd>, then edit with <kbd>Enter</kbd>.</li><li>Save with <kbd>Ctrl-S</kbd>.</li></ol><p>Some settings are global-only. Code Mode, MCP, and LSP changes require restart; see the configuration reference for each setting.</p></div>
+            <div><h3>Edit settings in Mission Control</h3><ol><li>Run <code>/settings</code>. Tabs: Agent settings, Knowledge, Models, Tools, Optional Features, TUI, PSM.</li><li>Use <kbd>Tab</kbd> between tabs.</li><li>Use <kbd>Ctrl-G</kbd> to change Global or Project scope.</li><li>Expand a category with <kbd>Enter</kbd> or <kbd>Space</kbd>, then edit with <kbd>Enter</kbd>.</li><li>Save with <kbd>Ctrl-S</kbd>.</li></ol><p>Some settings are global-only. Code Mode and MCP changes require restart; see the configuration reference for each setting.</p></div>
             <div><h3>Minimal settings file</h3><pre tabindex="0"><code>{
   "$schema": "./state/settings.schema.json",
   "schema_version": 2,
@@ -260,13 +253,12 @@ Combine findings without editing files.</code></pre><p>Say to use subagent <code
       </section>
 
       <section class="feature-guide container" id="troubleshooting" aria-labelledby="troubleshooting-title">
-        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">11 /</span> Common fixes</p><h2 id="troubleshooting-title">Troubleshooting</h2><p>Resolve common install, authentication, session, skill, diagnostic, and integration problems.</p></div>
+        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">11 /</span> Common fixes</p><h2 id="troubleshooting-title">Troubleshooting</h2><p>Resolve common install, authentication, session, skill, and integration problems.</p></div>
         <div class="troubleshooting-list">
           <details><summary><code>magi-code: command not found</code></summary><p>Add Cargo's binary directory to <code>PATH</code>: <code>export PATH="$HOME/.cargo/bin:$PATH"</code>. Install Rust from rustup if <code>cargo</code> is also missing.</p></details>
           <details><summary>Provider login or model selection fails</summary><p>For Codex, rerun <code>/login openai-codex</code>. For Claude Subscription, run <code>claude auth login</code>. Magi-code removes API-key overrides from its Claude child; the parent environment stays unchanged. For OpenAI or Anthropic, set the required API-key variable before launch. Then refresh Models in <code>/settings</code>. Launch flags override project settings, which override global settings.</p></details>
           <details><summary>A session does not resume</summary><p>Use <code>/sessions</code> to confirm it exists and copy its exact ID. On Unix, inspect permission repairs with <code>magi-code sessions repair-permissions --dry-run</code> before applying them.</p></details>
           <details><summary>Instructions or skills are missing</summary><p>Launch from the directory containing <code>AGENTS.md</code>. Confirm skills use <code>&lt;skill-name&gt;/SKILL.md</code> under a supported root, check <code>/skills</code>, and save settings with <kbd>Ctrl-S</kbd>.</p></details>
-          <details><summary>LSP diagnostics do not appear</summary><p>Enable LSP, install the language server on <code>PATH</code>, and remember that only supported files changed through editing tools trigger injected diagnostics. Run normal project checks when diagnostics are absent.</p></details>
           <details><summary>An MCP server is unavailable</summary><p>Run <code>magi-code mcp list</code> and <code>magi-code mcp test &lt;server&gt;</code>. Confirm its file is global or in the exact launch directory, approve with <code>/mcp</code>, then restart. An edited definition invalidates its approval until you renew it in <code>/mcp</code>.</p></details>
         </div>
         <a class="text-link feature-reference" href="/docs/troubleshooting/">Exact errors and recovery behavior <span aria-hidden="true">→</span></a>

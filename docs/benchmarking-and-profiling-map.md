@@ -128,7 +128,7 @@ Sources: [agent runtime](../src/agent/AGENTS.md), [Mission Control](features/mis
 | A05 | B F | Interrupt active work | Cancel input → acknowledgement → worker/tool cessation → recoverable durable state → next accepted prompt; partial effects reported. |
 | A06 | B F | Recover from failed turn | Disconnect/tool failure → actionable error → safe retry/resume; lost work, duplicate actions, human steps, recovery time. |
 | A07 | B P Q | Finish long multi-turn task | End-to-end time, successful milestones, compactions, repeated reads, corrections, cost; same task and acceptance checks. |
-| A08 | B F U | Exit and relaunch safely | Exit → terminal restored → owned children gone → successful resume; active provider, shell, MCP, LSP, and saves. |
+| A08 | B F U | Exit and relaunch safely | Exit → terminal restored → owned children gone → successful resume; active provider, shell, MCP, and saves. |
 
 ### B. Startup, configuration, and discovery
 
@@ -326,15 +326,12 @@ Sources: [MCP guide](../src/mcp/AGENTS.md), [client.rs](../src/mcp/client.rs), [
 | O05 | B F | Cancel, timeout, and teardown | Admission closure, sibling failures, notification-stream stop, HTTP DELETE, child exit and resource release; no reuse of timed-out connection. |
 | O06 | B F | Authenticate and enforce approval | OAuth refresh contention, token rotation, denied/unapproved server, sensitive headers and error redaction; latency without weakening boundaries. |
 
-### P. LSP diagnostics and lifecycle hooks
+### P. Lifecycle hooks
 
-Sources: [LSP diagnostics](features/lsp-diagnostics.md), [hooks](features/tool-call-hooks.md), [child_pipe_writer.rs](../src/shell/child_pipe_writer.rs).
+Sources: [hooks](features/tool-call-hooks.md), [child_pipe_writer.rs](../src/shell/child_pipe_writer.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
-| P01 | B P | Start/reuse language servers | First edit versus warm edit, workspace size, document bytes, full synchronization cost, idle shutdown/restart. |
-| P02 | B Q F | Deliver fresh diagnostics after edits | Edit → matching-version diagnostics → bounded injection; rapid edits, late/unversioned results, unavailable server versus genuinely clean file. |
-| P03 | B F | Isolate failing LSP servers | Malformed framing, blocked writes, crash, repeated failure disablement, cancellation and process cleanup; editor remains usable. |
 | P04 | B P | Run lifecycle hooks | Per-phase added latency, subprocess setup, payload construction, stdin/stdout cost, many applicable hooks, output limits. |
 | P05 | B F | Apply hook failure policies | Ignore/warn/block/fail, pre/post target distinctions, timeouts, cancellation, descendants; accurate `target_ran` and no silent side effects. |
 | P06 | B Q F | Inject allowed hook context | Parsed context count/bytes, token growth, role validation, redaction, malformed output and payload-ref files; relevant context without leakage. |
@@ -387,7 +384,7 @@ Sources: [memory workflow](features/memory-usage-profiling.md), [runtime boundar
 | T01 | B P F | Run long-session soak | Memory/latency slope per turn and over elapsed hours; streaming, tool calls, compaction, session switches, side conversations, idle periods. |
 | T02 | P B | Attribute memory cost | Allocation count/bytes, peak/live heap, retained caches, fragmentation; process RSS separately, before/during/after representative workflows. |
 | T03 | B P F | Track all owned resources | Threads, descriptors/handles, sockets, children, temp files, disk history; growth/release after repeated start/cancel/reset/quit cycles. |
-| T04 | B P F | Compete for limited resources | Main/side/children plus MCP/LSP/hooks; lock waits, queue waits, throughput and primary input latency under CPU/disk/memory pressure. |
+| T04 | B P F | Compete for limited resources | Main/side/children plus MCP/hooks; lock waits, queue waits, throughput and primary input latency under CPU/disk/memory pressure. |
 | T05 | B P | Measure energy and thermal behavior | Idle/active energy, wakeups, CPU time per completed task, battery/AC and sustained heat; include terminal/child contributions separately. |
 | T06 | B F | Survive interruption and environment change | Suspend/resume, network flap, terminal close, signals, disk-full, descriptor exhaustion, permissions changing; bounded recovery and truthful state. |
 | T07 | B F | Exercise near-limit combinations | Near-cap history + output burst + children + slow disk + cancellation; aggregate memory/work stays bounded, critical progress not starved. |

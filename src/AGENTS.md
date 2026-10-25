@@ -22,7 +22,7 @@ Subsystem guides: [agent](agent/AGENTS.md), [Code Mode](code_mode/AGENTS.md), [c
 | Passive event-summary scheduling/provider work | `progressive_session_maintenance.rs`, `progressive_session_maintenance/generation.rs`; durable batches: `sessions/progressive_summaries.rs` |
 | Compaction generation/live snapshots/rotation | `compaction.rs`, `compaction/cached_request.rs`, `sessions/write.rs`; early timing: `agent/compaction_timing.rs` |
 | Review snapshots/comments | `diff_review.rs`, `diff_review/`; display: `tui/diff/` |
-| Hooks and post-edit diagnostics | `hooks.rs`, `hooks/`; `lsp.rs`, `lsp/` |
+| Hooks | `hooks.rs`, `hooks/` |
 | Redaction/display metadata vs semantic lines | `output/` vs `rendering/`; normalization: `output/tool_display/`; shared safe tool meaning: `output/tool_card/` |
 | Appearance roles/styles | `appearance.rs`, `appearance/roles.rs` |
 | Checkpoint rewind planning/mutation | `checkpoints/rewind.rs`, `checkpoints/rewind/` |
@@ -69,14 +69,13 @@ Existing mutual dependencies are bounded responsibilities, not permission for un
 - `/settings` drafts belong in `tui/settings_editor.rs`; writes in `config/settings/editor.rs`. Model availability belongs in Settings → Models; keep retired `/models` out of help/autocomplete. `/model` selects cached models without refresh.
 - Logout distinguishes removed credentials from absent entries. Command status is local, never provider conversation content.
 
-## Hooks, diagnostics, rendering and shell
+## Hooks, rendering and shell
 
 - Hook phases: `before_tool`, `after_tool`, `after_assistant`, `after_reasoning`. Policies ignore/warn/block/fail; block applies only before tools. Preserve `target_ran` on post-target failures.
 - Inject hook stdout only as parsed, byte-bounded, user-role `context_items`. Use tool cwd preflight/shared shell spawning; hooks own bounded pipes/cleanup. Payload refs stay under canonical session root with protected permissions; retain path count/length bounds and write-symlink rejection. Redact hook/injected-context records before storage.
-- LSP uses Content-Length framing, not MCP newline JSON. Keep waits/cancellation in blocking workers and release children on shutdown. Versioned diagnostics must meet requested version; unversioned diagnostics must follow synchronization start. Preserve count/byte/redaction limits, idle shutdown and repeated-failure disabling. Unavailable is not clean; diagnostics never widen editing access.
 - `rendering/` returns `DisplayLine`/`DisplaySpan` with `DisplayRole`, not colors. Callers own layout/limits/redaction/wrapping. Syntax loads lazily with `OnceLock`; highlight at most 400 lines / 64 KiB with fallback roles. Diff headers precede added/removed classification; rendering never applies patches.
 - `ShellState` is runtime state, not a REPL. `spawn_platform_shell` creates piped output and a Unix process group; callers enforce cwd/limits/timeout/cancellation/cleanup. `ShellEnvPolicy::Sanitized` skips startup profiles.
-- MCP/LSP share `ChildPipeWriter`: nonblocking stdin, serialized writes and deadline/cancellation checks. Reuse request deadlines; add no writer threads/queues.
+- MCP uses `ChildPipeWriter`: nonblocking stdin, serialized writes and deadline/cancellation checks. Reuse request deadlines; add no writer threads/queues.
 
 ## Instruction and skill discovery
 

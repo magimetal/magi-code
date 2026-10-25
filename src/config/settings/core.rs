@@ -10,7 +10,7 @@ use super::{
     },
     helpers::is_false,
     providers::{ProviderStreamSettings, SelectedModelSettings},
-    services::{LspSettings, McpServersSettings},
+    services::McpServersSettings,
     tools::ToolSettings,
 };
 
@@ -507,7 +507,6 @@ pub struct Settings {
     /// Global-only approvals keyed by canonical .mcp.json source path, then server name.
     pub mcp_approvals: BTreeMap<String, BTreeMap<String, super::mcp::McpApproval>>,
     pub mcp_snapshots: BTreeMap<String, super::mcp::McpApprovalSnapshot>,
-    pub lsp: LspSettings,
     pub integrations: IntegrationsSettings,
     pub tui: TuiSettings,
     pub provider_stream: ProviderStreamSettings,
@@ -542,7 +541,6 @@ impl Default for Settings {
             mcp_servers: BTreeMap::new(),
             mcp_approvals: BTreeMap::new(),
             mcp_snapshots: BTreeMap::new(),
-            lsp: LspSettings::default(),
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
             provider_stream: ProviderStreamSettings::default(),

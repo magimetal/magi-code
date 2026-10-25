@@ -33,10 +33,9 @@ pub(crate) use settings::{
     CompactionSettings, CompactionTimingSettings, CompletionVerificationFailurePolicy,
     CompletionVerificationSettings, FastSettings, FindToolSettings, GrepToolSettings,
     HashEditToolSettings, HerdrSettings, HumanizeProtectionSettings, ListFilesToolSettings,
-    LspServerConfig, LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
-    McpServersSettings, McpStdioServerConfig, PromptInjectionFailurePolicy,
-    PromptInjectionProtectionSettings, ReadToolSettings, Settings, SideAgentSettings,
-    SkillSuggestionSettings, TextVerbosity, ToolSettings, ViewImageToolSettings,
+    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
+    PromptInjectionFailurePolicy, PromptInjectionProtectionSettings, ReadToolSettings, Settings,
+    SideAgentSettings, SkillSuggestionSettings, TextVerbosity, ToolSettings, ViewImageToolSettings,
     ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};

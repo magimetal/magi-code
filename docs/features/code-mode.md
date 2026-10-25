@@ -59,7 +59,7 @@ The SDK exposes:
 
 Built-in dispatch aliases also work with `describe`, `call` and `callAll`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. SDK calls are synchronous; promises and `await` are unsupported. No convenience methods such as `tools.read`.
 
-QuickJS has no host filesystem, process, environment, network, Node module, or timer APIs. Host access requires SDK calls. Each call retains hooks, bash approvals, cancellation, path policy, LSP diagnostics, and session recording.
+QuickJS has no host filesystem, process, environment, network, Node module, or timer APIs. Host access requires SDK calls. Each call retains hooks, bash approvals, cancellation, path policy, and session recording.
 
 ### Independent batches
 
