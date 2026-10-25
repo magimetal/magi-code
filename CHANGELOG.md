@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Hide detailed Bash, Code Mode, and Read metadata rows in Mission Control tool cards while preserving execution metadata, stored history, provider results, and local-agent card facts.
+- Hide detailed Find, Grep, and Magi Control operation/context-usage metadata rows in Mission Control transcript cards without removing underlying metadata or tool output.
 - Reserve session event IDs durably in process-local blocks of 1,024 shared by primary and child sessions, removing counter-file writes from steady-state appends while preserving uniqueness across processes and restarts. IDs are not chronological; counter corruption is detected at the next block reservation.
 
 ### Fixed
