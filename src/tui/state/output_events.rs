@@ -214,6 +214,7 @@ impl MissionControlState {
                 changed_paths,
             } => {
                 self.session_files.record(
+                    &call.id,
                     &call.name,
                     result.success,
                     &result.metadata,

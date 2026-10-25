@@ -16,6 +16,8 @@ The header toggle controls visibility only. Hiding Summary does not stop generat
 
 Session Files is a separate panel (`Alt-2`) and works while summarizing is stopped. It shows recorded file-tool activity and, when enabled, [inferred Bash activity](jev-and-internal-tooling.md#bash-file-tracking). It is not a full filesystem audit.
 
+Filenames show successful `read` counts in parentheses, such as `main.rs (3)`. Failed reads and inferred Bash reads do not increase these counts. Counts are restored from session history when you resume.
+
 Scroll Summary with arrows, Page Up/Down, or the mouse wheel. See [Mission Control](mission-control-tui.md#follow-activity) for panel focus, pinning, and visibility controls.
 
 ## Settings

@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Show successful per-file read counts beside filenames in Session Files, restored from session history without counting duplicate events, failed reads, or inferred Bash reads.
 - Add a Background Jobs header panel (`Alt-4`) listing running background jobs in the primary conversation. It stacks, pins and saves with the other header panels; `/background-jobs` now opens and focuses it. Up/Down selects and `k` stops the selected process group while the panel is focused.
 
 ### Changed
