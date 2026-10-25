@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Retry HTTP 529 overloads and transient Anthropic stream errors before semantic progress. Honor bounded `retry-after-ms` and `retry-after` waits across API providers; fail immediately above 60 seconds and keep cancellation responsive. Preserve partial output when progress and an error share a network chunk.
+
 ## [0.100.0] - 2026-10-24
 
 ### Changed

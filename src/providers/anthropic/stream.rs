@@ -33,6 +33,7 @@ pub(in crate::providers) struct AnthropicStreamParser {
     usage: Usage,
     saw_terminal_completion: bool,
     emitted_done: bool,
+    pending_error: Option<anyhow::Error>,
 }
 
 #[derive(Default)]
@@ -66,6 +67,9 @@ impl AnthropicStreamParser {
         &mut self,
         chunk: &str,
     ) -> anyhow::Result<StreamParseOutcome> {
+        if let Some(error) = self.pending_error.take() {
+            return Err(error);
+        }
         self.event_buffer.push_str(chunk);
         let mut buffer = std::mem::take(&mut self.event_buffer);
         let mut events = Vec::new();
@@ -75,7 +79,16 @@ impl AnthropicStreamParser {
             let parsed = sse_data(&buffer[..boundary]).map(|data| self.parse_data_event(&data));
             buffer.drain(..boundary + boundary_len);
             if let Some(parsed) = parsed {
-                let parsed = parsed?;
+                let parsed = match parsed {
+                    Ok(parsed) => parsed,
+                    Err(error) if semantic_progress => {
+                        // Deliver accepted progress before surfacing an error in the same chunk.
+                        self.pending_error = Some(error);
+                        buffer.clear();
+                        break;
+                    }
+                    Err(error) => return Err(error),
+                };
                 semantic_progress |= parsed.semantic_progress
                     || parsed.events.iter().any(is_semantic_progress_event);
                 unsafe_recovery_progress |= parsed.unsafe_recovery_progress;
@@ -96,6 +109,9 @@ impl AnthropicStreamParser {
     }
 
     pub(super) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+        if let Some(error) = self.pending_error.take() {
+            return Err(error);
+        }
         if !self.event_buffer.trim().is_empty() {
             let raw_event = std::mem::take(&mut self.event_buffer);
             anyhow::bail!(
@@ -144,10 +160,17 @@ impl AnthropicStreamParser {
             return Ok(Default::default());
         }
         if event_type == "error" {
-            anyhow::bail!(
+            let message = format!(
                 "anthropic provider stream error: {}",
                 diagnostic_snippet(data)
             );
+            let status = match value.pointer("/error/type").and_then(Value::as_str) {
+                Some("overloaded_error") => 529,
+                Some("rate_limit_error") => 429,
+                Some("api_error") => 500,
+                _ => anyhow::bail!("{message}"),
+            };
+            return Err(ProviderError::stream_transient(status, message).into());
         }
 
         let mut events = Vec::new();
@@ -559,6 +582,10 @@ impl crate::providers::openai_stream::ProviderStreamParser for AnthropicStreamPa
 
     fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         self.finish()
+    }
+
+    fn take_pending_error(&mut self) -> Option<anyhow::Error> {
+        self.pending_error.take()
     }
 }
 

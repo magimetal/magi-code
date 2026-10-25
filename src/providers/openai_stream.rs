@@ -21,6 +21,8 @@ const RATE_LIMIT_RETRY_BACKOFFS: [Duration; 3] = [
     Duration::from_secs(20),
 ];
 const RATE_LIMIT_MAX_ATTEMPTS: usize = RATE_LIMIT_RETRY_BACKOFFS.len() + 1;
+// Never sleep longer than one minute automatically; larger server waits fail fast.
+const PROVIDER_RETRY_MAX_WAIT: Duration = Duration::from_secs(60);
 
 pub(super) const PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -39,6 +41,10 @@ pub(super) trait ProviderStreamParser {
     ) -> anyhow::Result<crate::providers::stream::StreamParseOutcome>;
 
     fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>>;
+
+    fn take_pending_error(&mut self) -> Option<anyhow::Error> {
+        None
+    }
 
     fn response_model(&self) -> Option<String> {
         None
@@ -183,18 +189,24 @@ fn stream_with_transport_attempt_result_with_parser_and_sleep<
                 if !attempt_error.made_semantic_progress
                     && retryable_provider_error(&attempt_error.error) =>
             {
-                let Some(backoff) = provider_retry_backoff_for(&attempt_error.error, local_attempt)
-                else {
-                    let error = attempt_error.error;
-                    let detail = error.to_string();
-                    return Err(StreamAttemptError {
-                        error: error.context(format!(
-                            "provider request failed after {attempt} attempts: {detail}"
-                        )),
-                        made_semantic_progress: false,
-                        unsafe_recovery_progress: false,
-                        attempts_used: local_attempt,
-                    });
+                let backoff = provider_retry_backoff_for(&attempt_error.error, local_attempt);
+                let backoff = match backoff {
+                    Ok(Some(backoff)) => backoff,
+                    result => {
+                        let error = match result {
+                            Err(limit_error) => attempt_error.error.context(limit_error),
+                            _ => attempt_error.error,
+                        };
+                        let detail = error.to_string();
+                        return Err(StreamAttemptError {
+                            error: error.context(format!(
+                                "provider request failed after {attempt} attempts: {detail}"
+                            )),
+                            made_semantic_progress: false,
+                            unsafe_recovery_progress: false,
+                            attempts_used: local_attempt,
+                        });
+                    }
                 };
                 last_retryable_error = Some(attempt_error.error);
                 if let Err(error) = sleep(backoff, cancellation) {
@@ -278,6 +290,9 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
             for event in outcome.events {
                 attempt_events.forward(event, on_event)?;
                 cancellation.check()?;
+            }
+            if let Some(error) = parser.take_pending_error() {
+                return Err(error);
             }
             cancellation.check()?;
             Ok(())
@@ -528,23 +543,35 @@ pub(super) fn sleep_cancellable(
     }
 }
 
-fn provider_retry_backoff_for(error: &anyhow::Error, attempt: usize) -> Option<Duration> {
+fn provider_retry_backoff_for(
+    error: &anyhow::Error,
+    attempt: usize,
+) -> anyhow::Result<Option<Duration>> {
     if !retryable_provider_error(error) {
-        return None;
+        return Ok(None);
     }
-    if is_rate_limited(error) {
-        return RATE_LIMIT_RETRY_BACKOFFS
-            .get(attempt.checked_sub(1)?)
-            .copied();
+    let provider_error = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ProviderError>());
+    let server_wait = provider_error.and_then(ProviderError::retry_after);
+    if let Some(wait) = server_wait
+        && wait > PROVIDER_RETRY_MAX_WAIT
+    {
+        anyhow::bail!(
+            "provider asked to retry after {}s; exceeds {}s automatic retry limit",
+            wait.as_secs_f64(),
+            PROVIDER_RETRY_MAX_WAIT.as_secs()
+        );
     }
-    (attempt < PROVIDER_STREAM_MAX_ATTEMPTS).then(|| provider_retry_backoff(attempt))
-}
-
-fn is_rate_limited(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<ProviderError>()
-        .and_then(ProviderError::http_status_code)
-        == Some(429)
+    let scheduled = if provider_error.is_some_and(ProviderError::is_rate_limited_or_overloaded) {
+        attempt
+            .checked_sub(1)
+            .and_then(|index| RATE_LIMIT_RETRY_BACKOFFS.get(index))
+            .copied()
+    } else {
+        (attempt < PROVIDER_STREAM_MAX_ATTEMPTS).then(|| provider_retry_backoff(attempt))
+    };
+    Ok(scheduled.map(|wait| server_wait.unwrap_or(wait)))
 }
 
 static RETRY_JITTER_COUNTER: AtomicU64 = AtomicU64::new(0);

@@ -73,6 +73,14 @@ For unexpected instructions, check both `~/.magi-code/AGENTS.md` and the launch 
 
 Check provider and network health before retrying. Partial assistant text may remain in session history after a failure or cancellation.
 
+## A provider is overloaded or rate-limited
+
+Before any text, reasoning, tool, usage or completion progress, HTTP `429`/`529` and Anthropic stream `rate_limit_error`/`overloaded_error` retry up to four total attempts, waiting 2, 10 and 20 seconds. HTTP `408`, `425`, `500`, `502`, `503`, `504`, stream `api_error` and retryable transport/completion failures allow three total attempts with roughly 250/750-millisecond waits (±20%). Other stream error types are not retried.
+
+Server `retry-after-ms` (milliseconds) or `retry-after` (seconds or HTTP-date) replaces each scheduled wait; milliseconds take precedence. Invalid values use the schedule. Waits above 60 seconds fail immediately with an automatic-retry-limit message: retry manually later. Esc cancels waits; polling occurs every 25 milliseconds. Exhaustion reports `provider request failed after N attempts`.
+
+Once progress arrives, this loop does not retry and partial text is kept. Anthropic message-start usage counts as progress. This policy covers API providers, including OpenAI-compatible endpoints and Codex, not Claude Subscription admission. No retry changes model, provider or billing path.
+
 ## An edit has no LSP diagnostics
 
 - Confirm `capabilities.lsp.enabled` is `true`.
