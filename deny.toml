@@ -61,12 +61,18 @@ skip = [
   { name = "getrandom", version = "=0.2.17" }, # redox_users (dirs) still requires getrandom 0.2 while uuid/tempfile use 0.4 and ahash/jsonschema use 0.3.
   { name = "getrandom", version = "=0.3.4" }, # ahash (jsonschema/referencing) carries getrandom 0.3 alongside uuid/tempfile 0.4.
   { name = "hashbrown", version = "=0.15.5" }, # arboard's native Wayland backend carries petgraph 0.8 alongside hashbrown 0.17.
+  { name = "miniz_oxide", version = "=0.8.9" }, # png 0.18 uses 0.8 directly while flate2 uses 0.9.
   { name = "phf", version = "=0.11.3" }, # auto_encoder carries phf 0.11 alongside dom_smoothie/web_atoms 0.13 line.
   { name = "phf_generator", version = "=0.11.3" }, # phf 0.11 generator trails phf 0.13 line.
   { name = "phf_macros", version = "=0.11.3" }, # phf 0.11 proc-macro trails phf 0.13 line.
   { name = "phf_shared", version = "=0.11.3" }, # phf 0.11 shared trails phf 0.13 line.
   { name = "r-efi", version = "=5.3.0" }, # getrandom 0.3 carries r-efi 5.3 while getrandom 0.4 carries r-efi 6.0.
   { name = "selectors", version = "=0.37.0" }, # lol_html carries selectors 0.37 alongside dom_query's 0.38.
+  { name = "serde_spanned", version = "=0.6.9" }, # opaline 0.4.2's toml 0.8 uses 0.6 alongside direct toml 1.1's serde_spanned 1.1.
+  { name = "syn", version = "=2.0.119" }, # derive_more, phf_macros, strum_macros and zerocopy-derive still use syn 2 alongside syn 3.
+  { name = "toml", version = "=0.8.23" }, # opaline 0.4.2 requires toml 0.8 alongside direct toml 1.1.
+  { name = "toml_datetime", version = "=0.6.11" }, # opaline's toml 0.8 and toml_edit 0.22 require 0.6 alongside toml 1.1.
+  { name = "winnow", version = "=0.7.15" }, # opaline's toml_edit 0.22 uses 0.7 alongside direct toml 1.1's winnow 1.0.
   { name = "wit-bindgen", version = "=0.51.0" }, # getrandom 0.4's WASI support carries both wasip2 and wasip3 lines.
 ]
 # cap-std and cap-fs-ext 4.0.3 share this exact transitive root. Keep the
