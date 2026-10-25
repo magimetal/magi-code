@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.102.2] - 2026-10-25
+
 ### Fixed
 
 - Apply Opaline semantic styles consistently across Mission Control, including prompt cursor lines, selections, headings, activity labels and metadata. Preserve explicit `magi.*` overrides and code, inline-code and diff backgrounds.
@@ -14,6 +16,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Complete the Opaline theme example and document style precedence, semantic roles, gradient fallback and reduced-motion behavior.
+
+### Changed
+
+- Require custom themes to define the standard `bg.elevated` and `bg.active` tokens and `cursor_line` style. Incomplete themes are skipped; add the missing entries before selecting them.
 
 ## [0.102.1] - 2026-10-25
 
