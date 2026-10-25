@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.101.1] - 2026-10-25
+
 ### Changed
 
 - Hide detailed List Files metadata rows in Mission Control transcript cards without removing stored metadata or tool output.
