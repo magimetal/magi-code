@@ -304,6 +304,14 @@ impl MissionControlApp {
                 self.open_sessions_modal(ui_state, terminal_area);
                 return false;
             }
+            TuiSubmitCommand::BackgroundJobs(Some(_)) => {
+                ui_state.status = "usage: /background-jobs".into();
+                return false;
+            }
+            TuiSubmitCommand::BackgroundJobs(None) => {
+                self.open_background_jobs(ui_state);
+                return false;
+            }
             TuiSubmitCommand::SystemPrompt => {
                 self.start_system_prompt_preparation(ui_state);
                 return false;

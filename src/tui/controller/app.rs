@@ -1,3 +1,4 @@
+mod background_jobs;
 mod drain_processing;
 mod frame;
 mod key_bursts;
@@ -272,6 +273,7 @@ pub(crate) struct MissionControlApp {
     panel_layout_persistence: panel_layout_persistence::PanelLayoutPersistenceRuntime,
     session_maintenance: session_maintenance::SessionMaintenanceRuntime,
     system_prompt: system_prompt::SystemPromptRuntime,
+    background_jobs_refresh: Option<std::time::Instant>,
     theme_catalog: Option<crate::appearance::ThemeCatalog>,
     theme_catalog_request_id: u64,
     theme_picker_runtime: Option<ThemePickerRuntime>,
@@ -442,6 +444,7 @@ impl MissionControlApp {
                 panel_layout_persistence::PanelLayoutPersistenceRuntime::default(),
             session_maintenance: session_maintenance::SessionMaintenanceRuntime::default(),
             system_prompt: system_prompt::SystemPromptRuntime::default(),
+            background_jobs_refresh: None,
             theme_catalog: None,
             theme_catalog_request_id: 0,
             theme_picker_runtime: None,

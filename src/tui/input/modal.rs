@@ -68,6 +68,9 @@ pub(super) fn classify_modal_key(
             _ => super::InputCommand::None,
         }),
         ModalKind::ActivityTree | ModalKind::ActivityDetail => Some(super::InputCommand::None),
+        ModalKind::BackgroundJobs => Some(super::InputCommand::action(
+            super::InputAction::BackgroundJobsKey(key),
+        )),
         ModalKind::Settings => Some(super::InputCommand::action(
             super::InputAction::SettingsEditorKey(key),
         )),

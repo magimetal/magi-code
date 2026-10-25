@@ -121,6 +121,7 @@ impl MissionControlApp {
         redraw_requested |= self.reap_auth_worker(ui_state);
         redraw_requested |= self.reap_browser_open_worker(ui_state);
         redraw_requested |= self.reconcile_system_prompt_worker(ui_state);
+        redraw_requested |= self.refresh_background_jobs(ui_state);
         redraw_requested |= self.reap_panel_layout_persistence(ui_state);
         if self.reap_settings_persistence_worker(ui_state) {
             refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);

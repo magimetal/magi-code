@@ -34,7 +34,10 @@ mod keybindings;
 mod modal;
 pub(in crate::tui) mod mouse;
 pub(in crate::tui) mod submit_command;
-pub(crate) use keybindings::{REWIND_MODE_HELP, THEME_VARIANT_HELP, is_main_tab_cycle_key};
+pub(crate) use keybindings::{
+    BACKGROUND_JOB_KILL_KEY, BACKGROUND_JOBS_HELP, REWIND_MODE_HELP, THEME_VARIANT_HELP,
+    is_main_tab_cycle_key,
+};
 
 use self::keybindings::{
     KeyCommand, KeyContext, action_for_key, help_text as keybindings_help_text,
@@ -75,6 +78,7 @@ pub(crate) enum InputAction {
     SubagentPromptPaste(RedactedInputText, PromptViewport),
     CancelSelectedSubagent,
     SettingsEditorKey(crossterm::event::KeyEvent),
+    BackgroundJobsKey(KeyEvent),
     SettingsEditorMouse(crossterm::event::MouseEvent, ratatui::layout::Rect),
     SettingsEditorPaste(RedactedInputText),
     Submit(String),

@@ -211,6 +211,9 @@ pub fn handle_builtin(
         BuiltInCommand::Mcp => {
             anyhow::bail!("/mcp is only available in Mission Control TUI")
         }
+        BuiltInCommand::BackgroundJobs => {
+            anyhow::bail!("/background-jobs is only available in Mission Control TUI")
+        }
         BuiltInCommand::Sessions => {
             if arg.is_some() {
                 anyhow::bail!("usage: /sessions (Mission Control TUI only)")

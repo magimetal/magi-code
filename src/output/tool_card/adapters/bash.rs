@@ -17,7 +17,20 @@ pub(super) fn bash_card(input: &ToolCardInput<'_>) -> CardDraft {
         .bash_command
         .map(sanitize_display_text)
         .unwrap_or_default();
-    let title = bash_title(status, timed_out, exit_code);
+    let mut title = bash_title(status, timed_out, exit_code);
+    if detail.is_some_and(|detail| {
+        detail
+            .params
+            .get("background")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+            || detail
+                .metadata
+                .get("job_id")
+                .is_some_and(serde_json::Value::is_string)
+    }) {
+        title.push_str(" • background");
+    }
     let intent = detail
         .and_then(|detail| detail.params.get(crate::tool_contract::arg_key::INTENT))
         .and_then(serde_json::Value::as_str)

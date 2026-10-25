@@ -50,8 +50,18 @@ struct Registry {
 struct Job {
     id: String,
     pid: u32,
+    command: String,
     state: Arc<JobState>,
     worker: Option<JoinHandle<()>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BackgroundJob {
+    pub(crate) id: String,
+    pub(crate) pid: u32,
+    pub(crate) command: String,
+    pub(crate) uptime_seconds: u64,
+    pub(crate) stopping: bool,
 }
 
 pub(super) struct JobState {
@@ -177,6 +187,40 @@ impl Registry {
 }
 
 impl BashJobs {
+    // UI callers must never wait behind process cleanup or output readers.
+    pub(crate) fn running_snapshot(&self) -> Option<Vec<BackgroundJob>> {
+        let registry = self.0.try_lock().ok()?;
+        let mut jobs = Vec::new();
+        for job in &registry.jobs {
+            let data = job.state.data.try_lock().ok()?;
+            if data.finished.is_none() {
+                jobs.push(BackgroundJob {
+                    id: job.id.clone(),
+                    pid: job.pid,
+                    command: job.command.clone(),
+                    uptime_seconds: data.started.elapsed().as_secs(),
+                    stopping: job.state.stop.load(Ordering::Acquire),
+                });
+            }
+        }
+        Some(jobs)
+    }
+
+    pub(crate) fn request_stop(&self, id: &str) -> anyhow::Result<()> {
+        let registry = self
+            .0
+            .try_lock()
+            .map_err(|_| anyhow::anyhow!("background jobs busy; try again"))?;
+        let job = registry
+            .jobs
+            .iter()
+            .find(|job| job.id == id)
+            .ok_or_else(|| anyhow::anyhow!("background job no longer available"))?;
+        // The existing supervisor owns termination and reaping, not the UI thread.
+        job.state.stop.store(true, Ordering::Release);
+        Ok(())
+    }
+
     pub(super) fn child(&self) -> anyhow::Result<Self> {
         let mut registry = self.0.lock().unwrap_or_else(|e| e.into_inner());
         anyhow::ensure!(!registry.closed, "background job runtime ended");
@@ -277,6 +321,13 @@ impl BashJobs {
         registry.jobs.push_back(Job {
             id: id.clone(),
             pid,
+            command: crate::output::sanitize_display_text(command)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(512)
+                .collect(),
             state,
             worker: Some(worker),
         });

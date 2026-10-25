@@ -199,6 +199,9 @@ impl MissionControlApp {
             input::InputAction::PasteClipboard(viewport) => {
                 self.start_clipboard_paste(ui_state, viewport);
             }
+            input::InputAction::BackgroundJobsKey(key) => {
+                self.handle_background_jobs_key(key, ui_state);
+            }
             input::InputAction::SettingsEditorKey(key) => {
                 self.handle_settings_editor_key(key, ui_state)
             }
