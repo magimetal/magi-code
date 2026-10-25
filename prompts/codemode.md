@@ -18,6 +18,7 @@
 - Use `tools.list()`, `tools.describe(name)`, and `tools.search(query)` for current capabilities via `code_mode`
 - ALWAYS use `tools.describe()` when arguments are unknown, never guess
 - Call tools synchronously with `tools.call(name, args)` and check `success`. Every built-in and MCP call needs its own nonblank `args.intent`; outer `code_mode` intent does not replace it. For MCP calls, put server inputs in `args.arguments`. Client-registered tools retain their own schemas.
+- Use synchronous `tools.callAll([{name, args}, ...])` for independent read, search, image or web calls (at most 32 entries). Results stay in input order; check each result. Each entry needs its own intent. Eligible calls share up to four workers; mutations, unavailable tools, MCP and client tools are sequential barriers. Configured hooks keep the whole batch sequential. Dependent calls should use `tools.call`.
 - `read` results use `content.files[].text` and `content.complete`; other text tools use `content.text`
 - NEVER detect truncation by searching source contents
 - During long loops, utilize `tools.budget()` to proactively stop and return at a safe boundary before exhaustion

@@ -17,7 +17,7 @@ Owns preparation, prompt/replay projection, provider turns, tool lifecycle and c
 | Tool ordering and durable records | `tool_lifecycle.rs`, `tool_continuation.rs`, `session_persistence.rs`; helpers: `tool_lifecycle/` |
 | Prompt sources, cache identity and tool advertising | `prompt.rs`, `prompt_cache_key.rs`, `tool_advertising.rs`, `titles.rs` |
 | Review tags, directory instructions, steering/recovery | `prompt_injections.rs`, `subdir_instructions.rs`, `steering.rs`, `recovery.rs` |
-| Guarded Code Mode host calls | `code_mode.rs`; sandbox guide: `../code_mode/AGENTS.md` |
+| Guarded Code Mode calls and ordered batches | `code_mode.rs`, `code_mode/batch.rs`; shared inspection workers: `tool_lifecycle/parallel.rs`; sandbox guide: `../code_mode/AGENTS.md` |
 | Failed-search context diagnostics | `tool_result_diagnostics.rs` |
 
 ## Local contracts

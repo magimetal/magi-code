@@ -1,5 +1,5 @@
 mod hook_records;
-mod parallel;
+pub(super) mod parallel;
 mod subdir_context;
 pub(super) use hook_records::emit_hook_context_injection_records;
 pub(super) use hook_records::emit_hook_lifecycle_records;
@@ -492,7 +492,7 @@ pub(crate) fn execute_tool_call(
 }
 
 #[expect(clippy::too_many_arguments)]
-fn record_tool_dispatch(
+pub(super) fn record_tool_dispatch(
     tools: Option<&ToolRuntime>,
     hooks: Option<&HookRuntime>,
     session_persistence: &mut SessionPersistence<'_>,

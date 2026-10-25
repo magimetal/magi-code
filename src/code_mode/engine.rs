@@ -7,6 +7,7 @@ use crate::cancellation::AgentCancellation;
 pub(crate) use conversion::{serialized_size, value_reservation};
 use crossbeam_channel::{Receiver, Sender, bounded};
 pub(crate) use memory::MemoryBudget;
+pub(crate) use memory::Reservation as MemoryReservation;
 use rquickjs::{Context, Ctx, Exception, Function, Runtime, Value as JsValue, function::MutFn};
 use serde_json::Value;
 use std::{
@@ -51,6 +52,8 @@ pub(crate) struct SdkRequest {
     pub(crate) name: String,
     pub(crate) arguments: Value,
     pub(crate) memory: Arc<MemoryBudget>,
+    pub(crate) remaining_result_bytes: usize,
+    pub(crate) max_inner_result_bytes: usize,
 }
 
 pub(crate) trait CodeModeEngine {
@@ -196,23 +199,41 @@ fn run_javascript(
                                     .saturating_add(name.len())
                                     .saturating_add(operation.len());
                             let _arguments = callback_memory.reserve(argument_charge)?;
-                            if operation == "call" {
-                                if count >= callback_limits.max_inner_calls {
-                                    return Err(anyhow::Error::from(ResourceLimitExceeded(
-                                        "inner calls",
-                                    ))
+                            let arguments: Value = serde_json::from_str(args)?;
+                            let call_count = match operation {
+                                "call" => 1,
+                                "call_all" => {
+                                    let calls = arguments.as_array().ok_or_else(|| {
+                                        anyhow::anyhow!("tools.callAll requires an array of {{name, args}}")
+                                    })?;
+                                    anyhow::ensure!(
+                                        calls.len() <= super::limits::MAX_CALL_ALL_ENTRIES,
+                                        "tools.callAll accepts at most {} calls; received {}",
+                                        super::limits::MAX_CALL_ALL_ENTRIES, calls.len()
+                                    );
+                                    for call in calls {
+                                        anyhow::ensure!(call["name"].as_str().is_some(), "tools.callAll entries require a string name");
+                                        crate::tools::contract::validate_intent(&call["args"])?;
+                                    }
+                                    calls.len()
+                                }
+                                _ => 0,
+                            };
+                            if call_count > callback_limits.max_inner_calls.saturating_sub(count) {
+                                return Err(anyhow::Error::from(ResourceLimitExceeded("inner calls"))
                                     .context(format!(
-                                        "Rejected tool call: {count} calls used; maximum {}",
+                                        "Rejected tool calls: {count} calls used; {call_count} requested; maximum {}",
                                         callback_limits.max_inner_calls
                                     )));
-                                }
-                                count += 1;
                             }
+                            count += call_count;
                             let request = SdkRequest {
                                 operation: operation.to_owned(),
                                 name: name.to_owned(),
-                                arguments: serde_json::from_str(args)?,
+                                arguments,
                                 memory: callback_memory.clone(),
+                                remaining_result_bytes: callback_limits.max_total_result_bytes.saturating_sub(total_bytes),
+                                max_inner_result_bytes: callback_limits.max_inner_result_bytes,
                             };
                             if Instant::now() >= callback_deadline.get() {
                                 return Err(
@@ -252,38 +273,41 @@ fn run_javascript(
                             }
                             let _native_result = callback_memory
                                 .reserve(conversion::value_reservation(&value, cancellation)?)?;
-                            let remaining_bytes = callback_limits
-                                .max_total_result_bytes
-                                .saturating_sub(total_bytes);
-                            let limit = if operation == "budget" {
-                                4096
+                            let entries = if operation == "call_all" {
+                                value.as_array().ok_or_else(|| anyhow::anyhow!("Invalid host batch response"))?.as_slice()
                             } else {
-                                callback_limits.max_inner_result_bytes.min(remaining_bytes)
+                                std::slice::from_ref(&value)
                             };
-                            let size = conversion::serialized_size(&value, limit, cancellation)
-                                .map_err(|error| {
-                                    if error.downcast_ref::<ResourceLimitExceeded>().is_some() {
-                                        anyhow::Error::from(ResourceLimitExceeded(
-                                            if remaining_bytes
-                                                < callback_limits.max_inner_result_bytes
-                                            {
-                                                "total result bytes"
-                                            } else {
-                                                "inner result bytes"
-                                            },
-                                        ))
-                                        .context(format!("SDK result exceeded {limit} bytes"))
-                                    } else {
-                                        error
-                                    }
-                                })?;
+                            for entry in entries {
+                                let remaining_bytes = callback_limits.max_total_result_bytes.saturating_sub(total_bytes);
+                                let limit = if operation == "budget" {
+                                    4096
+                                } else {
+                                    callback_limits.max_inner_result_bytes.min(remaining_bytes)
+                                };
+                                let size = conversion::serialized_size(entry, limit, cancellation)
+                                    .map_err(|error| {
+                                        if error.downcast_ref::<ResourceLimitExceeded>().is_some() {
+                                            anyhow::Error::from(ResourceLimitExceeded(
+                                                if remaining_bytes < callback_limits.max_inner_result_bytes {
+                                                    "total result bytes"
+                                                } else {
+                                                    "inner result bytes"
+                                                },
+                                            )).context(format!("SDK result exceeded {limit} bytes"))
+                                        } else {
+                                            error
+                                        }
+                                    })?;
+                                if operation != "budget" {
+                                    total_bytes = total_bytes.saturating_add(size);
+                                }
+                            }
+                            let size = conversion::serialized_size(&value, usize::MAX, cancellation)?;
                             response_reservation = Some(callback_memory.reserve(size)?);
                             let mut bytes = Vec::with_capacity(size);
                             serde_json::to_writer(&mut bytes, &value)?;
                             let text = String::from_utf8(bytes)?;
-                            if operation != "budget" {
-                                total_bytes = total_bytes.saturating_add(size);
-                            }
                             Ok(text)
                         };
                         match execute() {
@@ -315,7 +339,8 @@ fn run_javascript(
                     search: query => bridge('search', String(query), '{}'),
                     describe: name => bridge('describe', String(name), '{}'),
                     budget: () => bridge('budget', '', '{}'),
-                    call: (name, args) => bridge('call', String(name), stringify(args))
+                    call: (name, args) => bridge('call', String(name), stringify(args)),
+                    callAll: calls => bridge('call_all', '', stringify(calls))
                 }), writable: false, configurable: false});
             })();
         "#,

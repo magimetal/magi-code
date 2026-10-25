@@ -15,6 +15,12 @@ pub(crate) struct CodeModeAudit {
 }
 
 impl CodeModeAudit {
+    pub(crate) fn has_result(&self, sequence: u64) -> bool {
+        self.actions
+            .get(&sequence)
+            .is_some_and(|(_, success)| success.is_some())
+    }
+
     pub(crate) fn observe(&mut self, kind: SessionEventKind, payload: &Value) {
         let sequence = payload["sequence"].as_u64().unwrap_or_default();
         match kind {

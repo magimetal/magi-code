@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add synchronous Code Mode `tools.callAll` batches of up to 32 calls, sharing the four-worker inspection path with ordered results, mutation barriers, per-entry budgets and cancellation cleanup.
 - Start bounded session-owned shell jobs with `bash background:true`; read new output, inspect, list, and stop them with `bash_job`. Jobs survive turn cancellation and are cleaned up with their session or subagent.
 - Label background Bash cards and add `/background-jobs` to list and manually stop running jobs in the primary conversation without blocking the UI.
 
