@@ -52,7 +52,6 @@ highlight = "all"
 # `cargo tree -d --target all --locked`. Keep each entry narrow so new duplicates
 # fail CI until reviewed.
 skip = [
-  { name = "base64", version = "=0.23.1" }, # ast-grep-config/ast-grep-outline -> serde-saphyr uses 0.23; application and HTTP dependencies use 0.22.
   { name = "bit-set", version = "=0.11.1" }, # ast-grep 0.51 uses 0.11; dom_query and fancy-regex still require 0.8.
   { name = "bit-vec", version = "=0.10.1" }, # ast-grep's bit-set 0.11 uses 0.10; existing bit-set 0.8 uses bit-vec 0.8.
   { name = "cssparser", version = "=0.36.0" }, # lol_html/selectors 0.37 trail dom_query's cssparser 0.37 line.
