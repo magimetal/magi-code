@@ -69,7 +69,6 @@ A small global settings file:
     "model": { "provider": "openai-codex", "model": "gpt-5.5", "thinking_level": "default" },
     "fast": { "enabled": false }
   },
-  "sessions": { "retention_days": 30 },
   "interface": { "tui": { "autocomplete": { "respects_gitignore": true } } }
 }
 ```
@@ -232,7 +231,6 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 
 | Setting | Default and constraints |
 | --- | --- |
-| `sessions.retention_days` | Unsigned days, default `30`; `0` disables background cleanup. Manual `/prune-sessions [days]` remains available. |
 | `sessions.titles` | Disabled by default. Enabling requires explicit nonblank `provider` and `model`; no fallback to active selection, CLI, or environment. Disabled settings may retain the pair. |
 | `sessions.psm` | [Progressive Session Maintenance](progressive-session-maintenance.md): disabled by default; `event_threshold` defaults to 20 (1 through 1000). Set both `provider` and `model` or omit both to inherit; optional `reasoning` inherits when unset. |
 | `agent.compaction.provider`, `.model` | Omit both to inherit the active selection; if either exists, both must be nonblank. Shared by `/compact` and automatic compaction. Credentials stay in provider auth/environment. |

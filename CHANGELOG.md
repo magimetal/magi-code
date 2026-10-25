@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Remove automatic session pruning and the `sessions.retention_days` setting. Retain sessions until explicitly deleted; `/prune-sessions [days]` keeps its 30-day default and active-session protection.
 - Remove embedded LSP support, post-edit language-server diagnostics, and LSP settings. Existing LSP settings are ignored.
 
 ### Documentation

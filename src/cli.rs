@@ -326,7 +326,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         config,
         settings,
         appearance_settings,
-        retention_days,
         instructions,
         discovered_skills,
         skills,
@@ -402,11 +401,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             Some(HerdrSessionStartSource::Startup),
         )
     };
-    manager.spawn_auto_prune(
-        retention_days,
-        active_session.as_ref().map(|session| session.id()),
-    );
-
     let herdr_owner = HerdrOwner::from_env(&settings.integrations.herdr);
     let herdr_reporter = herdr_owner.as_ref().map(HerdrOwner::reporter);
     let herdr_startup =

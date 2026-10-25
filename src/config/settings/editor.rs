@@ -11,7 +11,7 @@ use crate::config::{
 use super::{
     Settings, SettingsScope,
     json::set_path,
-    persistence::{parse_settings_document_with_session_settings, read_settings},
+    persistence::{parse_settings_document, read_settings},
     tools::{
         validate_model_identifier, validate_view_image_identifier,
         validate_view_image_max_image_bytes,
@@ -221,7 +221,7 @@ fn update_editor_settings(
 }
 
 fn parse_editor_settings(raw: Value) -> anyhow::Result<Settings> {
-    let (document, _) = parse_settings_document_with_session_settings(raw)?;
+    let document = parse_settings_document(raw)?;
     validate_editor_settings(&document.settings)?;
     Ok(document.settings)
 }
