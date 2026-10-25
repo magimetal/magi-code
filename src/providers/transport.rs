@@ -228,12 +228,14 @@ impl HttpTransport for ReqwestHttpTransport {
         });
         if !response.status().is_success() {
             let status = response.status();
+            let retry_after = provider_retry_after(response.headers());
             let body = read_bounded_redacted_response_body(response);
             let endpoint = sanitize_provider_error_url(&url);
             return Err(ProviderError::http_status(
                 status.as_u16(),
                 format!("provider request failed for {endpoint} with status {status}: {body}"),
             )
+            .with_retry_after(retry_after)
             .into());
         }
         stream_reader_with_idle_timeout(
@@ -244,6 +246,33 @@ impl HttpTransport for ReqwestHttpTransport {
             on_chunk,
         )
     }
+}
+
+fn provider_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    // Bound all untrusted input before parsing; retain only the parsed duration.
+    let header = |name| {
+        headers
+            .get(name)
+            .filter(|value| value.as_bytes().len() <= 128)
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+    };
+    let integer = |value: &str| {
+        (!value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| value.parse::<u64>().ok())
+            .flatten()
+    };
+    if let Some(milliseconds) = header("retry-after-ms").and_then(integer) {
+        return Some(Duration::from_millis(milliseconds));
+    }
+    let value = header("retry-after")?;
+    if let Some(seconds) = integer(value) {
+        return Some(Duration::from_secs(seconds));
+    }
+    httpdate::parse_http_date(value).ok().map(|date| {
+        date.duration_since(std::time::SystemTime::now())
+            .unwrap_or_default()
+    })
 }
 
 fn send_provider_request_with_header_timeout(

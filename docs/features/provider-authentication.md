@@ -65,6 +65,8 @@ To save the model selection without storing a key:
 
 Use `/settings` → Models → **Refresh catalog**, then `/model anthropic/<model-name>` to select a cached model. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
 
+Anthropic API retries only before text, reasoning, tool, usage or completion progress. HTTP `429`/`529` and stream `rate_limit_error`/`overloaded_error` allow four total attempts, waiting 2/10/20 seconds; HTTP `408`, `425`, `500`, `502`, `503`, `504` and stream `api_error` allow three total attempts, waiting approximately 250/750 milliseconds (±20%). Other stream error types do not retry. Message-start usage counts as progress. Valid `retry-after-ms` or `retry-after` (seconds or HTTP-date) replaces a scheduled wait; milliseconds take precedence, invalid values use the schedule, and waits above 60 seconds fail immediately. All waits remain cancellable. Shared behavior, including OpenAI/Codex/compatible endpoints and the separate incomplete-response continuation: [automatic retries](troubleshooting.md#automatic-retries-before-progress). Claude Subscription admission is unchanged.
+
 #### Prompt caching
 
 Anthropic API prompt caching defaults to one hour. Override `providers.anthropic.cache_ttl` in `settings.json`:

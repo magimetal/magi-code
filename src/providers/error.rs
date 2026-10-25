@@ -1,4 +1,4 @@
-use std::{error::Error, fmt};
+use std::{error::Error, fmt, time::Duration};
 
 use crate::providers::CODEX_RESPONSES_URL;
 
@@ -91,6 +91,7 @@ pub(crate) struct ToolArgumentWhitespaceRunaway {
 pub(crate) enum ProviderErrorKind {
     HttpStatus { status: u16 },
     PromptTooLong,
+    StreamTransient { status: u16 },
     Transport,
     StreamTerminal,
     StreamFailedIncomplete,
@@ -101,6 +102,7 @@ pub(crate) struct ProviderError {
     kind: ProviderErrorKind,
     message: String,
     stream_trace: Option<ProviderStreamTrace>,
+    retry_after: Option<Duration>,
 }
 
 impl ProviderError {
@@ -110,6 +112,7 @@ impl ProviderError {
             kind: ProviderErrorKind::PromptTooLong,
             message: message.into(),
             stream_trace: None,
+            retry_after: None,
         }
     }
 
@@ -122,6 +125,7 @@ impl ProviderError {
             kind: ProviderErrorKind::HttpStatus { status },
             message: message.into(),
             stream_trace: None,
+            retry_after: None,
         }
     }
 
@@ -130,6 +134,7 @@ impl ProviderError {
             kind: ProviderErrorKind::Transport,
             message: message.into(),
             stream_trace: None,
+            retry_after: None,
         }
     }
 
@@ -138,6 +143,7 @@ impl ProviderError {
             kind: ProviderErrorKind::StreamTerminal,
             message: message.into(),
             stream_trace: None,
+            retry_after: None,
         }
     }
 
@@ -146,7 +152,34 @@ impl ProviderError {
             kind: ProviderErrorKind::StreamFailedIncomplete,
             message: message.into(),
             stream_trace: None,
+            retry_after: None,
         }
+    }
+
+    pub(crate) fn stream_transient(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            kind: ProviderErrorKind::StreamTransient { status },
+            message: message.into(),
+            stream_trace: None,
+            retry_after: None,
+        }
+    }
+
+    pub(crate) fn with_retry_after(mut self, retry_after: Option<Duration>) -> Self {
+        self.retry_after = retry_after;
+        self
+    }
+
+    pub(crate) fn retry_after(&self) -> Option<Duration> {
+        self.retry_after
+    }
+
+    pub(crate) fn is_rate_limited_or_overloaded(&self) -> bool {
+        matches!(
+            self.kind,
+            ProviderErrorKind::HttpStatus { status: 429 | 529 }
+                | ProviderErrorKind::StreamTransient { status: 429 | 529 }
+        )
     }
 
     pub(crate) fn stream_trace(&self) -> Option<&ProviderStreamTrace> {
@@ -168,6 +201,7 @@ impl ProviderError {
             ProviderErrorKind::Transport
             | ProviderErrorKind::PromptTooLong
             | ProviderErrorKind::StreamTerminal
+            | ProviderErrorKind::StreamTransient { .. }
             | ProviderErrorKind::StreamFailedIncomplete => None,
         }
     }
@@ -182,9 +216,10 @@ impl ProviderError {
         match self.kind {
             ProviderErrorKind::PromptTooLong => false,
             ProviderErrorKind::HttpStatus { status } => {
-                matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504)
+                matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504 | 529)
             }
             ProviderErrorKind::Transport
+            | ProviderErrorKind::StreamTransient { .. }
             | ProviderErrorKind::StreamTerminal
             | ProviderErrorKind::StreamFailedIncomplete => true,
         }
