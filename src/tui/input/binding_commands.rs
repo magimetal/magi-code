@@ -24,12 +24,11 @@ pub(super) fn classify_keybinding_action(
             InputCommand::display(DisplayCommand::ToggleHeaderModalsPinned)
         }
         KeyCommand::OpenActivityDetail => InputCommand::display(DisplayCommand::OpenActivityDetail),
-        KeyCommand::ToggleSummaryModal => InputCommand::display(DisplayCommand::ToggleSummaryModal),
-        KeyCommand::ToggleActivityTreeModal => {
-            InputCommand::display(DisplayCommand::ToggleActivityTreeModal)
+        KeyCommand::ToggleHeaderModal(modal) => {
+            InputCommand::display(DisplayCommand::ToggleHeaderModal(modal))
         }
-        KeyCommand::ToggleSessionFilesModal => {
-            InputCommand::display(DisplayCommand::ToggleSessionFilesModal)
+        KeyCommand::ToggleHeaderPanelMenu => {
+            InputCommand::display(DisplayCommand::ToggleHeaderPanelMenu)
         }
         // Summary and session-files keys are classified by `modal::classify_modal_key`;
         // these bindings exist only for the help listing.

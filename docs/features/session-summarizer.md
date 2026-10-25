@@ -4,7 +4,7 @@ Mission Control can turn recent session activity into short progress entries in 
 
 ## Start and stop
 
-- Click **[ ] Summary** in the header, or press `Alt-3`, to show the right-side Summary modal. Click the toggle again, press `Alt-3`, or click its Hide control to hide it. `Esc` also closes it when unpinned.
+- Press `Alt-3`, or click **Panels** in the header and then **AI Summary**, to show the right-side Summary panel. Press `Alt-3` again, click the menu row, or click its Hide control to hide it. `Esc` also closes it when unpinned.
 - Click **Start** or **Stop** inside the modal; `Enter` toggles summary generation while the modal has keyboard focus.
 - Use `/summarize-start` or `/summarize-stop` from the prompt.
 

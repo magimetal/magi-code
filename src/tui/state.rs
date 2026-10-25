@@ -49,11 +49,11 @@ use activity_state::ActiveSubagentTranscript;
 pub(crate) use activity_state::ActiveToolTranscript;
 use modal::ModalState;
 pub(crate) use modal::{
-    ConnectProviderField, ConnectProviderStage, ConnectProviderState, LoginProviderEntry,
-    McpServerToggleRow, ModalKind, OAuthControl, PreviewMessage, SessionPickerFocus,
-    SessionPickerRow, SessionPreview, SessionPreviewPartial, SessionPreviewState, SkillToggleRow,
-    SubagentProfileToggleRow, SystemPromptCard, SystemPromptModalState, ThemeSaveState,
-    ToolToggleRow,
+    ConnectProviderField, ConnectProviderStage, ConnectProviderState, HEADER_PANELS,
+    LoginProviderEntry, McpServerToggleRow, ModalKind, OAuthControl, PreviewMessage,
+    SessionPickerFocus, SessionPickerRow, SessionPreview, SessionPreviewPartial,
+    SessionPreviewState, SkillToggleRow, SubagentProfileToggleRow, SystemPromptCard,
+    SystemPromptModalState, ThemeSaveState, ToolToggleRow,
 };
 pub(crate) use primary_agent_state::PrimaryAgentEntry;
 pub(crate) use prompt_state::RunningPromptState;
