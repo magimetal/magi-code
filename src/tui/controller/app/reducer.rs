@@ -47,11 +47,13 @@ impl MissionControlApp {
             request_id,
             session_id: session_id.clone(),
             generation: self.session_generation,
+            new_session: false,
         });
         ui_state.status = "loading session…".to_string();
         let manager = self.state.session_manager.clone();
         let config = Some(self.default_config.clone());
         let sender = self.events.clone();
+        let bash_jobs = self.state.bash_jobs.clone();
         thread::spawn(move || {
             let result = match admitted_session {
                 Some(session) => crate::tui::sessions::commands::load_admitted_session_switch(
@@ -62,6 +64,9 @@ impl MissionControlApp {
                 .map_err(|error| error.to_string()),
                 None => start_session_switch_load(&manager, config.as_ref(), &session_id),
             };
+            if result.is_ok() {
+                bash_jobs.stop_all();
+            }
             let _ = send_tui_event(
                 &sender,
                 TuiEvent::SessionSwitchLoaded {
@@ -193,6 +198,9 @@ impl MissionControlApp {
         match action {
             input::InputAction::PasteClipboard(viewport) => {
                 self.start_clipboard_paste(ui_state, viewport);
+            }
+            input::InputAction::BackgroundJobsKey(key) => {
+                self.handle_background_jobs_key(key, ui_state);
             }
             input::InputAction::SettingsEditorKey(key) => {
                 self.handle_settings_editor_key(key, ui_state)

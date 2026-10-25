@@ -29,6 +29,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Theme(Option<&'a str>),
     Settings,
     SystemPrompt,
+    BackgroundJobs(Option<&'a str>),
     New,
     PruneSessions(Option<&'a str>),
     Fast {
@@ -103,6 +104,7 @@ impl TuiSubmitCommand<'_> {
             }
             | Self::FastUsage { .. } => None,
             Self::SystemPrompt
+            | Self::BackgroundJobs(_)
             | Self::Summarize { .. }
             | Self::Side(_)
             | Self::Changes
@@ -150,6 +152,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Mcp => TuiSubmitCommand::Mcp(arg),
             BuiltInCommand::Subagents => TuiSubmitCommand::Subagents(arg),
             BuiltInCommand::SystemPrompt => TuiSubmitCommand::SystemPrompt,
+            BuiltInCommand::BackgroundJobs => TuiSubmitCommand::BackgroundJobs(arg),
             BuiltInCommand::Skills => TuiSubmitCommand::Skills,
             BuiltInCommand::Sessions => TuiSubmitCommand::Sessions(arg),
             BuiltInCommand::PruneSessions => TuiSubmitCommand::PruneSessions(arg),

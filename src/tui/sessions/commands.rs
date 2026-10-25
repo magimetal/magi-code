@@ -1,11 +1,9 @@
 use super::history;
 use crate::{
-    commands::BuiltInCommand,
     sessions::{
         Session, SessionEvent, SessionEventKind, SessionManager, parse_prune_sessions_days,
         resolve_session_scope_path,
     },
-    shell::{ShellState, handle_builtin},
     tui::{
         PADDED_INLINE_SEPARATOR, TuiEvent,
         events::delivery::{EventDelivery, tui_event_delivery},
@@ -499,21 +497,6 @@ pub(crate) fn load_admitted_session_switch(
             .collect(),
         status,
     })
-}
-
-pub(crate) fn execute_new_session_command(
-    shell_state: &mut ShellState,
-    ui_state: &mut state::MissionControlState,
-) -> anyhow::Result<String> {
-    let status = handle_builtin(BuiltInCommand::New, None, shell_state)?;
-    ui_state.reset_for_new_session();
-    apply_footer_context(
-        ui_state,
-        shell_state.current_session.as_ref(),
-        None,
-        &shell_state.cwd,
-    );
-    Ok(status)
 }
 
 pub(crate) fn execute_prune_sessions_command(

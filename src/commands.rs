@@ -25,6 +25,7 @@ pub enum BuiltInCommand {
     Mcp,
     Subagents,
     SystemPrompt,
+    BackgroundJobs,
     Skills,
     Sessions,
     PruneSessions,
@@ -54,7 +55,7 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Help,
         Self::Update,
         Self::Login,
@@ -76,6 +77,7 @@ impl BuiltInCommand {
         Self::Mcp,
         Self::Subagents,
         Self::SystemPrompt,
+        Self::BackgroundJobs,
         Self::Skills,
         Self::Sessions,
         Self::PruneSessions,
@@ -106,6 +108,7 @@ impl BuiltInCommand {
             Self::Mcp => "mcp",
             Self::Subagents => "subagents",
             Self::SystemPrompt => "system-prompt",
+            Self::BackgroundJobs => "background-jobs",
             Self::Skills => "skills",
             Self::Sessions => "sessions",
             Self::PruneSessions => "prune-sessions",
@@ -139,6 +142,7 @@ impl BuiltInCommand {
             Self::Mcp => "manage MCP server availability",
             Self::Subagents => "manage subagent profile availability",
             Self::SystemPrompt => "show the current computed system prompt",
+            Self::BackgroundJobs => "list and stop background jobs in the primary conversation",
             Self::Skills => "manage assistant skill availability",
             Self::Sessions => "switch active Mission Control session",
             Self::PruneSessions => "delete old local session JSONL files",

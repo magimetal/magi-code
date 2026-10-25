@@ -255,6 +255,7 @@ impl MissionControlState {
         self.reset_core_scroll_views();
         self.activity_follow_tail = false;
         self.modals.system_prompt_modal = None;
+        self.modals.background_jobs = None;
         self.modals.skills_modal = None;
         self.modals.session_picker = None;
         self.modals.subagent_viewer = None;

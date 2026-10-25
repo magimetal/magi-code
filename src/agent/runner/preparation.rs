@@ -128,7 +128,8 @@ fn prepare_with_codex_auth<'config>(
         options.mcp.clone(),
         Arc::clone(&disabled_tools),
     )?
-    .with_skills(skills);
+    .with_skills(skills)
+    .with_bash_jobs(options.bash_jobs.clone());
     base_tools.set_client_tools(options.client_tools.clone());
     let herdr_reporter = options.herdr_reporter.clone();
     let context_budget = super::context_budget_for_selection(config, &settings, &selection);

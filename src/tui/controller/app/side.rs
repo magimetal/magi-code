@@ -102,6 +102,7 @@ impl SideRuntime {
         self.request_shutdown();
         let mut errors = Vec::new();
         if let Some(side) = &mut self.conversation {
+            side.state.bash_jobs.shutdown();
             errors.extend(side.clipboard_paste.cleanup());
         }
         // Drop the event receiver before joining: terminal teardown no longer
@@ -161,13 +162,14 @@ impl MissionControlApp {
     }
 
     fn start_side_creation(&mut self, ui: &mut state::MissionControlState) {
-        self.start_side_creation_with_cleanup(ui, None);
+        self.start_side_creation_with_cleanup(ui, None, None);
     }
 
     fn start_side_creation_with_cleanup(
         &mut self,
         ui: &mut state::MissionControlState,
         previous_mcp: ConversationMcp,
+        previous_jobs: Option<crate::tools::bash_jobs::BashJobs>,
     ) {
         if self.side.creation.is_some() {
             return;
@@ -187,6 +189,9 @@ impl MissionControlApp {
         let task = move || -> Result<CreatedSide, String> {
             // Teardown may wait for transport threads. Keep it off the UI thread,
             // and finish before opening replacement connections.
+            if let Some(jobs) = previous_jobs {
+                jobs.shutdown();
+            }
             drop(previous_mcp);
             cancellation.check().map_err(|error| error.to_string())?;
             if let (Some(provider), Some(model)) = (selection.provider, selection.model) {
@@ -363,9 +368,10 @@ impl MissionControlApp {
             // Drop admission and the old channel only after completion has been
             // reconciled and the owned thread joined. No new run can overlap.
             let previous_mcp = side.mcp.take();
+            let previous_jobs = Some(side.state.bash_jobs.clone());
             drop(side);
             self.side.reset_requested = false;
-            self.start_side_creation_with_cleanup(ui, previous_mcp);
+            self.start_side_creation_with_cleanup(ui, previous_mcp, previous_jobs);
             true
         } else {
             self.side.conversation = Some(side);

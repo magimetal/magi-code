@@ -113,6 +113,8 @@ pub(crate) struct BashArgs {
     pub(crate) command: Option<String>,
     pub(crate) cmd: Option<String>,
     pub(crate) timeout: Option<u64>,
+    #[serde(default)]
+    pub(crate) background: bool,
 }
 
 impl BashArgs {
@@ -121,6 +123,10 @@ impl BashArgs {
     }
 
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !self.background || self.timeout.is_none(),
+            "timeout is invalid with background:true"
+        );
         let command = self
             .effective_command()
             .ok_or_else(|| anyhow::anyhow!("missing command"))?;
@@ -131,6 +137,47 @@ impl BashArgs {
             && !(1..=BASH_MAX_TIMEOUT_SECS).contains(&timeout)
         {
             anyhow::bail!("timeout must be between 1 and {BASH_MAX_TIMEOUT_SECS} seconds");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BashJobAction {
+    Output,
+    Status,
+    Stop,
+    List,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BashJobArgs {
+    pub(crate) action: BashJobAction,
+    pub(crate) job_id: Option<String>,
+    pub(crate) wait_seconds: Option<u64>,
+}
+
+impl BashJobArgs {
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.wait_seconds.is_none_or(|seconds| seconds <= 30),
+            "wait_seconds must be between 0 and 30"
+        );
+        anyhow::ensure!(
+            self.wait_seconds.is_none() || self.action == BashJobAction::Output,
+            "wait_seconds is only valid for output"
+        );
+        if self.action == BashJobAction::List {
+            anyhow::ensure!(self.job_id.is_none(), "job_id is invalid for list");
+        } else {
+            anyhow::ensure!(
+                self.job_id
+                    .as_deref()
+                    .is_some_and(|id| !id.trim().is_empty()),
+                "job_id is required"
+            );
         }
         Ok(())
     }

@@ -17,7 +17,20 @@ pub(super) fn bash_card(input: &ToolCardInput<'_>) -> CardDraft {
         .bash_command
         .map(sanitize_display_text)
         .unwrap_or_default();
-    let title = bash_title(status, timed_out, exit_code);
+    let mut title = bash_title(status, timed_out, exit_code);
+    if detail.is_some_and(|detail| {
+        detail
+            .params
+            .get("background")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+            || detail
+                .metadata
+                .get("job_id")
+                .is_some_and(serde_json::Value::is_string)
+    }) {
+        title.push_str(" • background");
+    }
     let intent = detail
         .and_then(|detail| detail.params.get(crate::tool_contract::arg_key::INTENT))
         .and_then(serde_json::Value::as_str)
@@ -28,6 +41,7 @@ pub(super) fn bash_card(input: &ToolCardInput<'_>) -> CardDraft {
     if !command.is_empty() {
         body_rows.push(command);
     }
+    append_job_status(&mut body_rows, detail);
     let mut display_lines = Vec::new();
     let notices = super::super::bash_notices::bash_execution_notices(detail);
     body_rows.extend(notices.iter().map(|notice| {
@@ -72,4 +86,37 @@ fn bash_title(status: CardStatus, timed_out: bool, exit_code: Option<i64>) -> St
     } else {
         "Bash".to_string()
     }
+}
+
+fn append_job_status(rows: &mut Vec<String>, detail: Option<&ToolActivityDetail>) {
+    let Some(detail) = detail else {
+        return;
+    };
+    for key in [
+        "job_id",
+        "status",
+        "exit_code",
+        "stdout_bytes_dropped",
+        "stderr_bytes_dropped",
+        "cleanup_warning",
+    ] {
+        if let Some(value) = detail.metadata.get(key).filter(|value| !value.is_null()) {
+            rows.push(sanitized_single_line(&format!("{key}: {value}")));
+        }
+    }
+}
+
+pub(super) fn job_card(input: &ToolCardInput<'_>) -> CardDraft {
+    let mut rows = Vec::new();
+    if let Some(action) = input
+        .detail
+        .and_then(|detail| detail.params.get("action"))
+        .and_then(serde_json::Value::as_str)
+    {
+        rows.push(sanitized_single_line(action));
+    }
+    append_job_status(&mut rows, input.detail);
+    let mut card = basic_card(ToolCardRole::Bash, "Bash job", &rows.join("\n"));
+    card.status = input_status(input);
+    card
 }

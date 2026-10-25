@@ -304,6 +304,14 @@ impl MissionControlApp {
                 self.open_sessions_modal(ui_state, terminal_area);
                 return false;
             }
+            TuiSubmitCommand::BackgroundJobs(Some(_)) => {
+                ui_state.status = "usage: /background-jobs".into();
+                return false;
+            }
+            TuiSubmitCommand::BackgroundJobs(None) => {
+                self.open_background_jobs(ui_state);
+                return false;
+            }
             TuiSubmitCommand::SystemPrompt => {
                 self.start_system_prompt_preparation(ui_state);
                 return false;
@@ -320,11 +328,25 @@ impl MissionControlApp {
                         "wait for settings, authentication, or rewind work before switching sessions".into();
                     return false;
                 }
-                match execute_new_session_command(&mut self.state, ui_state) {
-                    Ok(status) => {
-                        self.session_generation = self.session_generation.saturating_add(1);
-                        self.restore_session_preferences(ui_state, None);
-                        ui_state.status = status;
+                // Prepare the new session here; the switch worker reaps old jobs off the UI thread.
+                let mut next = self.state.clone();
+                next.bash_jobs = Default::default();
+                next.herdr_reporter = None;
+                match crate::shell::handle_builtin(
+                    crate::commands::BuiltInCommand::New,
+                    None,
+                    &mut next,
+                ) {
+                    Ok(_) => {
+                        let session = next.current_session.expect("new session was created");
+                        self.start_session_switch_worker_with_admission(
+                            session.id().to_owned(),
+                            Some(session),
+                            ui_state,
+                        );
+                        if let Some(pending) = &mut self.pending_session_switch {
+                            pending.new_session = true;
+                        }
                     }
                     Err(error) => Self::apply_ui_error(ui_state, error),
                 }
@@ -503,6 +525,7 @@ impl MissionControlApp {
             settings.session_titles.enabled = false;
         }
         let session = self.state.current_session.clone();
+        let bash_jobs = self.state.bash_jobs.clone();
         let cwd = self.state.cwd.clone();
         let instructions = self.instructions.clone();
         let skills = self.skills.clone();
@@ -659,6 +682,7 @@ impl MissionControlApp {
                         subagent_profile_discovery: Some(subagent_profile_discovery.clone()),
                         mcp: mcp.clone(),
                         client_tools: None,
+                        bash_jobs: bash_jobs.clone(),
                     },
                 )
             } else {
@@ -683,6 +707,7 @@ impl MissionControlApp {
                         subagent_profile_discovery: Some(subagent_profile_discovery.clone()),
                         mcp: mcp.clone(),
                         client_tools: None,
+                        bash_jobs,
                     },
                     thread_steering,
                 )

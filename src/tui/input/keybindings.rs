@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 pub(crate) const REWIND_MODE_KEY: KeyCode = KeyCode::Tab;
 pub(crate) const REWIND_MODE_HELP: &str = "[Tab] mode";
 pub(crate) const THEME_VARIANT_HELP: &str = "[Tab/Shift-Tab] tabs";
+pub(crate) const BACKGROUND_JOB_KILL_KEY: KeyCode = KeyCode::Char('k');
+pub(crate) const BACKGROUND_JOBS_HELP: &str = "[↑/↓] select · [k] kill process group";
 
 pub(crate) fn is_main_tab_cycle_key(key: KeyEvent) -> bool {
     (key.code == KeyCode::BackTab
@@ -556,6 +558,7 @@ fn build_help_text() -> String {
         "Autocomplete: first-character / shows supported TUI slash commands; @ anywhere tags cwd files with fuzzy matching; $ anywhere tags enabled skills with fuzzy matching; [Up]/[Down] navigate; [Tab]/[Enter] accept only when suggestions are visible; [Esc] dismiss.".to_string(),
         "System prompt modal: [Esc]/[q] close; [Up]/[Down]/[Alt-Up]/[Alt-Down]/[PageUp]/[PageDown]/[Home]/[End] and mouse wheel scroll.".to_string(),
         "Sessions modal: two columns when space permits; [Tab]/[Shift-Tab] focus list or preview; [Up]/[Down] moves list or scrolls preview; mouse wheel scrolls hovered column; [Enter] switches; [Esc] closes. [Shift-Tab] depends on terminal delivery.".to_string(),
+        "Background jobs: /background-jobs lists running jobs in the primary conversation; [Up]/[Down] selects, [k] stops the selected process group, [Esc] closes. Available while a prompt runs.".to_string(),
         "TUI slash commands: /help opens this overlay; /theme opens the runtime theme picker; /login openai-codex authenticates; /logout openai-codex removes local auth; /model selects cached models; /settings manages settings and refreshes model catalogs; /system-prompt opens read-only prompt inspection; /skills manages skills; /sessions opens the preview session switcher; /new starts a fresh session and clears transcript/activity/detail/help scroll; /quit exits.".to_string(),
         "Mouse: wheel follows the hovered scrollable pane; the Prompt editor is not mouse-scrollable; click activity items to select, click selected parents to expand/collapse.".to_string(),
         "".to_string(),

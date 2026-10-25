@@ -24,6 +24,7 @@ pub struct ToolRuntime {
     paths: Option<crate::config::McPaths>,
     checkpoint_context: Arc<Mutex<Option<crate::checkpoints::SnapshotContext>>>,
     bash: super::bash::BashState,
+    bash_jobs: super::bash_jobs::BashJobs,
     humanize_protection: Option<crate::protection::humanize::HumanizeProtection>,
     prompt_injection_protection:
         Option<crate::protection::prompt_injection::PromptInjectionProtection>,
@@ -144,6 +145,7 @@ impl ToolRuntime {
                 protection: None,
                 file_tracking: None,
             },
+            bash_jobs: super::bash_jobs::BashJobs::default(),
             humanize_protection: None,
             prompt_injection_protection: None,
             subdir_discovery: false,
@@ -289,6 +291,13 @@ impl ToolRuntime {
             .lock()
             .map(|disabled| disabled.clone())
             .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
+        if disabled.contains(super::contract::tool_name::BASH)
+            || self
+                .restricted_tools
+                .contains(super::contract::tool_name::BASH)
+        {
+            disabled.insert(super::contract::tool_name::BASH_JOB.to_string());
+        }
         disabled.extend(self.restricted_tools.iter().cloned());
         if self.inspection {
             disabled.extend(
@@ -302,6 +311,11 @@ impl ToolRuntime {
     }
 
     pub(crate) fn is_tool_disabled(&self, name: &str) -> bool {
+        if name == super::contract::tool_name::BASH_JOB
+            && self.is_tool_disabled(super::contract::tool_name::BASH)
+        {
+            return true;
+        }
         if self.inspection && !super::ceiling::inspection_allows(name) {
             return true;
         }
@@ -429,6 +443,7 @@ impl ToolRuntime {
             // Each agent run sets its own session and turn before capturing mutations.
             checkpoint_context: Arc::new(Mutex::new(None)),
             bash: self.bash.clone(),
+            bash_jobs: self.bash_jobs.child()?,
             humanize_protection: self.humanize_protection.clone(),
             prompt_injection_protection: self.prompt_injection_protection.clone(),
             subdir_discovery: self.subdir_discovery,
@@ -577,7 +592,25 @@ impl ToolRuntime {
             paths: self.path_context(),
             settings: &self.settings.bash,
             bash_file_tracking: &self.bash.file_tracking,
+            jobs: &self.bash_jobs,
         }
+    }
+
+    pub(crate) fn with_bash_jobs(mut self, jobs: super::bash_jobs::BashJobs) -> Self {
+        self.bash_jobs = jobs;
+        self
+    }
+
+    pub(crate) fn bash_jobs_cleanup_guard(&self) -> super::bash_jobs::BashJobsCleanupGuard {
+        self.bash_jobs.cleanup_guard()
+    }
+
+    pub(super) fn bash_job(
+        &self,
+        args: super::args::BashJobArgs,
+        cancellation: &crate::cancellation::AgentCancellation,
+    ) -> anyhow::Result<ToolResult> {
+        self.bash_jobs.call(args, cancellation)
     }
 
     pub(super) fn view_image_context(&self) -> super::view_image::ViewImageContext<'_> {

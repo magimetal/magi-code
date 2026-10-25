@@ -37,6 +37,7 @@ pub struct ShellState {
     // Display-only session state; Fast observations are never serialized.
     fast_observations: HashMap<(String, String), ShellFastObservation>,
     next_prompt_order: u64,
+    pub(crate) bash_jobs: crate::tools::bash_jobs::BashJobs,
 }
 impl ShellState {
     pub fn new(
@@ -56,6 +57,7 @@ impl ShellState {
             herdr_reporter: None,
             fast_observations: HashMap::new(),
             next_prompt_order: 0,
+            bash_jobs: Default::default(),
         }
     }
 
@@ -149,6 +151,8 @@ pub fn handle_builtin(
         BuiltInCommand::New => {
             let session = state.session_manager.create()?.admit_standalone_writer()?;
             let session_id = session.id().to_string();
+            state.bash_jobs.shutdown();
+            state.bash_jobs = Default::default();
             state.current_session = Some(session);
             state.clear_fast_observations();
             if let Some(reporter) = state.herdr_reporter.as_ref() {
@@ -206,6 +210,9 @@ pub fn handle_builtin(
         }
         BuiltInCommand::Mcp => {
             anyhow::bail!("/mcp is only available in Mission Control TUI")
+        }
+        BuiltInCommand::BackgroundJobs => {
+            anyhow::bail!("/background-jobs is only available in Mission Control TUI")
         }
         BuiltInCommand::Sessions => {
             if arg.is_some() {

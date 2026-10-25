@@ -264,6 +264,7 @@ impl MissionControlApp {
             worker.cancel.store(true, Ordering::SeqCst);
             worker.steering.clear();
         }
+        self.state.bash_jobs.shutdown();
         self.cancel_rewind_workers();
         self.cancel_model_selection_workers();
         self.cancel_export_workers();

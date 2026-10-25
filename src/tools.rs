@@ -4,6 +4,7 @@ mod args;
 mod ast_grep;
 mod bash;
 mod bash_file_tracking;
+pub(crate) mod bash_jobs;
 mod capability;
 mod ceiling;
 pub(crate) mod client;

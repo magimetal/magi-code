@@ -1,3 +1,5 @@
+mod background_jobs;
+pub(crate) use background_jobs::BackgroundJobsModal;
 mod bash_approval;
 mod capability_picker;
 mod connect_provider;
@@ -64,6 +66,7 @@ pub(crate) enum ModalKind {
     Subagents,
     Usage,
     SystemPrompt,
+    BackgroundJobs,
     Rewind,
     ConnectProvider,
     BashApproval,
@@ -100,6 +103,7 @@ pub(crate) struct ModalState {
     pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
     pub(crate) bash_approval: Option<BashApprovalState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
+    pub(crate) background_jobs: Option<BackgroundJobsModal>,
     pub(crate) usage_modal: Option<UsageModalState>,
     pub(crate) rewind_modal: Option<RewindModalState>,
     pub(crate) skills_modal: Option<SkillsModalState>,
@@ -147,6 +151,8 @@ impl MissionControlState {
             Some(ModalKind::Usage)
         } else if self.modals.system_prompt_modal.is_some() {
             Some(ModalKind::SystemPrompt)
+        } else if self.modals.background_jobs.is_some() {
+            Some(ModalKind::BackgroundJobs)
         } else if self.modals.rewind_modal.is_some() {
             Some(ModalKind::Rewind)
         } else if self.modals.bash_approval.is_some() {

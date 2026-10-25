@@ -18,6 +18,7 @@ pub(in crate::tools) struct BashContext<'a> {
     pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
     pub(in crate::tools) settings: &'a crate::config::BashToolSettings,
     pub(in crate::tools) bash_file_tracking: &'a Option<crate::typesafe::TypeSafeClient>,
+    pub(in crate::tools) jobs: &'a super::bash_jobs::BashJobs,
 }
 
 impl BashContext<'_> {
@@ -36,6 +37,9 @@ impl BashContext<'_> {
             self.settings.absolute_paths,
             self.settings.shell_expansion,
         )?;
+        if args.background {
+            return self.jobs.start(&command, self.paths.cwd, cancellation);
+        }
         let timeout = Duration::from_secs(args.timeout.unwrap_or(BASH_DEFAULT_TIMEOUT_SECS));
         let child = runtime::spawn_agent_shell(&command, self.paths.cwd)?;
         let file_tracking = self.bash_file_tracking.as_ref().map(|client| {

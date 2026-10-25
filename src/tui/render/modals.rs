@@ -86,6 +86,7 @@ pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionC
         Some(ModalKind::Subagents) => draw_subagents_modal(frame, area, state),
         Some(ModalKind::Usage) => draw_usage_modal(frame, area, state),
         Some(ModalKind::SystemPrompt) => draw_system_prompt_modal(frame, area, state),
+        Some(ModalKind::BackgroundJobs) => background_jobs::draw(frame, area, state),
         Some(ModalKind::Rewind) => draw_rewind_modal(frame, area, state),
         Some(ModalKind::ConnectProvider) => draw_connect_provider(frame, area, state),
         Some(ModalKind::BashApproval) => bash_approval::draw_bash_approval(frame, area, state),
@@ -118,6 +119,7 @@ pub(crate) fn top_modal_close_control_area(
         ModalKind::ActivityDetail | ModalKind::SubagentViewer => modal_area(area, 60, 60),
         ModalKind::SessionPicker => modal_rect(area, SESSIONS_MODAL)?,
         ModalKind::SystemPrompt | ModalKind::Rewind => modal_rect(area, SYSTEM_PROMPT_MODAL)?,
+        ModalKind::BackgroundJobs => modal_area(area, 60, 60),
         ModalKind::Usage => modal_rect(area, usage::USAGE_MODAL)?,
         ModalKind::ConnectProvider => {
             hint = auth::connect_provider_hints(state.modals.connect_provider.as_ref()?.stage).1;
@@ -151,6 +153,7 @@ pub(crate) fn top_modal_close_control_area(
 }
 
 pub(super) mod auth;
+mod background_jobs;
 pub(super) mod bash_approval;
 pub(super) mod mcp;
 pub(super) mod model;

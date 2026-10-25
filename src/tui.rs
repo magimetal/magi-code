@@ -42,9 +42,8 @@ use self::{
     screens::primary_agent_startup::record_primary_agent_startup_diagnostics,
     sessions::commands::{
         SessionSwitchLoad, apply_footer_context, apply_session_hydration_snapshot,
-        execute_new_session_command, execute_prune_sessions_command, load_session_preview,
-        preserve_critical_tui_events, session_picker_rows, short_session_id,
-        start_session_switch_load,
+        execute_prune_sessions_command, load_session_preview, preserve_critical_tui_events,
+        session_picker_rows, short_session_id, start_session_switch_load,
     },
     worker::{
         CompactionActivityFinal, CompactionRuntimeRefresh, WorkerFinalEvent,
