@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.102.0] - 2026-10-25
+
 ### Changed
 
 - Refresh Mission Control transcript cards with two-row block titles in wide panes, token estimates beside headers, consistent body indentation, and more space between cards. Keep compact titles in narrow panes and copy plain labels instead of decorative lettering.
