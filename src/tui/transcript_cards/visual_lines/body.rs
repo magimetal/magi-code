@@ -9,26 +9,14 @@ fn append_display_body_line(
     width: u16,
 ) {
     if let Some(table) = &line.table {
-        let available = body_wrap_width(width);
-        let indent = available.saturating_sub(1).min(2);
-        for mut row in tables::layout_table(table, available - indent, theme, card.role) {
-            row.insert(
-                0,
-                AssistantVisualSpan::styled(" ".repeat(indent), body_style, None),
-            );
+        let available = body_text_wrap_width(width);
+        for row in tables::layout_table(table, available, theme, card.role) {
             push_wide_assistant_spans(lines, card, row, true, width, body_style);
         }
         return;
     }
     let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
     let assistant = card.role == TranscriptCardRole::Assistant;
-    if assistant {
-        spans.push(AssistantVisualSpan::styled(
-            "  ",
-            theme.pane().bg(card_body_background(card.role, theme)),
-            None,
-        ));
-    }
     let body_style = if card.role == TranscriptCardRole::CodeMode {
         match line.spans.first().and_then(|span| span.text.chars().next()) {
             Some('✓') => body_style.fg(theme.activity_status_color(ActivityStatus::Success)),
@@ -42,13 +30,9 @@ fn append_display_body_line(
     } else {
         body_style
     };
-    spans.extend(line.spans.iter().enumerate().map(|(index, span)| {
+    spans.extend(line.spans.iter().map(|span| {
         AssistantVisualSpan::styled(
-            if !assistant && index == 0 {
-                format!("  {}", span.text)
-            } else {
-                span.text.clone()
-            },
+            span.text.clone(),
             if span.role == DisplayRole::Plain && !assistant {
                 body_style
             } else {
@@ -71,19 +55,18 @@ fn push_box_visual_row(
     width: u16,
     body_style: Style,
 ) {
-    let copyable = !copy_text.is_empty();
-    lines.push(TranscriptVisualLine {
-        image_row: None,
-        status_indicators: Vec::new(),
-        line: wide_body_line(vec![Span::styled(display, style)], width, body_style),
-        copy_text,
-        copy_byte_range: None,
-        copyable,
-        copy_continuation,
-        visual_copy_column_offset: body_line_copy_offset(width, 2),
-        visual_copy_byte_boundaries: Vec::new(),
-        hit_regions: Vec::new(),
-    });
+    super::subagent::push_activity_card_row(
+        lines,
+        vec![ActivityCardSegment::plain(display, style)],
+        width,
+        body_style,
+    );
+    if let Some(line) = lines.last_mut() {
+        line.copyable = !copy_text.is_empty();
+        line.copy_text = copy_text;
+        line.copy_continuation = copy_continuation;
+        line.visual_copy_column_offset = body_line_copy_offset(width, 4);
+    }
 }
 
 fn push_bordered_text_box(
@@ -94,7 +77,7 @@ fn push_bordered_text_box(
     width: u16,
     body_style: Style,
 ) {
-    let available = body_wrap_width(width);
+    let available = activity_card_content_width(width);
     if available < 5 {
         for text in text_rows {
             push_text_line(lines, card, text, style, false, width, body_style);
@@ -187,7 +170,7 @@ pub(super) fn append_card_body_lines(
         push_text_line(
             lines,
             card,
-            format!("  {metadata}"),
+            metadata.clone(),
             metadata_style,
             false,
             width,
@@ -198,44 +181,42 @@ pub(super) fn append_card_body_lines(
         let intent_style = theme
             .transcript_tool_body()
             .bg(card_body_background(card.role, theme));
-        if card.role == TranscriptCardRole::CodeMode && activity_card_content_width(width) >= 5 {
-            push_activity_card_text_box(
-                lines,
-                &format!("Intent: {intent}"),
-                intent_style,
-                width,
-                body_style,
-            );
-        } else {
-            push_bordered_text_box(
-                lines,
-                card,
-                [format!("Intent: {intent}")],
-                intent_style,
-                width,
-                body_style,
-            );
-            push_body_blank(lines, card, width, theme);
-        }
+        push_bordered_text_box(
+            lines,
+            card,
+            [format!("Intent: {intent}")],
+            intent_style,
+            width,
+            body_style,
+        );
+        push_body_blank(lines, card, width, theme);
     }
     if streaming::is_windowed(card) {
         return;
     }
+    let summary_in_box =
+        card.role == TranscriptCardRole::CodeMode && activity_card_content_width(width) >= 8;
     if !card.body_lines.is_empty() {
         for (index, line) in card.body_lines.iter().enumerate() {
+            if summary_in_box && index == 0 {
+                continue;
+            }
             if !body_row_repeats_intent(card, index, &line.plain_text()) {
                 append_display_body_line(lines, card, line, theme, body_style, width);
             }
         }
     } else {
         for (index, body_line) in card.body.lines().enumerate() {
+            if summary_in_box && index == 0 {
+                continue;
+            }
             if body_row_repeats_intent(card, index, body_line) {
                 continue;
             }
             push_text_line(
                 lines,
                 card,
-                format!("  {body_line}"),
+                body_line.to_string(),
                 body_style,
                 true,
                 width,
@@ -249,9 +230,9 @@ pub(super) fn append_card_body_lines(
     for child in &card.children {
         let child_status = status_mark(child.status);
         let label = if child_status.is_empty() {
-            format!("  - {}", child.label)
+            format!("- {}", child.label)
         } else {
-            format!("  - {child_status} {}", child.label)
+            format!("- {child_status} {}", child.label)
         };
         push_text_line(
             lines,
@@ -274,8 +255,28 @@ fn append_activity_feed_lines(
     body_style: Style,
     theme: MissionControlTheme,
 ) {
-    push_body_blank(lines, card, width, theme);
-    push_activity_card_box_edge(lines, width, body_style, theme, true, Vec::new());
+    // The first visible semantic row is Code Mode's outcome/count summary.
+    let summary = card
+        .body_lines
+        .first()
+        .map(|line| line.plain_text())
+        .or_else(|| card.body.lines().next().map(str::to_owned));
+    let title = summary
+        .into_iter()
+        .map(|summary| {
+            let style = match summary.chars().next() {
+                Some('✓') => body_style.fg(theme.activity_status_color(ActivityStatus::Success)),
+                Some('✗') => body_style.fg(theme.activity_status_color(ActivityStatus::Failed)),
+                Some('⚠' | '●') => {
+                    body_style.fg(theme.activity_status_color(ActivityStatus::Running))
+                }
+                Some('⊘') => body_style.fg(theme.activity_status_color(ActivityStatus::Canceled)),
+                _ => body_style,
+            };
+            ActivityCardSegment::plain(summary, style)
+        })
+        .collect();
+    push_activity_card_box_edge(lines, width, body_style, theme, true, title);
     for row in &card.activity_rows {
         let segment = ActivityCardSegment::plain(
             format!("{} {}", activity_card_status_glyph(row.status), row.label),

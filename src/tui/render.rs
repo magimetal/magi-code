@@ -797,7 +797,13 @@ pub(super) fn render_overlay_fill_horizontal_with_theme(
 }
 
 pub(crate) fn transcript_text_area_for_pane(area: Rect) -> Rect {
-    bordered_block().inner(area)
+    let inner = bordered_block().inner(area);
+    let left_padding = u16::from(inner.width > 1);
+    Rect {
+        x: inner.x.saturating_add(left_padding),
+        width: inner.width.saturating_sub(left_padding),
+        ..inner
+    }
 }
 
 pub(crate) fn content_text_area_for_pane(pane: TuiPane, area: Rect) -> Rect {

@@ -102,15 +102,15 @@
       prompt: "Expired sessions still restore after reload. Fix it and run the tests.",
       steps: [
         { reasoning: "Restore probably skips the expiry check. Find every place that loads a session." },
-        { tool: "grep loadSession src", title: "Grep • 3 matches", ms: 900, body: "src/routes.ts:12   loadSession(req.params.id)\nsrc/session.ts:5   export function loadSession(id: string) {\nsrc/session.ts:13  function loadSaved(id: string, now = Date.now()) {" },
-        { tool: "read src/session.ts, src/routes.ts", title: "Read • 2 resources", ms: 1100, files: [["src/session.ts", "R"], ["src/routes.ts", "R"]], body: "src/session.ts · 17 lines\nsrc/routes.ts · 18 lines" },
+        { tool: "grep loadSession src", title: "Grep • 3 matches", intent: "Find every session loader", ms: 900, body: "\"loadSession\"\nin src\nsrc/routes.ts:3:import { loadSession } from \"./session\";\nsrc/routes.ts:12:  loadSession(req.params.id)\nsrc/session.ts:5:export function loadSession(id: string) {" },
+        { tool: "read src/session.ts, src/routes.ts", title: "Read • 2 resources", intent: "Inspect session loading and routes", ms: 1100, files: [["src/session.ts", "R"], ["src/routes.ts", "R"]], body: "✓ src/session.ts • 17 lines\n✓ src/routes.ts • 18 lines" },
         { reasoning: "loadSession() calls load(id), which ignores expiresAt. loadSaved(id) already checks it, so route through that." },
-        { tool: "hash_edit src/session.ts", title: "Hash Edit • +1 −1", ms: 1000, files: [["src/session.ts", "E"]], edit: ["src/session.ts", "  return load(id);", "  return loadSaved(id);"], body: [["Updated src/session.ts\n"], ["-  return load(id);\n", "tui-removed"], ["+  return loadSaved(id);", "tui-added"]] },
-        { tool: "bash npm test", title: "Bash • exit 1", ms: 2400, failed: true, body: "npm test\n✓ restores saved sessions\n✗ rejects expired sessions\n  expected null, received Session { id: \"a41f\" }\n1 passed, 1 failed" },
+        { tool: "hash_edit src/session.ts", title: "Hash Edit • +1 −1", intent: "Check expiry when restoring", ms: 1000, files: [["src/session.ts", "E"]], edit: ["src/session.ts", "  return load(id);", "  return loadSaved(id);"], body: [["Updated src/session.ts\n"], ["-  return load(id);\n", "tui-removed"], ["+  return loadSaved(id);", "tui-added"]] },
+        { tool: "bash npm test", title: "Bash • exit 1", intent: "Run the test suite", ms: 2400, failed: true, body: "npm test" },
         { reasoning: "The code is right now. The expiry test starts its clock inside the TTL, so the session never expires. Fix the fixture." },
-        { tool: "read tests/session.test.ts", title: "Read", ms: 900, files: [["tests/session.test.ts", "R"]], body: "tests/session.test.ts · 18 lines" },
-        { tool: "hash_edit tests/session.test.ts", title: "Hash Edit • +1 −1", ms: 1000, files: [["tests/session.test.ts", "E"]], edit: ["tests/session.test.ts", "  const clock = fixedClock(now);", "  const clock = fixedClock(now + SESSION_TTL + 1);"], body: [["Updated tests/session.test.ts\n"], ["-  const clock = fixedClock(now);\n", "tui-removed"], ["+  const clock = fixedClock(now + SESSION_TTL + 1);", "tui-added"]] },
-        { tool: "bash npm test", title: "Bash • exit 0", ms: 2200, body: "npm test\n✓ restores saved sessions\n✓ rejects expired sessions\n2 tests passed" },
+        { tool: "read tests/session.test.ts", title: "Read", intent: "Inspect the expiry test", ms: 900, files: [["tests/session.test.ts", "R"]], body: "tests/session.test.ts • 18 lines" },
+        { tool: "hash_edit tests/session.test.ts", title: "Hash Edit • +1 −1", intent: "Start the test clock past the TTL", ms: 1000, files: [["tests/session.test.ts", "E"]], edit: ["tests/session.test.ts", "  const clock = fixedClock(now);", "  const clock = fixedClock(now + SESSION_TTL + 1);"], body: [["Updated tests/session.test.ts\n"], ["-  const clock = fixedClock(now);\n", "tui-removed"], ["+  const clock = fixedClock(now + SESSION_TTL + 1);", "tui-added"]] },
+        { tool: "bash npm test", title: "Bash • exit 0", intent: "Rerun the test suite", ms: 2200, body: "npm test" },
         { agent: "Fixed. loadSession() now calls loadSaved(id), which rejects sessions past expiresAt.\n\nThe expiry test could never fail: its clock started inside the TTL. It now starts past it.\n\nTests: 2 passed." },
       ],
     },
@@ -118,13 +118,13 @@
       prompt: "Add a test for the reload route too.",
       steps: [
         { reasoning: "Cover the route itself: reloading with an expired session id should return 401. Load the project's testing skill first." },
-        { tool: "read skill://api-testing", title: "Read", ms: 800, body: "skill://api-testing · SKILL.md · 64 lines\nRoute tests: supertest against createApp(), no live server." },
+        { tool: "read skill://api-testing", title: "Read", intent: "Load the api-testing skill", ms: 800, skill: "api-testing", body: "skill://api-testing" },
         { reasoning: "The skill wants supertest. Check how it sends a session cookie." },
-        { tool: "web search supertest send cookie header", title: "Web Search", ms: 1800, body: "supertest send cookie header\n5 results\n1. supertest README · .set(\"Cookie\", [\"sid=…\"])\n2. Testing Express sessions with supertest" },
-        { tool: "read src/routes.ts", title: "Read", ms: 800, files: [["src/routes.ts", "R"]], body: "src/routes.ts · 18 lines" },
-        { tool: "write tests/reload.test.ts", title: `Write • ${DEMO_RELOAD_TEST.join("\n").length + 1} bytes`, ms: 1100, files: [["tests/reload.test.ts", "W"]], write: ["tests/reload.test.ts", DEMO_RELOAD_TEST], body: "Wrote tests/reload.test.ts" },
-        { tool: "bash npm test", title: "Bash • exit 0", ms: 2200, body: "npm test\n✓ restores saved sessions\n✓ rejects expired sessions\n✓ reload returns 401 for expired session\n3 tests passed" },
-        { tool: "bash npm run lint", title: "Bash • exit 0", ms: 1500, body: "npm run lint\nNo problems found." },
+        { tool: "web search supertest send cookie header", title: "Web Search", intent: "Find how supertest sends cookies", ms: 1800, meta: "5 results", body: "supertest send cookie header\n1. supertest README · .set(\"Cookie\", [\"sid=…\"])\n2. Testing Express sessions with supertest" },
+        { tool: "read src/routes.ts", title: "Read", intent: "Inspect the reload route", ms: 800, files: [["src/routes.ts", "R"]], body: "src/routes.ts • 18 lines" },
+        { tool: "write tests/reload.test.ts", title: `Write • ${DEMO_RELOAD_TEST.join("\n").length + 1} bytes`, intent: "Add the reload route test", ms: 1100, files: [["tests/reload.test.ts", "W"]], write: ["tests/reload.test.ts", DEMO_RELOAD_TEST], body: "tests/reload.test.ts" },
+        { tool: "bash npm test", title: "Bash • exit 0", intent: "Run the test suite", ms: 2200, body: "npm test" },
+        { tool: "bash npm run lint", title: "Bash • exit 0", intent: "Run lint", ms: 1500, body: "npm run lint" },
         { agent: "Added tests/reload.test.ts, following the api-testing skill. It reloads with an expired session cookie through supertest and expects 401.\n\nAll 3 tests pass and lint is clean." },
       ],
     },
@@ -147,7 +147,13 @@
     const initialUsage = usage.innerHTML;
     const activityList = el("ul", "tui-activity-list");
     const filesTree = el("pre", "tui-files-tree");
+    const skillsBox = el("div", "tui-skills");
+    const skillsList = el("pre");
+    const filesHeading = el("p", "tui-files-heading", "Files");
+    skillsBox.append(el("span", "tui-skills-title", "Loaded skills (load count)"), skillsList);
+    skillsBox.hidden = filesHeading.hidden = true;
     activityEmpty.after(activityList);
+    filesEmpty.before(skillsBox, filesHeading);
     filesEmpty.after(filesTree);
 
     // Changes view: Files · Original · Diff (old → new), shown in place of Transcript.
@@ -308,9 +314,13 @@
     }
 
     // Session files pane: one level of folders, colored by strongest flag (E > W > R).
+    // Session files pane (src/tui/state/session_files.rs): loaded-skills box and "Files" heading, then
+    // one level of folders, colored by strongest flag (E > W > R).
     function renderFiles() {
       const paths = [...session.files.keys()].sort();
       const folders = [...new Set(paths.map((path) => path.split("/")[0]))];
+      skillsBox.hidden = filesHeading.hidden = !session.skills.size;
+      skillsList.textContent = [...session.skills].map(([skill, count]) => ` • ${skill} (${count})`).join("\n");
       filesTree.replaceChildren();
       folders.forEach((folder, folderIndex) => {
         const lastFolder = folderIndex === folders.length - 1;
@@ -335,11 +345,12 @@
     }
 
     function reset() {
-      session = { elapsedMs: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, files: new Map(), changes: new Map() };
+      session = { elapsedMs: 0, tokensIn: 0, tokensOut: 0, tokensCached: 0, files: new Map(), skills: new Map(), changes: new Map() };
       screen.classList.remove("is-simulating");
       transcript.replaceChildren();
       activityList.replaceChildren();
       filesTree.replaceChildren();
+      skillsBox.hidden = filesHeading.hidden = true;
       activityEmpty.hidden = false;
       filesEmpty.hidden = false;
       promptText.textContent = "";
@@ -480,11 +491,13 @@
       addTokens(9600, 220, 8400);
     }
 
+    // Body order (src/tui/transcript_cards/visual_lines/card.rs): metadata, Intent box, blank row, body.
     async function runTool(step) {
       const headerIcon = spinner();
-      const { label } = addCard("tool", "");
-      const body = label.closest(".tui-band").querySelector(".tui-band-body");
+      const { label, body } = addCard("tool", "");
       label.replaceChildren(headerIcon, ` ${step.title.split(" • ")[0]}`);
+      const intent = el("span", "tui-intent", `Intent: ${step.intent}`);
+      body.append(intent);
 
       const rowIcon = spinner();
       const row = el("li");
@@ -493,7 +506,9 @@
       activityEmpty.hidden = true;
 
       await wait(step.ms);
+      if (step.meta) intent.before(el("span", "tui-dim tui-card-meta", `  ${step.meta}`));
       const parts = typeof step.body === "string" ? [[step.body]] : step.body;
+      body.append("\n");
       for (const [text, className] of parts) body.append(className ? el("span", className, text) : text);
       label.lastChild.textContent = ` ${step.title}`;
       for (const icon of [headerIcon, rowIcon]) {
@@ -504,7 +519,8 @@
         const flags = session.files.get(path) ?? [];
         if (!flags.includes(flag)) session.files.set(path, [...flags, flag]);
       }
-      if (step.files) renderFiles();
+      if (step.skill) session.skills.set(step.skill, (session.skills.get(step.skill) ?? 0) + 1);
+      if (step.files || step.skill) renderFiles();
       if (step.edit) {
         const [path, from, to] = step.edit;
         const change = session.changes.get(path) ?? { flag: "E", original: DEMO_SOURCES[path], current: DEMO_SOURCES[path] };

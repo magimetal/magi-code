@@ -27,7 +27,7 @@ fn push_wide_spans(
     width: u16,
     edge_style: Style,
 ) {
-    for (index, row_spans) in wrap_spans_to_width(spans, body_wrap_width(width))
+    for (index, row_spans) in wrap_spans_to_width(spans, body_text_wrap_width(width))
         .into_iter()
         .enumerate()
     {
@@ -35,13 +35,13 @@ fn push_wide_spans(
         lines.push(TranscriptVisualLine {
             image_row: None,
             status_indicators: Vec::new(),
-            line: wide_body_line(row_spans, width, edge_style),
+            line: padded_body_line(row_spans, width, edge_style, body_text_padding(width)),
             copy_text,
             copy_byte_range: None,
             hit_regions: Vec::new(),
             copyable: true,
             copy_continuation: index > 0,
-            visual_copy_column_offset: body_line_copy_offset(width, 0),
+            visual_copy_column_offset: display_width_to_u16(body_text_padding(width).0),
             visual_copy_byte_boundaries: Vec::new(),
         });
     }
@@ -80,7 +80,7 @@ pub(super) fn push_wide_assistant_spans(
     width: u16,
     edge_style: Style,
 ) {
-    for (index, row_spans) in wrap_assistant_spans_to_width(spans, body_wrap_width(width))
+    for (index, row_spans) in wrap_assistant_spans_to_width(spans, body_text_wrap_width(width))
         .into_iter()
         .enumerate()
     {
@@ -89,20 +89,22 @@ pub(super) fn push_wide_assistant_spans(
         lines.push(TranscriptVisualLine {
             image_row: None,
             status_indicators: Vec::new(),
-            line: wide_body_line(
+            line: padded_body_line(
                 row_spans
                     .into_iter()
                     .map(AssistantVisualSpan::into_ratatui_span)
                     .collect(),
                 width,
                 edge_style,
+                body_text_padding(width),
             ),
             copy_text,
             copy_byte_range: None,
             copyable: true,
             hit_regions: Vec::new(),
             copy_continuation: index > 0,
-            visual_copy_column_offset: body_line_copy_offset(width, gutter),
+            visual_copy_column_offset: display_width_to_u16(body_text_padding(width).0)
+                .saturating_add(gutter),
             visual_copy_byte_boundaries: Vec::new(),
         });
     }

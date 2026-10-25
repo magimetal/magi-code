@@ -6,51 +6,27 @@ pub(super) fn append_user_prompt_lines(
     card: &TranscriptCard,
     body_style: Style,
     width: u16,
-    timestamp: Option<&str>,
-    active: bool,
 ) {
     let theme = state.theme;
     push_body_blank(lines, card, width, theme);
-    let timestamp_style = theme
-        .muted(active)
-        .bg(card_body_background(card.role, theme))
-        .add_modifier(Modifier::DIM);
     let body_lines = if card.body.is_empty() {
         vec![""]
     } else {
         card.body.lines().collect::<Vec<_>>()
     };
 
-    for (line_index, body_line) in body_lines.into_iter().enumerate() {
-        let first = line_index == 0;
+    for body_line in body_lines {
         let mut spans = Vec::new();
-        if first {
-            if let Some(timestamp) = timestamp {
-                spans.push(UserPromptVisualSpan::styled(
-                    timestamp,
-                    timestamp_style,
-                    false,
-                ));
-                spans.push(UserPromptVisualSpan::styled(" | ", timestamp_style, false));
-            }
-            let label = if card.title == "Steering injected" {
-                "Steering injected: "
-            } else {
-                "User: "
-            };
-            spans.push(UserPromptVisualSpan::styled(label, body_style, true));
-        }
         if !body_line.is_empty() {
             spans.push(UserPromptVisualSpan::styled(body_line, body_style, true));
         }
 
-        let padding = user_prompt_horizontal_padding(width);
-        let wrap_width = usize::from(width).saturating_sub(2 * padding).max(1);
+        let wrap_width = body_text_wrap_width(width);
         let wrapped = wrap_user_prompt_spans_to_width(spans, wrap_width);
         let mut copy_line_seen = false;
         for row in wrapped {
             let row_has_copy = row.iter().any(|span| span.copyable);
-            let force_copyable = !first && !row_has_copy;
+            let force_copyable = !row_has_copy;
             let copyable = row_has_copy || force_copyable;
             push_user_prompt_row(
                 lines,
@@ -65,7 +41,7 @@ pub(super) fn append_user_prompt_lines(
             }
         }
     }
-    push_card_token_footer(lines, state, card, active, width, theme, None);
+    push_body_blank(lines, card, width, theme);
 }
 
 struct UserPromptVisualSpan {
@@ -135,11 +111,11 @@ fn push_user_prompt_row(
     }
 
     let copyable = copy_column.is_some() || force_copyable;
-    let left = user_prompt_horizontal_padding(width);
+    let (left, right) = body_text_padding(width);
     lines.push(TranscriptVisualLine {
         image_row: None,
         status_indicators: Vec::new(),
-        line: padded_body_line(spans, width, body_style, (left, left)),
+        line: padded_body_line(spans, width, body_style, (left, right)),
         copy_text,
         copy_byte_range: None,
         copyable,

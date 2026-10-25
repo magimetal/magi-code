@@ -112,11 +112,7 @@ pub(super) fn card_header_background(
     role: TranscriptCardRole,
     theme: MissionControlTheme,
 ) -> ratatui::style::Color {
-    if role == TranscriptCardRole::Error {
-        theme.surface_error()
-    } else {
-        theme.surface_panel_alt()
-    }
+    card_body_background(role, theme)
 }
 
 pub(super) fn status_header_style(

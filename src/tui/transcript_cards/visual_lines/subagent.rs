@@ -613,7 +613,7 @@ pub(super) fn push_activity_card_feed_row(
     );
 }
 
-fn push_activity_card_row(
+pub(super) fn push_activity_card_row(
     lines: &mut Vec<TranscriptVisualLine>,
     segments: Vec<ActivityCardSegment>,
     width: u16,

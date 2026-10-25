@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Refresh Mission Control transcript cards with two-row block titles in wide panes, token estimates beside headers, consistent body indentation, and more space between cards. Keep compact titles in narrow panes and copy plain labels instead of decorative lettering.
+- Move Code Mode outcome summaries into activity-feed borders and hide tracked-file metadata from transcript bodies. Show image sources in View Image titles while retaining detailed facts outside the transcript.
+
+### Documentation
+
+- Update website examples and feature guides for tool intent, token estimates, loaded skills, background jobs, parallel tool calls, current settings, Progressive Session Maintenance, and the local-agent protocol.
+
 ## [0.101.1] - 2026-10-25
 
 ### Changed

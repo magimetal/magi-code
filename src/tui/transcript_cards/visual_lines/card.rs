@@ -1,5 +1,7 @@
 use super::*;
 
+const MIN_BLOCK_HEADER_WIDTH: u16 = 80;
+
 pub(crate) fn activity_card_visual_lines(
     state: &MissionControlState,
     node: &crate::tui::activity::ActivityNode,
@@ -50,6 +52,7 @@ pub(super) fn card_visual_lines_uncached(
 ) -> Vec<TranscriptVisualLine> {
     let mut lines = Vec::new();
     if prepend_blank {
+        lines.push(transcript_gap_visual_line(width, state.theme));
         lines.push(transcript_gap_visual_line(width, state.theme));
     }
     append_wide_card_lines(
@@ -137,6 +140,9 @@ fn card_header_title(card: &TranscriptCard) -> String {
     if card.role == TranscriptCardRole::SubagentBatch {
         return subagent_card_header_text(card);
     }
+    if card.role == TranscriptCardRole::UserPrompt && card.title.is_empty() {
+        return "User".to_string();
+    }
 
     let title = if card.role == TranscriptCardRole::Tool {
         format!("Tool • {}", card.title)
@@ -200,23 +206,11 @@ pub(super) fn append_wide_card_lines(
     let timestamp = transcript_timestamp_text(state, entry_index);
     let body_style =
         role_body_style(card.role, active, theme).bg(card_body_background(card.role, theme));
-    if card.role == TranscriptCardRole::UserPrompt {
-        append_user_prompt_lines(
-            lines,
-            state,
-            card,
-            body_style,
-            width,
-            timestamp.as_deref(),
-            active,
-        );
-        return;
-    }
-
     let label_style =
         role_label_style(card.role, active, theme).bg(card_header_background(card.role, theme));
     let title = card_header_title(card);
     let status = display_status_mark(card);
+    let token_text = card_token_text(state, card, activity_node);
     let display_width = usize::from(width);
     let timestamp_trailing_width = usize::from(display_width > 1);
     let timestamp_text = timestamp
@@ -238,6 +232,11 @@ pub(super) fn append_wide_card_lines(
         timestamp_start.saturating_sub(usize::from(timestamp_start > 0))
     };
     let leading_width = usize::from(prefix_limit > 0);
+    let leading_width = if status.is_empty() {
+        leading_width + prefix_limit.saturating_sub(leading_width).min(2)
+    } else {
+        leading_width
+    };
     let content_width = prefix_limit.saturating_sub(leading_width);
     let status_width = UnicodeWidthStr::width(status);
     let status_visible = !status.is_empty() && content_width >= status_width;
@@ -248,23 +247,71 @@ pub(super) fn append_wide_card_lines(
     } else {
         content_width
     };
-    let title_text = truncate_to_display_width(&title, title_width);
-    let header_background = card_header_background(card.role, theme);
-    let copy_text = if timestamp_width > 0 {
-        let mut copy_text = String::new();
-        if status_visible {
-            copy_text.push_str(status);
-            if content_width > status_width {
-                copy_text.push(' ');
-            }
-        }
-        copy_text.push_str(&title_text);
-        copy_text
-    } else if status.is_empty() {
-        title.clone()
-    } else {
-        format!("{status} {title}")
+    let (name, details) = title.split_once(" • ").unwrap_or((&title, ""));
+    let (name, details) = match card.role {
+        TranscriptCardRole::Web => ("Web", title.strip_prefix("Web").unwrap_or(&title).trim()),
+        TranscriptCardRole::Assistant => (
+            "Agent",
+            title.strip_prefix("Agent").unwrap_or(&title).trim(),
+        ),
+        TranscriptCardRole::AstGrep if name != "AST Grep" => (
+            "AST Grep",
+            title.strip_prefix("AST ").unwrap_or(&title).trim(),
+        ),
+        _ => (name, details),
     };
+    let details_text = if details.is_empty() {
+        String::new()
+    } else {
+        format!(" • {details}")
+    };
+    let metadata_width = UnicodeWidthStr::width(details_text.as_str()).max(
+        token_text
+            .as_deref()
+            .map_or(0, |text| UnicodeWidthStr::width(text) + 3),
+    );
+    let name_width = title_width.saturating_sub(metadata_width);
+    let block_rows = (width >= MIN_BLOCK_HEADER_WIDTH)
+        .then(|| super::block_title::block_title_rows(name, name_width))
+        .flatten();
+    let (title_text, title_bottom, title_copy, title_boundaries) = match block_rows {
+        Some([top, bottom]) => {
+            let mut boundaries = copy_byte_boundaries_for_span(&top, name);
+            append_copy_byte_boundaries(
+                &mut boundaries,
+                &copy_byte_boundaries_for_span(&details_text, &details_text),
+                name.len(),
+            );
+            (
+                format!("{top}{details_text}"),
+                Some(bottom),
+                format!("{name}{details_text}"),
+                boundaries,
+            )
+        }
+        None => {
+            let text = truncate_to_display_width(&title, title_width);
+            let boundaries = copy_byte_boundaries_for_span(&text, &text);
+            (text.clone(), None, text, boundaries)
+        }
+    };
+    let header_background = card_header_background(card.role, theme);
+    let status_text = if status_visible {
+        format!(
+            "{status}{}",
+            if content_width > status_width {
+                " "
+            } else {
+                ""
+            }
+        )
+    } else {
+        String::new()
+    };
+    // Copy the semantic label once, never the decorative block glyphs.
+    let copy_text = format!("{status_text}{title_copy}");
+    let mut copy_boundaries = copy_byte_boundaries_for_span(&status_text, &status_text);
+    append_copy_byte_boundaries(&mut copy_boundaries, &title_boundaries, status_text.len());
 
     let mut header_spans = Vec::new();
     if leading_width > 0 {
@@ -305,6 +352,9 @@ pub(super) fn append_wide_card_lines(
     } else {
         header_spans = pad_full_width_spans(header_spans, width);
     }
+    if title_bottom.is_some() {
+        push_styled_blank(lines, width, header_background);
+    }
     lines.push(TranscriptVisualLine {
         image_row: None,
         status_indicators: if status_visible
@@ -329,13 +379,55 @@ pub(super) fn append_wide_card_lines(
         copyable: true,
         copy_continuation: false,
         visual_copy_column_offset: display_width_to_u16(leading_width),
-        visual_copy_byte_boundaries: Vec::new(),
+        visual_copy_byte_boundaries: copy_boundaries,
         hit_regions: Vec::new(),
     });
+    if title_bottom.is_some() || token_text.is_some() {
+        let title_start = leading_width + UnicodeWidthStr::width(status_text.as_str());
+        let mut spans = vec![Span::styled(" ".repeat(title_start), label_style)];
+        let token_start = if let Some(title_bottom) = title_bottom {
+            let token_start = title_start + UnicodeWidthStr::width(title_bottom.as_str()) + 3;
+            spans.push(Span::styled(title_bottom, label_style));
+            token_start
+        } else {
+            title_start + 2
+        };
+        if let Some(token_text) = token_text {
+            let token_text = truncate_to_display_width(
+                &token_text,
+                display_width.saturating_sub(token_start + 1),
+            );
+            let padding = token_start.saturating_sub(spans_display_width(&spans));
+            spans.push(Span::styled(" ".repeat(padding), label_style));
+            spans.push(Span::styled(
+                token_text,
+                theme
+                    .muted(active)
+                    .bg(header_background)
+                    .add_modifier(Modifier::DIM),
+            ));
+        }
+        lines.push(TranscriptVisualLine {
+            image_row: None,
+            status_indicators: Vec::new(),
+            line: Line::from(pad_full_width_spans(spans, width)),
+            copy_text: String::new(),
+            copy_byte_range: None,
+            copyable: false,
+            copy_continuation: false,
+            visual_copy_column_offset: 0,
+            visual_copy_byte_boundaries: Vec::new(),
+            hit_regions: Vec::new(),
+        });
+    }
+    if card.role == TranscriptCardRole::UserPrompt {
+        append_user_prompt_lines(lines, state, card, body_style, width);
+        return;
+    }
     push_body_blank(lines, card, width, theme);
     append_card_body_lines(lines, state, card, active, body_style, width);
     append_image_preview_rows(state, lines, card, width);
-    push_card_token_footer(lines, state, card, active, width, theme, activity_node);
+    push_body_blank(lines, card, width, theme);
 }
 pub(super) fn push_body_blank(
     lines: &mut Vec<TranscriptVisualLine>,
@@ -364,51 +456,7 @@ fn push_styled_blank(lines: &mut Vec<TranscriptVisualLine>, width: u16, backgrou
     });
 }
 
-pub(super) fn push_card_token_footer(
-    lines: &mut Vec<TranscriptVisualLine>,
-    state: &MissionControlState,
-    card: &TranscriptCard,
-    active: bool,
-    width: u16,
-    theme: MissionControlTheme,
-    activity_node: Option<&crate::tui::activity::ActivityNode>,
-) {
-    let Some(text) = card_token_footer(state, card, activity_node) else {
-        push_body_blank(lines, card, width, theme);
-        return;
-    };
-    let display_width = usize::from(width);
-    let right_padding = usize::from(width >= 3);
-    let text_width = UnicodeWidthStr::width(text.as_str());
-    if text_width.saturating_add(right_padding) > display_width {
-        push_body_blank(lines, card, width, theme);
-        return;
-    }
-    let background = card_body_background(card.role, theme);
-    let leading = display_width.saturating_sub(text_width + right_padding);
-    let style = theme
-        .muted(active)
-        .bg(background)
-        .add_modifier(Modifier::DIM);
-    lines.push(TranscriptVisualLine {
-        image_row: None,
-        status_indicators: Vec::new(),
-        line: Line::from(vec![
-            Span::styled(" ".repeat(leading), Style::default().bg(background)),
-            Span::styled(text, style),
-            Span::styled(" ".repeat(right_padding), Style::default().bg(background)),
-        ]),
-        copy_text: String::new(),
-        copy_byte_range: None,
-        copyable: false,
-        copy_continuation: false,
-        visual_copy_column_offset: 0,
-        visual_copy_byte_boundaries: Vec::new(),
-        hit_regions: Vec::new(),
-    });
-}
-
-fn card_token_footer(
+fn card_token_text(
     state: &MissionControlState,
     card: &TranscriptCard,
     activity_node: Option<&crate::tui::activity::ActivityNode>,
@@ -475,13 +523,21 @@ pub(super) fn horizontal_padding(width: u16) -> (usize, usize) {
     if width >= 3 { (1, 1) } else { (0, 0) }
 }
 
-pub(super) fn user_prompt_horizontal_padding(width: u16) -> usize {
-    usize::from(width.saturating_sub(1) / 2).min(2)
-}
 pub(super) fn body_wrap_width(width: u16) -> usize {
     let (left, right) = horizontal_padding(width);
     usize::from(width)
         .saturating_sub(left)
         .saturating_sub(right)
         .max(1)
+}
+
+pub(super) fn body_text_padding(width: u16) -> (usize, usize) {
+    let (left, right) = horizontal_padding(width);
+    let indent = body_wrap_width(width).saturating_sub(1).min(2);
+    (left + indent, right)
+}
+
+pub(super) fn body_text_wrap_width(width: u16) -> usize {
+    let (left, right) = body_text_padding(width);
+    usize::from(width).saturating_sub(left + right).max(1)
 }

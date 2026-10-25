@@ -53,7 +53,8 @@ Match current source rather than old screenshots:
 
 | Example | Source |
 | --- | --- |
-| Tool and Code Mode cards | `src/tui/transcript_cards/visual_lines.rs`, `src/tui/transcript_cards/projection/tool_adapters.rs` |
+| Tool and Code Mode cards | Meaning: `src/output/tool_card.rs`, `src/output/tool_card/` (adapters, `code_mode.rs`, `bash_notices.rs`); rendering: `src/tui/transcript_cards/visual_lines.rs`, `src/tui/transcript_cards/visual_lines/`, `src/tui/transcript_cards/projection/tool_adapters.rs` |
+| Welcome screen | `src/tui/render/transcript/welcome.rs` |
 | Activity and detail | `src/tui/render/activity.rs`, `src/tui/activity.rs`, `src/tui/modal_container.rs` |
 | Session Files and Summary | `src/tui/render.rs`, `src/tui/state/session_files.rs`, `src/tui/state/summary.rs` |
 | Diff and comments | `src/tui/diff/render.rs`, `src/tui/modal_container.rs` |
@@ -67,10 +68,11 @@ Readability takes priority over screenshot proportions. Keep terminal body text 
 
 Use current feature references for claims. In particular:
 
-- Code Mode is enabled by default, keeps normal tool protections, and cannot roll back completed actions. Its token display estimates returned context, not billed usage.
+- Code Mode is enabled by default, keeps normal tool protections, and cannot roll back completed actions. Card footers estimate tokens sent and returned (`≈N out · ≈M in`), not billed usage. Every tool card shows the agent's intent.
 - Session Files is not a filesystem audit. Optional Bash entries are inferred, not confirmed mutations.
 - `#diff-changes` sends unresolved review comments and anchors, not a full diff. Rewind restores only captured file-tool changes.
-- Local storage does not mean offline inference. Providers receive selected context; optional summaries and Jev checks make additional requests.
+- Local storage does not mean offline inference. Providers receive selected context; optional summaries, Progressive Session Maintenance (PSM), and Jev checks make additional requests.
+- Background Bash jobs live only while their owning session runs; `/background-jobs` covers the primary conversation, not side conversations or subagents.
 - Web search uses Codex's backend when active, otherwise Exa with its key. Public URL opening and explicit shell HTTP requests are separate paths.
 
 Without JavaScript, navigation, copyable installation text, FAQ, Activity walkthrough, and contrast controls remain usable. Clipboard buttons appear only with secure Clipboard API support and must offer manual-selection feedback on denial. Pause motion freezes decorative effects and suppresses entrances. Reduced motion keeps a still view; forced colors hides the galaxy. Hidden tabs stop animation.

@@ -53,7 +53,7 @@ pub(super) fn project_tool_card(
             .and_then(|data| data.identity.status())
     });
     let bash_mode_response = is_bash_mode_response_card(state, id.entry_index, capability);
-    let shared = tool_card::project_tool_card(&ToolCardInput {
+    let mut shared = tool_card::project_tool_card(&ToolCardInput {
         tool_name,
         detail: node.and_then(|node| node.tool_detail.as_ref()),
         status,
@@ -68,6 +68,26 @@ pub(super) fn project_tool_card(
         children: &children,
         children_complete: false,
     });
+    if shared.role == ToolCardRole::ViewImage {
+        let source = shared.blocks.iter().find_map(|block| match block {
+            ToolBlock::Results { rows } => rows
+                .iter()
+                .find(|row| row.label == "Image source")
+                .and_then(|row| row.value.as_deref()),
+            _ => None,
+        });
+        if let Some(source) = source {
+            let status = shared.title.strip_prefix("View Image").unwrap_or_default();
+            shared.title = format!("View Image • {source}{status}");
+        }
+        shared.metadata.retain(|metadata| {
+            metadata.starts_with("Jev:")
+                || matches!(
+                    metadata.as_str(),
+                    "response truncated" | "preview truncated"
+                )
+        });
+    }
     let role = match shared.role {
         ToolCardRole::Bash => TranscriptCardRole::Bash,
         ToolCardRole::CodeMode => TranscriptCardRole::CodeMode,
@@ -181,6 +201,7 @@ fn render_block(block: &ToolBlock, role: ToolCardRole) -> Vec<DisplayLine> {
                     | ToolCardRole::Find
                     | ToolCardRole::Grep
                     | ToolCardRole::ListFiles
+                    | ToolCardRole::ViewImage
             ) =>
         {
             Vec::new()

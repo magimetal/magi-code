@@ -213,6 +213,7 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
             }
         })
         .collect();
+    let tracked_change_row_start = rows.len();
     if let Some(execution) = execution {
         let changed = execution["changed_path_count"].as_u64();
         let incomplete = execution["changed_paths_incomplete"].as_bool() == Some(true);
@@ -254,7 +255,7 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
             .map(|(index, row)| {
                 TextLine::from_span(
                     row,
-                    if index < metadata_row_count {
+                    if index < metadata_row_count || index >= tracked_change_row_start {
                         TextMeaning::Metadata
                     } else {
                         TextMeaning::Plain

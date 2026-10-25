@@ -77,6 +77,7 @@
 .example-files { min-width: 51ch; padding: .7em 1ch; }
 .example-files .example-pane { min-height: 14em; padding-top: 2.1em; }
 .example-files .example-pane-title > span { font-weight: 400; }
+.example-files .example-skills { min-height: 0; margin-block: 1.4em; padding: .7em 1ch; }
 .example-summary { min-width: 44ch; padding: .7em 1ch; }
 .example-summary .example-pane { min-height: 14em; }
 .example-summary .example-scrollbar { top: 3.5em; }
@@ -92,6 +93,7 @@
 .example-terminal .example-task { margin-block: 1.4em; }
 .example-feed { position: relative; min-height: 8.4em; padding: .7em 1ch; border: 1px solid var(--ex-tool); border-radius: .5ch; background: var(--ex-bg); color: var(--ex-muted); }
 .example-feed-title { position: absolute; top: -.7em; left: 1ch; padding-inline: 1ch; background: var(--ex-panel); white-space: pre; }
+.example-box + .example-feed { margin-top: .7em; }
 .example-terminal .example-view-subagent { margin-top: 1.4em; text-align: right; color: var(--ex-accent); font-weight: 700; text-decoration: underline; }
 
 /* Diff stays 20/40/40. Horizontal scrolling is a site accommodation, not

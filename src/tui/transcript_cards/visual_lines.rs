@@ -1,6 +1,7 @@
 use assistant::wrap_assistant_spans_to_width;
 use copy_ranges::advance_copy_byte_range;
 mod assistant;
+mod block_title;
 mod body;
 mod card;
 mod copy_ranges;
@@ -24,13 +25,12 @@ use body::append_card_body_lines;
 
 use card::append_wide_card_lines;
 use card::body_wrap_width;
+use card::{body_text_padding, body_text_wrap_width};
 
 use card::card_visual_lines_uncached;
 use card::horizontal_padding;
 use card::push_body_blank;
-use card::push_card_token_footer;
 
-use card::user_prompt_horizontal_padding;
 pub(crate) use card::visual_line_rows;
 
 use copy_ranges::annotate_copy_byte_ranges;
@@ -47,8 +47,6 @@ use subagent::append_subagent_card_body_lines;
 use subagent::push_activity_card_box_edge;
 
 use subagent::push_activity_card_feed_row;
-
-use subagent::push_activity_card_text_box;
 
 pub(crate) use types::TranscriptHitRegion;
 pub(crate) use types::TranscriptHitTarget;

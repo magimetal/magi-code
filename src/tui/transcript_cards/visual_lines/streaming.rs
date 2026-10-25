@@ -34,7 +34,6 @@ struct Checkpoint {
 struct Cursor {
     byte: usize,
     line_end: usize,
-    indent: usize,
     continuation: bool,
     copy_byte: usize,
     finished: bool,
@@ -42,7 +41,6 @@ struct Cursor {
 
 struct PlainRow {
     source: Range<usize>,
-    indent: usize,
     continuation: bool,
     copy: Range<usize>,
 }
@@ -52,7 +50,6 @@ impl Cursor {
         Self {
             byte: 0,
             line_end: body.find('\n').unwrap_or(body.len()),
-            indent: 2,
             continuation: false,
             copy_byte: 0,
             finished: false,
@@ -67,7 +64,6 @@ impl Cursor {
             self.line_end = body[self.byte..]
                 .find('\n')
                 .map_or(body.len(), |end| self.byte + end);
-            self.indent = 2;
             self.continuation = false;
             self.copy_byte += 1;
         }
@@ -79,24 +75,11 @@ impl Cursor {
         while !self.finished {
             let mut row = PlainRow {
                 source: self.byte..self.byte,
-                indent: 0,
                 continuation: self.continuation,
                 copy: self.copy_byte..self.copy_byte,
             };
             let mut row_width = 0usize;
             let mut has_units = false;
-            while self.indent > 0 {
-                self.indent -= 1;
-                row.indent += 1;
-                self.copy_byte += 1;
-                row_width += 1;
-                has_units = true;
-                if row_width >= max_width {
-                    row.copy.end = self.copy_byte;
-                    self.continuation = true;
-                    return Some(row);
-                }
-            }
             while let Some(unit) = next_display_width_unit(&body[..self.line_end], self.byte) {
                 if has_units && row_width.saturating_add(unit.width) > max_width {
                     row.copy.end = self.copy_byte;
@@ -116,7 +99,7 @@ impl Cursor {
             }
             row.copy.end = self.copy_byte;
             self.next_line(body);
-            if has_units {
+            if has_units || !row.continuation {
                 return Some(row);
             }
         }
@@ -132,11 +115,11 @@ impl StreamingBody {
         active: bool,
         previous: Option<&Self>,
     ) -> Self {
-        // At most two indent lines per hard line plus one line per source byte.
+        // At most one empty row per hard line plus one row per source byte.
         // Sample generated lines, not measured terminal rows: Unicode can make
         // a generated line taller, but must not increase the cursor budget.
         let max_checkpoints = transcript::MAX_STREAMING_CACHE_BYTES / size_of::<Checkpoint>();
-        let max_lines = card.body.len().saturating_mul(3).saturating_add(2);
+        let max_lines = card.body.len().saturating_mul(2).saturating_add(1);
         let stride = max_lines.div_ceil(max_checkpoints).max(1);
         // A newline is a grapheme boundary. Never trust the unfinished hard
         // line: appends can join its last grapheme or retroactively redact text.
@@ -195,7 +178,7 @@ impl StreamingBody {
         }
         loop {
             let start = cursor;
-            let Some(row) = cursor.next(&body.card.body, body_wrap_width(width)) else {
+            let Some(row) = cursor.next(&body.card.body, body_text_wrap_width(width)) else {
                 break;
             };
             if generated_lines.is_multiple_of(stride) {
@@ -251,19 +234,11 @@ impl StreamingBody {
 
     fn visual_line(&self, row: &PlainRow) -> TranscriptVisualLine {
         let mut spans = Vec::with_capacity(2);
-        if row.indent > 0 {
-            spans.push(Span::styled(
-                " ".repeat(row.indent),
-                self.theme
-                    .pane()
-                    .bg(card_body_background(self.card.role, self.theme)),
-            ));
-        }
         let text: String = self.card.body[row.source.clone()]
             .graphemes(true)
             .filter(|unit| !unit.chars().any(char::is_control))
             .collect();
-        let copy_text = format!("{}{text}", " ".repeat(row.indent));
+        let copy_text = text.clone();
         if !text.is_empty() {
             spans.push(Span::styled(
                 text,
@@ -275,13 +250,18 @@ impl StreamingBody {
         TranscriptVisualLine {
             image_row: None,
             status_indicators: Vec::new(),
-            line: wide_body_line(spans, self.width, self.body_style),
+            line: padded_body_line(
+                spans,
+                self.width,
+                self.body_style,
+                body_text_padding(self.width),
+            ),
             copy_text,
             copy_byte_range: None,
             copyable: true,
             hit_regions: Vec::new(),
             copy_continuation: row.continuation,
-            visual_copy_column_offset: body_line_copy_offset(self.width, 0),
+            visual_copy_column_offset: display_width_to_u16(body_text_padding(self.width).0),
             visual_copy_byte_boundaries: Vec::new(),
         }
     }
@@ -301,7 +281,7 @@ impl StreamingBody {
         let mut cursor = checkpoint.cursor;
         let mut row_index = checkpoint.row;
         while row_index < range.end.min(self.rows) {
-            let row = cursor.next(&self.card.body, body_wrap_width(self.width))?;
+            let row = cursor.next(&self.card.body, body_text_wrap_width(self.width))?;
             let measured = self.measured_line(&row);
             let rows = measured.as_ref().map_or(1, |(_, rows)| *rows);
             let next_row = row_index + rows;

@@ -164,6 +164,8 @@
 .tui-band-body:empty { display: none; }
 .tui-band-agent .tui-band-body { color: var(--tui-text); }
 .tui-band-reasoning .tui-band-header, .tui-band-reasoning .tui-band-body { color: var(--tui-dim); }
+.tui-intent { display: block; padding: 0 1ch; border: var(--tui-stroke) solid var(--tui-border); border-radius: .5ch; background: var(--tui-bg); color: var(--tui-text); }
+.tui-card-meta { display: block; }
 .tui-success { color: var(--green); }
 .tui-added { color: var(--green); }
 .tui-removed { color: var(--theme-error); }
@@ -223,6 +225,11 @@
 .tui-panel-close { position: absolute; top: -.7em; right: 1ch; padding: 0 .5ch; border: 0; background: var(--tui-bg); color: var(--tui-muted); font: inherit; white-space: nowrap; }
 :where(button).tui-panel-close { cursor: pointer; }
 .tui-file-key { white-space: pre; }
+.tui-skills { position: relative; margin-block: var(--tui-row); padding: calc(var(--tui-row) / 2) 1ch; border: var(--tui-stroke) solid var(--tui-border); }
+.tui-skills[hidden], .tui-files-heading[hidden] { display: none; }
+.tui-skills-title { position: absolute; top: -.7em; left: 1ch; padding-inline: .5ch; background: var(--tui-bg); white-space: pre; }
+.tui-skills pre { margin: 0; font: inherit; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.tui-files-heading { margin: 0; }
 .tui-panel > p { overflow-wrap: anywhere; }
 .tui-scrollbar {
   position: absolute;
