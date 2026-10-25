@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.101.0] - 2026-10-25
+
 ### Added
 
 - Add **Refresh Skills** and **Enable/Disable Skills** controls under Settings → Knowledge → Skill Directories. Refresh saved directories in the background without discarding drafts.
