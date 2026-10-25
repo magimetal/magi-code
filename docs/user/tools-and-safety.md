@@ -32,7 +32,7 @@ Shell guardrails inspect commands and bound execution, but they are not an opera
 
 For dev servers, watchers, or long builds, the agent can use `bash` with `background: true` and manage the returned ID through `bash_job`. Up to four jobs run per session, with bounded output buffers. `timeout` cannot accompany a background start. Jobs survive replies and Esc; stop them when finished. `/new`, switching sessions, quitting, or closing a local-agent connection stops them. Subagent jobs end with the subagent. Background file changes are not inferred.
 
-Background command cards show a **background** label. Open `/background-jobs` to see running jobs in the primary conversation, select with Up/Down, and press `k` to stop one. Esc closes. The list refreshes automatically, works while the agent runs, and excludes side conversations and subagents.
+Background command cards show a **background** label. Press `Alt-4` or open `/background-jobs` to show the Background Jobs panel with running jobs in the primary conversation; select with Up/Down and press `k` to stop one. Esc closes it when unpinned. The list refreshes automatically, works while the agent runs, and excludes side conversations and subagents.
 
 Unix cleanup stops the process group; non-Unix cleanup stops only the direct child. SIGKILL can orphan jobs. See [background job limits and arguments](../features/tools-and-safety.md#background-jobs).
 

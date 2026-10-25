@@ -32,11 +32,7 @@ impl MissionControlState {
         self.modals.header_modals_pinned = !self.modals.header_modals_pinned;
         if self.modals.header_modals_pinned && self.modals.header_modals.is_empty() {
             self.modals.header_modals_opened_by_pin = true;
-            self.modals.header_modals.extend([
-                ModalKind::ActivityTree,
-                ModalKind::SessionFiles,
-                ModalKind::Summary,
-            ]);
+            self.modals.header_modals.extend(HEADER_PANELS);
         }
         if !self.modals.header_modals_pinned && self.modals.header_modals_opened_by_pin {
             self.modals.header_modals.clear();
@@ -49,10 +45,15 @@ impl MissionControlState {
     }
 
     pub(crate) fn header_modal_visible(&self) -> bool {
-        matches!(
-            self.top_modal(),
-            Some(ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles)
-        )
+        self.top_modal().is_some_and(ModalKind::is_header_panel)
+    }
+
+    pub(crate) fn header_panel_menu_visible(&self) -> bool {
+        self.modals.header_panel_menu_open && self.can_switch_main_tabs()
+    }
+
+    pub(crate) fn toggle_header_panel_menu(&mut self) {
+        self.modals.header_panel_menu_open = !self.header_panel_menu_visible();
     }
 
     pub(crate) fn modal_covers_transcript(&self) -> bool {
@@ -114,12 +115,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn focus_header_modal(&mut self, modal: ModalKind) {
-        if self.transcript_only_layout
-            || !matches!(
-                modal,
-                ModalKind::Summary | ModalKind::ActivityTree | ModalKind::SessionFiles
-            )
-        {
+        if self.transcript_only_layout || !modal.is_header_panel() {
             return;
         }
         if !self.modals.header_modals.contains(&modal) {
@@ -130,7 +126,7 @@ impl MissionControlState {
         }
     }
 
-    fn toggle_header_modal(&mut self, modal: ModalKind) {
+    pub(crate) fn toggle_header_modal(&mut self, modal: ModalKind) {
         if let Some(index) = self
             .modals
             .header_modals
@@ -154,20 +150,8 @@ impl MissionControlState {
         self.focus_header_modal(ModalKind::ActivityTree);
     }
 
-    pub(crate) fn toggle_activity_tree_modal(&mut self) {
-        self.toggle_header_modal(ModalKind::ActivityTree);
-    }
-
-    pub(crate) fn toggle_session_files_modal(&mut self) {
-        self.toggle_header_modal(ModalKind::SessionFiles);
-    }
-
     pub(crate) fn focus_summary(&mut self) {
         self.focus_header_modal(ModalKind::Summary);
-    }
-
-    pub(crate) fn toggle_summary_modal(&mut self) {
-        self.toggle_header_modal(ModalKind::Summary);
     }
 
     pub(crate) fn can_switch_main_tabs(&self) -> bool {

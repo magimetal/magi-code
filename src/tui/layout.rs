@@ -24,6 +24,7 @@ pub(crate) struct TuiLayout {
     pub(super) activity_tree: Option<Rect>,
     pub(super) detail: Option<Rect>,
     pub(super) summary: Option<Rect>,
+    pub(super) background_jobs: Option<Rect>,
     pub(super) right_column_rail: Option<Rect>,
     pub(super) prompt: Rect,
     pub(super) help: Option<Rect>,
@@ -68,18 +69,13 @@ impl TuiLayout {
             ModalKind::Summary => self.summary,
             ModalKind::ActivityTree => self.activity_tree,
             ModalKind::SessionFiles => self.detail,
+            ModalKind::BackgroundJobs => self.background_jobs,
             _ => None,
         }
     }
 
     pub(crate) fn header_modal_at(&self, column: u16, row: u16) -> Option<ModalKind> {
-        [
-            ModalKind::Summary,
-            ModalKind::ActivityTree,
-            ModalKind::SessionFiles,
-        ]
-        .into_iter()
-        .find(|&modal| {
+        crate::tui::state::HEADER_PANELS.into_iter().find(|&modal| {
             self.header_modal_area(modal)
                 .is_some_and(|area| contains(area, column, row))
         })
@@ -186,6 +182,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
         activity_tree: None,
         detail: None,
         summary: None,
+        background_jobs: None,
         right_column_rail,
         prompt: root[1],
         help: state
@@ -202,6 +199,7 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
                 ModalKind::Summary => layout.summary = area,
                 ModalKind::ActivityTree => layout.activity_tree = area,
                 ModalKind::SessionFiles => layout.detail = area,
+                ModalKind::BackgroundJobs => layout.background_jobs = area,
                 _ => {}
             }
             y = y.saturating_add(height);

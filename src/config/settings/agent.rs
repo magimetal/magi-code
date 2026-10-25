@@ -103,6 +103,7 @@ pub(crate) enum HeaderPanel {
     Summary,
     ActivityTree,
     SessionFiles,
+    BackgroundJobs,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

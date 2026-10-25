@@ -1,7 +1,9 @@
 pub(in crate::tui) mod activity;
 mod header;
 mod modals;
-pub(crate) use header::{header_pin_toggle_area, header_toggle_areas};
+pub(crate) use header::{
+    header_panel_menu_row_at, header_panels_toggle_area, header_pin_toggle_area,
+};
 mod prompt;
 pub(in crate::tui) mod transcript;
 mod transcript_modal;
@@ -381,10 +383,15 @@ pub(super) fn draw_in_area(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     if state.header_modal_visible() && state.prompt_accepts_input() {
         prompt::draw_autocomplete(frame, area, layout.prompt, state);
     }
+    header::draw_header_panel_menu(frame, area, state);
     draw_toast(frame, area, state);
     // Native graphics sit above text. Hide them while any overlay is open,
     // rather than allowing an image to cover an interactive control.
-    if state.modal_covers_transcript() || state.autocomplete.is_some() || state.toast.is_some() {
+    if state.modal_covers_transcript()
+        || state.autocomplete.is_some()
+        || state.toast.is_some()
+        || state.header_panel_menu_visible()
+    {
         state.images.borrow_mut().clear_frame();
         state.release_notes_drawn.set(false);
     }

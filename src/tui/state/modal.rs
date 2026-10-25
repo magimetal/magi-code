@@ -52,7 +52,7 @@ pub(crate) use system_prompt::SystemPromptModalState;
 use unicode_segmentation::UnicodeSegmentation;
 pub(crate) use usage::UsageModalState;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum ModalKind {
     Summary,
     ActivityTree,
@@ -77,6 +77,20 @@ pub(crate) enum ModalKind {
     Settings,
 }
 
+/// Header panels in shortcut order (`Alt-1` … `Alt-4`).
+pub(crate) const HEADER_PANELS: [ModalKind; 4] = [
+    ModalKind::ActivityTree,
+    ModalKind::SessionFiles,
+    ModalKind::Summary,
+    ModalKind::BackgroundJobs,
+];
+
+impl ModalKind {
+    pub(crate) fn is_header_panel(self) -> bool {
+        HEADER_PANELS.contains(&self)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SubagentViewerTabState {
     pub(crate) offset: usize,
@@ -96,6 +110,7 @@ pub(crate) struct ModalState {
     pub(crate) focused_header_modal: Option<ModalKind>,
     pub(crate) header_modals_pinned: bool,
     pub(crate) header_modals_opened_by_pin: bool,
+    pub(crate) header_panel_menu_open: bool,
     pub(crate) activity_detail: Option<ActivityId>,
     pub(crate) model_picker: Option<ModelPickerState>,
     pub(crate) connect_provider: Option<ConnectProviderState>,
@@ -103,7 +118,7 @@ pub(crate) struct ModalState {
     pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
     pub(crate) bash_approval: Option<BashApprovalState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
-    pub(crate) background_jobs: Option<BackgroundJobsModal>,
+    pub(crate) background_jobs: BackgroundJobsModal,
     pub(crate) usage_modal: Option<UsageModalState>,
     pub(crate) rewind_modal: Option<RewindModalState>,
     pub(crate) skills_modal: Option<SkillsModalState>,
@@ -152,8 +167,6 @@ impl MissionControlState {
             Some(ModalKind::Usage)
         } else if self.modals.system_prompt_modal.is_some() {
             Some(ModalKind::SystemPrompt)
-        } else if self.modals.background_jobs.is_some() {
-            Some(ModalKind::BackgroundJobs)
         } else if self.modals.rewind_modal.is_some() {
             Some(ModalKind::Rewind)
         } else if self.modals.bash_approval.is_some() {

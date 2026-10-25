@@ -16,15 +16,17 @@ const LOGO: [&str; 6] = [
     "╚═╝     ╚═╝ ╚═╝  ╚═╝  ╚═════╝  ╚═╝      ╚═════╝  ╚═════╝  ╚═════╝  ╚══════╝",
 ];
 const LOGO_WIDTH: u16 = 75;
-const FULL_WELCOME_MIN_HEIGHT: u16 = 34;
+const FULL_WELCOME_MIN_HEIGHT: u16 = 36;
 const SIDE_WELCOME: &str = "This session has no context from the main session. It keeps running in the background when closed. Use it for side tasks that don't need the main conversation.";
-const SHORTCUTS: [(&str, &str); 14] = [
+const SHORTCUTS: [(&str, &str); 16] = [
     ("[Tab]", "Next pane"),
     ("[Alt-P]", "Cycle primary agent"),
     ("[Shift-Tab]", "Transcript / Changes tab"),
-    ("[Alt-1]", "Show/hide Activity Tree"),
+    ("[Alt-`]", "Show/hide Panels menu"),
+    ("[Alt-1]", "Show/hide Activities"),
     ("[Alt-2]", "Show/hide Session Files"),
-    ("[Alt-3]", "Show/hide Summary"),
+    ("[Alt-3]", "Show/hide AI Summary"),
+    ("[Alt-4]", "Show/hide Background Jobs"),
     ("/skills", "Manage global / project skills"),
     ("/settings", "Edit settings / model availability"),
     ("/side", "Open side-chat agent"),

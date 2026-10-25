@@ -72,16 +72,12 @@ pub(super) fn apply_display_command(
             ui_state.modals.activity_detail = None;
             DisplayApplyResult::changed(true)
         }
-        input::DisplayCommand::ToggleSummaryModal => {
-            ui_state.toggle_summary_modal();
+        input::DisplayCommand::ToggleHeaderModal(modal) => {
+            ui_state.toggle_header_modal(modal);
             DisplayApplyResult::changed(true)
         }
-        input::DisplayCommand::ToggleActivityTreeModal => {
-            ui_state.toggle_activity_tree_modal();
-            DisplayApplyResult::changed(true)
-        }
-        input::DisplayCommand::ToggleSessionFilesModal => {
-            ui_state.toggle_session_files_modal();
+        input::DisplayCommand::ToggleHeaderPanelMenu => {
+            ui_state.toggle_header_panel_menu();
             DisplayApplyResult::changed(true)
         }
         input::DisplayCommand::ToggleHeaderModalsPinned => {

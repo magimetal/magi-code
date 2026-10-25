@@ -22,9 +22,10 @@ If the view appears stuck, click **Refresh · F5** at the bottom of Files or pre
 | --- | --- |
 | `Tab` | Cycle Prompt, Files, Original, Diff; with unpinned header modals open, cycle Prompt/Transcript focus instead, excluding modals. Autocomplete takes priority for Prompt with header modals open. |
 | `Shift-Tab` | Switch Transcript/Changes. Pinned modals hide on Changes and return on Transcript; unpinned modals stay visible. Other dialogs keep their own controls. |
-| `Alt+A` | Pin/unpin all header modals. Pinned panels hide on Changes. Pinning an empty stack opens all three; unpinning closes that stack. Otherwise unpinning restores overlays. |
-| `Alt+1` / `Alt+2` | Show/hide Activity Tree / Session Files without changing Changes focus (outside dialogs). |
-| `Alt+3` | Show/hide the right-side Summary modal (outside dialogs). |
+| `Alt+A` | Pin/unpin all header modals. Pinned panels hide on Changes. Pinning an empty stack opens all four; unpinning closes that stack. Otherwise unpinning restores overlays. |
+| `` Alt+` `` | Show/hide the header Panels menu (outside dialogs). |
+| `Alt+1` / `Alt+2` | Show/hide Activities / Session Files without changing Changes focus (outside dialogs). |
+| `Alt+3` / `Alt+4` | Show/hide AI Summary / Background Jobs (outside dialogs). |
 | `Up` / `Down` | Move through files/comments or lines in the focused column. |
 | `Enter` in Files | Open a selected comment. File selection displays its source. |
 | `Enter` in Original or Diff | Add or edit a comment on the selected line. Removed lines use the original side. |

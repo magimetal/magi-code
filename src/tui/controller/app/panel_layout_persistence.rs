@@ -13,6 +13,7 @@ pub(super) fn panel_layout(ui: &state::MissionControlState) -> PanelLayoutSettin
                 ModalKind::Summary => Some(HeaderPanel::Summary),
                 ModalKind::ActivityTree => Some(HeaderPanel::ActivityTree),
                 ModalKind::SessionFiles => Some(HeaderPanel::SessionFiles),
+                ModalKind::BackgroundJobs => Some(HeaderPanel::BackgroundJobs),
                 _ => None,
             })
             .collect(),
@@ -35,6 +36,7 @@ pub(super) fn restore_panel_layout(
             HeaderPanel::Summary => ModalKind::Summary,
             HeaderPanel::ActivityTree => ModalKind::ActivityTree,
             HeaderPanel::SessionFiles => ModalKind::SessionFiles,
+            HeaderPanel::BackgroundJobs => ModalKind::BackgroundJobs,
         };
         if !ui.modals.header_modals.contains(&modal) {
             ui.modals.header_modals.push(modal);

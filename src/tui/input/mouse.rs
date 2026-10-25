@@ -177,6 +177,17 @@ pub(crate) fn classify_mouse_input(
     state: &state::MissionControlState,
     scroll_rows: u16,
 ) -> input::InputCommand {
+    if state.header_panel_menu_visible()
+        && mouse.kind == crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+    {
+        // Row clicks toggle panels; any other click, including Panels, hides the menu.
+        return input::InputCommand::display(
+            render::header_panel_menu_row_at(area, state, mouse.column, mouse.row).map_or(
+                input::DisplayCommand::ToggleHeaderPanelMenu,
+                input::DisplayCommand::ToggleHeaderModal,
+            ),
+        );
+    }
     if state.header_modal_visible() {
         let layout = render::layout_for(area, state);
         if let Some(modal) = layout.header_modal_at(mouse.column, mouse.row)
@@ -186,11 +197,7 @@ pub(crate) fn classify_mouse_input(
                 render::header_modal_close_control_area(area, modal),
             )
         {
-            return input::InputCommand::display(match modal {
-                state::ModalKind::Summary => input::DisplayCommand::ToggleSummaryModal,
-                state::ModalKind::ActivityTree => input::DisplayCommand::ToggleActivityTreeModal,
-                _ => input::DisplayCommand::ToggleSessionFilesModal,
-            });
+            return input::InputCommand::display(input::DisplayCommand::ToggleHeaderModal(modal));
         }
     }
     let control = if mouse.kind
@@ -288,32 +295,20 @@ pub(crate) fn classify_mouse_event(
             input::FocusCommand::RightColumnTab(tab),
         ));
     }
-    if (matches!(
-        top_modal,
-        Some(
-            state::ModalKind::Summary
-                | state::ModalKind::ActivityTree
-                | state::ModalKind::SessionFiles
-        )
-    ) || (top_modal.is_none() && !state.show_help && state.diff.dialog.is_none()))
+    if (top_modal.is_some_and(state::ModalKind::is_header_panel)
+        || (top_modal.is_none() && !state.show_help && state.diff.dialog.is_none()))
         && mouse.kind == MouseEventKind::Down(MouseButton::Left)
     {
+        let point = (mouse.column, mouse.row).into();
         if render::header_pin_toggle_area(layout.header, state)
-            .is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
+            .is_some_and(|area| area.contains(point))
         {
             return Some(input::DisplayCommand::ToggleHeaderModalsPinned);
         }
-        for (area, command) in render::header_toggle_areas(layout.header, state)
-            .into_iter()
-            .zip([
-                input::DisplayCommand::ToggleActivityTreeModal,
-                input::DisplayCommand::ToggleSessionFilesModal,
-                input::DisplayCommand::ToggleSummaryModal,
-            ])
+        if render::header_panels_toggle_area(layout.header, state)
+            .is_some_and(|area| area.contains(point))
         {
-            if area.is_some_and(|area| area.contains((mouse.column, mouse.row).into())) {
-                return Some(command);
-            }
+            return Some(input::DisplayCommand::ToggleHeaderPanelMenu);
         }
     }
     // Header overlays share mouse input by geometry, not keyboard focus.
@@ -416,6 +411,15 @@ pub(crate) fn classify_mouse_event(
             }
         }
         return Some(input::DisplayCommand::Mouse(input::MouseCommand::Consume));
+    }
+    if top_modal == Some(state::ModalKind::BackgroundJobs) {
+        return Some(if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            input::DisplayCommand::Focus(input::FocusCommand::HeaderModal(
+                state::ModalKind::BackgroundJobs,
+            ))
+        } else {
+            input::DisplayCommand::Mouse(input::MouseCommand::Consume)
+        });
     }
     if top_modal.is_none()
         && (state.diff.dialog.is_some()

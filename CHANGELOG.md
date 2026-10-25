@@ -9,6 +9,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Show successful per-file read counts beside filenames in Session Files, restored from session history without counting duplicate events, failed reads, or inferred Bash reads.
+- Add a Background Jobs header panel (`Alt-4`) listing running background jobs in the primary conversation. It stacks, pins and saves with the other header panels; `/background-jobs` now opens and focuses it. Up/Down selects and `k` stops the selected process group while the panel is focused.
+
+### Changed
+
+- Replace the header panel checkboxes with `[Alt+`] Panels • [Alt-A] Pin`. Clicking **Panels** or pressing `` Alt-` `` shows a card below the header listing Activities, Session Files, AI Summary and Background Jobs with their `Alt-1`–`Alt-4` shortcuts; clicking a row toggles that panel, and `Esc` or a click outside hides the card. `Alt-1`–`Alt-4` work whether the card is shown or not.
+- Pinning with no panels open now opens all four header panels.
+
+### Documentation
+
+- Document the Panels menu, the Background Jobs panel and the `background_jobs` value for `interface.tui.panel_layout`.
 
 ## [0.102.2] - 2026-10-25
 
