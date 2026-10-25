@@ -4,7 +4,7 @@ Use Mission Control for common settings. Edit JSON directly for options not expo
 
 ## Open settings
 
-Enter `/settings`. Settings are grouped into Context, Agent settings, Models, Tools, Internal Tooling, and Other.
+Enter `/settings`. Settings are grouped into Agent settings, Knowledge, Models, Tools, Optional Features, TUI, and PSM.
 
 - `Tab` changes tabs.
 - `Ctrl-G` switches between Global and Project scope.
@@ -12,6 +12,8 @@ Enter `/settings`. Settings are grouped into Context, Agent settings, Models, To
 - `Ctrl-S` saves and reloads settings for future actions.
 
 Changes remain drafts until saved. Mission Control refreshes affected views after a successful save.
+
+Knowledge → Skill Directories includes **Refresh Skills** to rescan saved directories and **Enable/Disable Skills** to open `/skills` in the current scope. Save directory edits before refreshing. Save or discard drafts before managing skill availability.
 
 ## Choose a scope
 

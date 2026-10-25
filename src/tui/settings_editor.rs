@@ -13,14 +13,15 @@ use model_picker::{ModelChoice, ModelPicker};
 pub(crate) use render::{close_control_area, draw};
 
 pub(crate) const TABS: &[&str] = &[
-    "Context",
     "Agent settings",
+    "Knowledge",
     "Models",
     "Tools",
-    "Internal Tooling",
-    "Other",
+    "Optional Features",
+    "TUI",
     "PSM",
 ];
+const AGENT_TAB: usize = 0;
 pub(crate) const MODELS_TAB: usize = 2;
 
 pub(super) fn models_scroll_offset(selected_row: usize, height: u16) -> usize {
@@ -33,6 +34,12 @@ pub(super) fn models_scroll_offset(selected_row: usize, height: u16) -> usize {
 pub(super) enum ModelControl {
     Provider { start: usize, end: usize },
     Model(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsControl {
+    Category(usize),
+    Field(usize),
 }
 
 const REASONING_CHOICES: &[&str] = &["default", "low", "medium", "high", "x_high", "max"];
@@ -111,6 +118,7 @@ pub(crate) struct SettingsEditor {
     pub busy: bool,
     pub models: Vec<(String, String)>,
     collapsed_providers: std::collections::BTreeSet<String>,
+    expanded_categories: std::collections::BTreeSet<&'static str>,
     pub catalog_loading: bool,
     pub catalog_notice: String,
     discard_armed: bool,
@@ -123,6 +131,8 @@ pub(crate) enum EditorRequest {
     Load(SettingsScope),
     Save,
     RefreshCatalog,
+    RefreshSkills,
+    OpenSkills,
     ResetJevCache,
     OpenTools,
     OpenCodeModeTools,
@@ -144,6 +154,7 @@ impl SettingsEditor {
             busy: true,
             models: Vec::new(),
             collapsed_providers: std::collections::BTreeSet::new(),
+            expanded_categories: std::collections::BTreeSet::new(),
             catalog_loading: false,
             catalog_notice: String::new(),
             discard_armed: false,
@@ -237,20 +248,56 @@ impl SettingsEditor {
         }
     }
 
-    pub fn visible_fields(&self) -> Vec<&SettingsField> {
-        self.fields
-            .iter()
-            .filter(|f| f.tab == self.tab && f.kind != FieldType::Hidden)
-            .collect()
+    fn controls(&self) -> Vec<SettingsControl> {
+        let mut controls = Vec::new();
+        let mut expanded = true;
+        for (index, field) in self.fields.iter().enumerate() {
+            if field.tab != self.tab || field.kind == FieldType::Hidden {
+                continue;
+            }
+            if self.tab == AGENT_TAB
+                && let Some(heading) = field.section_heading
+            {
+                controls.push(SettingsControl::Category(index));
+                expanded = self.expanded_categories.contains(heading);
+            }
+            if expanded {
+                controls.push(SettingsControl::Field(index));
+            }
+        }
+        controls
     }
 
     fn current_index(&self) -> Option<usize> {
-        self.fields
+        match self.controls().get(self.selected)? {
+            SettingsControl::Field(index) => Some(*index),
+            SettingsControl::Category(_) => None,
+        }
+    }
+
+    fn set_selected_category_expanded(&mut self, expanded: bool) {
+        let controls = self.controls();
+        let Some((selected, index)) = controls
             .iter()
             .enumerate()
-            .filter(|(_, f)| f.tab == self.tab && f.kind != FieldType::Hidden)
-            .nth(self.selected)
-            .map(|(i, _)| i)
+            .take(self.selected + 1)
+            .rev()
+            .find_map(|(selected, control)| match control {
+                SettingsControl::Category(index) => Some((selected, *index)),
+                SettingsControl::Field(_) => None,
+            })
+        else {
+            return;
+        };
+        let Some(heading) = self.fields[index].section_heading else {
+            return;
+        };
+        if expanded {
+            self.expanded_categories.insert(heading);
+        } else {
+            self.expanded_categories.remove(heading);
+            self.selected = selected;
+        }
     }
 
     pub fn set_catalog(&mut self, catalog: &crate::model_catalog::CatalogForUi) {
@@ -498,11 +545,17 @@ impl SettingsEditor {
             (KeyCode::Right, _) if self.tab == MODELS_TAB => {
                 self.set_selected_provider_collapsed(false)
             }
+            (KeyCode::Left, _) if self.tab == AGENT_TAB => {
+                self.set_selected_category_expanded(false);
+            }
+            (KeyCode::Right, _) if self.tab == AGENT_TAB => {
+                self.set_selected_category_expanded(true);
+            }
             (KeyCode::Down, _) => {
                 let last = if self.tab == MODELS_TAB {
                     self.model_controls().len()
                 } else {
-                    self.visible_fields().len().saturating_sub(1)
+                    self.controls().len().saturating_sub(1)
                 };
                 self.selected = (self.selected + 1).min(last);
             }
@@ -515,25 +568,32 @@ impl SettingsEditor {
                     } else {
                         self.toggle_selected_model_control();
                     }
+                } else if let Some(SettingsControl::Category(index)) =
+                    self.controls().get(self.selected)
+                {
+                    let expanded = self.fields[*index]
+                        .section_heading
+                        .is_some_and(|heading| self.expanded_categories.contains(heading));
+                    self.set_selected_category_expanded(!expanded);
                 } else if let Some(index) = self
                     .current_index()
                     .filter(|index| self.fields[*index].kind == FieldType::Action)
                 {
-                    return if matches!(
-                        self.fields[index].path,
-                        "capabilities.tools.manage" | "capabilities.tools.code_mode.manage"
-                    ) {
-                        if dirty {
+                    return match self.fields[index].path {
+                        "knowledge.skills.refresh" => EditorRequest::RefreshSkills,
+                        "knowledge.skills.manage"
+                        | "capabilities.tools.manage"
+                        | "capabilities.tools.code_mode.manage"
+                            if dirty =>
+                        {
                             self.notice =
-                                "Save or discard changes before managing tool availability.".into();
+                                "Save or discard changes before managing availability.".into();
                             EditorRequest::None
-                        } else if self.fields[index].path == "capabilities.tools.code_mode.manage" {
-                            EditorRequest::OpenCodeModeTools
-                        } else {
-                            EditorRequest::OpenTools
                         }
-                    } else {
-                        EditorRequest::ResetJevCache
+                        "knowledge.skills.manage" => EditorRequest::OpenSkills,
+                        "capabilities.tools.code_mode.manage" => EditorRequest::OpenCodeModeTools,
+                        "capabilities.tools.manage" => EditorRequest::OpenTools,
+                        _ => EditorRequest::ResetJevCache,
                     };
                 } else {
                     self.begin_edit();

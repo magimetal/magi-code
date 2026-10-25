@@ -46,7 +46,7 @@ Code Mode is not a transaction: completed edits and commands remain applied afte
 
 ## Track files touched by shell commands
 
-With Jev enabled, **Track Bash file activity** under `/settings` → Internal Tooling adds files that Bash commands likely read, wrote, or edited to Session Files. Restart after enabling. Simple literal reads are recognized locally; other commands are classified by Jev in bounded background work.
+With Jev enabled, **Track Bash file activity** under `/settings` → Optional Features adds files that Bash commands likely read, wrote, or edited to Session Files. Restart after enabling. Simple literal reads are recognized locally; other commands are classified by Jev in bounded background work.
 
 These entries are inferences. They never count as confirmed edits and never allow `hash_edit` without a fresh read. See [Jev and internal tooling](../features/jev-and-internal-tooling.md).
 

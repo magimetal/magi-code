@@ -121,7 +121,7 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 ## Use Mission Control settings
 
-`/settings` opens six tabs (Context, Agent settings, Models, Tools, Internal Tooling, Other) with local drafts. `Tab` changes tabs, `Ctrl-G` switches Global/Project, and `Ctrl-S` saves after accepting any value edit with `Enter`. Successful saves reload settings for future actions. See [Edit settings](configuration.md#edit-settings-in-mission-control) for fields, keys, and discard behavior.
+`/settings` opens seven tabs (Agent settings, Knowledge, Models, Tools, Optional Features, TUI, PSM) with local drafts. `Tab` changes tabs, `Ctrl-G` switches Global/Project, and `Ctrl-S` saves after accepting any value edit with `Enter`. Successful saves reload settings for future actions. See [Edit settings](configuration.md#edit-settings-in-mission-control) for fields, keys, and discard behavior.
 
 `/skills` and `/subagents` use keyboard-only checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope; `Esc` closes. Project disabled lists replace global lists, so an empty project list can re-enable globally disabled items. Tool availability lives in `/settings` → Tools.
 

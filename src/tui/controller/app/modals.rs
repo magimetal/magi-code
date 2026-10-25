@@ -247,7 +247,11 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
         terminal_area: ratatui::layout::Rect,
     ) {
-        let scope = SettingsScope::Global;
+        let scope = ui_state
+            .modals
+            .settings_editor
+            .as_ref()
+            .map_or(SettingsScope::Global, |editor| editor.scope);
         let rows = match self.skill_rows_for_scope(scope) {
             Ok(rows) => rows,
             Err(error) => {

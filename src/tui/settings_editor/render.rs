@@ -1,4 +1,4 @@
-use super::{FieldType, SettingsEditor, SettingsField, TABS, value_text};
+use super::{AGENT_TAB, FieldType, SettingsControl, SettingsEditor, TABS, value_text};
 use crate::tui::{
     activity::truncate_display_width,
     modal_container::{draw_modal_container, modal_area, modal_tab},
@@ -16,6 +16,8 @@ use ratatui::{
 const BROWSE_SHORTCUTS: &str = "[Ctrl-S] Save • [Enter] Edit • [Tab] tabs • [Ctrl-G] scope";
 const MODELS_SHORTCUTS: &str =
     "[Ctrl-S] Save • [Enter] Toggle • [←/→] Fold • [Tab] tabs • [Ctrl-G] scope";
+const AGENT_SHORTCUTS: &str =
+    "[Ctrl-S] Save • [Enter] Edit/fold • [←/→] Fold • [Tab] tabs • [Ctrl-G] scope";
 const EDIT_SHORTCUTS: &str = "[Enter] Accept";
 
 fn wrapped_height(text: &str, width: u16) -> u16 {
@@ -187,7 +189,7 @@ pub(crate) fn draw(
     editor: &SettingsEditor,
     theme: MissionControlTheme,
 ) {
-    let fields = editor.visible_fields();
+    let controls = editor.controls();
     let notice = crate::output::sanitize_display_text(&editor.notice);
     let (area, _) = modal_layout(terminal_area, editor);
     let dirty = editor
@@ -216,6 +218,8 @@ pub(crate) fn draw(
         "[Ctrl-S] Save [Enter] [Tab] [Ctrl-G]"
     } else if editor.tab == super::MODELS_TAB {
         MODELS_SHORTCUTS
+    } else if editor.tab == AGENT_TAB {
+        AGENT_SHORTCUTS
     } else {
         BROWSE_SHORTCUTS
     };
@@ -302,12 +306,22 @@ pub(crate) fn draw(
         let (button, list) = models_geometry(terminal_area, editor);
         draw_models(frame, button, list, editor, theme);
     } else {
-        draw_fields(frame, rows[2], editor, &fields, theme);
+        draw_fields(frame, rows[2], editor, &controls, theme);
         if let Some(edit) = &editor.editing {
             edit.render(frame, rows[3], "Value", "blank = default", true, theme);
         }
-        if let Some(field) = fields.get(editor.selected) {
-            let description = Paragraph::new(field.help)
+        if let Some(control) = controls.get(editor.selected) {
+            let (label, help) = match *control {
+                SettingsControl::Field(index) => {
+                    let field = &editor.fields[index];
+                    (field.label, field.help)
+                }
+                SettingsControl::Category(index) => (
+                    editor.fields[index].section_heading.unwrap_or_default(),
+                    "Enter or Space expands or collapses this category. Right expands; Left collapses. Unsaved edits are kept when collapsed.",
+                ),
+            };
+            let description = Paragraph::new(help)
                 .style(Style::default().fg(theme.text_primary()))
                 .wrap(Wrap { trim: true });
             let description = if rows[5].height >= 3 {
@@ -315,7 +329,7 @@ pub(crate) fn draw(
                     Block::bordered()
                         .border_style(Style::default().fg(theme.border_alternate()))
                         .title(Line::styled(
-                            format!("{} Description", field.label),
+                            format!("{label} Description"),
                             Style::default()
                                 .fg(theme.text_title())
                                 .add_modifier(Modifier::BOLD),
@@ -463,15 +477,18 @@ fn draw_fields(
     frame: &mut Frame<'_>,
     area: Rect,
     editor: &SettingsEditor,
-    fields: &[&SettingsField],
+    controls: &[SettingsControl],
     theme: MissionControlTheme,
 ) {
     // The list reserves one column for scrolling and two for its selection marker.
     let card_width = usize::from(area.width.saturating_sub(3));
     let field_width = card_width.saturating_sub(2);
-    let label_width = fields
+    let label_width = controls
         .iter()
-        .map(|field| field.label.len())
+        .filter_map(|control| match control {
+            SettingsControl::Field(index) => Some(editor.fields[*index].label.len()),
+            SettingsControl::Category(_) => None,
+        })
         .max()
         .unwrap_or(0)
         .min(field_width.saturating_sub(12));
@@ -485,12 +502,20 @@ fn draw_fields(
         .find(|field| field.path == "internal_tooling.jev.enabled")
         .and_then(|field| field.value.as_bool())
         .unwrap_or(false);
-    for (index, field) in fields.iter().enumerate() {
+    for (index, control) in controls.iter().enumerate() {
+        let (field_index, is_category) = match *control {
+            SettingsControl::Category(index) => (index, true),
+            SettingsControl::Field(index) => (index, false),
+        };
+        let field = &editor.fields[field_index];
         let inactive_jev_feature = field.path.starts_with("internal_tooling.jev.")
             && field.path != "internal_tooling.jev.enabled"
             && field.path != "internal_tooling.jev.reset_cache"
             && !jev_enabled;
-        if let Some(heading) = field.section_heading {
+        if let Some(heading) = field
+            .section_heading
+            .filter(|_| is_category || editor.tab != AGENT_TAB)
+        {
             subsection_active = false;
             if card_open {
                 items.push(ListItem::new(category_card_border(card_width, None, theme)));
@@ -501,6 +526,26 @@ fn draw_fields(
             } else {
                 heading.to_string()
             };
+            let heading = if is_category {
+                let arrow = if editor.expanded_categories.contains(heading.as_str()) {
+                    "▾"
+                } else {
+                    "▸"
+                };
+                let dirty = editor.fields[field_index..]
+                    .iter()
+                    .filter(|field| field.tab == editor.tab)
+                    .skip(1)
+                    .take_while(|field| field.section_heading.is_none())
+                    .chain(std::iter::once(field))
+                    .any(|field| field.value != field.original);
+                format!("{arrow} {heading}{}", if dirty { " *" } else { "" })
+            } else {
+                heading
+            };
+            if is_category && index == editor.selected {
+                selected_row = Some(items.len());
+            }
             let mut border = category_card_border(card_width, Some(&heading), theme);
             if inactive_jev_feature {
                 for span in &mut border.spans {
@@ -509,6 +554,9 @@ fn draw_fields(
             }
             items.push(ListItem::new(border));
             card_open = true;
+        }
+        if is_category {
+            continue;
         }
         if let Some(heading) = field.subsection_heading {
             if field.section_heading.is_none() {

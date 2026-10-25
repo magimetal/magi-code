@@ -161,12 +161,14 @@ pub(super) struct SettingsPersistenceRuntime {
     worker: Option<SettingsWorker>,
     retained_failure: Option<String>,
     catalog: Option<super::completion_worker::CompletionWorker<crate::model_catalog::CatalogForUi>>,
+    skill_refresh:
+        Option<super::completion_worker::CompletionWorker<crate::skills::SkillDiscovery>>,
     runtime_refresh_requested: bool,
 }
 
 impl SettingsPersistenceRuntime {
     pub(super) fn is_pending(&self) -> bool {
-        self.worker.is_some()
+        self.worker.is_some() || self.skill_refresh.is_some()
     }
     pub(super) fn catalog_pending(&self) -> bool {
         self.catalog.is_some()
@@ -183,6 +185,13 @@ impl SettingsPersistenceRuntime {
             .clone()
             .into_iter()
             .collect::<Vec<_>>();
+        if let Some(worker) = self.skill_refresh.take() {
+            match worker.join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT) {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => errors.push(error),
+                None => errors.push("skill refresh did not finish before shutdown".into()),
+            }
+        }
         if let Some(worker) = self.catalog.take() {
             match worker.join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT) {
                 Some(Ok(_)) => {}
@@ -265,6 +274,13 @@ impl MissionControlApp {
             EditorRequest::Close => ui.modals.settings_editor = None,
             EditorRequest::Load(scope) => self.load_settings_editor(scope, ui),
             EditorRequest::RefreshCatalog => self.refresh_settings_catalog(ui),
+            EditorRequest::RefreshSkills => self.refresh_settings_skills(ui),
+            EditorRequest::OpenSkills => {
+                self.open_skills_modal(ui, ratatui::layout::Rect::default());
+                if ui.modals.skills_modal.is_none() {
+                    self.update_settings_editor_pending(ui);
+                }
+            }
             EditorRequest::ResetJevCache => {
                 self.start_settings_persistence(SettingsChange::ResetJevCache, ui);
                 self.update_settings_editor_pending(ui);
@@ -284,6 +300,68 @@ impl MissionControlApp {
                 self.update_settings_editor_pending(ui);
             }
         }
+    }
+
+    fn refresh_settings_skills(&mut self, ui: &mut state::MissionControlState) {
+        if self.settings_persistence.is_pending() {
+            return;
+        }
+        if self.active_run || self.worker.is_some() {
+            if let Some(editor) = &mut ui.modals.settings_editor {
+                editor.notice =
+                    "Wait for the active run to finish before refreshing skills.".into();
+            }
+            return;
+        }
+        let mut roots =
+            crate::skills::SkillRoots::from_paths(&self.config.paths.root, &self.state.cwd);
+        roots.additional_paths = self.settings.skills.additional_paths.clone();
+        match super::completion_worker::CompletionWorker::spawn(
+            "magi-skills-refresh",
+            self.events.clone(),
+            move || Ok(crate::skills::discover_skills(&roots)),
+        ) {
+            Ok(worker) => {
+                self.settings_persistence.skill_refresh = Some(worker);
+                ui.status = "Refreshing skills from saved directories…".into();
+            }
+            Err(error) => ui.status = format!("Failed to start skill refresh: {error}"),
+        }
+        self.update_settings_editor_pending(ui);
+    }
+
+    fn reap_settings_skills(&mut self, ui: &mut state::MissionControlState) -> bool {
+        let Some(worker) = &mut self.settings_persistence.skill_refresh else {
+            return false;
+        };
+        let result = worker.take_result();
+        let reaped = worker.ready_to_reap();
+        if reaped && let Some(worker) = self.settings_persistence.skill_refresh.take() {
+            let _ = worker.join();
+        }
+        let changed = result.is_some() || reaped;
+        if let Some(result) = result {
+            match result {
+                Ok(discovery) => {
+                    self.skills = filter_enabled_skills(
+                        &discovery,
+                        &crate::config::disabled_skill_names_from_settings(&self.settings),
+                    );
+                    ui.status = format!(
+                        "Skills refreshed: {} discovered, {} enabled, {} diagnostics.",
+                        discovery.skills.len(),
+                        self.skills.skills.len(),
+                        discovery.diagnostics.len(),
+                    );
+                    self.discovered_skills = discovery;
+                }
+                Err(error) => ui.status = format!("Skill refresh failed: {error}"),
+            }
+        }
+        if changed {
+            self.update_settings_editor_pending(ui);
+        }
+        changed
     }
 
     pub(super) fn refresh_settings_catalog(&mut self, ui: &mut state::MissionControlState) {
@@ -531,7 +609,8 @@ impl MissionControlApp {
         &mut self,
         ui: &mut state::MissionControlState,
     ) -> bool {
-        let catalog_changed = self.reap_settings_catalog(ui);
+        let skills_changed = self.reap_settings_skills(ui);
+        let catalog_changed = self.reap_settings_catalog(ui) || skills_changed;
         let Some(worker) = self.settings_persistence.worker.as_mut() else {
             return catalog_changed;
         };
@@ -620,7 +699,8 @@ impl MissionControlApp {
                             self.skills = filter_enabled_skills(
                                 &self.discovered_skills,
                                 &crate::config::disabled_skill_names_from_settings(&settings),
-                            )
+                            );
+                            self.settings.skills = settings.skills;
                         }
                     },
                     SettingsChange::ToggleCodeMode { .. }

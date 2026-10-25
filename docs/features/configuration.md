@@ -20,15 +20,17 @@ Run `/settings` to open the editor. It starts in **Global** scope. **Project** s
 
 | Tab | Settings |
 | --- | --- |
-| Context | Compaction thresholds, provider/model, fallback context budgets, and skill directories. |
-| Agent settings | Subagents, side agent, summaries, session titles, and streaming timeouts. |
+| Agent settings | Compaction, fallback context budgets, side agent, and streaming timeouts. |
+| Knowledge | Skill directories, **Refresh Skills**, and **Enable/Disable Skills**. |
 | Models | Model availability and **Refresh catalog**. `/model` selects from the cache. |
-| Tools | Tool availability, vision model, Code Mode, and resource limits. |
-| Internal Tooling | Optional [Jev features](jev-and-internal-tooling.md). |
-| Other | Herdr integration, panel startup, subagent cards, and file suggestions. |
+| Tools | Subagents, tool availability, vision model, Code Mode, and resource limits. |
+| Optional Features | Summary agent, session titles, optional [Jev features](jev-and-internal-tooling.md), and Herdr integration. |
+| TUI | Subagent cards and file suggestions. |
 | PSM | Progressive Session Maintenance, event threshold, and summary model/reasoning. |
 
 On short terminals, the field list scrolls to keep the selection visible.
+
+Agent settings is the first tab. Its primary categories start collapsed whenever settings opens. Select a category with Up/Down and press Enter or Space to expand or collapse it. Right expands; Left collapses, including from a field inside the category. Collapsing preserves unsaved edits.
 
 Models initially shows the cached catalog and does not request a refresh when opened. At launch, a background worker reuses each valid provider catalog and attempts to reload missing or invalid catalogs once, without delaying UI readiness or prompts. Providers still require their configured credentials. Failed loads remain available for manual retry through **Refresh catalog**, which refreshes all available providers.
 
@@ -37,8 +39,8 @@ In Models, Up/Down selects the refresh button or a model. Enter activates the se
 | Key | Action |
 | --- | --- |
 | `Tab` | Next tab. Shift-Tab is ignored. |
-| `Up` / `Down` | Select a field. |
-| `Enter` / `Space` | Toggle a checkbox, edit a value, or open a model picker. |
+| `Up` / `Down` | Select a field or category. |
+| `Enter` / `Space` | Expand/collapse an Agent category, toggle a checkbox, edit a value, or open a model picker. |
 | `Enter` while editing | Accept the value into the draft; does not save. |
 | `Esc` while editing | Cancel that value edit. |
 | `Ctrl-S` outside a value edit | Validate and save all changed fields across tabs. |
@@ -46,6 +48,8 @@ In Models, Up/Down selects the refresh button or a model. Enter activates the se
 | `Esc` outside a value edit | Close; with unsaved changes, press again to discard. Any other key cancels discard confirmation. |
 
 Field help lists valid values and blank-value behavior. Separate skill directories with semicolons; blank clears the list. Invalid settings are not saved. Credentials and arbitrary JSON are not editable here. Use `/login` for authentication, `/theme` for colors, and the settings file for unlisted fields.
+
+In Knowledge → Skill Directories, **Refresh Skills** rescans saved directories in the background and updates available skills without restarting. It preserves unsaved drafts; save directory edits first to include them. **Enable/Disable Skills** opens the `/skills` list in the editor's current scope. Save or discard drafts before opening it; Esc returns to settings.
 
 Compaction, Side agent, Summary, Session titles, PSM, and View image each have one model picker. Up/Down selects an enabled cached model; Home/End jumps to the first/last choice. Enter accepts it into the draft. Ctrl-S then saves provider and model together. Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. Choices include unsaved Models-tab toggles in the current scope without refreshing on entry. Stored selections still display when disabled or missing, but cannot be selected.
 

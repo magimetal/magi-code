@@ -134,6 +134,9 @@ impl MissionControlState {
         if self.modals.tools_modal.is_some() {
             return Some(ModalKind::Tools);
         }
+        if self.modals.skills_modal.is_some() {
+            return Some(ModalKind::Skills);
+        }
         if self.modals.settings_editor.is_some() {
             return Some(ModalKind::Settings);
         }
@@ -141,8 +144,6 @@ impl MissionControlState {
             Some(ModalKind::SubagentViewer)
         } else if self.modals.session_picker.is_some() {
             Some(ModalKind::SessionPicker)
-        } else if self.modals.skills_modal.is_some() {
-            Some(ModalKind::Skills)
         } else if self.modals.mcp_modal.is_some() {
             Some(ModalKind::Mcp)
         } else if self.modals.subagents_modal.is_some() {

@@ -8,12 +8,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Add **Refresh Skills** and **Enable/Disable Skills** controls under Settings → Knowledge → Skill Directories. Refresh saved directories in the background without discarding drafts.
+- Make primary Agent settings categories expandable and collapsible, initially collapsed. Preserve unsaved edits while categories are collapsed.
 - Add synchronous Code Mode `tools.callAll` batches of up to 32 calls, sharing the four-worker inspection path with ordered results, mutation barriers, per-entry budgets and cancellation cleanup.
 - Start bounded session-owned shell jobs with `bash background:true`; read new output, inspect, list, and stop them with `bash_job`. Jobs survive turn cancellation and are cleaned up with their session or subagent.
 - Label background Bash cards and add `/background-jobs` to list and manually stop running jobs in the primary conversation without blocking the UI.
 
 ### Changed
 
+- Open Settings on Agent settings, rename Context to Knowledge, Internal Tooling to Optional Features, and Other to TUI. Group compaction and fallback context under Agent settings, Subagents under Tools, and summaries, session titles, and integrations under Optional Features.
 - Hide detailed Bash, Code Mode, and Read metadata rows in Mission Control tool cards while preserving execution metadata, stored history, provider results, and local-agent card facts.
 - Hide detailed Find, Grep, and Magi Control operation/context-usage metadata rows in Mission Control transcript cards without removing underlying metadata or tool output.
 - Reserve session event IDs durably in process-local blocks of 1,024 shared by primary and child sessions, removing counter-file writes from steady-state appends while preserving uniqueness across processes and restarts. IDs are not chronological; counter corruption is detected at the next block reservation.

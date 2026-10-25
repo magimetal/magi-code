@@ -16,7 +16,7 @@ All Jev features are optional and disabled by default.
    magi-code
    ```
 
-3. Open `/settings` and select **Internal Tooling**.
+3. Open `/settings` and select **Optional Features**.
 4. Enable **Jev tooling**, then enable only the features you need.
 5. Save settings and restart magi-code.
 
@@ -45,7 +45,7 @@ Metadata records all dimensions and the returned model. The displayed score is t
 
 ## Bash file tracking
 
-**Track Bash file activity** adds inferred reads, writes, and edits to **Session files**. Enable it under `/settings` → **Internal Tooling**, or set `internal_tooling.jev.bash_file_tracking.enabled` to `true` with Jev enabled. Restart after saving.
+**Track Bash file activity** adds inferred reads, writes, and edits to **Session files**. Enable it under `/settings` → **Optional Features**, or set `internal_tooling.jev.bash_file_tracking.enabled` to `true` with Jev enabled. Restart after saving.
 
 The tracker extracts literal path candidates without executing them. Plain `cat`, `head`, and `tail` calls with literal filenames are handled locally. Other supported commands go to Jev in one batch. Entries carry an **(inferred)** label; a later dedicated-tool operation replaces the inferred label for that operation. Inferences survive session reloads but never grant `hash_edit` anchors, load directory instructions, or count as confirmed mutations.
 

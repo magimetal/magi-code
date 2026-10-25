@@ -18,7 +18,7 @@
 <ol><li>Create a TypeSafe API key.</li><li>Export it before starting magi-code:</li></ol>
 <pre tabindex="0"><code class="language-sh">   export TYPESAFE_API_KEY=&quot;your-key&quot;
    magi-code</code></pre>
-<ol><li>Open <code>/settings</code> and select <strong>Internal Tooling</strong>.</li><li>Enable <strong>Jev tooling</strong>, then enable only the features you need.</li><li>Save settings and restart magi-code.</li></ol>
+<ol><li>Open <code>/settings</code> and select <strong>Optional Features</strong>.</li><li>Enable <strong>Jev tooling</strong>, then enable only the features you need.</li><li>Save settings and restart magi-code.</li></ol>
 <p>Do not put the API key in <code>settings.json</code>. Enabling Jev without a non-empty <code>TYPESAFE_API_KEY</code> causes settings validation to fail.</p>
 <h2 id="bash-protection"><a href="#bash-protection" aria-label="Link to this section">Bash protection</a></h2>
 <p><strong>Bash protection</strong> scores overall operational risk and four independent hazards: destructive effects, credential exposure, privilege or persistence, and untrusted code execution. Any dimension reaching the selected risk threshold or falling below its confidence threshold requires approval. State includes command text, working directory, workspace, and explicit unknowns; scripts and environment values are not inspected.</p>
@@ -29,7 +29,7 @@
 <p><strong>API failure policy</strong> controls what happens when Jev cannot assess a command:</p>
 <ul><li><code>auto_approve</code> allows execution. This is the default.</li><li><code>auto_deny</code> blocks execution.</li></ul>
 <h2 id="bash-file-tracking"><a href="#bash-file-tracking" aria-label="Link to this section">Bash file tracking</a></h2>
-<p><strong>Track Bash file activity</strong> adds inferred reads, writes, and edits to <strong>Session files</strong>. Enable it under <code>/settings</code> → <strong>Internal Tooling</strong>, or set <code>internal_tooling.jev.bash_file_tracking.enabled</code> to <code>true</code> with Jev enabled. Restart after saving.</p>
+<p><strong>Track Bash file activity</strong> adds inferred reads, writes, and edits to <strong>Session files</strong>. Enable it under <code>/settings</code> → <strong>Optional Features</strong>, or set <code>internal_tooling.jev.bash_file_tracking.enabled</code> to <code>true</code> with Jev enabled. Restart after saving.</p>
 <p>The tracker extracts literal path candidates without executing them. Plain <code>cat</code>, <code>head</code>, and <code>tail</code> calls with literal filenames are handled locally. Other supported commands go to Jev in one batch. Entries carry an <strong>(inferred)</strong> label; a later dedicated-tool operation replaces the inferred label for that operation. Inferences survive session reloads but never grant <code>hash_edit</code> anchors, load directory instructions, or count as confirmed mutations.</p>
 <p>Bash transcript cards show a separate <strong>Jev: file tracking</strong> row with inferred file counts, R/W/E counts, and minimum confidence among accepted classifications. Local-only reads say <strong>local</strong>. Empty results, skipped assessments, failures, and timeouts get an outcome instead of file counts. Disabled tracking adds no row.</p>
 <p>Limits and omissions:</p>

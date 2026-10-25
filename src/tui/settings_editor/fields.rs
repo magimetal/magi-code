@@ -190,7 +190,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Recent conversation tokens to retain."
     );
     field!(
-        1,
+        3,
         "agent.subagents.execution.absolute_paths",
         "Allow outside-project paths",
         Boolean,
@@ -199,7 +199,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Subagents"
     );
     field!(
-        1,
+        3,
         "agent.subagents.execution.max_depth",
         "Maximum nesting depth",
         Number,
@@ -207,7 +207,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Maximum nested subagent depth; validated on save."
     );
     field!(
-        1,
+        0,
         "agent.side.model",
         "Side model",
         Model,
@@ -216,7 +216,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Side agent"
     );
     field!(
-        1,
+        0,
         "agent.side.provider",
         "Side provider",
         Hidden,
@@ -224,7 +224,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         ""
     );
     field!(
-        1,
+        4,
         "agent.summarizer.auto_start",
         "Start summarizer automatically",
         Boolean,
@@ -233,7 +233,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Summary agent"
     );
     field!(
-        1,
+        4,
         "agent.summarizer.model",
         "Summary model",
         Model,
@@ -241,7 +241,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Choose an enabled model, or use the active conversation model."
     );
     field!(
-        1,
+        4,
         "agent.summarizer.provider",
         "Summary provider",
         Hidden,
@@ -249,7 +249,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         ""
     );
     field!(
-        1,
+        4,
         "agent.summarizer.reasoning",
         "Summary reasoning",
         Choice(REASONING_CHOICES),
@@ -257,7 +257,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "default, low, medium, high, x_high, max; blank uses default."
     );
     field!(
-        1,
+        4,
         "sessions.titles.enabled",
         "Generate session titles",
         Boolean,
@@ -266,7 +266,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Session titles"
     );
     field!(
-        1,
+        4,
         "sessions.titles.model",
         "Title model",
         Model,
@@ -274,7 +274,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Choose an enabled model. Clear only when session titles are disabled."
     );
     field!(
-        1,
+        4,
         "sessions.titles.provider",
         "Title provider",
         Hidden,
@@ -527,7 +527,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     );
 
     field!(
-        5,
+        4,
         "automation.integrations.herdr.enabled",
         "Herdr integration",
         Boolean,
@@ -676,7 +676,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Hide ignored files from file completion."
     );
     field!(
-        0,
+        1,
         "knowledge.skills.additional_paths",
         "Additional skill directories",
         Paths,
@@ -686,6 +686,22 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         1,
+        "knowledge.skills.refresh",
+        "Refresh Skills",
+        Action,
+        "Refresh",
+        "Rescan saved skill directories and update available skills without restarting. Save directory changes first."
+    );
+    field!(
+        1,
+        "knowledge.skills.manage",
+        "Enable/Disable Skills",
+        Action,
+        "Open",
+        "Open /skills to choose which discovered skills are enabled in the current scope."
+    );
+    field!(
+        0,
         "providers.streaming.semantic_progress_timeout_seconds",
         "Main stream timeout (seconds)",
         Number,
@@ -694,7 +710,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Streaming"
     );
     field!(
-        1,
+        0,
         "providers.streaming.subagent_semantic_progress_timeout_seconds",
         "Subagent stream timeout (seconds)",
         Number,

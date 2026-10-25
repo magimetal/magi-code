@@ -75,7 +75,12 @@ pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionC
         }
         Some(ModalKind::SubagentViewer) => draw_subagent_viewer_modal(frame, area, state),
         Some(ModalKind::SessionPicker) => draw_sessions_modal(frame, area, state),
-        Some(ModalKind::Skills) => draw_skills_modal(frame, area, state),
+        Some(ModalKind::Skills) => {
+            if let Some(editor) = &state.modals.settings_editor {
+                crate::tui::settings_editor::draw(frame, area, editor, state.theme);
+            }
+            draw_skills_modal(frame, area, state);
+        }
         Some(ModalKind::Mcp) => draw_mcp_modal(frame, area, state),
         Some(ModalKind::Tools) => {
             if let Some(editor) = &state.modals.settings_editor {
