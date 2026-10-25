@@ -707,6 +707,18 @@ impl DurableSessionWriter for fs::File {
     }
 }
 
+const EVENT_ID_BLOCK_SIZE: u64 = 1024;
+
+#[derive(Default)]
+struct EventIdBlock {
+    // Zero means no block, including after handing out u64::MAX.
+    next: u64,
+    end: u64,
+}
+
+static EVENT_ID_BLOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<EventIdBlock>>>>> =
+    OnceLock::new();
+
 /// Reserve IDs durably before publishing events. Failed appends leave gaps, never reused IDs.
 fn assign_event_ids(root: &Path, events: &mut [SessionEvent]) -> anyhow::Result<()> {
     if events.is_empty() {
@@ -720,29 +732,48 @@ fn assign_event_ids(root: &Path, events: &mut [SessionEvent]) -> anyhow::Result<
         root
     };
     super::store::prepare_session_root(root)?;
-    let path = root.join(super::store::EVENT_ID_SEQUENCE_FILE);
-    let _guard = CrossProcessFileLock::acquire(&path)?;
-    let previous =
-        match super::store::open_existing_named(root, super::store::EVENT_ID_SEQUENCE_FILE)? {
-            Some(file) => {
-                let bytes = crate::persistence::read_regular_file_bounded(&file, 20)?;
-                std::str::from_utf8(&bytes)
-                    .context("session event ID sequence is not UTF-8")?
-                    .parse::<u64>()
-                    .context("session event ID sequence is invalid")?
-            }
-            None => 0,
-        };
+    let root = root.canonicalize()?;
+    let block = {
+        let mut blocks = EVENT_ID_BLOCKS
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .map_err(|_| anyhow::anyhow!("session event ID block registry was poisoned"))?;
+        Arc::clone(blocks.entry(root.clone()).or_default())
+    };
+    let mut block = block
+        .lock()
+        .map_err(|_| anyhow::anyhow!("session event ID block was poisoned"))?;
     let count = u64::try_from(events.len()).context("too many session events")?;
-    let last = previous
-        .checked_add(count)
-        .ok_or_else(|| anyhow::anyhow!("session event ID sequence is exhausted"))?;
-    crate::persistence::atomic_write_with_permissions(
-        &path,
-        last.to_string().as_bytes(),
-        Some(super::store::SESSION_FILE_MODE),
-    )?;
-    for (event, id) in events.iter_mut().zip((previous + 1)..=last) {
+    if block.next == 0 || block.next > block.end || count > block.end - block.next + 1 {
+        let path = root.join(super::store::EVENT_ID_SEQUENCE_FILE);
+        let _guard = CrossProcessFileLock::acquire(&path)?;
+        let previous =
+            match super::store::open_existing_named(&root, super::store::EVENT_ID_SEQUENCE_FILE)? {
+                Some(file) => {
+                    let bytes = crate::persistence::read_regular_file_bounded(&file, 20)?;
+                    std::str::from_utf8(&bytes)
+                        .context("session event ID sequence is not UTF-8")?
+                        .parse::<u64>()
+                        .context("session event ID sequence is invalid")?
+                }
+                None => 0,
+            };
+        let end = previous
+            .checked_add(EVENT_ID_BLOCK_SIZE.max(count))
+            .ok_or_else(|| anyhow::anyhow!("session event ID sequence is exhausted"))?;
+        crate::persistence::atomic_write_with_permissions(
+            &path,
+            end.to_string().as_bytes(),
+            Some(super::store::SESSION_FILE_MODE),
+        )?;
+        // Publish only after durable reservation; abandon any old block remainder.
+        block.next = previous + 1;
+        block.end = end;
+    }
+    let last = block.next + (count - 1);
+    let first = block.next;
+    block.next = last.checked_add(1).unwrap_or(0);
+    for (event, id) in events.iter_mut().zip(first..=last) {
         // Appending a copied event (for example, a rewind fork) creates a new identity.
         event.event_id = Some(format!("{id:x}"));
     }
