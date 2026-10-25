@@ -164,7 +164,12 @@ pub(in crate::tui::render) fn draw_theme_picker(
                 } else {
                     "  "
                 };
-                ListItem::new(format!("{marker}{} — {}", entry.id, entry.display_name))
+                let style = if entry.id == picker.preview_theme_id {
+                    state.theme.selection()
+                } else {
+                    state.theme.pane()
+                };
+                ListItem::new(format!("{marker}{} — {}", entry.id, entry.display_name)).style(style)
             })
             .collect::<Vec<_>>();
         debug_assert_eq!(

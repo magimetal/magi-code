@@ -16,7 +16,6 @@ fn append_display_body_line(
         return;
     }
     let mut spans = Vec::with_capacity(line.spans.len().saturating_add(1));
-    let assistant = card.role == TranscriptCardRole::Assistant;
     let body_style = if card.role == TranscriptCardRole::CodeMode {
         match line.spans.first().and_then(|span| span.text.chars().next()) {
             Some('✓') => body_style.fg(theme.activity_status_color(ActivityStatus::Success)),
@@ -33,12 +32,10 @@ fn append_display_body_line(
     spans.extend(line.spans.iter().map(|span| {
         AssistantVisualSpan::styled(
             span.text.clone(),
-            if span.role == DisplayRole::Plain && !assistant {
+            if span.role == DisplayRole::Plain {
                 body_style
             } else {
-                theme
-                    .display_role(span.role)
-                    .bg(card_body_background(card.role, theme))
+                body_span_style(card.role, span.role, theme)
             },
             Some(span.role),
         )
@@ -149,7 +146,7 @@ pub(super) fn append_card_body_lines(
         return;
     }
     let has_bordered_intent = card.intent.is_some();
-    let metadata_style = theme.dim(active).bg(card_body_background(card.role, theme));
+    let metadata_style = theme.metadata().bg(card_body_background(card.role, theme));
     let jev_metadata = card
         .metadata
         .iter()

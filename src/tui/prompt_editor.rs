@@ -586,9 +586,13 @@ impl PromptEditor {
         }
         let cursor_position = {
             let mut textarea = self.textarea.borrow_mut();
-            textarea.set_style(theme.pane());
+            textarea.set_style(theme.prompt());
             textarea.set_selection_style(theme.selection());
-            textarea.set_cursor_line_style(Style::default());
+            textarea.set_cursor_line_style(if focused {
+                theme.cursor_line()
+            } else {
+                Style::default()
+            });
             textarea.set_cursor_render_mode(CursorRenderMode::Hidden);
             frame.render_widget(&*textarea, area);
             textarea.rendered_cursor_position()
@@ -608,7 +612,7 @@ fn configured_textarea() -> TextArea<'static> {
     // atom-bearing drafts use the PromptEditor semantic history.
     let mut textarea = TextArea::default();
     let theme = crate::tui::theme::MissionControlTheme::default();
-    textarea.set_style(theme.pane());
+    textarea.set_style(theme.prompt());
     textarea.set_selection_style(theme.selection());
     textarea.set_cursor_line_style(Style::default());
     textarea.set_cursor_render_mode(CursorRenderMode::Hidden);

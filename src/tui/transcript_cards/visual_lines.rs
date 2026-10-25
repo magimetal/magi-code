@@ -57,6 +57,7 @@ pub(crate) use types::VisibleTranscriptVisualLines;
 
 use user_prompt::append_user_prompt_lines;
 
+use width::body_span_style;
 use width::card_body_background;
 use width::card_header_background;
 use width::display_status_mark;

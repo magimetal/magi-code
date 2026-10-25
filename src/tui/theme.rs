@@ -1,6 +1,6 @@
 use crate::{
     appearance::{self, ColorDepth, RuntimeAppearance},
-    output::ActivityStatus,
+    output::{ActivityKind, ActivityStatus},
     rendering::DisplayRole,
 };
 use opaline::{OpalineColor, OpalineStyle};
@@ -104,6 +104,7 @@ struct DiffTheme {
 struct SemanticStyles {
     keyword: Style,
     line_number: Style,
+    cursor_line: Style,
     selected: Style,
     active_selected: Style,
     focused_border: Style,
@@ -154,6 +155,15 @@ impl MissionControlTheme {
         let lower = |color: OpalineColor| lower_color(color, depth);
         let fallback_background = roles.surface_background;
         let fallback_code = roles.surface_code;
+        let project_opaline_style = |style: &OpalineStyle, foreground, background, depth| {
+            project_opaline_style(
+                style,
+                foreground,
+                background,
+                depth,
+                appearance.reduced_motion,
+            )
+        };
 
         let styles = &roles.standard_styles;
         let styles = SemanticStyles {
@@ -167,6 +177,12 @@ impl MissionControlTheme {
                 &styles.line_number,
                 roles.syntax_gutter,
                 fallback_code,
+                depth,
+            ),
+            cursor_line: project_opaline_style(
+                &styles.cursor_line,
+                roles.text_prompt,
+                fallback_background,
                 depth,
             ),
             selected: project_opaline_style(
@@ -646,6 +662,87 @@ impl MissionControlTheme {
         self.styles.dimmed
     }
 
+    pub(crate) fn prompt(self) -> Style {
+        self.pane().fg(self.text.prompt)
+    }
+
+    pub(crate) fn cursor_line(self) -> Style {
+        self.styles.cursor_line
+    }
+
+    pub(crate) fn help(self) -> Style {
+        self.pane().fg(self.text.help)
+    }
+
+    pub(crate) fn metadata(self) -> Style {
+        self.pane().fg(self.text.metadata)
+    }
+
+    pub(crate) fn error_border(self) -> Style {
+        self.border(true).fg(self.borders.error)
+    }
+
+    pub(crate) fn transcript_user_heading(self) -> Style {
+        self.styles.user_heading
+    }
+
+    pub(crate) fn transcript_assistant_heading(self) -> Style {
+        self.styles.assistant_heading
+    }
+
+    pub(crate) fn transcript_thinking_heading(self) -> Style {
+        self.styles.thinking_heading
+    }
+
+    pub(crate) fn transcript_tool_heading(self) -> Style {
+        self.styles.tool_heading
+    }
+
+    pub(crate) fn transcript_assistant_body(self) -> Style {
+        self.pane().fg(self.transcript.assistant)
+    }
+
+    pub(crate) fn transcript_thinking_body(self) -> Style {
+        self.pane().fg(self.transcript.thinking)
+    }
+
+    pub(crate) fn transcript_diagnostic(self) -> Style {
+        self.styles.info.fg(self.transcript.diagnostic)
+    }
+
+    pub(crate) fn activity_label(self, kind: &ActivityKind, selected: bool, active: bool) -> Style {
+        if selected && active {
+            return self.label(selected, active);
+        }
+        let color = match kind {
+            ActivityKind::Tool | ActivityKind::Hook | ActivityKind::ProviderContextInjection => {
+                self.activity.tool
+            }
+            ActivityKind::SubagentBatch | ActivityKind::SubagentTask => self.activity.subagent,
+            ActivityKind::Assistant => self.activity.assistant,
+            ActivityKind::Diagnostic => self.activity.diagnostic,
+            ActivityKind::Compaction => self.text.status,
+        };
+        self.pane().fg(color)
+    }
+
+    pub(crate) fn activity_status(self, status: ActivityStatus) -> Style {
+        match status {
+            ActivityStatus::Success => self.styles.success,
+            ActivityStatus::Failed => self.styles.error.add_modifier(Modifier::BOLD),
+            ActivityStatus::Running => self.styles.warning.add_modifier(Modifier::BOLD),
+            ActivityStatus::Writing => self
+                .styles
+                .warning
+                .fg(self.activity.writing)
+                .add_modifier(Modifier::BOLD),
+            ActivityStatus::Queued => self.muted(false).fg(self.activity.queued),
+            ActivityStatus::Canceled | ActivityStatus::Interrupted => {
+                self.dim(false).fg(self.activity.canceled)
+            }
+        }
+    }
+
     pub(crate) fn accent(self, _active: bool) -> Style {
         Style::new()
             .fg(self.text_accent())
@@ -707,26 +804,12 @@ impl MissionControlTheme {
     }
 
     pub(crate) fn status(self, status: ActivityStatus, selected: bool, active: bool) -> Style {
-        let background = if selected && active {
-            self.surface_selection()
-        } else if status == ActivityStatus::Failed && active {
-            self.surface_error()
+        let style = self.activity_status(status);
+        if selected && active {
+            style.bg(self.surface_selection())
         } else {
-            self.surface_background()
-        };
-        let mut style = Style::new()
-            .fg(self.activity_status_color(status))
-            .bg(background);
-        match status {
-            ActivityStatus::Running | ActivityStatus::Writing | ActivityStatus::Failed => {
-                style = style.add_modifier(Modifier::BOLD)
-            }
-            ActivityStatus::Canceled | ActivityStatus::Interrupted => {
-                style = style.add_modifier(Modifier::DIM)
-            }
-            ActivityStatus::Queued | ActivityStatus::Success => {}
+            style
         }
-        style
     }
 
     pub(crate) fn label(self, selected: bool, active: bool) -> Style {
@@ -760,7 +843,7 @@ impl MissionControlTheme {
             DisplayRole::Field => self.display_role(DisplayRole::String),
             DisplayRole::Strong => self
                 .pane()
-                .fg(self.text_accent())
+                .fg(self.transcript.section)
                 .add_modifier(Modifier::BOLD),
             DisplayRole::Emphasis => self
                 .pane()
@@ -877,6 +960,7 @@ fn project_opaline_style(
     fallback_fg: OpalineColor,
     fallback_bg: OpalineColor,
     depth: ColorDepth,
+    reduced_motion: bool,
 ) -> Style {
     let fg = style
         .fg
@@ -899,10 +983,10 @@ fn project_opaline_style(
     if style.underline {
         modifiers |= Modifier::UNDERLINED;
     }
-    if style.slow_blink {
+    if style.slow_blink && !reduced_motion {
         modifiers |= Modifier::SLOW_BLINK;
     }
-    if style.rapid_blink {
+    if style.rapid_blink && !reduced_motion {
         modifiers |= Modifier::RAPID_BLINK;
     }
     if style.reversed {

@@ -120,18 +120,10 @@ pub(super) fn status_header_style(
     theme: MissionControlTheme,
 ) -> Style {
     match status {
-        TranscriptCardStatus::Running => Style::new()
-            .fg(theme.activity_status_color(ActivityStatus::Running))
-            .add_modifier(Modifier::BOLD),
-        TranscriptCardStatus::Success => {
-            Style::new().fg(theme.activity_status_color(ActivityStatus::Success))
-        }
-        TranscriptCardStatus::Failed => Style::new()
-            .fg(theme.activity_status_color(ActivityStatus::Failed))
-            .add_modifier(Modifier::BOLD),
-        TranscriptCardStatus::Canceled => Style::new()
-            .fg(theme.activity_status_color(ActivityStatus::Canceled))
-            .add_modifier(Modifier::DIM),
+        TranscriptCardStatus::Running => theme.activity_status(ActivityStatus::Running),
+        TranscriptCardStatus::Success => theme.activity_status(ActivityStatus::Success),
+        TranscriptCardStatus::Failed => theme.activity_status(ActivityStatus::Failed),
+        TranscriptCardStatus::Canceled => theme.activity_status(ActivityStatus::Canceled),
         TranscriptCardStatus::None => theme.muted(false),
     }
 }
@@ -144,11 +136,15 @@ pub(super) fn role_label_style(
     match role {
         TranscriptCardRole::Error => theme.transcript_error_label(),
         TranscriptCardRole::Session
-        | TranscriptCardRole::Diagnostic
         | TranscriptCardRole::Compaction
         | TranscriptCardRole::Empty => theme.muted(active),
-        TranscriptCardRole::Bash => theme.accent(active).add_modifier(Modifier::BOLD),
-        TranscriptCardRole::Reasoning => theme.dim(active).add_modifier(Modifier::BOLD),
+        TranscriptCardRole::Diagnostic => {
+            theme.transcript_diagnostic().add_modifier(Modifier::BOLD)
+        }
+        TranscriptCardRole::Bash => theme.bash_title(active),
+        TranscriptCardRole::Reasoning => theme.transcript_thinking_heading(),
+        TranscriptCardRole::UserPrompt => theme.transcript_user_heading(),
+        TranscriptCardRole::Assistant => theme.transcript_assistant_heading(),
         TranscriptCardRole::Tool
         | TranscriptCardRole::CodeMode
         | TranscriptCardRole::MagiControl
@@ -161,9 +157,7 @@ pub(super) fn role_label_style(
         | TranscriptCardRole::Find
         | TranscriptCardRole::ListFiles
         | TranscriptCardRole::Web
-        | TranscriptCardRole::SubagentBatch
-        | TranscriptCardRole::UserPrompt
-        | TranscriptCardRole::Assistant => theme.accent(active).add_modifier(Modifier::BOLD),
+        | TranscriptCardRole::SubagentBatch => theme.transcript_tool_heading(),
     }
 }
 
@@ -188,11 +182,35 @@ pub(super) fn role_body_style(
         | TranscriptCardRole::Web
         | TranscriptCardRole::SubagentBatch => theme.transcript_tool_body(),
         TranscriptCardRole::Error => theme.transcript_error_body(),
-        TranscriptCardRole::Session
-        | TranscriptCardRole::Diagnostic
-        | TranscriptCardRole::Compaction => theme.transcript_session_body(),
-        TranscriptCardRole::Reasoning => theme.dim(false),
-        TranscriptCardRole::Assistant | TranscriptCardRole::Empty => theme.pane(),
+        TranscriptCardRole::Session | TranscriptCardRole::Compaction => {
+            theme.transcript_session_body()
+        }
+        TranscriptCardRole::Diagnostic => theme.transcript_diagnostic(),
+        TranscriptCardRole::Reasoning => theme.transcript_thinking_body(),
+        TranscriptCardRole::Assistant => theme.transcript_assistant_body(),
+        TranscriptCardRole::Empty => theme.pane(),
+    }
+}
+
+pub(super) fn body_span_style(
+    role: TranscriptCardRole,
+    display_role: DisplayRole,
+    theme: MissionControlTheme,
+) -> Style {
+    let body = role_body_style(role, false, theme).bg(card_body_background(role, theme));
+    match display_role {
+        DisplayRole::Plain => body,
+        DisplayRole::Strong
+        | DisplayRole::Emphasis
+        | DisplayRole::Link
+        | DisplayRole::Heading
+        | DisplayRole::ListMarker
+        | DisplayRole::BlockQuote => {
+            let mut style = theme.display_role(display_role);
+            style.bg = body.bg;
+            style
+        }
+        _ => theme.display_role(display_role),
     }
 }
 

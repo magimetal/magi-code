@@ -20,7 +20,6 @@ pub(crate) struct StreamingBody {
     pub(super) rows: usize,
     copy_bytes: usize,
     width: u16,
-    theme: MissionControlTheme,
     body_style: Style,
 }
 
@@ -147,7 +146,6 @@ impl StreamingBody {
             rows: 0,
             copy_bytes: 0,
             width,
-            theme,
             body_style,
         };
         let mut cursor = Cursor::new(&body.card.body);
@@ -240,12 +238,7 @@ impl StreamingBody {
             .collect();
         let copy_text = text.clone();
         if !text.is_empty() {
-            spans.push(Span::styled(
-                text,
-                self.theme
-                    .display_role(DisplayRole::Plain)
-                    .bg(card_body_background(self.card.role, self.theme)),
-            ));
+            spans.push(Span::styled(text, self.body_style));
         }
         TranscriptVisualLine {
             image_row: None,

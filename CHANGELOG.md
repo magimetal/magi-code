@@ -6,6 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Apply Opaline semantic styles consistently across Mission Control, including prompt cursor lines, selections, headings, activity labels and metadata. Preserve explicit `magi.*` overrides and code, inline-code and diff backgrounds.
+- Use themed modal surrounds instead of hardcoded black, fall back to the standard primary gradient in Fast mode, and suppress blinking styles when reduced motion is enabled.
+
+### Documentation
+
+- Complete the Opaline theme example and document style precedence, semantic roles, gradient fallback and reduced-motion behavior.
+
 ## [0.102.1] - 2026-10-25
 
 ### Changed

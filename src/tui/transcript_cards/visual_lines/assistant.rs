@@ -145,9 +145,9 @@ pub(super) fn padded_body_line(
     (left, right): (usize, usize),
 ) -> Line<'static> {
     for span in &mut content_spans {
-        span.style = span
-            .style
-            .bg(body_style.bg.unwrap_or(ratatui::style::Color::Reset));
+        if span.style.bg.is_none() {
+            span.style.bg = body_style.bg;
+        }
     }
     let content_width = spans_display_width(&content_spans);
     let available = usize::from(width)

@@ -2,7 +2,7 @@ use super::theme::MissionControlTheme;
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::Modifier,
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear},
 };
@@ -61,14 +61,14 @@ pub(crate) fn modal_block<'a>(
         .border_type(BorderType::Plain)
         .style(theme.app())
         .title_top(title.into().left_aligned())
-        .title_bottom(hotkeys.into().left_aligned());
+        .title_bottom(hotkeys.into().style(theme.help()).left_aligned());
     if let Some(hint) = close_hint {
         block = block.title_top(close_control_label(hint));
     }
     block
 }
 
-/// Paints a thick black surround and shell, returning its unpadded content rectangle.
+/// Paints a themed surround and shell, returning its unpadded content rectangle.
 pub(crate) fn draw_modal_container<'a>(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -91,10 +91,7 @@ pub(crate) fn draw_modal_container<'a>(
         )
         .intersection(frame.area());
         frame.render_widget(Clear, surround);
-        frame.render_widget(
-            Block::default().style(Style::default().bg(Color::Rgb(0, 0, 0))),
-            surround,
-        );
+        frame.render_widget(Block::default().style(theme.overlay_panel()), surround);
     }
     frame.render_widget(Clear, area);
     frame.render_widget(block, area);
@@ -106,10 +103,7 @@ pub(crate) fn modal_tab(label: &str, selected: bool, theme: MissionControlTheme)
     if selected {
         Span::styled(
             format!("[{label}]"),
-            Style::default()
-                .fg(theme.text_accent())
-                .bg(theme.surface_selection())
-                .add_modifier(Modifier::BOLD),
+            theme.selection().add_modifier(Modifier::BOLD),
         )
     } else {
         Span::styled(format!(" {label} "), theme.muted(false))

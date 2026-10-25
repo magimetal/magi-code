@@ -86,6 +86,7 @@ pub(crate) struct ThemeGradients {
 pub(crate) struct ThemeStandardStyles {
     pub(crate) keyword: OpalineStyle,
     pub(crate) line_number: OpalineStyle,
+    pub(crate) cursor_line: OpalineStyle,
     pub(crate) selected: OpalineStyle,
     pub(crate) active_selected: OpalineStyle,
     pub(crate) focused_border: OpalineStyle,
@@ -132,7 +133,7 @@ impl ThemeRoles {
         let surface_overlay = role_color(
             theme,
             "magi.surface.overlay",
-            &["bg.elevated", tokens::BG_HIGHLIGHT, tokens::BG_PANEL],
+            &[tokens::BG_ELEVATED, tokens::BG_HIGHLIGHT, tokens::BG_PANEL],
         );
         let surface_selection = role_color(
             theme,
@@ -239,27 +240,100 @@ impl ThemeRoles {
         let syntax_gutter = role_color(theme, "magi.syntax.gutter", &[tokens::CODE_LINE_NUMBER]);
         let syntax_fallback = role_color(theme, "magi.syntax.fallback", &[tokens::TEXT_SECONDARY]);
 
-        let default_heading_style = heading_style(theme, styles::INFO_STYLE, transcript_heading);
-        let user_heading_style = heading_style(theme, styles::INFO_STYLE, transcript_user);
-        let assistant_heading_style =
-            heading_style(theme, styles::INFO_STYLE, transcript_assistant);
-        let thinking_heading_style = heading_style(theme, styles::INFO_STYLE, transcript_thinking);
-        let tool_heading_style = heading_style(theme, styles::INFO_STYLE, transcript_tool);
-        let standard_styles = ThemeStandardStyles {
-            keyword: standard_style(theme, styles::KEYWORD, syntax_keyword),
-            line_number: standard_style(theme, styles::LINE_NUMBER, syntax_gutter),
-            selected: standard_style(theme, styles::SELECTED, text_primary),
-            active_selected: standard_style(theme, styles::ACTIVE_SELECTED, text_primary),
-            focused_border: standard_style(theme, styles::FOCUSED_BORDER, border_active),
-            unfocused_border: standard_style(theme, styles::UNFOCUSED_BORDER, border_default),
-            success: standard_style(theme, styles::SUCCESS_STYLE, status_success),
-            error: standard_style(theme, styles::ERROR_STYLE, status_failed),
-            warning: standard_style(theme, styles::WARNING_STYLE, status_running),
-            info: standard_style(theme, styles::INFO_STYLE, status_diagnostic),
-            dimmed: standard_style(theme, styles::DIMMED, text_dim),
-            muted: standard_style(theme, styles::MUTED, text_muted),
-            inline_code: standard_style(theme, styles::INLINE_CODE, syntax_plain),
+        let default_heading_style = OpalineStyle::fg(transcript_heading).bold();
+        let user_heading_style = OpalineStyle::fg(transcript_user).bold();
+        let assistant_heading_style = OpalineStyle::fg(transcript_assistant).bold();
+        let thinking_heading_style = OpalineStyle::fg(transcript_thinking).bold();
+        let tool_heading_style = OpalineStyle::fg(transcript_tool).bold();
+        let mut standard_styles = ThemeStandardStyles {
+            keyword: standard_style(
+                theme,
+                styles::KEYWORD,
+                syntax_keyword,
+                "magi.syntax.keyword",
+            ),
+            line_number: standard_style(
+                theme,
+                styles::LINE_NUMBER,
+                syntax_gutter,
+                "magi.syntax.gutter",
+            ),
+            cursor_line: standard_style(
+                theme,
+                styles::CURSOR_LINE,
+                text_prompt,
+                "magi.text.prompt",
+            ),
+            selected: standard_style(theme, styles::SELECTED, text_primary, "magi.text.primary"),
+            active_selected: standard_style(
+                theme,
+                styles::ACTIVE_SELECTED,
+                text_primary,
+                "magi.text.primary",
+            ),
+            focused_border: standard_style(
+                theme,
+                styles::FOCUSED_BORDER,
+                border_active,
+                "magi.border.active",
+            ),
+            unfocused_border: standard_style(
+                theme,
+                styles::UNFOCUSED_BORDER,
+                border_default,
+                "magi.border.default",
+            ),
+            success: standard_style(
+                theme,
+                styles::SUCCESS_STYLE,
+                status_success,
+                "magi.status.success",
+            ),
+            error: standard_style(
+                theme,
+                styles::ERROR_STYLE,
+                status_failed,
+                "magi.status.failed",
+            ),
+            warning: standard_style(
+                theme,
+                styles::WARNING_STYLE,
+                status_running,
+                "magi.status.running",
+            ),
+            info: standard_style(
+                theme,
+                styles::INFO_STYLE,
+                status_diagnostic,
+                "magi.status.diagnostic",
+            ),
+            dimmed: standard_style(theme, styles::DIMMED, text_dim, "magi.text.dim"),
+            muted: standard_style(theme, styles::MUTED, text_muted, "magi.text.muted"),
+            inline_code: standard_style(
+                theme,
+                styles::INLINE_CODE,
+                syntax_plain,
+                "magi.syntax.plain",
+            ),
         };
+        if let Some(background) = token_color(theme, "magi.surface.selection") {
+            standard_styles.selected.bg = Some(background);
+            standard_styles.active_selected.bg = Some(background);
+        }
+        if let Some(background) = token_color(theme, "magi.surface.code") {
+            standard_styles.inline_code.bg = Some(background);
+        }
+        let status_running = standard_styles.warning.fg.unwrap_or(status_running);
+        let status_writing = if token_color(theme, "magi.status.writing").is_some() {
+            status_writing
+        } else {
+            status_running
+        };
+        let status_success = standard_styles.success.fg.unwrap_or(status_success);
+        let status_failed = standard_styles.error.fg.unwrap_or(status_failed);
+        let transcript_diagnostic = token_color(theme, "magi.transcript.diagnostic")
+            .or(standard_styles.info.fg)
+            .unwrap_or(transcript_diagnostic);
 
         let fast = fast_gradient(theme, Gradient::new(vec![text_accent, text_primary]));
 
@@ -355,32 +429,23 @@ fn token_color(theme: &Theme, name: &str) -> Option<OpalineColor> {
         .flatten()
 }
 
-fn standard_style(theme: &Theme, standard_style: &str, fallback: OpalineColor) -> OpalineStyle {
-    let mut style = theme
-        .try_style(standard_style)
-        .cloned()
-        .unwrap_or_else(|| OpalineStyle::fg(fallback));
-    if style.fg.is_none() {
-        style.fg = Some(fallback);
-    }
-    style
-}
-
-fn heading_style(theme: &Theme, standard_style: &str, fallback: OpalineColor) -> OpalineStyle {
-    let mut style = theme
-        .try_style(standard_style)
-        .cloned()
-        .unwrap_or_else(|| OpalineStyle::fg(fallback));
-    if style.fg.is_none() {
-        style.fg = Some(fallback);
-    }
-    style.bold = true;
+fn standard_style(
+    theme: &Theme,
+    name: &str,
+    fallback: OpalineColor,
+    foreground_override: &str,
+) -> OpalineStyle {
+    let mut style = theme.try_style(name).cloned().unwrap_or_default();
+    style.fg = token_color(theme, foreground_override)
+        .or(style.fg)
+        .or(Some(fallback));
     style
 }
 
 fn fast_gradient(theme: &Theme, fallback: Gradient) -> Gradient {
     theme
         .get_gradient(FAST_GRADIENT_NAME)
+        .or_else(|| theme.get_gradient(gradients::PRIMARY))
         .cloned()
         .unwrap_or(fallback)
 }

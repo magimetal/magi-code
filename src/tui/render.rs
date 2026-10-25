@@ -665,7 +665,11 @@ fn draw_toast(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
         super::toast::ToastSeverity::Error => theme.transcript_error_body(),
     };
     frame.render_widget(Clear, toast_area);
-    let block = bordered_block().border_style(style).style(style);
+    let border = match toast.severity {
+        super::toast::ToastSeverity::Error => theme.error_border(),
+        super::toast::ToastSeverity::Success => theme.border(true),
+    };
+    let block = bordered_block().border_style(border).style(style);
     let inner = block.inner(toast_area);
     frame.render_widget(block, toast_area);
     frame.render_widget(

@@ -23,6 +23,14 @@ Terminal color is disabled when saved `interface.no_color` is `true` **or** `NO_
 
 During a live run, the prompt border shows a fixed-width ASCII scanner (`[>.....]`) moving back and forth; it yields space to status and cancel labels in narrow panes. Running tool/subagent cards use dot-orbit indicators. Successful live card indicators and the run-completion status receive a brief bold, underlined accent (650 ms); replay, errors, and cancellation do not trigger it. These cues hide behind modals and are disabled by `interface.appearance.reduced_motion`. They never change copied transcript text or session history.
 
+## Semantic tokens and styles
+
+Custom themes define Opaline's 28 standard color tokens, 14 styles, and five gradients. Standard styles retain their foregrounds, backgrounds, and modifiers unless an explicit `magi.*` token overrides the corresponding color. Application tokens are optional; omitted tokens derive from the standard theme. `magi.surface.selection` overrides both selection-style backgrounds; `magi.surface.code` overrides the inline-code background. `magi.text.prompt` also overrides the cursor-line foreground. The cursor-line style applies only to the focused prompt.
+
+Transcript role tokens color their corresponding headings and bodies. `magi.transcript.heading` colors Markdown headings; `magi.transcript.section` colors emphasized section text. Activity-kind tokens (`magi.status.tool`, `subagent`, `assistant`, `diagnostic`) color activity labels; lifecycle tokens color status marks. Help, metadata, and error borders use their dedicated tokens. Explicit inline-code, fenced-code, and diff backgrounds survive transcript layout.
+
+The five standard gradients remain part of theme interoperability; not every gradient needs a UI effect. Fast mode uses `magi.gradient.fast` when supplied, otherwise the standard `primary` gradient. `bg.elevated` supplies overlay surfaces; the named `cursor_line` style chooses the focused row's background (the example uses `bg.active`). `accent.deep` remains available for theme references rather than assigned an unrelated UI role.
+
 ## Complete custom theme example
 
 Save this self-contained parser-valid file as `$MC_HOME/themes/Solarized.toml` (the ID is `custom:Solarized.toml`):
@@ -64,6 +72,8 @@ info = "#268bd2"
 "bg.panel" = "panel"
 "bg.code" = "code"
 "bg.highlight" = "highlight"
+"bg.elevated" = "highlight"
+"bg.active" = "selection"
 "bg.selection" = "selection"
 "accent.primary" = "accent"
 "accent.secondary" = "accent_secondary"
@@ -152,6 +162,7 @@ info = "info"
 [styles]
 keyword = { fg = "accent", bold = true }
 line_number = { fg = "dim" }
+cursor_line = { bg = "bg.active" }
 selected = { fg = "accent", bg = "selection" }
 active_selected = { fg = "accent_tertiary", bg = "highlight", bold = true }
 focused_border = { fg = "accent" }
@@ -189,6 +200,7 @@ Enter saves the selected ID. Esc restores the appearance from when the picker op
 ## Motion and output
 
 `interface.no_color` disables colors. Mission Control retains style modifiers such as bold where they apply.
+Reduced motion also suppresses theme-provided slow and rapid blink modifiers.
 
 Mission Control applies semantic roles to headers, assistant and thinking bodies, tool bodies, metadata, diagnostic levels, Markdown, syntax, and diffs. Colors are lowered to truecolor, 256-color, or 16-color according to the detected depth. Theme data is display-only and never enters sessions, provider requests, tool arguments/results, or protocol output.
 

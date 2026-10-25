@@ -21,9 +21,7 @@ pub(super) fn layout_table(
         }
         return output;
     };
-    let style = theme
-        .display_role(DisplayRole::Plain)
-        .bg(card_body_background(role, theme));
+    let style = body_span_style(role, DisplayRole::Plain, theme);
     let mut output = Vec::new();
     for (index, cells) in rows.into_iter().enumerate() {
         let wrapped: Vec<_> = cells
@@ -74,9 +72,7 @@ fn styled_table_rows(
                 .map(|cell| {
                     cell.iter()
                         .map(|span| {
-                            let mut style = theme
-                                .display_role(span.role)
-                                .bg(card_body_background(role, theme));
+                            let mut style = body_span_style(role, span.role, theme);
                             if index == 0 {
                                 style = style.add_modifier(Modifier::BOLD);
                             }

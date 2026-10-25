@@ -328,7 +328,7 @@ fn has_standard_theme_contract(theme: &Theme) -> bool {
             .all(|name| theme.get_gradient(name).is_some())
 }
 
-const STANDARD_TOKENS: [&str; 26] = [
+const STANDARD_TOKENS: [&str; 28] = [
     tokens::TEXT_PRIMARY,
     tokens::TEXT_SECONDARY,
     tokens::TEXT_MUTED,
@@ -337,6 +337,8 @@ const STANDARD_TOKENS: [&str; 26] = [
     tokens::BG_PANEL,
     tokens::BG_CODE,
     tokens::BG_HIGHLIGHT,
+    tokens::BG_ELEVATED,
+    tokens::BG_ACTIVE,
     tokens::BG_SELECTION,
     tokens::ACCENT_PRIMARY,
     tokens::ACCENT_SECONDARY,
@@ -357,9 +359,10 @@ const STANDARD_TOKENS: [&str; 26] = [
     tokens::CODE_LINE_NUMBER,
 ];
 
-const STANDARD_STYLES: [&str; 13] = [
+const STANDARD_STYLES: [&str; 14] = [
     styles::KEYWORD,
     styles::LINE_NUMBER,
+    styles::CURSOR_LINE,
     styles::SELECTED,
     styles::ACTIVE_SELECTED,
     styles::FOCUSED_BORDER,

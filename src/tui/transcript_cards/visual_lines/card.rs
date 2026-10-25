@@ -184,11 +184,11 @@ fn transcript_timestamp_text(state: &MissionControlState, entry_index: usize) ->
 
 fn timestamp_header_style(
     role: TranscriptCardRole,
-    active: bool,
+    _active: bool,
     theme: MissionControlTheme,
 ) -> Style {
     theme
-        .muted(active)
+        .metadata()
         .bg(card_header_background(role, theme))
         .add_modifier(Modifier::DIM)
 }

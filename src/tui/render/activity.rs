@@ -72,7 +72,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             };
             let prefix = "  ".repeat(*depth);
             let selected = index == state.selected;
-            let base_style = theme.label(selected, activity_focused);
+            let base_style = theme.activity_label(&node.kind, selected, activity_focused);
             let hash_edit_summary = node.hash_edit_tree_summary.as_ref();
             let label = activity_tree_label(node, hash_edit_summary);
             let metadata = hash_edit_summary
@@ -113,7 +113,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
                 })
             });
             let mut spans = vec![
-                Span::styled(timestamp, theme.dim(activity_focused)),
+                Span::styled(timestamp, theme.metadata()),
                 Span::styled(prefix, base_style),
                 Span::styled(
                     marker,
@@ -141,7 +141,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
                     PADDED_INLINE_SEPARATOR,
                     theme.dim(activity_focused),
                 ));
-                spans.push(Span::styled(metadata, theme.muted(activity_focused)));
+                spans.push(Span::styled(metadata, theme.metadata()));
             }
             lines.push(Line::from(spans));
         }
