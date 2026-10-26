@@ -91,7 +91,9 @@ The directory containing `SKILL.md` defines the skill name and `$skill-name` tag
 
 Discovery keeps the selected path and parsed frontmatter, not the body. Read current content on demand with `skill://<name>` or `skill://<name>/<relative-reference>`. Primary reads use one bounded, no-follow handle. Reference reads enforce containment, traversal, file-type, symlink, UTF-8, and size checks.
 
-Repeated unchanged reads may use a compact reference in the provider request when an earlier complete copy is still present. Every explicit read still checks and loads the current target; displayed results and session records retain the full read output. Matching requires the same selected source, snapshot, and selection. Truncated or failed reads do not establish coverage, and compaction or replay truncation cannot leave a reference to missing instructions. Skills and references are never summarized or rewritten.
+Skill content returns as tool-result text enclosed in `<Skill name="<skill-name>" dir="<path/to/SKILL.md>">...</Skill>`. References use `file="<path/to/file>"` instead of `dir`. Paths identify the loaded files; `dir` names the descriptor file, not its parent directory. Attribute values are XML-escaped; full file contents, including frontmatter, remain unchanged inside the wrapper. The same wrapper appears in direct reads and Code Mode `files[].text`.
+
+Repeated unchanged reads may use a compact reference in the provider request when an earlier complete copy is still present. Every explicit read still checks and loads the current target; displayed results and session records retain the full read output. Matching requires the same selected source, snapshot, and selection. Truncated or failed reads do not establish coverage, and compaction or replay truncation cannot leave a reference to missing instructions. Enclosed skill and reference contents are never summarized or rewritten.
 
 In Mission Control, type `$` anywhere to autocomplete enabled skills. `/skills` changes future suggestions. The accepted `$skill-name` tag is ordinary prompt guidance: it does not load a skill automatically or add provider/session metadata.
 

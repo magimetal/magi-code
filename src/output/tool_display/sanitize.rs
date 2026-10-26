@@ -222,12 +222,45 @@ pub(super) fn sanitize_read_block_output(result: &ToolResult) -> String {
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
+    let files = result
+        .metadata
+        .pointer("/structured_result/files")
+        .and_then(Value::as_array);
     let mut next_result = 0usize;
     let mut failed_section = false;
+    let mut remaining_body_lines = 0usize;
     result
         .content
         .lines()
         .map(|line| {
+            if remaining_body_lines > 0 {
+                remaining_body_lines -= 1;
+                return if failed_section {
+                    sanitize_read_target(line)
+                } else {
+                    sanitize_display_text(line)
+                };
+            }
+            if let Some(text) = files
+                .and_then(|files| files.get(next_result))
+                .and_then(|file| file.get("text"))
+                .and_then(Value::as_str)
+                && (text.starts_with("<File ") || text.starts_with("<Skill "))
+                && text.lines().next() == Some(line)
+            {
+                remaining_body_lines = text.lines().count().saturating_sub(1);
+                failed_section = files
+                    .and_then(|files| files.get(next_result))
+                    .and_then(|file| file.get("success"))
+                    .and_then(Value::as_bool)
+                    == Some(false);
+                next_result += 1;
+                return if failed_section {
+                    sanitize_read_target(line)
+                } else {
+                    sanitize_display_text(line)
+                };
+            }
             if let Some(item) = results.get(next_result)
                 && let Some(requested_path) = item.get("requested_path").and_then(Value::as_str)
                 && line == format!("--- FILE: {requested_path} ---")

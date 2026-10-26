@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Return local file reads in `<File>` wrappers and skill reads in `<Skill>` wrappers, including Code Mode results. Preserve file edit tags, numbered anchors, raw content, and unchanged-read references.
+
+### Fixed
+
+- Preserve closing resource tags when read output reaches its byte limit. Reserve explicit `status="omitted"` wrappers for remaining targets and return `status="error"` wrappers for failed reads, with matching structured output and edit authorization limited to fully delivered lines.
+
+### Documentation
+
+- Document resource wrappers, error and omission statuses, truncation behavior, and converting file wrapper attributes to hash-edit patch headers; refresh generated site pages and tool guidance.
+
 ## [0.104.0] - 2026-10-25
 
 ### Added

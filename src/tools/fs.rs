@@ -22,7 +22,7 @@ mod path_suggestions;
 mod read_format;
 pub(super) use mutation::MutationContext;
 pub(super) use path_policy::{ExistingPathPolicy, PathContext, resolve_existing_path_with_policy};
-use read_format::{MultiReadAppend, append_multi_read_section};
+use read_format::{MultiReadAppend, append_multi_read_section, format_read_failure};
 
 pub(super) struct ReadSnapshot {
     pub(super) path: PathBuf,
@@ -56,7 +56,35 @@ impl ReadContext<'_> {
                 .requested_paths()
                 .first()
                 .ok_or_else(|| anyhow::anyhow!("read requires paths"))?;
-            let mut resource = self.read_one_resource(requested_path, cancellation)?;
+            let mut resource = match self.read_one_resource(requested_path, cancellation) {
+                Ok(resource) => resource,
+                Err(error) => {
+                    cancellation.check()?;
+                    let message = error.to_string();
+                    let error_text = format_read_failure(requested_path, "error", &message);
+                    let mut content = String::new();
+                    if append_multi_read_section(&mut content, &error_text, 0)
+                        == MultiReadAppend::Omitted
+                    {
+                        anyhow::bail!("read resource identifier exceeds the output limit");
+                    }
+                    return Ok(ToolResult {
+                        tool_name: tool_name::READ.to_string(),
+                        success: false,
+                        metadata: json!({
+                            "path": requested_path,
+                            "structured_result": {
+                                "files": [{"path": requested_path, "text": content,
+                                    "success": false, "complete": false,
+                                    "request_complete": false, "error": message}],
+                                "complete": false, "request_complete": false, "outcome": "failed",
+                            },
+                        }),
+                        content,
+                        display: ToolResultDisplay::default(),
+                    });
+                }
+            };
             let delivered_bytes = resource.content.len();
             self.register_read_snapshot(&mut resource, delivered_bytes)?;
             let mut metadata = resource.metadata;
@@ -88,32 +116,42 @@ impl ReadContext<'_> {
         }
 
         let requested_paths = args.requested_paths();
+        let omitted_sections: Vec<_> = requested_paths
+            .iter()
+            .map(|path| {
+                format_read_failure(path, "omitted", "aggregate read output limit exceeded")
+            })
+            .collect();
+        let mut reserved_bytes = omitted_sections
+            .iter()
+            .map(|text| text.len() + 2)
+            .sum::<usize>();
+        anyhow::ensure!(
+            reserved_bytes <= FILE_READ_MAX_BYTES as usize,
+            "read resource identifiers exceed the aggregate output limit"
+        );
         let mut output = String::new();
         let mut summaries = Vec::with_capacity(requested_paths.len());
         let mut succeeded = 0usize;
         let mut failed = 0usize;
-        let mut omitted = 0usize;
         let mut truncated = false;
         let mut aggregate_truncated = false;
         let mut skill_reads = Vec::new();
         let mut files = Vec::new();
 
         for (index, requested_path) in requested_paths.iter().enumerate() {
+            reserved_bytes -= omitted_sections[index].len() + 2;
             match self.read_one_resource(requested_path, cancellation) {
                 Ok(mut resource) => {
-                    let appended = append_multi_read_section(
-                        &mut output,
-                        requested_path,
-                        &resource.content,
-                        index + 1 < requested_paths.len(),
-                    );
-                    match appended {
+                    let appended =
+                        append_multi_read_section(&mut output, &resource.content, reserved_bytes);
+                    match &appended {
                         MultiReadAppend::Complete => {
                             let delivered_bytes = resource.content.len();
                             self.register_read_snapshot(&mut resource, delivered_bytes)?;
                         }
-                        MultiReadAppend::Truncated { body_bytes } => {
-                            self.register_read_snapshot(&mut resource, body_bytes)?;
+                        MultiReadAppend::Truncated { body_bytes, .. } => {
+                            self.register_read_snapshot(&mut resource, *body_bytes)?;
                         }
                         MultiReadAppend::Omitted => {}
                     }
@@ -139,96 +177,79 @@ impl ReadContext<'_> {
                                 skill_reads.push(provenance);
                             }
                         }
-                        MultiReadAppend::Truncated { body_bytes } => {
-                            files.push(json!({"path": requested_path, "text": &body[..body_bytes],
+                        MultiReadAppend::Truncated { text, .. } => {
+                            files.push(json!({"path": requested_path, "text": text,
                                 "success": true, "complete": false, "request_complete": false,
                                 "error": "aggregate read output limit exceeded"}));
                             succeeded += 1;
-                            omitted = requested_paths.len() - index - 1;
                             aggregate_truncated = true;
                             truncated = true;
                             summary.insert("success".to_string(), json!(true));
                             summary.insert("truncated".to_string(), json!(true));
                             summary.insert("request_complete".to_string(), json!(false));
                             summaries.push(Value::Object(summary));
-                            summaries.extend(requested_paths[index + 1..].iter().map(|path| {
-                                json!({
-                                    "requested_path": path,
-                                    "success": false,
-                                    "omitted": true,
-                                    "error": "aggregate read output limit exceeded",
-                                })
-                            }));
                             break;
                         }
                         MultiReadAppend::Omitted => {
-                            files.push(
-                                json!({"path": requested_path, "text": "", "success": false,
-                                "omitted": true, "complete": false, "request_complete": false,
-                                "error": "aggregate read output limit exceeded"}),
-                            );
                             aggregate_truncated = true;
                             truncated = true;
-                            omitted = requested_paths.len() - index;
-                            summary.insert("success".to_string(), json!(false));
-                            summary.insert("omitted".to_string(), json!(true));
-                            summary.insert("request_complete".to_string(), json!(false));
-                            summary.insert(
-                                "error".to_string(),
-                                json!("aggregate read output limit exceeded"),
-                            );
-                            summaries.push(Value::Object(summary));
-                            summaries.extend(requested_paths[index + 1..].iter().map(|path| {
-                                json!({
-                                    "requested_path": path,
-                                    "success": false,
-                                    "omitted": true,
-                                    "error": "aggregate read output limit exceeded",
-                                })
-                            }));
                             break;
                         }
                     }
                 }
                 Err(error) => {
+                    cancellation.check()?;
+                    let message = error.to_string();
+                    let error_text = format_read_failure(requested_path, "error", &message);
+                    let appended =
+                        append_multi_read_section(&mut output, &error_text, reserved_bytes);
+                    let (text, clipped) = match appended {
+                        MultiReadAppend::Complete => (error_text, false),
+                        MultiReadAppend::Truncated { text, .. } => (text, true),
+                        MultiReadAppend::Omitted => {
+                            aggregate_truncated = true;
+                            truncated = true;
+                            break;
+                        }
+                    };
                     failed += 1;
-                    files.push(json!({"path": requested_path, "text": "", "success": false,
-                        "complete": false, "request_complete": false, "error": error.to_string()}));
+                    files.push(
+                        json!({"path": requested_path, "text": text, "success": false,
+                        "complete": false, "request_complete": false, "error": message}),
+                    );
                     summaries.push(json!({
                         "requested_path": requested_path,
                         "success": false,
-                        "error": error.to_string(),
+                        "error": message,
                     }));
-                    let error_text = format!("ERROR: {error}");
-                    if append_multi_read_section(
-                        &mut output,
-                        requested_path,
-                        &error_text,
-                        index + 1 < requested_paths.len(),
-                    ) != MultiReadAppend::Complete
-                    {
+                    if clipped {
                         aggregate_truncated = true;
                         truncated = true;
-                        omitted = requested_paths.len().saturating_sub(index + 1);
-                        summaries.extend(requested_paths[index + 1..].iter().map(|path| {
-                            json!({
-                                "requested_path": path,
-                                "success": false,
-                                "omitted": true,
-                                "error": "aggregate read output limit exceeded",
-                            })
-                        }));
                         break;
                     }
                 }
             }
         }
 
-        files.extend(requested_paths[files.len()..].iter().map(|path| {
-            json!({"path": path, "text": "", "success": false, "omitted": true,
+        cancellation.check()?;
+        let omitted = requested_paths.len() - files.len();
+        for (path, text) in requested_paths[files.len()..]
+            .iter()
+            .zip(&omitted_sections[files.len()..])
+        {
+            if !output.is_empty() {
+                output.push_str("\n\n");
+            }
+            output.push_str(text);
+            files.push(
+                json!({"path": path, "text": text, "success": false, "omitted": true,
                 "complete": false, "request_complete": false,
-                "error": "aggregate read output limit exceeded"})
-        }));
+                "error": "aggregate read output limit exceeded"}),
+            );
+            summaries.push(json!({"requested_path": path, "success": false,
+                "omitted": true, "request_complete": false,
+                "error": "aggregate read output limit exceeded"}));
+        }
 
         let request_complete = files.iter().all(|file| file["request_complete"] == true);
         let outcome = if succeeded == 0 {

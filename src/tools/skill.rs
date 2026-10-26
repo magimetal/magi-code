@@ -1,6 +1,7 @@
 use super::{
     args::FILE_READ_MAX_BYTES, contract::metadata_key as meta, skill_provenance::digest_hex,
 };
+use crate::support::xml::escape_attribute;
 use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
@@ -140,13 +141,14 @@ fn load_primary_skill_file(
             }
         },
     )?;
-    Ok(loaded_skill_file(
+    loaded_skill_file(
         skill_name,
         "skill",
         None,
+        candidate,
         file.text,
         descriptor_path_sha256,
-    ))
+    )
 }
 
 /// Maps a missing reference target to a user-facing message; other IO errors pass through.
@@ -193,22 +195,24 @@ fn load_skill_file(
     }
     let content = fs::read_to_string(&canonical_candidate)
         .map_err(|error| anyhow::anyhow!("{kind} target must be UTF-8 text: {error}"))?;
-    Ok(loaded_skill_file(
+    loaded_skill_file(
         skill_name,
         kind,
         reference,
+        &canonical_candidate,
         content,
         descriptor_path_sha256,
-    ))
+    )
 }
 
 fn loaded_skill_file(
     skill_name: &str,
     kind: &'static str,
     reference: Option<&str>,
+    path: &Path,
     content: String,
     descriptor_path_sha256: &str,
-) -> LoadedSkillFile {
+) -> anyhow::Result<LoadedSkillFile> {
     let bytes = content.len();
     let reference = reference.map(str::to_string);
     let mut metadata = Map::new();
@@ -227,10 +231,20 @@ fn loaded_skill_file(
             "reference": reference,
         }),
     );
-    LoadedSkillFile {
+    let attribute = if reference.is_some() { "file" } else { "dir" };
+    let content = format!(
+        "<Skill name=\"{}\" {attribute}=\"{}\">\n{content}\n</Skill>",
+        escape_attribute(skill_name),
+        escape_attribute(&path.to_string_lossy()),
+    );
+    anyhow::ensure!(
+        content.len() <= FILE_READ_MAX_BYTES as usize,
+        "wrapped skill output exceeds the skill read limit of {FILE_READ_MAX_BYTES} bytes"
+    );
+    Ok(LoadedSkillFile {
         kind,
         reference,
         content,
         metadata,
-    }
+    })
 }

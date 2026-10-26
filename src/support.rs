@@ -11,3 +11,4 @@ pub(crate) mod path;
 // Keep environment filtering independent of output and its execution dependencies.
 pub(crate) mod security;
 pub(crate) mod thread_join;
+pub(crate) mod xml;

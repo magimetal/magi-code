@@ -46,7 +46,10 @@ fn optimization_harness_measures_large_chat_body_construction() {
     let mut reads = Vec::new();
     for index in 0..tool_pair_count {
         let path = format!("/fixtures/{}.txt", index % 128);
-        let output = format!("[{path}#ABCD]\n1:{}", "read body ".repeat(100));
+        let output = format!(
+            "<File path=\"{path}\" tag=\"ABCD\">\n1:{}\n</File>",
+            "read body ".repeat(100)
+        );
         let metadata = json!({
             "kind": "file", "path": path, "raw": false, "selector": null,
             "hashline_tag": "ABCD",

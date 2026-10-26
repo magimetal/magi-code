@@ -2,13 +2,11 @@ use super::{ExistingPathPolicy, ReadContext};
 use crate::{
     cancellation::AgentCancellation,
     persistence::{open_regular_file, read_regular_file_bounded},
+    support::xml::escape_attribute,
     tools::{
         args::{FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES},
         contract::metadata_key as meta,
-        hash_edit::{
-            format::{compute_file_hash, format_hashline_header},
-            normalize::normalize_for_snapshot_storage,
-        },
+        hash_edit::{format::compute_file_hash, normalize::normalize_for_snapshot_storage},
         read_selector::{LineSelector, ReadSelector, split_selector_suffix},
         skill_provenance::{SkillReadProvenance, finalize_skill_provenance},
     },
@@ -38,6 +36,7 @@ impl ReadContext<'_> {
             .content
             .split('\n')
             .skip(1)
+            .take(seen_lines.len())
             .take_while(|line| {
                 end += 1 + line.len();
                 end <= delivered_bytes
@@ -102,11 +101,13 @@ impl ReadContext<'_> {
                         "\n[READ INCOMPLETE: {reason}; requested range not fully delivered]"
                     )?;
                 }
+                let (content, wrapper_limited) = format_raw_file_read(&path, &content)?;
+                let request_complete = excerpt.request_complete && !wrapper_limited;
                 let metadata = json!({
                     "path": path, "bytes": bytes, "source": target, "kind": "file",
                     "raw": true, "selector": selector.metadata(), "total_lines": null,
-                    "truncated": true, "request_complete": excerpt.request_complete,
-                    "output_limited": excerpt.output_limited,
+                    "truncated": true, "request_complete": request_complete,
+                    "output_limited": excerpt.output_limited || wrapper_limited,
                     "bytes_scanned": excerpt.bytes_scanned,
                     "scan_limit_bytes": crate::tools::read_stream::SCAN_MAX_BYTES,
                 });
@@ -114,7 +115,7 @@ impl ReadContext<'_> {
                     content,
                     metadata: metadata.as_object().expect("read metadata object").clone(),
                     truncated: true,
-                    request_complete: excerpt.request_complete,
+                    request_complete,
                     provenance: None,
                     snapshot: None,
                 });
@@ -140,7 +141,18 @@ impl ReadContext<'_> {
             )
         } else {
             let (content, total_lines, truncated) = selector.apply(&text.content);
-            (content, total_lines, truncated, false)
+            if text.kind == "file" {
+                let (content, output_limited) =
+                    format_raw_file_read(&metadata_path(&text.metadata)?, &content)?;
+                (
+                    content,
+                    total_lines,
+                    truncated || output_limited,
+                    output_limited,
+                )
+            } else {
+                (content, total_lines, truncated, false)
+            }
         };
         let snapshot = if is_hashline_file {
             Some((
@@ -351,17 +363,47 @@ pub(super) fn select_file_lines(
     }
 }
 
+const FILE_FOOTER: &str = "\n</File>";
+
+fn format_file_header(path: &Path, tag: Option<&str>) -> String {
+    let path = escape_attribute(&path.to_string_lossy());
+    match tag {
+        Some(tag) => format!("<File path=\"{path}\" tag=\"{tag}\">"),
+        None => format!("<File path=\"{path}\">"),
+    }
+}
+
+fn format_raw_file_read(path: &Path, body: &str) -> anyhow::Result<(String, bool)> {
+    let mut content = format_file_header(path, None);
+    let capacity = FILE_READ_MAX_BYTES as usize;
+    let output_limited = content.len() + 1 + body.len() + FILE_FOOTER.len() > capacity;
+    let notice = if output_limited {
+        "\n[READ INCOMPLETE: output byte limit reached; requested range not fully delivered]"
+    } else {
+        ""
+    };
+    let overhead = content.len() + 1 + notice.len() + FILE_FOOTER.len();
+    anyhow::ensure!(
+        overhead <= capacity,
+        "file read header exceeds {FILE_READ_MAX_BYTES} byte output limit"
+    );
+    content.push('\n');
+    append_prefix_at_char_boundary(&mut content, body, capacity - overhead);
+    content.push_str(notice);
+    content.push_str(FILE_FOOTER);
+    Ok((content, output_limited))
+}
+
 pub(super) fn format_hashline_read(
     path: &Path,
     normalized_text: &str,
     selection: &FileLineSelection,
 ) -> anyhow::Result<FormattedHashlineRead> {
     let tag = compute_file_hash(normalized_text);
-    let path_text = path.to_string_lossy();
-    let header = format_hashline_header(&path_text, &tag);
-    let capacity = FILE_READ_MAX_BYTES as usize;
+    let header = format_file_header(path, Some(&tag));
+    let capacity = FILE_READ_MAX_BYTES as usize - FILE_FOOTER.len();
     if header.len() > capacity {
-        anyhow::bail!("hashline read header exceeds {FILE_READ_MAX_BYTES} byte output limit");
+        anyhow::bail!("file read header exceeds {FILE_READ_MAX_BYTES} byte output limit");
     }
 
     let mut content = header;
@@ -385,6 +427,7 @@ pub(super) fn format_hashline_read(
             .map_err(|_| anyhow::anyhow!("failed to format hashline read"))?;
         seen_lines.push(line_number);
     }
+    content.push_str(FILE_FOOTER);
     Ok(FormattedHashlineRead {
         content,
         seen_lines,
@@ -405,66 +448,71 @@ pub(super) fn count_lines_lossless(text: &str) -> usize {
     text.split_inclusive('\n').count()
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum MultiReadAppend {
     Complete,
-    Truncated { body_bytes: usize },
+    Truncated { body_bytes: usize, text: String },
     Omitted,
+}
+
+pub(super) fn format_read_failure(requested: &str, status: &str, message: &str) -> String {
+    let target = escape_attribute(requested);
+    let (header, footer) = if let Some(resource) = requested.strip_prefix("skill://") {
+        let name = escape_attribute(resource.split('/').next().unwrap_or_default());
+        (
+            format!("<Skill name=\"{name}\" source=\"{target}\" status=\"{status}\">"),
+            "</Skill>",
+        )
+    } else {
+        (
+            format!("<File path=\"{target}\" status=\"{status}\">"),
+            "</File>",
+        )
+    };
+    format!("{header}\n{message}\n{footer}")
 }
 
 pub(super) fn append_multi_read_section(
     output: &mut String,
-    requested_path: &str,
-    body: &str,
-    has_remaining_resources: bool,
+    text: &str,
+    reserved_bytes: usize,
 ) -> MultiReadAppend {
     let separator = if output.is_empty() { "" } else { "\n\n" };
-    let section = format!("{separator}--- FILE: {requested_path} ---\n{body}");
-    let capacity = FILE_READ_MAX_BYTES as usize;
-    let reserved_notice_bytes = if has_remaining_resources {
-        aggregate_truncation_notice(true)
-            .len()
-            .max(aggregate_omission_notice(true).len())
-    } else {
-        0
-    };
-    if output.len() + section.len() + reserved_notice_bytes <= capacity {
-        output.push_str(&section);
+    let available = (FILE_READ_MAX_BYTES as usize)
+        .saturating_sub(output.len() + separator.len() + reserved_bytes);
+    if text.len() <= available {
+        output.push_str(separator);
+        output.push_str(text);
         return MultiReadAppend::Complete;
     }
 
-    if has_remaining_resources {
-        let notice = aggregate_truncation_notice(true);
-        let available = capacity
-            .saturating_sub(output.len())
-            .saturating_sub(notice.len());
-        let header_len = separator.len() + "--- FILE:  ---\n".len() + requested_path.len();
-        if available > header_len {
-            let before = output.len();
-            append_prefix_at_char_boundary(output, &section, available);
-            let body_bytes = output.len() - before - header_len;
-            append_aggregate_notice(output, &notice);
-            return MultiReadAppend::Truncated { body_bytes };
-        }
+    let footer = if text.starts_with("<Skill ") {
+        "\n</Skill>"
+    } else {
+        FILE_FOOTER
+    };
+    let notice = "\n[READ INCOMPLETE: aggregate read output limit reached; requested resource not fully delivered]";
+    let Some(body) = text.strip_suffix(footer) else {
+        return MultiReadAppend::Omitted;
+    };
+    let Some(header_end) = body.find('\n') else {
+        return MultiReadAppend::Omitted;
+    };
+    let body_bytes = available.saturating_sub(notice.len() + footer.len());
+    if body_bytes <= header_end {
+        return MultiReadAppend::Omitted;
     }
-
-    let notice = aggregate_omission_notice(!output.is_empty());
-    append_aggregate_notice(output, &notice);
-    MultiReadAppend::Omitted
-}
-
-pub(super) fn aggregate_omission_notice(has_output: bool) -> String {
-    let separator = if has_output { "\n\n" } else { "" };
-    format!(
-        "{separator}--- READ OMITTED ---\nERROR: aggregate read output limit is {FILE_READ_MAX_BYTES} bytes; this resource and remaining resources were omitted"
-    )
-}
-
-pub(super) fn aggregate_truncation_notice(has_output: bool) -> String {
-    let separator = if has_output { "\n\n" } else { "" };
-    format!(
-        "{separator}--- READ TRUNCATED ---\nERROR: aggregate read output limit is {FILE_READ_MAX_BYTES} bytes; this resource was truncated and remaining resources were omitted"
-    )
+    let mut clipped = String::new();
+    append_prefix_at_char_boundary(&mut clipped, body, body_bytes);
+    let body_bytes = clipped.len();
+    clipped.push_str(notice);
+    clipped.push_str(footer);
+    output.push_str(separator);
+    output.push_str(&clipped);
+    MultiReadAppend::Truncated {
+        body_bytes,
+        text: clipped,
+    }
 }
 
 pub(super) fn append_prefix_at_char_boundary(output: &mut String, text: &str, max_bytes: usize) {
@@ -473,14 +521,4 @@ pub(super) fn append_prefix_at_char_boundary(output: &mut String, text: &str, ma
         end -= 1;
     }
     output.push_str(&text[..end]);
-}
-
-pub(super) fn append_aggregate_notice(output: &mut String, notice: &str) {
-    let capacity = FILE_READ_MAX_BYTES as usize;
-    if output.len() + notice.len() > capacity {
-        output.clear();
-        output.push_str("ERROR: requested resources were omitted");
-        return;
-    }
-    output.push_str(notice);
 }

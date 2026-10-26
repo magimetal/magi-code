@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::tools::skill_provenance::digest_hex;
+use crate::{support::xml::escape_attribute, tools::skill_provenance::digest_hex};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct FileReadProvenance {
@@ -59,10 +59,12 @@ pub(crate) fn validated_file_reads(
             let Some(path) = file.get("path").and_then(Value::as_str) else {
                 break;
             };
-            let header = format!(
-                "{}--- FILE: {path} ---\n",
-                if index == 0 { "" } else { "\n\n" }
-            );
+            let separator = if index == 0 { "" } else { "\n\n" };
+            let header = if text.starts_with("<File ") || text.starts_with("<Skill ") {
+                separator.to_string()
+            } else {
+                format!("{separator}--- FILE: {path} ---\n")
+            };
             if !output
                 .get(cursor..)
                 .is_some_and(|tail| tail.starts_with(&header))
@@ -96,9 +98,19 @@ pub(crate) fn validated_file_reads(
         if path.len() > 4096 || path.chars().any(char::is_control) {
             continue;
         }
-        let header = format!("[{path}#{tag}]\n");
-        let Some(body) = text.strip_prefix(&header) else {
-            continue;
+        let header = format!("<File path=\"{}\" tag=\"{tag}\">\n", escape_attribute(path));
+        let (header, body, footer_len) = if let Some(body) = text
+            .strip_prefix(&header)
+            .and_then(|body| body.strip_suffix("\n</File>"))
+        {
+            (header, body, "\n</File>".len())
+        } else {
+            // Retain projection for complete reads saved before resource wrappers.
+            let header = format!("[{path}#{tag}]\n");
+            let Some(body) = text.strip_prefix(&header) else {
+                continue;
+            };
+            (header, body, 0)
         };
         let Some(selector) = summary.get("selector") else {
             continue;
@@ -111,7 +123,7 @@ pub(crate) fn validated_file_reads(
             identity: digest_hex(identity.as_bytes()),
             tag: tag.to_owned(),
             start: start + header.len(),
-            end: cursor,
+            end: cursor - footer_len,
             sha256: digest_hex(body.as_bytes()),
         };
         if read.validates(output) {
