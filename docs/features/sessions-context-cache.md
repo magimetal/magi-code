@@ -30,6 +30,12 @@ Codex requests send stable `session-id` and `thread-id` values for each conversa
 
 Codex `provider_stream_trace` records include `request_sequence` and `response_identity.cache`: attempt timing, turn identifier, salted fingerprints of instructions/tools/input/configuration, routing-header presence, and whether the previous attempt preserved its complete input prefix and configuration. Fingerprints are comparable only within that turn. Salts and raw routing values are never saved. These diagnostics remain local-only. Join sequence data to finalized usage from the same run to separate prefix changes from unexplained cache losses. Retries count as attempts, not extra successful requests.
 
+### Recorded token usage
+
+Local-only `session_usage` events preserve normalized `effective_input`, `output`, `cache_read`, `cache_known`, and nullable `cache_write`. A numeric `cache_write`, including zero, means the provider explicitly reported that count; null or an absent field means unknown. Cache-write availability is independent of `cache_known`, which describes cache-read/input coverage. Do not infer cache writes from uncached input or assume an omitted count is zero.
+
+These values survive request updates, child-run aggregation, session resume, and compaction checkpoints. An aggregate cache-write count is unknown if any contributing usage is unknown; unfinished usage does not establish a complete total. Legacy checkpoints with folded usage remain unknown rather than inventing historical counts. Counts are provider observations, not invoice amounts; pricing can depend on provider, cache lifetime, and service tier.
+
 ## Compact a long session
 
 Run `/compact [custom instructions]` to summarize an active persisted session. It uses the active provider/model unless both `agent.compaction.provider` and `agent.compaction.model` are nonblank. A partial or blank override, missing session, disabled persistence, auth/config failure, or oversized request fails without creating a checkpoint.

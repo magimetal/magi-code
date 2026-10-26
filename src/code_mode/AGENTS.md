@@ -11,7 +11,7 @@ Synchronous JavaScript sandbox, internal tool catalog, resource accounting and h
 | --- | --- |
 | Provider definition and protected-output evidence | `../code_mode.rs` |
 | Direct/internal tool catalog | `catalog.rs` |
-| QuickJS execution and synchronous `call`/`callAll` SDK | `engine.rs` |
+| QuickJS execution and synchronous SDK | `engine.rs`; captured bridge and bounded `readMany`: `engine/sdk.js` |
 | Allocator/native memory/JSON conversion | `engine/{allocator,memory,conversion}.rs` |
 | Limits and budget snapshots | `limits.rs`; settings: `../config/settings/tools.rs` |
 | Live/interrupted execution evidence | `audit.rs` |
@@ -21,6 +21,7 @@ Synchronous JavaScript sandbox, internal tool catalog, resource accounting and h
 ## Local contracts
 
 - QuickJS uses one joined scoped worker and zero-capacity request/response channels. Host tools run through the guarded lifecycle. `callAll` records all entries before dispatch, groups consecutive eligible calls on the shared four-worker inspection path, and commits in order on the caller. Other entries are sequential barriers; configured hooks disable concurrency. Never detach tool execution.
+- `readMany` uses one guarded `callAll`, at most 32 groups of eight paths. Preserve ordered per-file failures/omissions and source-vs-selection completeness; never bypass normal read or execution budgets.
 - Scripts are synchronous function bodies, not promises. Filesystem/process/network/environment access comes only through permitted host tools. Capture native bridge/serialization helpers before scripts can replace globals.
 - Internal availability comes from `ToolRuntime::for_code_mode`, not direct catalog. Preserve MCP aliases/schemas; recursive `code_mode` and `magi_control` remain unavailable internally.
 - Registered client tools remain visible in compact direct catalogs; MCP compact visibility is unchanged. Both surfaces enforce saved client fingerprint ceilings, including nested runtime clones.

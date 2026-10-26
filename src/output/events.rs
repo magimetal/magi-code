@@ -20,6 +20,8 @@ pub(crate) struct NormalizedUsageSnapshot {
     pub(crate) effective_input: u64,
     pub(crate) output: u64,
     pub(crate) cache_read: u64,
+    /// None means the provider did not report cache writes, including older records.
+    pub(crate) cache_write: Option<u64>,
     pub(crate) cache_known: bool,
 }
 

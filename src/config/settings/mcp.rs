@@ -179,6 +179,11 @@ fn expand_environment(
 }
 
 pub(super) fn load_mcp_servers(paths: &McPaths, settings: &mut Settings) -> anyhow::Result<()> {
+    if crate::config::mcp_disabled() {
+        settings.mcp_servers.clear();
+        settings.mcp_snapshots.clear();
+        return Ok(());
+    }
     // Approvals are deliberately read from the global file, not merged project settings.
     // A checked-in project settings.json must not approve execution on its own.
     let global: Settings =

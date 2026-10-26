@@ -6,6 +6,20 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add synchronous Code Mode `tools.readMany({paths, intent})` for up to 256 known paths or selectors, using guarded groups of eight with ordered per-file failures, omissions and coverage flags.
+- Add launch-only `MC_FORCE_STANDARD_SPEED`, `MC_DISABLE_SKILLS`, `MC_DISABLE_MCP` and `MC_DISABLE_SUBAGENTS` overrides, with local-agent status confirmation and no changes to saved settings or credentials.
+
+### Fixed
+
+- Preserve nullable cache-write counts through provider usage snapshots, child-run totals, durable session records and compaction checkpoints. Missing counts and legacy history remain unknown instead of becoming zero.
+- Include bounded tagged context in rejected hash edits and authorize only fully displayed lines for a new edit decision. Omitted or oversized lines still require a read.
+
+### Documentation
+
+- Document bulk-read limits and coverage, launch restrictions, local-agent status fields, cache-write accounting and rejected-edit recovery. Refresh generated site pages and subsystem guides.
+
 ## [0.103.0] - 2026-10-25
 
 ### Added

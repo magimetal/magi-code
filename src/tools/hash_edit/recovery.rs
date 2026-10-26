@@ -1,7 +1,7 @@
 use super::{
     apply::apply_edits,
     block::resolve_block_edits,
-    format::{compute_file_hash, format_numbered_lines},
+    format::{compute_file_hash, format_hashline_header},
     model::{Anchor, ApplyResult, Cursor, Edit, ParseWarning},
     snapshots::HashlineSnapshotStore,
     tokenizer::split_hashline_lines,
@@ -55,9 +55,13 @@ impl RecoveryError {
         if let Some(stale) = self.stale.as_mut() {
             let old = stale.path.display().to_string();
             let display = path.display().to_string();
-            stale.message = stale.message.replacen(&old, &display, 1);
+            // Keep retry context below the final output cap even for an unusually
+            // long authored path; the canonical path remains in that case.
+            if display.len() <= 16 * 1024 {
+                stale.message = stale.message.replacen(&old, &display, 1);
+                self.message = self.message.replacen(&old, &display, 1);
+            }
             stale.path = path.to_path_buf();
-            self.message = self.message.replacen(&old, &display, 1);
         }
         self
     }
@@ -123,7 +127,15 @@ pub(crate) fn apply_with_staleness_recovery(
         .find_by_hash(path, expected_hash)
         .cloned()
         .ok_or_else(|| {
-            mismatch_message(path, expected_hash, &live_hash, current_text, false, edits)
+            mismatch_message(
+                store,
+                path,
+                expected_hash,
+                &live_hash,
+                current_text,
+                false,
+                edits,
+            )
         })?;
     enforce_seen_line_guard_for_snapshot(
         store,
@@ -170,6 +182,7 @@ pub(crate) fn apply_with_staleness_recovery(
     }
 
     Err(mismatch_message(
+        store,
         path,
         expected_hash,
         &live_hash,
@@ -234,10 +247,18 @@ fn enforce_seen_line_guard(
     edits: &[Edit],
 ) -> Result<(), String> {
     let Some(snapshot) = store.by_content(path, current_text).cloned() else {
-        return Err(format!(
+        let mut message = format!(
             "Edit rejected for {}: hash #{hash} is current but was not recorded by read in this session.",
             path.display()
-        ));
+        );
+        append_retry_context(
+            store,
+            path,
+            current_text,
+            &collect_anchor_lines(edits),
+            &mut message,
+        );
+        return Err(message);
     };
     enforce_seen_line_guard_for_snapshot(
         store,
@@ -269,40 +290,14 @@ fn enforce_seen_line_guard_for_snapshot(
         return Ok(());
     }
 
-    let mut revealed = missing.iter().copied().collect::<Vec<_>>();
-    revealed.sort_unstable();
-    let complete = revealed.len() <= 40;
-    let reveal_lines = revealed.iter().copied().take(40).collect::<Vec<_>>();
-    if complete {
-        store.record_seen_lines(path, hash, reveal_lines.iter().copied());
-    }
-    let lines = split_hashline_lines(snapshot_text);
-    let rows = reveal_lines
-        .iter()
-        .filter_map(|line| {
-            lines
-                .get(line.saturating_sub(1))
-                .map(|text| (*line, text.clone()))
-        })
-        .collect::<Vec<_>>();
+    let mut missing = missing.into_iter().collect::<Vec<_>>();
+    missing.sort_unstable();
     let mut message = format!(
-        "Edit rejected for {}: anchor line(s) were not displayed by read under #{hash}: {}.",
+        "Edit rejected for {}: {} anchor line(s) were not displayed under #{hash}.",
         path.display(),
-        revealed
-            .iter()
-            .map(usize::to_string)
-            .collect::<Vec<_>>()
-            .join(", ")
+        missing.len(),
     );
-    if !rows.is_empty() {
-        message.push_str("\nVisible lines for retry:\n");
-        message.push_str(&format_numbered_lines(&rows).join("\n"));
-    }
-    if !complete {
-        message.push_str(
-            "\nOnly first 40 unseen anchors were revealed; re-read target range before retrying.",
-        );
-    }
+    append_retry_context(store, path, snapshot_text, &missing, &mut message);
     Err(message)
 }
 
@@ -591,6 +586,7 @@ fn find_first_changed_line(a: &str, b: &str) -> Option<usize> {
 }
 
 fn mismatch_message(
+    store: &mut HashlineSnapshotStore,
     path: &Path,
     expected_hash: &str,
     actual_hash: &str,
@@ -609,26 +605,13 @@ fn mismatch_message(
             path.display()
         )
     };
-    let anchor_lines = collect_anchor_lines(edits);
-    if !anchor_lines.is_empty() {
-        let lines = split_hashline_lines(current_text);
-        let mut rows = Vec::new();
-        for line in anchor_lines.into_iter().collect::<HashSet<_>>() {
-            let start = line.saturating_sub(2).max(1);
-            let end = (line + 2).min(lines.len());
-            for row in start..=end {
-                if let Some(text) = lines.get(row - 1) {
-                    rows.push((row, text.clone()));
-                }
-            }
-        }
-        rows.sort_by_key(|(line, _)| *line);
-        rows.dedup_by_key(|(line, _)| *line);
-        if !rows.is_empty() {
-            out.push_str("\n\nCurrent context:\n");
-            out.push_str(&format_numbered_lines(&rows).join("\n"));
-        }
-    }
+    append_retry_context(
+        store,
+        path,
+        current_text,
+        &collect_anchor_lines(edits),
+        &mut out,
+    );
     RecoveryError {
         stale: (expected_hash != actual_hash).then(|| StaleTagError {
             path: path.to_path_buf(),
@@ -637,6 +620,61 @@ fn mismatch_message(
             message: out.clone(),
         }),
         message: out,
+    }
+}
+
+/// Keep complete numbered rows well below the outer 64 KiB output cap. Never
+/// authorize a long line that was omitted to fit the diagnostic byte budget.
+fn append_retry_context(
+    store: &mut HashlineSnapshotStore,
+    path: &Path,
+    text: &str,
+    anchors: &[usize],
+    message: &mut String,
+) {
+    const MAX_ROWS: usize = 40;
+    const MAX_BYTES: usize = 16 * 1024;
+    let hash = compute_file_hash(text);
+    let header = format!(
+        "\nReview context before submitting a new edit; re-read any omitted ranges.\n{}",
+        format_hashline_header(&path.to_string_lossy(), &hash),
+    );
+    if message.len() + header.len() + 128 > MAX_BYTES {
+        return;
+    }
+    message.push_str(&header);
+    let lines = split_hashline_lines(text);
+    let mut candidates = std::collections::BTreeSet::new();
+    for &anchor in anchors {
+        for line in anchor.saturating_sub(2).max(1)..=anchor.saturating_add(2).min(lines.len()) {
+            candidates.insert(line);
+        }
+    }
+    let mut shown = Vec::new();
+    for line in &candidates {
+        if shown.len() == MAX_ROWS {
+            break;
+        }
+        let prefix = format!("\n{line}:");
+        let text = &lines[line - 1];
+        if message.len() + prefix.len() + text.len() + 128 > MAX_BYTES {
+            continue;
+        }
+        message.push_str(&prefix);
+        message.push_str(text);
+        shown.push(*line);
+    }
+    if shown.len() < candidates.len() {
+        message.push_str(
+            "\n[context limited to 40 complete rows / 16 KiB; omitted lines are not authorized]",
+        );
+    }
+    if !shown.is_empty() {
+        if store.by_content(path, text).is_some() {
+            store.record_seen_lines(path, &hash, shown);
+        } else {
+            store.record(path, text, shown);
+        }
     }
 }
 

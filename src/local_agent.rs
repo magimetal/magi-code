@@ -355,6 +355,12 @@ impl Connection {
             "provider": self.selection.as_ref().and_then(|selection| safe_name(&selection.provider)),
             "model": self.selection.as_ref().and_then(|selection| safe_name(&selection.model)),
             "selection": self.selection_details,
+            "standard_speed_forced": crate::providers::standard_speed_forced(),
+            "capability_restrictions": {
+                "skills_disabled": crate::config::skills_disabled(),
+                "mcp_disabled": crate::config::mcp_disabled(),
+                "subagents_disabled": crate::config::subagents_disabled(),
+            },
             "context_id": self.context_id, "session_id": self.session_id, "run_id": self.turn_worker.as_ref().map(|w| &w.run_id),
         })
     }

@@ -30,7 +30,7 @@ pub(crate) use fast::{
     FastObservation, FastObservationOrder, FastOutcome, FastRequestState, FastWarningKey,
     FastWorkload, canonical_fast_observation_key, canonical_fast_warning_key,
     compare_fast_observation_order, fast_observation_warning, fast_outcome,
-    resolve_fast_capability, speed_command_status,
+    resolve_fast_capability, speed_command_status, standard_speed_forced,
 };
 pub(crate) use openai::{
     CODEX_MODEL_CATALOG_CLIENT_VERSION, ModelCatalogRequestFailure, codex_account_id_for,

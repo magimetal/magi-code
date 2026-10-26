@@ -168,13 +168,14 @@ impl From<anyhow::Error> for ProviderStreamFailure {
 fn normalized_usage(
     provider_id: &str,
     usage: &Usage,
-    cache_known: bool,
+    presence: crate::providers::UsagePresence,
 ) -> crate::output::NormalizedUsageSnapshot {
     crate::output::NormalizedUsageSnapshot {
         effective_input: normalized_input_tokens(provider_id, usage),
         output: usage.output,
         cache_read: usage.cache_read,
-        cache_known,
+        cache_write: presence.cache_write.then_some(usage.cache_write),
+        cache_known: coverage_known(provider_id, presence),
     }
 }
 
@@ -342,7 +343,7 @@ impl CompactionUsage {
             }
             if presence.input {
                 sink.output_event(OutputEvent::UsageSnapshot {
-                    usage: normalized_usage(provider, usage, coverage_known(provider, *presence)),
+                    usage: normalized_usage(provider, usage, *presence),
                     request_sequence: sequence,
                     final_usage: matches!(event, ProviderEvent::Done) && presence.output,
                 })?;
@@ -388,11 +389,7 @@ fn emit_usage_observation(
             request_sequence,
         })?;
         sink.output_event(OutputEvent::UsageSnapshot {
-            usage: normalized_usage(
-                provider_id,
-                &merged.0,
-                coverage_known(provider_id, merged.1),
-            ),
+            usage: normalized_usage(provider_id, &merged.0, merged.1),
             request_sequence,
             final_usage: false,
         })?;
@@ -626,7 +623,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                                     usage: normalized_usage(
                                         collector.provider_id,
                                         &usage,
-                                        coverage_known(collector.provider_id, presence),
+                                        presence,
                                     ),
                                     request_sequence: collector.request_sequence,
                                     final_usage: presence.output,

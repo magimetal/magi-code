@@ -325,26 +325,13 @@ fn run_javascript(
                 ),
             )?;
             ctx.globals().set("__bridge", bridge)?;
-            // Capture native JSON.stringify before user code can replace it. The bridge is
-            // removed from globals; the SDK itself has no mutable host configuration.
-            ctx.eval::<(), _>(
-                r#"
-            (() => {
-                const nativeBridge = globalThis.__bridge;
-                const stringify = JSON.stringify, parse = JSON.parse;
-                const bridge = (...args) => parse(nativeBridge(...args));
-                delete globalThis.__bridge;
-                Object.defineProperty(globalThis, 'tools', {value: Object.freeze({
-                    list: () => bridge('list', '', '{}'),
-                    search: query => bridge('search', String(query), '{}'),
-                    describe: name => bridge('describe', String(name), '{}'),
-                    budget: () => bridge('budget', '', '{}'),
-                    call: (name, args) => bridge('call', String(name), stringify(args)),
-                    callAll: calls => bridge('call_all', '', stringify(calls))
-                }), writable: false, configurable: false});
-            })();
-        "#,
-            )?;
+            // Capture native helpers before user code can replace globals.
+            ctx.eval::<(), _>(format!(
+                "({})({}, {})",
+                include_str!("engine/sdk.js"),
+                crate::tools::FILE_READ_MAX_FILES,
+                super::limits::MAX_CALL_ALL_ENTRIES,
+            ))?;
             let value: JsValue =
                 ctx.eval(format!("(function() {{ 'use strict';\n{source}\n}})()"))?;
             if value.is_promise() {

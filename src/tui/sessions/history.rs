@@ -210,6 +210,7 @@ pub(crate) fn hydrate_session_history(
                                 effective_input: tokens("input"),
                                 output: tokens("output"),
                                 cache_read: tokens("cache_read"),
+                                cache_write: None,
                                 cache_known: false,
                             },
                             request_sequence: 0,

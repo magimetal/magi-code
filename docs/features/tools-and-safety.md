@@ -145,8 +145,9 @@ Use `paths` for known local files or skills:
 - Local file reads default to hashline output: `[path#TAG]` header plus 1-indexed `LINE:TEXT` rows.
 - `:raw` bypasses hashline formatting for plain text (`path:raw`, `path:raw:20-40`); explicit line ranges allow bounded excerpts of larger files, without bypassing output caps or path/skill protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
-- For `hash_edit`, use only the latest non-raw read's tag and displayed line anchors. Re-read before another anchored edit, and after an error or unexpected result. A successful edit response does not replace that read.
+- For `hash_edit`, use only the latest non-raw read's tag and displayed line anchors. Re-read before another anchored edit, and after an error or unexpected result, unless the rejection supplies sufficient tagged context below. A successful edit response does not replace that read.
 - Aggregate-clipped reads authorize only fully returned anchor lines; omitted files and partially returned lines do not gain edit authorization.
+- Unseen-anchor and stale-tag rejections provide tagged context around requested anchors (up to two surrounding lines per side, 40 complete rows and 16 KiB total). Only displayed complete rows gain anchor authorization; oversized rows and omitted ranges require another read. Review the supplied snapshot and submit a new edit decision. Rejection never automatically reapplies the patch; existing exact stale-edit recovery remains unchanged.
 
 
 Missing `read`, `list_files`, `grep`, and `find` paths remain failures but may suggest up to three existing permitted paths. Suggestions compare the next missing component case-insensitively, then by edit distance up to two, scanning at most 1,000 entries in the deepest existing ancestor (up to 32 ancestor steps and a cooperative 100 ms deadline). Symlink targets outside the allowed root are never suggested. Suggestions do not execute a different path.

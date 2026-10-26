@@ -62,6 +62,19 @@ pub(crate) use settings::{
 };
 pub(crate) use settings::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
 
+/// Launch-only capability ceilings; presence disables without changing saved settings.
+pub(crate) fn skills_disabled() -> bool {
+    env::var_os("MC_DISABLE_SKILLS").is_some()
+}
+
+pub(crate) fn mcp_disabled() -> bool {
+    env::var_os("MC_DISABLE_MCP").is_some()
+}
+
+pub(crate) fn subagents_disabled() -> bool {
+    env::var_os("MC_DISABLE_SUBAGENTS").is_some()
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum ColorChoice {
     #[default]

@@ -8,6 +8,9 @@ impl super::state::MissionControlState {
     pub(crate) fn session_usage_totals(&self) -> NormalizedUsageSnapshot {
         let mut usage = self.session_usage.totals();
         usage.cache_known &= self.session_usage_is_complete();
+        if !self.session_usage_is_complete() {
+            usage.cache_write = None;
+        }
         usage
     }
 
