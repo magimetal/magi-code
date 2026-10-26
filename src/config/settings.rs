@@ -23,13 +23,12 @@ pub(crate) use core::{
     FastSettings, HumanizeProtectionSettings, PromptInjectionFailurePolicy,
     PromptInjectionProtectionSettings, Settings, SkillSuggestionSettings, TextVerbosity,
 };
-pub(crate) use core::{DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope};
+pub(crate) use core::{SettingsListKind, SettingsScope};
 pub(crate) use editor::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
 pub(crate) use mcp::{McpApprovalIdentity, McpApprovalSnapshot};
 pub(crate) use services::DEFAULT_MCP_TIMEOUT_SECONDS;
 pub(crate) use services::{
-    LspServerConfig, LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
-    McpServersSettings, McpStdioServerConfig,
+    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
 };
 pub(crate) use tools::{
     AstGrepToolSettings, BashToolSettings, CodeModeToolSettings, FindToolSettings,

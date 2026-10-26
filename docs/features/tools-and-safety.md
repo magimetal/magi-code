@@ -120,7 +120,7 @@ Use one operation per call. Omit unused fields or set them to null:
 
 Mission Control shows pending and completed tool activity with safe status, metadata, and bounded output. Pending `write`/`hash_edit` entries do not include file contents or replacement payloads. `web` shows query/result/truncation metadata and redacts credential-shaped text. `read` shows requested paths. Subagent summaries omit raw child output. Shared summaries live in `src/output/tool_summary.rs`.
 
-When opt-in LSP edit injection has fresh diagnostics, they are appended to the successful `write`/`hash_edit` tool result. Mission Control may show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff. Both are display-only, not provider tool results or JSONL session data.
+Mission Control may show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff. Both are display-only, not provider tool results or JSONL session data.
 
 `subagents` displays a bounded aggregate summary rather than raw child output.
 
@@ -232,13 +232,10 @@ Rules:
 - Image bytes go only to the explicitly configured vision model; there is no active-chat-model fallback.
 - `capabilities.tools.view_image.max_image_bytes` defaults to 5 MiB and is configurable from 1 byte through 20 MiB. Returned text is capped at 64 KiB.
 
-
-Optional [LSP diagnostics](lsp-diagnostics.md) append fresh language-server feedback after edits. Missing or slow servers do not change edit success. Run the project's own checks too.
-
 ## Safety boundaries
 
 - Tool calls and effects are represented in the session transcript.
-- Relative paths resolve from the active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior. LSP edit-diagnostic injection remains workspace-bound because it has no caller path argument.
+- Relative paths resolve from the active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior.
 - `bash` / `shell` allows shell expansion by default. Set `capabilities.tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
 - `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
@@ -253,4 +250,3 @@ Optional [LSP diagnostics](lsp-diagnostics.md) append fresh language-server feed
 - [Offline tool-output measurement](tool-output-measurement.md)
 - [Tool-call bash hooks](tool-call-hooks.md)
 - [Parallel subagents](parallel-subagents.md)
-- [LSP diagnostics](lsp-diagnostics.md)

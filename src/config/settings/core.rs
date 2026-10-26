@@ -10,7 +10,7 @@ use super::{
     },
     helpers::is_false,
     providers::{ProviderStreamSettings, SelectedModelSettings},
-    services::{LspSettings, McpServersSettings},
+    services::McpServersSettings,
     tools::ToolSettings,
 };
 
@@ -121,26 +121,6 @@ pub enum AnthropicCacheTtl {
 
 pub(super) fn default_anthropic_cache_ttl() -> Option<AnthropicCacheTtl> {
     Some(AnthropicCacheTtl::default())
-}
-
-pub const DEFAULT_SESSION_RETENTION_DAYS: u64 = 30;
-
-fn default_session_retention_days() -> u64 {
-    DEFAULT_SESSION_RETENTION_DAYS
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct SessionSettings {
-    #[serde(default = "default_session_retention_days")]
-    pub retention_days: u64,
-}
-
-impl Default for SessionSettings {
-    fn default() -> Self {
-        Self {
-            retention_days: DEFAULT_SESSION_RETENTION_DAYS,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -507,7 +487,6 @@ pub struct Settings {
     /// Global-only approvals keyed by canonical .mcp.json source path, then server name.
     pub mcp_approvals: BTreeMap<String, BTreeMap<String, super::mcp::McpApproval>>,
     pub mcp_snapshots: BTreeMap<String, super::mcp::McpApprovalSnapshot>,
-    pub lsp: LspSettings,
     pub integrations: IntegrationsSettings,
     pub tui: TuiSettings,
     pub provider_stream: ProviderStreamSettings,
@@ -542,7 +521,6 @@ impl Default for Settings {
             mcp_servers: BTreeMap::new(),
             mcp_approvals: BTreeMap::new(),
             mcp_snapshots: BTreeMap::new(),
-            lsp: LspSettings::default(),
             integrations: IntegrationsSettings::default(),
             tui: TuiSettings::default(),
             provider_stream: ProviderStreamSettings::default(),

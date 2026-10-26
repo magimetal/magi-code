@@ -138,5 +138,3 @@ Disabled definitions undergo structural parsing, but missing environment variabl
 ## Available tools
 
 See the [built-in tool inventory](tools-and-safety.md) for file tools, shell commands, search, image inspection, `subagents`, `code_mode`, and `magi_control`. Approved MCP servers can add tools.
-
-Optional LSP diagnostics accompany successful edits. See [Tools and safety](tools-and-safety.md) and [LSP diagnostics](lsp-diagnostics.md).

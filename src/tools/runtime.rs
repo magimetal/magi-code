@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod profiling_support;
 use crate::{
-    lsp::LspManager,
     output::ToolDispatchContext,
     skills::SkillDiscovery,
     tools::{
@@ -42,7 +41,6 @@ pub struct ToolRuntime {
     mcp: Option<Arc<Mutex<crate::mcp::manager::McpManager>>>,
     // Frozen for this run, including child/Code Mode clones. Other turns may refresh the manager.
     mcp_definitions: Arc<Vec<(crate::mcp::QualifiedMcpToolName, crate::mcp::Tool)>>,
-    lsp_manager: Option<Arc<LspManager>>,
     disabled_tools: Arc<Mutex<HashSet<String>>>,
     restricted_tools: HashSet<String>,
     inspection: bool,
@@ -114,7 +112,6 @@ impl std::fmt::Debug for ToolRuntime {
             .field("skills_count", &self.skills.len())
             .field("has_subagents", &self.subagents.is_some())
             .field("has_mcp", &self.mcp.is_some())
-            .field("has_lsp", &self.lsp_manager.is_some())
             .field("disabled_tools", &self.disabled_tool_names().ok())
             .finish_non_exhaustive()
     }
@@ -167,7 +164,6 @@ impl ToolRuntime {
             } else {
                 HashSet::new()
             },
-            lsp_manager: None,
             inspection: false,
             task_scope: None,
             client_tools: None,
@@ -185,7 +181,6 @@ impl ToolRuntime {
     ) -> anyhow::Result<Self> {
         let mcp_servers = settings.mcp_servers.clone();
         let custom_providers = settings.custom_providers.clone();
-        let lsp_settings = settings.lsp.clone();
         let shared_text_verbosity = settings.openai_responses.text_verbosity;
         let codex_text_verbosity = settings
             .text_verbosity_for(crate::provider_ids::OPENAI_CODEX_PROVIDER)
@@ -219,12 +214,6 @@ impl ToolRuntime {
         }
         runtime.view_image.text_verbosity = shared_text_verbosity;
         runtime.view_image.codex_text_verbosity = codex_text_verbosity;
-        if lsp_settings.enabled {
-            runtime.lsp_manager = Some(Arc::new(LspManager::new(
-                lsp_settings,
-                runtime.cwd_canonical.clone(),
-            )));
-        }
         if let Some(mcp) = mcp {
             runtime.mcp = Some(mcp);
         } else if !mcp_servers.is_empty() {
@@ -433,11 +422,6 @@ impl ToolRuntime {
         depth: usize,
     ) -> anyhow::Result<Self> {
         let cwd_canonical = cwd.canonicalize()?;
-        let lsp_manager = if cwd_canonical == self.cwd_canonical {
-            self.lsp_manager.clone()
-        } else {
-            None
-        };
         Ok(Self {
             settings: self.settings.clone(),
             cwd: cwd_canonical.clone(),
@@ -465,7 +449,6 @@ impl ToolRuntime {
             mcp_definitions: Arc::clone(&self.mcp_definitions),
             disabled_tools: Arc::clone(&self.disabled_tools),
             restricted_tools: self.restricted_tools.clone(),
-            lsp_manager,
             inspection: self.inspection,
             task_scope: None,
             client_tools: self.client_tools.clone(),
@@ -519,10 +502,6 @@ impl ToolRuntime {
 
     pub(crate) fn cwd_canonical(&self) -> &Path {
         &self.cwd_canonical
-    }
-
-    pub(crate) fn lsp_manager(&self) -> Option<&LspManager> {
-        self.lsp_manager.as_deref()
     }
 
     pub(crate) fn dynamic_tool_output_schemas(&self) -> std::collections::HashMap<String, Value> {

@@ -33,10 +33,9 @@ pub(crate) use settings::{
     CompactionSettings, CompactionTimingSettings, CompletionVerificationFailurePolicy,
     CompletionVerificationSettings, FastSettings, FindToolSettings, GrepToolSettings,
     HashEditToolSettings, HerdrSettings, HumanizeProtectionSettings, ListFilesToolSettings,
-    LspServerConfig, LspSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
-    McpServersSettings, McpStdioServerConfig, PromptInjectionFailurePolicy,
-    PromptInjectionProtectionSettings, ReadToolSettings, Settings, SideAgentSettings,
-    SkillSuggestionSettings, TextVerbosity, ToolSettings, ViewImageToolSettings,
+    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
+    PromptInjectionFailurePolicy, PromptInjectionProtectionSettings, ReadToolSettings, Settings,
+    SideAgentSettings, SkillSuggestionSettings, TextVerbosity, ToolSettings, ViewImageToolSettings,
     ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
@@ -44,9 +43,7 @@ pub(crate) use settings::{
     CompactionConfig, SessionTitleConfig, clamp_subagent_max_depth, validate_mcp_http_url_field,
     validate_mcp_server_name, validate_view_image_identifier, validate_view_image_max_image_bytes,
 };
-pub(crate) use settings::{
-    DEFAULT_MCP_TIMEOUT_SECONDS, DEFAULT_SESSION_RETENTION_DAYS, SettingsListKind, SettingsScope,
-};
+pub(crate) use settings::{DEFAULT_MCP_TIMEOUT_SECONDS, SettingsListKind, SettingsScope};
 pub(crate) use settings::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 pub(crate) use settings::{McpApprovalIdentity, McpApprovalSnapshot};
 pub(crate) use settings::{

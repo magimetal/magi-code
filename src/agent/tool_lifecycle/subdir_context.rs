@@ -1,3 +1,5 @@
+use crate::tools::dispatch::TouchedPath;
+
 use super::*;
 
 fn record_subdir_instruction_load(

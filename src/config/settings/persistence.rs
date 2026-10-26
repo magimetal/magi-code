@@ -14,69 +14,52 @@ use crate::config::{
 };
 
 use super::{
-    core::{AppearanceSettings, SessionSettings, Settings, SettingsListKind, SettingsScope},
+    core::{AppearanceSettings, Settings, SettingsListKind, SettingsScope},
     json::{remove_path, set_path, value_at_path},
     validation::validate_settings,
-    wire::{SettingsDocument, canonical_settings_value, session_settings_from_value},
+    wire::{SettingsDocument, canonical_settings_value},
 };
 
 fn ensure_settings_schema_files_and_load(
     paths: &McPaths,
-) -> anyhow::Result<Option<(serde_json::Value, SettingsDocument, SessionSettings)>> {
+) -> anyhow::Result<Option<(serde_json::Value, SettingsDocument)>> {
     let schema = serde_json::to_string_pretty(&schemars::schema_for!(Settings))?;
     ensure_settings_schema_files_storage(paths, schema.as_bytes(), |raw| {
-        parse_settings_document_with_session_settings(raw.clone())
-    })
-    .map(|loaded| {
-        loaded.map(|(raw, (document, session_settings))| (raw, document, session_settings))
+        parse_settings_document(raw.clone())
     })
 }
 
 pub(crate) fn load_startup_config_with_settings(
     paths: McPaths,
     cli: CliConfigOverrides,
-) -> anyhow::Result<(
-    EffectiveConfig,
-    Settings,
-    AppearanceSettings,
-    SessionSettings,
-)> {
+) -> anyhow::Result<(EffectiveConfig, Settings, AppearanceSettings)> {
     let prepared = ensure_settings_schema_files_and_load(&paths)?;
     let local_path = paths
         .local_settings_file
         .as_ref()
         .filter(|path| path.exists())
         .unwrap_or(&paths.project_settings_file);
-    let (mut document, session_settings) = match prepared {
-        Some((_global_raw, document, session_settings)) if !local_path.exists() => {
-            (document, session_settings)
-        }
-        Some((global_raw, _, _)) => {
+    let mut document = match prepared {
+        Some((_global_raw, document)) if !local_path.exists() => document,
+        Some((global_raw, _)) => {
             let raw = merge_local_settings_json(&paths, global_raw)?;
-            let (document, session_settings) = parse_settings_document_with_session_settings(raw)?;
-            (document, session_settings)
+            parse_settings_document(raw)?
         }
         None => {
             // Do not let a local override repair or hide an invalid global file.
             let global_raw = read_settings_json_or_empty(&paths.settings_file)?;
-            let (document, session_settings) =
-                parse_settings_document_with_session_settings(global_raw.clone())?;
+            let document = parse_settings_document(global_raw.clone())?;
             if local_path.exists() {
                 let raw = merge_local_settings_json(&paths, global_raw)?;
-                parse_settings_document_with_session_settings(raw)?
+                parse_settings_document(raw)?
             } else {
-                (document, session_settings)
+                document
             }
         }
     };
     super::mcp::load_mcp_servers(&paths, &mut document.settings)?;
     let config = EffectiveConfig::from_loaded_settings(paths, cli, document.settings.clone())?;
-    Ok((
-        config,
-        document.settings,
-        document.appearance,
-        session_settings,
-    ))
+    Ok((config, document.settings, document.appearance))
 }
 
 pub(crate) fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
@@ -84,25 +67,16 @@ pub(crate) fn read_settings(paths: &McPaths) -> anyhow::Result<Settings> {
 }
 
 pub(crate) fn read_settings_document(paths: &McPaths) -> anyhow::Result<SettingsDocument> {
-    read_settings_document_with_session_settings(paths).map(|(document, _)| document)
-}
-
-pub(super) fn read_settings_document_with_session_settings(
-    paths: &McPaths,
-) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
     let raw = read_merged_settings_json(paths)?;
-    let (mut document, session_settings) = parse_settings_document_with_session_settings(raw)?;
+    let mut document = parse_settings_document(raw)?;
     super::mcp::load_mcp_servers(paths, &mut document.settings)?;
-    Ok((document, session_settings))
+    Ok(document)
 }
 
-pub(super) fn parse_settings_document_with_session_settings(
-    raw: serde_json::Value,
-) -> anyhow::Result<(SettingsDocument, SessionSettings)> {
-    let session_settings = session_settings_from_value(&raw)?;
+pub(super) fn parse_settings_document(raw: serde_json::Value) -> anyhow::Result<SettingsDocument> {
     let document = SettingsDocument::from_value(&raw)?;
     validate_settings(&document.settings)?;
-    Ok((document, session_settings))
+    Ok(document)
 }
 
 pub(crate) fn update_settings_preserving_unknown_top_level_fields(
@@ -327,7 +301,6 @@ fn is_dynamic_map(path: &[&str]) -> bool {
         ["providers", "custom"]
             | ["capabilities", "mcp_approvals"]
             | ["capabilities", "mcp_approvals", _]
-            | ["capabilities", "lsp", "servers"]
             | ["agent", "context", "model_overrides"]
     )
 }

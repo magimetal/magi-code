@@ -2,65 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use super::helpers::default_true;
-
 pub type McpServersSettings = BTreeMap<String, McpServerConfig>;
-pub type LspServersSettings = BTreeMap<String, LspServerConfig>;
-
-pub const DEFAULT_LSP_DIAGNOSTICS_WAIT_MS: u64 = 2_000;
-pub const DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES: u64 = 10;
-pub const MAX_LSP_DIAGNOSTICS_WAIT_MS: u64 = 30_000;
-pub const MAX_LSP_IDLE_SHUTDOWN_MINUTES: u64 = 240;
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct LspSettings {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_true")]
-    pub inject_diagnostics_on_edit: bool,
-    #[serde(default = "default_lsp_diagnostics_wait_ms")]
-    pub diagnostics_wait_ms: u64,
-    #[serde(default = "default_lsp_idle_shutdown_minutes")]
-    pub idle_shutdown_minutes: u64,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub servers: LspServersSettings,
-}
-
-impl Default for LspSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            inject_diagnostics_on_edit: true,
-            diagnostics_wait_ms: default_lsp_diagnostics_wait_ms(),
-            idle_shutdown_minutes: default_lsp_idle_shutdown_minutes(),
-            servers: BTreeMap::new(),
-        }
-    }
-}
-
-impl LspSettings {
-    pub(crate) fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-pub struct LspServerConfig {
-    pub command: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub args: Vec<String>,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-pub(crate) fn default_lsp_diagnostics_wait_ms() -> u64 {
-    DEFAULT_LSP_DIAGNOSTICS_WAIT_MS
-}
-
-pub(crate) fn default_lsp_idle_shutdown_minutes() -> u64 {
-    DEFAULT_LSP_IDLE_SHUTDOWN_MINUTES
-}
-
 pub const DEFAULT_MCP_TIMEOUT_SECONDS: u64 = 30;
 pub const MAX_MCP_TIMEOUT_SECONDS: u64 = 300;
 

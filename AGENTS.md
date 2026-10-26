@@ -15,7 +15,7 @@ Paths below are relative to repository root. Child guides own subsystem-specific
 
 | Task | Guide and owners |
 | --- | --- |
-| Runtime ownership, CLI, hooks, instructions, LSP, shell | [Source guide](src/AGENTS.md); `src/lib.rs` |
+| Runtime ownership, CLI, hooks, instructions, shell | [Source guide](src/AGENTS.md); `src/lib.rs` |
 | Shared startup and local-agent lifecycle | [Local agent](src/local_agent/AGENTS.md); `src/runtime_context.rs`, `src/local_agent.rs` |
 | Agent turns, tools and continuation | [Agent](src/agent/AGENTS.md) |
 | Provider requests, transport, authentication and streams | [Providers](src/providers/AGENTS.md); credentials: `src/auth.rs`, `src/auth/` |

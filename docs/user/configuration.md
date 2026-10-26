@@ -23,7 +23,7 @@ Knowledge → Skill Directories includes **Refresh Skills** to rescan saved dire
 
 Project values override matching global values. Use global settings for preferences and project settings for repository-specific behavior.
 
-Fast mode, appearance, panel layout, and MCP approvals are global-only. Arrays replace inherited lists rather than adding to them. Code Mode, MCP, LSP, and Bash file-tracking changes require a restart; most other settings saved through Mission Control apply to future actions.
+Fast mode, appearance, panel layout, and MCP approvals are global-only. Arrays replace inherited lists rather than adding to them. Code Mode, MCP, and Bash file-tracking changes require a restart; most other settings saved through Mission Control apply to future actions.
 
 ## Edit JSON directly
 

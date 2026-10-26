@@ -302,17 +302,6 @@ impl CheckpointStore {
         self.prune_unreferenced_blobs_locked()
     }
 
-    pub(crate) fn prune_unreferenced_blobs(&self) -> anyhow::Result<()> {
-        if !self.validate_deletion_directories()? {
-            return Ok(());
-        }
-        let _mutation_lock = self.lock_mutations()?;
-        if !self.validate_deletion_directories()? {
-            return Ok(());
-        }
-        self.prune_unreferenced_blobs_locked()
-    }
-
     fn validate_deletion_directories(&self) -> anyhow::Result<bool> {
         if !validate_owned_directory(&self.root)? {
             return Ok(false);

@@ -14,8 +14,6 @@ use std::{
 pub(crate) enum SubprocessEnvProfile {
     /// Hook and other sanitized shell execution: shell locale and identity variables.
     Shell,
-    /// LSP servers intentionally receive PATH only.
-    Lsp,
     /// MCP stdio servers receive PATH and the portable baseline before configured values.
     McpStdio,
 }
@@ -63,11 +61,6 @@ impl SubprocessEnvProfile {
                 exact: SHELL_VARIABLES,
                 locale: LOCALE_VARIABLES,
                 include_windows_startup: true,
-            },
-            Self::Lsp => ProfileRules {
-                exact: PATH_ONLY,
-                locale: EMPTY,
-                include_windows_startup: false,
             },
             Self::McpStdio => ProfileRules {
                 exact: PATH_ONLY,
