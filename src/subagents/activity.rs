@@ -173,6 +173,14 @@ impl UsageAccumulator {
                 .saturating_add(active.effective_input);
             whole_run.output = whole_run.output.saturating_add(active.output);
             whole_run.cache_read = whole_run.cache_read.saturating_add(active.cache_read);
+            whole_run.cache_write = if self.has_usage {
+                whole_run
+                    .cache_write
+                    .zip(active.cache_write)
+                    .map(|(total, current)| total.saturating_add(current))
+            } else {
+                active.cache_write
+            };
             whole_run.cache_known = if self.has_usage {
                 whole_run.cache_known && active.cache_known
             } else {
@@ -191,6 +199,14 @@ impl UsageAccumulator {
             self.cumulative.output = self.cumulative.output.saturating_add(usage.output);
             self.cumulative.cache_read =
                 self.cumulative.cache_read.saturating_add(usage.cache_read);
+            self.cumulative.cache_write = if self.has_usage {
+                self.cumulative
+                    .cache_write
+                    .zip(usage.cache_write)
+                    .map(|(total, current)| total.saturating_add(current))
+            } else {
+                usage.cache_write
+            };
             self.cumulative.cache_known = if self.has_usage {
                 self.cumulative.cache_known && usage.cache_known
             } else {

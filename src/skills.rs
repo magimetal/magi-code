@@ -51,6 +51,9 @@ fn legacy_agents_skills_root(home: Option<PathBuf>) -> PathBuf {
 }
 
 pub fn discover_skills(roots: &SkillRoots) -> SkillDiscovery {
+    if crate::config::skills_disabled() {
+        return SkillDiscovery::default();
+    }
     let mut discovery = SkillDiscovery::default();
     // Deterministic collision policy: higher-priority roots overwrite lower-priority
     // roots for the same skill directory name. Priority is:

@@ -55,9 +55,10 @@ The SDK exposes:
 | `tools.describe(name)` | Canonical definition, input parameters, available output schema; `null` when unavailable |
 | `tools.call(name, arguments)` | Protected structured result from normal guarded execution |
 | `tools.callAll([{name, args}, ...])` | Array of guarded results in input order, at most 32 calls |
+| `tools.readMany({paths, intent})` | Ordered per-file results for up to 256 known paths/selectors, grouped into reads of eight |
 | `tools.budget()` | Host-owned snapshot of remaining execution and history budgets |
 
-Built-in dispatch aliases also work with `describe`, `call` and `callAll`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. SDK calls are synchronous; promises and `await` are unsupported. No convenience methods such as `tools.read`.
+Built-in dispatch aliases also work with `describe`, `call` and `callAll`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. SDK calls are synchronous; promises and `await` are unsupported. `readMany` is the bounded read helper; there is no `tools.read` method.
 
 QuickJS has no host filesystem, process, environment, network, Node module, or timer APIs. Host access requires SDK calls. Each call retains hooks, bash approvals, cancellation, path policy, and session recording.
 
@@ -77,6 +78,17 @@ Consecutive eligible `read`, `find`, `list_files`, `grep`, `ast_grep`, `web` and
 Every entry requires its own nonblank `args.intent`. More than 32 entries, malformed entries, or a batch exceeding the remaining inner-call allowance are rejected before any dispatch. Each entry counts as one call; memory, individual/aggregate result bytes, history headroom, permissions and protected-result assessment retain their normal limits. An empty batch returns `[]` and consumes no calls. Check every result, not just the array.
 
 All batch calls are recorded and shown as started in input order before dispatch. Worker results, read coverage, instructions, nested previews and finish events are committed in input order on the host thread. Cancellation joins active workers and records failed results for undispatched entries. Required persistence failures can still leave incomplete records as described below. A batch is not a transaction.
+
+### Reading many files
+
+```javascript
+const result = tools.readMany({paths: knownPaths, intent: "Inspect selected source files"});
+return result;
+```
+
+`readMany` validates all paths and the nonblank intent before dispatch, then uses one guarded `callAll` with up to 32 reads of eight paths. An empty array returns an empty successful result without consuming calls. Each read group counts against existing call, memory, output and history limits. Large responses can still terminate the batch; use selectors, smaller groups, and a reduced return value when needed.
+
+The result is `{success, content: {files, complete, request_complete, outcome}}`. Every requested path has an entry in input order, including duplicates, failures and omissions. Failed groups retain their error on omitted entries. `success` requires all groups and files to succeed. `complete` requires whole-source coverage; `request_complete` requires delivery of all requested selections. `outcome` is `complete`, `partial`, or `failed` for delivery. Check per-file flags, not just the aggregate.
 
 ### Remaining budgets
 

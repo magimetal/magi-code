@@ -12,13 +12,6 @@ pub(crate) fn format_hashline_header(path: &str, tag: &str) -> String {
     format!("[{path}#{tag}]")
 }
 
-pub(crate) fn format_numbered_lines(lines: &[(usize, String)]) -> Vec<String> {
-    lines
-        .iter()
-        .map(|(line_number, line)| format!("{line_number}:{line}"))
-        .collect()
-}
-
 fn normalize_file_hash_text(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let bytes = text.as_bytes();

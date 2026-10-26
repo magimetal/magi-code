@@ -23,5 +23,6 @@ Parse anchored patches, prepare against retained snapshots, then commit through 
 - Retain bounded applied diffs from completed sections across later failure/cancellation; confirmed delete previews use empty after-state. Incomplete moves cannot project attempted patches as applied. Preview loss never erases partial-commit metadata or implies rollback.
 - Keep `committed_but_undurable` distinct from success and `destination_written_source_retained` for undurable move destinations. Move removal/rollback failures need truthful changed-path reporting.
 - Stale recovery uses retained snapshots and checked remapping, never silent fuzzy matching. Keep bounded snapshots/diagnostics and explicit recovery warnings/metadata.
+- Rejected-edit context is limited to 40 complete rows / 16 KiB with a snapshot tag. Register only fully displayed lines, never oversized/omitted rows; return rejection for a new model decision, not an automatic retry.
 - Restore BOM/line-ending shape through `tool.rs`; normalized snapshot text is not persisted directly. Preserve parent filesystem policy on write/move/remove.
 - Syntax/recovery-marker changes require matching parent schemas and provider guidance.

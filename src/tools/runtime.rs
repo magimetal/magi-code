@@ -159,7 +159,11 @@ impl ToolRuntime {
             mcp: None,
             mcp_definitions: Arc::new(Vec::new()),
             disabled_tools,
-            restricted_tools: HashSet::new(),
+            restricted_tools: if crate::config::subagents_disabled() {
+                HashSet::from([super::contract::tool_name::SUBAGENTS.to_string()])
+            } else {
+                HashSet::new()
+            },
             inspection: false,
             task_scope: None,
             client_tools: None,

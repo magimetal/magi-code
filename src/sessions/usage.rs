@@ -22,6 +22,10 @@ pub(crate) struct SessionUsageLedger {
     output: u128,
     #[serde(with = "wide_counter")]
     cache_read: u128,
+    #[serde(default, with = "wide_counter")]
+    cache_write: u128,
+    #[serde(default)]
+    unknown_cache_write: usize,
     unknown_cache: usize,
     recorded: bool,
     pub(crate) incomplete: bool,
@@ -29,7 +33,18 @@ pub(crate) struct SessionUsageLedger {
 
 impl SessionUsageLedger {
     pub(crate) fn from_checkpoint(value: serde_json::Value) -> anyhow::Result<Self> {
-        let ledger: Self = serde_json::from_value(value)?;
+        let has_cache_write_totals =
+            value.get("cache_write").is_some() && value.get("unknown_cache_write").is_some();
+        let mut ledger: Self = serde_json::from_value(value)?;
+        if !has_cache_write_totals && ledger.recorded {
+            // Old checkpoints may include folded history with no remaining records.
+            // Retain one unknown-history marker in addition to replaceable records.
+            ledger.unknown_cache_write = 1 + ledger
+                .records
+                .values()
+                .filter(|record| record.usage.cache_write.is_none())
+                .count();
+        }
         let mut active = Self::default();
         for (id, record) in &ledger.records {
             anyhow::ensure!(
@@ -42,6 +57,8 @@ impl SessionUsageLedger {
             ledger.input >= active.input
                 && ledger.output >= active.output
                 && ledger.cache_read >= active.cache_read
+                && ledger.cache_write >= active.cache_write
+                && ledger.unknown_cache_write >= active.unknown_cache_write
                 && ledger.unknown_cache >= active.unknown_cache,
             "usage checkpoint totals are smaller than active records"
         );
@@ -50,6 +67,7 @@ impl SessionUsageLedger {
                 || (ledger.input == 0
                     && ledger.output == 0
                     && ledger.cache_read == 0
+                    && ledger.cache_write == 0
                     && ledger.records.is_empty()),
             "usage checkpoint activity marker is missing"
         );
@@ -69,11 +87,15 @@ impl SessionUsageLedger {
             self.input -= u128::from(previous.usage.effective_input);
             self.output -= u128::from(previous.usage.output);
             self.cache_read -= u128::from(previous.usage.cache_read);
+            self.cache_write -= u128::from(previous.usage.cache_write.unwrap_or_default());
+            self.unknown_cache_write -= usize::from(previous.usage.cache_write.is_none());
             self.unknown_cache -= usize::from(!previous.usage.cache_known);
         }
         self.input += u128::from(record.usage.effective_input);
         self.output += u128::from(record.usage.output);
         self.cache_read += u128::from(record.usage.cache_read);
+        self.cache_write += u128::from(record.usage.cache_write.unwrap_or_default());
+        self.unknown_cache_write += usize::from(record.usage.cache_write.is_none());
         self.unknown_cache += usize::from(!record.usage.cache_known);
         self.recorded = true;
         self.records.insert(record.id.clone(), record);
@@ -126,6 +148,8 @@ impl SessionUsageLedger {
             effective_input: self.input.min(u128::from(u64::MAX)) as u64,
             output: self.output.min(u128::from(u64::MAX)) as u64,
             cache_read: self.cache_read.min(u128::from(u64::MAX)) as u64,
+            cache_write: (self.recorded && self.unknown_cache_write == 0)
+                .then_some(self.cache_write.min(u128::from(u64::MAX)) as u64),
             cache_known: self.recorded && self.unknown_cache == 0,
         }
     }
@@ -230,6 +254,7 @@ pub(super) fn checkpoint_usage(
                             effective_input: tokens("input"),
                             output: tokens("output"),
                             cache_read: tokens("cache_read"),
+                            cache_write: None,
                             cache_known: false,
                         },
                         request_sequence: 0,

@@ -1,6 +1,10 @@
 use std::cmp::Ordering;
 
 pub(crate) const MAX_SERVICE_TIER_BYTES: usize = 64;
+/// Process-local ceiling: presence forces Standard without changing saved settings.
+pub(crate) fn standard_speed_forced() -> bool {
+    std::env::var_os("MC_FORCE_STANDARD_SPEED").is_some()
+}
 
 /// Accept only small, opaque provider identifiers; metadata is untrusted and is never echoed raw.
 pub(crate) fn parse_returned_service_tier(value: &serde_json::Value) -> Option<String> {
@@ -314,6 +318,9 @@ pub(crate) fn resolve_fast_capability(
     custom: Option<&crate::config::CustomProviderConfig>,
     workload: FastWorkload,
 ) -> FastRequestState {
+    if standard_speed_forced() {
+        return FastRequestState::Standard;
+    }
     let capability = if provider_id == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         let tier = if settings.fast.ultrafast {
             crate::model_catalog::cached_codex_ultrafast_service_tier(paths, model)
@@ -342,7 +349,7 @@ pub(crate) fn resolve_fast_request(
     workload: FastWorkload,
     capability: FastCapability,
 ) -> FastRequestState {
-    if !settings.fast.enabled || !workload.allows_fast() {
+    if standard_speed_forced() || !settings.fast.enabled || !workload.allows_fast() {
         return FastRequestState::Standard;
     }
     match capability {
@@ -376,6 +383,10 @@ pub(crate) fn speed_command_status(
     capability: &FastRequestState,
     observation: Option<&FastObservation>,
 ) -> String {
+    if standard_speed_forced() {
+        return "Standard speed forced for this process by MC_FORCE_STANDARD_SPEED; saved settings unchanged."
+            .to_string();
+    }
     let command_mode = if ultrafast { "Ultrafast" } else { "Fast" };
     if !fast.enabled {
         return FastProjection::Off.status_message(provider, model, command_mode);
