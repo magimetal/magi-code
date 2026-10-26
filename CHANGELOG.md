@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.104.0] - 2026-10-25
+
 ### Added
 
 - Add synchronous Code Mode `tools.readMany({paths, intent})` for up to 256 known paths or selectors, using guarded groups of eight with ordered per-file failures, omissions and coverage flags.
