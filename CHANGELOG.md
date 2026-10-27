@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.105.0] - 2026-10-27
+
 ### Changed
 
 - Return local file reads in `<File>` wrappers and skill reads in `<Skill>` wrappers, including Code Mode results. Preserve file edit tags, numbered anchors, raw content, and unchanged-read references.
