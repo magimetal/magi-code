@@ -6,7 +6,7 @@ Install magi-code, connect a provider, and start your first conversation.
 
 You need:
 
-- Rust 1.90 or later with Cargo
+- Rust 1.99 or later with Cargo
 - a terminal
 - a repository you want to work in
 - a supported provider account or API key

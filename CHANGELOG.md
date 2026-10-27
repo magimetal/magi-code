@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Return local file reads in `<File>` wrappers and skill reads in `<Skill>` wrappers, including Code Mode results. Preserve file edit tags, numbered anchors, raw content, and unchanged-read references.
+- Raise the minimum Rust version to 1.99.0 and use `try_update` for atomic request sequences, Code Mode memory accounting, and background pipe-reader limits.
 
 ### Fixed
 
@@ -17,6 +18,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Document resource wrappers, error and omission statuses, truncation behavior, and converting file wrapper attributes to hash-edit patch headers; refresh generated site pages and tool guidance.
+- Update installation requirements to Rust 1.99 across the README, getting-started guide, website, and project guidance.
 
 ## [0.104.0] - 2026-10-25
 

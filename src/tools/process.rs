@@ -600,7 +600,7 @@ fn spawn_job_reader(
     poll_fd: Option<i32>,
 ) -> anyhow::Result<PipeReaderHandle> {
     JOB_PIPE_READERS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
             (count < MAX_JOB_PIPE_READERS).then_some(count + 1)
         })
         .map_err(|_| {

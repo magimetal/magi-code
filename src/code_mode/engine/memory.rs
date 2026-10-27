@@ -30,7 +30,7 @@ impl MemoryBudget {
         if self.stopped.load(Ordering::SeqCst)
             || self
                 .used
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                     used.checked_add(bytes).filter(|total| *total <= self.limit)
                 })
                 .is_err()

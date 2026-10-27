@@ -2,7 +2,7 @@
 name = "magi-code"
 version = "0.104.0"
 edition = "2024"
-rust-version = "1.90.0"
+rust-version = "1.99.0"
 description = "Repository-aware CLI coding agent for terminal work"
 license-file = "LICENSE"
 repository = "https://github.com/magimetal/magi-code"

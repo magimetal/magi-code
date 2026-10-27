@@ -190,7 +190,7 @@ struct PrintTurnState<'run> {
 
 pub(crate) fn next_request_sequence(owner: &AtomicU64) -> u64 {
     owner
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
             Some(current.saturating_add(1))
         })
         .expect("request sequence update always succeeds")
