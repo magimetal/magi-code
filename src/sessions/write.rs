@@ -640,6 +640,34 @@ fn remove_stale_rotation_archive_temps(history_root: &Path, generation: u64) -> 
     }
     Ok(())
 }
+fn redact_event_payload(event: &mut SessionEvent) {
+    // Exempt only provider-issued opaque fields, never ordinary text or tools.
+    let opaque_field = if event.kind() == Some(SessionEventKind::ProviderResponseItem) {
+        match event.payload.pointer("/item/type").and_then(Value::as_str) {
+            Some("thinking") => Some("signature"),
+            Some("redacted_thinking") => Some("data"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let opaque_value = opaque_field.and_then(|field| {
+        use base64::{Engine, prelude::BASE64_STANDARD};
+        let item = event.payload.get_mut("item")?.as_object_mut()?;
+        let value = item.get(field)?.as_str()?;
+        if value.is_empty() || BASE64_STANDARD.decode(value).is_err() {
+            return None;
+        }
+        item.remove(field).map(|value| (field, value))
+    });
+    event.payload = redact_json_value(std::mem::take(&mut event.payload));
+    if let Some((field, value)) = opaque_value
+        && let Some(item) = event.payload.get_mut("item").and_then(Value::as_object_mut)
+    {
+        item.insert(field.to_owned(), value);
+    }
+}
+
 const MAX_REDACTION_DEPTH: usize = 128;
 fn redact_json_value(value: Value) -> Value {
     redact_json_value_at_depth(value, 0)
@@ -906,7 +934,7 @@ impl Session {
                     "event session id does not match session".to_string(),
                 ));
             }
-            event.payload = redact_json_value(std::mem::take(&mut event.payload));
+            redact_event_payload(event);
         }
         assign_event_ids(parent, &mut events).map_err(|error| not_written(&error))?;
         let mut line = Vec::new();

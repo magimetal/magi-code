@@ -6,6 +6,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Include Claude rejection type, message and request ID in bounded, secret-redacted diagnostics instead of reporting only the HTTP status.
+- Preserve opaque thinking signatures and redacted thinking payloads in provider session records. Omit unsigned, malformed or redaction-damaged thinking blocks from Anthropic requests without changing saved history, assistant text or tool results.
+
 ## [0.105.0] - 2026-10-27
 
 ### Changed

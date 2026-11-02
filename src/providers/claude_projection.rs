@@ -72,19 +72,6 @@ impl ClaudeProjection {
                 .and_then(Value::as_array)
                 .context("Claude conversation message missing content")?
                 .clone();
-            // Keep provider-issued reasoning intact across tool continuations. Unsigned
-            // or empty blocks cannot be replayed to Anthropic.
-            content.retain(|block| match block.get("type").and_then(Value::as_str) {
-                Some("thinking") => block
-                    .get("signature")
-                    .and_then(Value::as_str)
-                    .is_some_and(|signature| !signature.is_empty()),
-                Some("redacted_thinking") => block
-                    .get("data")
-                    .and_then(Value::as_str)
-                    .is_some_and(|data| !data.is_empty()),
-                _ => true,
-            });
             for block in &mut content {
                 if block.get("type").and_then(Value::as_str) == Some("tool_use") {
                     if let Some(name) = block

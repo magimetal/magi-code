@@ -1,5 +1,5 @@
 //! Request-scoped loopback relay: one admission, one official upstream generation.
-//! Authorization headers remain in memory; errors never include request contents.
+//! Authorization headers remain in memory; rejection diagnostics select redacted fields only.
 use crate::cancellation::{AgentCancellation, AgentCancellationHandle};
 use anyhow::{Context, Result, bail};
 use std::{
@@ -360,15 +360,12 @@ pub(super) fn claude_error_hint(message: &[u8]) -> Option<&'static str> {
 }
 
 fn upstream_error_diagnostic(status: u16, body: &[u8]) -> anyhow::Error {
-    let hint = (body.len() <= 8192)
-        .then(|| serde_json::from_slice::<serde_json::Value>(body).ok())
-        .flatten()
-        .and_then(|error| {
-            error
-                .pointer("/error/message")
-                .and_then(serde_json::Value::as_str)
-                .and_then(|message| claude_error_hint(message.as_bytes()))
-        })
+    let rejection = serde_json::from_slice::<serde_json::Value>(body).ok();
+    let hint = rejection
+        .as_ref()
+        .and_then(|error| error.pointer("/error/message"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|message| claude_error_hint(message.as_bytes()))
         .or(match status {
             401 | 403 => {
                 Some("Claude authentication or model access rejected; check claude auth status")
@@ -376,10 +373,30 @@ fn upstream_error_diagnostic(status: u16, body: &[u8]) -> anyhow::Error {
             429 => Some("Claude rate limit reached; retry later"),
             _ => None,
         });
-    claude_error_with_hint(
-        anyhow::anyhow!("Claude upstream returned HTTP {status}"),
-        hint,
-    )
+    let mut diagnostic = format!("Claude upstream returned HTTP {status}");
+    // Never dump raw bodies, request contents or headers. Redact before truncating
+    // so a credential crossing the display limit cannot escape detection.
+    for (pointer, label, limit) in [
+        ("/error/type", "type", 256),
+        ("/error/message", "message", 8192),
+        ("/request_id", "request_id", 256),
+    ] {
+        if let Some(value) = rejection
+            .as_ref()
+            .and_then(|error| error.pointer(pointer))
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty())
+        {
+            let value = crate::output::sanitize_display_text(value);
+            let mut chars = value.chars();
+            let mut detail: String = chars.by_ref().take(limit).collect();
+            if chars.next().is_some() {
+                detail.push_str("... <truncated>");
+            }
+            diagnostic.push_str(&format!("; {label}={detail:?}"));
+        }
+    }
+    claude_error_with_hint(anyhow::anyhow!(diagnostic), hint)
 }
 
 /// Replace the CLI placeholder with ordered host history. Retain native reminders

@@ -45,6 +45,7 @@ use crate::{
     },
     thinking::ThinkingLevel,
 };
+use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -342,8 +343,15 @@ impl AnthropicBodyBuildState {
     }
 
     fn append_response_item(&mut self, item: &Value) {
-        if let Some(block) = anthropic_thinking_block(item) {
-            self.push_message("assistant", vec![block]);
+        if matches!(
+            item.get("type").and_then(Value::as_str),
+            Some("thinking" | "redacted_thinking")
+        ) {
+            if let Some(block) = anthropic_thinking_block(item) {
+                self.push_message("assistant", vec![block]);
+            } else {
+                self.drop_replay_item("thinking_missing_or_damaged_payload");
+            }
             return;
         }
         if item.get("type").and_then(Value::as_str) == Some("function_call") {
@@ -459,15 +467,28 @@ fn anthropic_tool_input(arguments: &Value) -> Value {
 }
 
 fn anthropic_thinking_block(item: &Value) -> Option<Value> {
+    let opaque_field = |field: &str| {
+        item.get(field)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && BASE64_STANDARD.decode(value).is_ok())
+    };
     match item.get("type").and_then(Value::as_str) {
-        Some("thinking") => Some(json!({
-            "type":"thinking",
-            "thinking": item.get("thinking").and_then(Value::as_str).unwrap_or_default(),
-            "signature": item.get("signature").and_then(Value::as_str).unwrap_or_default(),
-        })),
+        Some("thinking") => {
+            let thinking = item.get("thinking").and_then(Value::as_str)?;
+            // Redacting signed text also invalidates its signature. Never send a
+            // known-damaged block or repair it by inventing reasoning.
+            if thinking.contains("<redacted") {
+                return None;
+            }
+            Some(json!({
+                "type":"thinking",
+                "thinking": thinking,
+                "signature": opaque_field("signature")?,
+            }))
+        }
         Some("redacted_thinking") => Some(json!({
             "type":"redacted_thinking",
-            "data": item.get("data").and_then(Value::as_str).unwrap_or_default(),
+            "data": opaque_field("data")?,
         })),
         _ => None,
     }
