@@ -23,6 +23,10 @@ The [subscription guidance](https://support.claude.com/en/articles/15036540-use-
 
 `CLAUDE_CODE_MAX_RETRIES=0` and `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1` constrain native retries. They are not enforcement: the relay refuses every Messages request after the first admission. Unexpected history replacement fails before upstream I/O. Both native and restored requests are capped at 8 MiB; captured response at 16 MiB.
 
+The relay retries transport failures before response headers up to twice, waiting one then two seconds. It reuses the same admitted request and host history; no synthetic “Continue” message or native CLI restart is needed. Native retry multiplication is disabled. HTTP rejections, refusals, response-body failures and local forwarding failures are not retried. Cancellation and existing generation deadlines cover attempts and backoff without resetting. A lost response does not prove Anthropic never processed the request; retries may consume subscription usage.
+
+Relay diagnostics include upstream attempt count, typed timeout/DNS/connection/request/body/decode flags and, when available, I/O kind and OS error code. Raw transport source messages remain excluded because they can contain credentials or proxy URLs.
+
 The CLI is launched with `--thinking-display summarized` to request provider-generated thinking summaries. They use the same live reasoning display and saved-history path as other providers. Provider-record signatures and opaque redacted thinking payloads are stored unchanged and never displayed; ordinary text still undergoes secret redaction. Request projection omits unsigned, malformed or redaction-damaged thinking blocks without changing stored history, assistant text or tool calls/results. Empty or provider-hidden thinking produces no reasoning card.
 
 Text, reasoning and usage may stream before completion. Tools and the remaining ordered suffix require:

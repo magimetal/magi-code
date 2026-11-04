@@ -26,6 +26,7 @@ const ADMISSION_HEAD_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_RELAY_CONNECTIONS: usize = 8;
 pub(super) const CLAUDE_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
 pub(super) const CLAUDE_MAX_REQUEST_DURATION: Duration = Duration::from_secs(30 * 60);
+const MAX_UPSTREAM_ATTEMPTS: usize = 3;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum RelayPhase {
@@ -63,6 +64,8 @@ struct AdmissionState {
     result: Option<RelayResult>,
     failure_reason: Option<&'static str>,
     phase: RelayPhase,
+    upstream_attempts: usize,
+    last_transport_failure: Option<String>,
     last_upstream_bytes: Option<Instant>,
     // Payload bytes in fully forwarded chunks; a partial local write is not credited.
     forwarded_bytes: usize,
@@ -152,10 +155,12 @@ impl ClaudeAdmission {
                                     serve(socket, route, upstream, host_messages, state, cancel)
                                     && !cancel.is_canceled()
                                 {
-                                    state
-                                        .lock()
-                                        .unwrap_or_else(|p| p.into_inner())
-                                        .record_failure(relay_failure_reason(&error));
+                                    let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
+                                    if let Some(error) = error.downcast_ref::<reqwest::Error>() {
+                                        state.last_transport_failure =
+                                            Some(transport_failure_diagnostic(error));
+                                    }
+                                    state.record_failure(relay_failure_reason(&error));
                                 }
                                 active.fetch_sub(1, Ordering::AcqRel);
                             });
@@ -205,7 +210,7 @@ impl ClaudeAdmission {
                 .unwrap_or_else(|| "none".to_owned())
         };
         format!(
-            "Claude relay state (phase={}, claimed={}, failed={}, additional_requests={}, ignored_connections={}, status={}, upstream_bytes={}, forwarded_bytes={}, upstream_byte_age_ms={}, forwarded_byte_age_ms={}, upstream_eof={})",
+            "Claude relay state (phase={}, claimed={}, failed={}, additional_requests={}, ignored_connections={}, status={}, upstream_bytes={}, forwarded_bytes={}, upstream_byte_age_ms={}, forwarded_byte_age_ms={}, upstream_eof={}, upstream_attempts={}, last_transport_failure={})",
             state.phase,
             state.claimed,
             state.failure_reason.is_some(),
@@ -217,6 +222,8 @@ impl ClaudeAdmission {
             age(state.last_upstream_bytes),
             age(state.last_forwarded_bytes),
             state.upstream_eof,
+            state.upstream_attempts,
+            state.last_transport_failure.as_deref().unwrap_or("none"),
         )
     }
 
@@ -284,6 +291,34 @@ impl Drop for ClaudeAdmission {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// Select typed metadata only; source messages may contain URLs, headers or credentials.
+fn transport_failure_diagnostic(error: &reqwest::Error) -> String {
+    use std::error::Error;
+
+    let mut diagnostic = format!(
+        "timeout:{},dns:{},connect:{},request:{},body:{},decode:{}",
+        error.is_timeout(),
+        error.is_dns(),
+        error.is_connect(),
+        error.is_request(),
+        error.is_body(),
+        error.is_decode(),
+    );
+    let mut source = error.source();
+    while let Some(error) = source {
+        if let Some(error) = error.downcast_ref::<std::io::Error>() {
+            diagnostic.push_str(&format!(
+                ",io_kind:{:?},os_code:{:?}",
+                error.kind(),
+                error.raw_os_error(),
+            ));
+            break;
+        }
+        source = error.source();
+    }
+    diagnostic
 }
 
 /// Fixed categories only: reqwest errors can contain credential-bearing URLs.
@@ -571,6 +606,8 @@ fn serve(
     let relay = runtime.block_on(async {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            // Own the complete attempt budget; do not multiply reqwest's native retries.
+            .retry(reqwest::retry::never())
             .connect_timeout(CLAUDE_STARTUP_TIMEOUT)
             // The native reader owns the progress deadline and drops this relay on timeout.
             .timeout(CLAUDE_MAX_REQUEST_DURATION)
@@ -578,9 +615,43 @@ fn serve(
         let request = client
             .post(format!("{upstream}/v1/messages{query}"))
             .headers(headers)
-            .body(payload);
+            .body(payload)
+            .build()?;
         let upstream = async {
-            let mut response = request.send().await?;
+            // Retry only send failures before any response headers, never statuses,
+            // streamed content or local writes. One CLI admission stays claimed.
+            let mut attempt = 0;
+            let mut response = loop {
+                cancel.check()?;
+                attempt += 1;
+                state
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .upstream_attempts = attempt;
+                match client
+                    .execute(
+                        request
+                            .try_clone()
+                            .context("Claude request is not replayable")?,
+                    )
+                    .await
+                {
+                    Ok(response) => break response,
+                    Err(error) => {
+                        state
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .last_transport_failure = Some(transport_failure_diagnostic(&error));
+                        if attempt >= MAX_UPSTREAM_ATTEMPTS
+                            || !(error.is_connect() || error.is_timeout() || error.is_request())
+                        {
+                            return Err(error.into());
+                        }
+                        // Covered by the outer cancellation select and native deadlines.
+                        tokio::time::sleep(Duration::from_secs(attempt as u64)).await;
+                    }
+                }
+            };
             let status = response.status().as_u16();
             {
                 let mut state = state.lock().unwrap_or_else(|p| p.into_inner());

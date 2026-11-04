@@ -8,6 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+- Retry Claude relay transport failures before response headers up to twice with bounded backoff, preserving cancellation and generation deadlines without inserting a new user message or replaying partial output. Include safe transport categories and available OS error codes in diagnostics; never retry HTTP rejections or response-body failures.
 - Include Claude rejection type, message and request ID in bounded, secret-redacted diagnostics instead of reporting only the HTTP status.
 - Preserve opaque thinking signatures and redacted thinking payloads in provider session records. Omit unsigned, malformed or redaction-damaged thinking blocks from Anthropic requests without changing saved history, assistant text or tool results.
 
