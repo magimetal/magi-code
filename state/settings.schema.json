@@ -331,7 +331,7 @@
           "description": "Tools unavailable inside Code Mode, independent of direct-tool availability.",
           "type": "array",
           "items": { "type": "string" },
-          "default": []
+          "default": ["subagents"]
         },
         "enabled": { "type": "boolean", "default": true },
         "limits": {
@@ -1571,7 +1571,7 @@
           "$ref": "#/$defs/CodeModeToolSettings",
           "default": {
             "compact_direct_tools": false,
-            "disabled": [],
+            "disabled": ["subagents"],
             "enabled": true,
             "limits": {
               "max_inner_calls": 200,
@@ -1587,7 +1587,7 @@
         },
         "disabled": {
           "type": "array",
-          "default": [],
+          "default": ["subagents"],
           "items": {
             "type": "string"
           }

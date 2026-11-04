@@ -69,6 +69,7 @@ Readability takes priority over screenshot proportions. Keep terminal body text 
 Use current feature references for claims. In particular:
 
 - Code Mode is enabled by default, keeps normal tool protections, and cannot roll back completed actions. Card footers estimate tokens sent and returned (`≈N out · ≈M in`), not billed usage. Every tool card shows the agent's intent.
+- Subagents are disabled by default for direct calls and Code Mode independently. Present delegation as an option for user-directed tasks, not the main workflow. `/subagents` manages profiles; tool availability belongs in `/settings`.
 - Session Files is not a filesystem audit. Optional Bash entries are inferred, not confirmed mutations.
 - `#diff-changes` sends unresolved review comments and anchors, not a full diff. Rewind restores only captured file-tool changes.
 - Local storage does not mean offline inference. Providers receive selected context; optional summaries, Progressive Session Maintenance (PSM), and Jev checks make additional requests.
