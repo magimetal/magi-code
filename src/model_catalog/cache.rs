@@ -16,8 +16,8 @@ use std::path::PathBuf;
 pub(super) const CACHE_SCHEMA_VERSION: u32 = 9;
 pub(super) const ENRICHMENT_VERSION: u32 = 3;
 const ANTHROPIC_ENRICHMENT_VERSION: u32 = 4;
-// Version 4 refreshes Claude subscription variants and their one-million-token windows.
-const CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION: u32 = 4;
+// Version 5 surfaces only one-million-token Claude subscription variants.
+const CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub(super) struct CatalogCacheFingerprint {

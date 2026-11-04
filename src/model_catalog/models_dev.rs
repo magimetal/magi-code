@@ -243,7 +243,7 @@ pub(super) fn claude_subscription_candidates(
     let mut names = models
         .keys()
         .filter(|name| {
-            name.starts_with("claude-")
+            crate::providers::claude_subscription_supports_extended_context(name)
                 && name.len() <= 128
                 && name
                     .bytes()
@@ -253,7 +253,7 @@ pub(super) fn claude_subscription_candidates(
     names.sort_unstable();
     names.truncate(64);
     if names.is_empty() {
-        return Err("models.dev Anthropic model list has no Claude candidates".into());
+        return Err("models.dev Anthropic model list has no eligible 1M Claude candidates".into());
     }
     let provider = crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER;
     let entries = names
@@ -269,26 +269,15 @@ pub(super) fn claude_subscription_candidates(
         })
         .collect();
     let mut entries = enrich_with_models_dev_namespace(entries, value, "anthropic");
-    let extended_entries = entries
-        .iter()
-        .filter(|entry| {
-            crate::providers::claude_subscription_supports_extended_context(&entry.model)
-        })
-        .map(|entry| {
-            let mut extended = entry.clone();
-            extended.model = format!("{}[1m]", entry.model);
-            extended.id = format!("{provider}/{}", extended.model);
-            extended.display_name = Some(format!(
-                "{} (extended context)",
-                entry.display_name.as_deref().unwrap_or(&entry.model)
-            ));
-            extended.context_window =
-                Some(crate::providers::claude_subscription_prompt_limit(&extended.model) as u64);
-            extended
-        })
-        .collect::<Vec<_>>();
-    entries.extend(extended_entries);
     for entry in &mut entries {
+        entry.display_name = Some(format!(
+            "{} (extended context)",
+            entry.display_name.as_deref().unwrap_or(&entry.model)
+        ));
+        entry.model.push_str("[1m]");
+        entry.id = format!("{provider}/{}", entry.model);
+        entry.context_window =
+            Some(crate::providers::claude_subscription_prompt_limit(&entry.model) as u64);
         // API token prices do not represent subscription billing.
         entry.input_cost = None;
         entry.output_cost = None;

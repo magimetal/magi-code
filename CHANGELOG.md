@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Show only eligible one-million-token `[1m]` models in the Claude subscription catalog and invalidate older cached lists. Preserve existing model selections.
+
 ## [0.105.1] - 2026-11-03
 
 ### Fixed
