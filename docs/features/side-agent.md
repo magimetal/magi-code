@@ -9,7 +9,8 @@ Submit `/side` with no arguments in Mission Control after startup. It opens one 
 - `Enter` submits a prompt. Normal prompt editing, paste, selection, copy, scrolling, and activity inspection use the same interface as the primary conversation.
 - `Esc` closes an inner modal or autocomplete first; otherwise it hides the side conversation without cancelling work. Submit `/side` again to reopen the same conversation and draft.
 - `Alt-C` recalls pending side steering first; otherwise it cancels the side run, not the primary run. Primary work continues while the side modal is open.
-- `/reset` is the only slash command inside the side conversation. Other slash commands and primary runtime-changing shortcuts are rejected.
+- `/model` opens the cached model picker; `/model <provider/model>` selects directly. `Alt-M` opens the same picker. `Alt-T` cycles thinking levels supported by the current side model.
+- Model and thinking changes apply only to the side conversation, never the primary conversation or global settings. Selection is blocked during side runs; primary work may continue. Other slash commands and primary runtime-changing shortcuts are rejected.
 
 The centered modal uses 60% of terminal width and height, with a small-terminal fallback. It contains only the transcript and prompt/status area: no activity or summary pane and no tab rail. Pane shortcuts cannot reveal those panes; the primary layout is unchanged.
 
@@ -38,6 +39,8 @@ Each conversation owns its session writer, worker, event queue, steering, and ca
 By default, `agent.side.provider` and `agent.side.model` are both unset. A new side session inherits the primary provider/model at creation. Later primary model changes do not switch an existing side conversation; `/reset` creates a new one using the then-current primary selection when no override is configured.
 
 To choose a separate model, open `/settings` → **Agent settings** → **Side agent** and use its model picker. **Use primary provider/model** clears both overrides. Save with `Ctrl-S`; new side conversations use the saved choice. An existing side conversation keeps the provider and model selected when it was created. `/reset` creates a new side conversation.
+
+Inside an existing side conversation, `/model` or `Alt-M` changes its provider/model without resetting history. `Alt-T` changes its requested thinking level. These selections survive hiding and reopening the modal and are recorded in side-session history. `/reset` discards these live selections and creates a fresh conversation using the configured defaults described above; there is no cross-launch side resume.
 
 The corresponding global or project settings are:
 
