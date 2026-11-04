@@ -12,6 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- Show only eligible one-million-token `[1m]` models in the Claude subscription catalog and invalidate older cached lists. Preserve existing model selections.
 - Disable subagents by default for direct calls and Code Mode independently, preserving explicit tool exclusion lists. Delegate only when the user explicitly requests it.
 
 ### Documentation
