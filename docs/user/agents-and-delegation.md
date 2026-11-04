@@ -22,7 +22,9 @@ Primary and side agents can edit the same files concurrently. Avoid assigning ov
 
 ### Choose a side-agent model
 
-By default, a new side conversation inherits the current primary provider and model. To use another model:
+Inside an idle side conversation, use `/model` or `Alt-M` to choose its model, or `/model <provider/model>` to select directly. Use `Alt-T` to cycle thinking levels. These changes leave the primary conversation unchanged and last until `/reset` or application exit.
+
+By default, a new side conversation inherits the current primary provider and model. To set a default for new side conversations:
 
 1. Open `/settings` → **Agent settings** → **Side agent**.
 2. Choose provider and model, or select **Use primary provider/model**.

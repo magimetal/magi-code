@@ -298,6 +298,7 @@ impl MissionControlApp {
             }
             input::InputAction::ThinkingLevelSelectionChanged(level) => {
                 self.persist_thinking_level(level, ui_state);
+                self.summarizer.refresh_config(&self.config, &self.settings);
             }
             input::InputAction::SelectConnectProvider(provider_id) => {
                 self.start_connect_provider(&provider_id, ui_state);

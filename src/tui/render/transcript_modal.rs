@@ -60,7 +60,7 @@ impl TranscriptModal {
             frame,
             area,
             "Side",
-            "[Alt+C] cancel · /reset",
+            "[Alt+M] model · [Alt+T] thinking · /reset",
             self.state.theme,
             Some("[Esc] close"),
         );

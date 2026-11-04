@@ -42,7 +42,7 @@ Compaction, Side agent, Summary, Session titles, and View image each use one mod
 
 `/side` opens an independent conversation, including during primary work. It has separate history and display state but uses the same transcript cards, prompt editor, and activity inspection. `Esc` hides it without stopping work; `/side` reopens it. `Alt-C` cancels only side work. Hidden work shows running/unread status at top right.
 
-Inside the modal, only `/reset` is available. Reset preserves old history and waits for worker/MCP cleanup before creating a new UUID session. The live conversation lasts only for this process. Its files live under `sessions/side/`, outside primary session selection. `--no-session` disables it. See [Side agent](side-agent.md) for tools, shared-file risks, settings, and lifetime details.
+Inside the modal, `/model` or `Alt-M` selects the side model and `Alt-T` cycles its thinking level without changing the primary conversation. Changes require an idle side agent. `/reset` preserves old history and waits for worker/MCP cleanup before creating a new UUID session with configured defaults. The live conversation lasts only for this process. Its files live under `sessions/side/`, outside primary session selection. `--no-session` disables it. See [Side agent](side-agent.md) for tools, shared-file risks, settings, and lifetime details.
 
 ## Prompt editing and paste
 
