@@ -156,10 +156,10 @@ impl MissionControlApp {
         if self.handle_fast_mode_persistence_drain(ui_state, &drain_outcome.result) {
             redraw_requested = true;
         }
-        if self.reap_model_selection_workers(ui_state) {
-            redraw_requested = true;
-        }
-        if self.handle_model_selection_drain(ui_state, &drain_outcome.result) {
+        if self.reap_model_selection_workers(ui_state)
+            | self.handle_model_selection_drain(ui_state, &drain_outcome.result)
+        {
+            self.summarizer.refresh_config(&self.config, &self.settings);
             redraw_requested = true;
         }
         for refresh in std::mem::take(&mut drain_outcome.result.compaction_runtime_refresh) {

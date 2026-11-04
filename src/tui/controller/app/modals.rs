@@ -720,7 +720,6 @@ impl MissionControlApp {
         if let Some(config) = &mut self.state.config {
             config.thinking_level = level;
         }
-        self.summarizer.refresh_config(&self.config, &self.settings);
         ui_state.refresh_thinking_levels(level, ui_state.thinking_levels.clone());
         ui_state.status = format!("session thinking set to {level}");
     }

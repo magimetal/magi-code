@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Select a side conversation's model with `/model` or `Alt-M` and cycle its thinking level with `Alt-T`, independently of primary work and global settings. Preserve selections when hiding/reopening the side conversation; `/reset` restores configured defaults.
+
 ## [0.105.1] - 2026-11-03
 
 ### Fixed
