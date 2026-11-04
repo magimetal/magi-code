@@ -6,11 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.105.1] - 2026-11-03
+
 ### Fixed
 
 - Retry Claude relay transport failures before response headers up to twice with bounded backoff, preserving cancellation and generation deadlines without inserting a new user message or replaying partial output. Include safe transport categories and available OS error codes in diagnostics; never retry HTTP rejections or response-body failures.
 - Include Claude rejection type, message and request ID in bounded, secret-redacted diagnostics instead of reporting only the HTTP status.
 - Preserve opaque thinking signatures and redacted thinking payloads in provider session records. Omit unsigned, malformed or redaction-damaged thinking blocks from Anthropic requests without changing saved history, assistant text or tool results.
+- Update `pulldown-cmark` to 0.13.6 for RUSTSEC-2026-0433. The affected wikilink option remains disabled.
 
 ## [0.105.0] - 2026-10-27
 
