@@ -5,7 +5,7 @@ use crate::subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH};
 
 use super::helpers::default_true;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolSettings {
     pub read: ReadToolSettings,
     pub view_image: ViewImageToolSettings,
@@ -20,6 +20,34 @@ pub struct ToolSettings {
     pub magi_control: MagiControlToolSettings,
     pub code_mode: CodeModeToolSettings,
     pub disabled: Vec<String>,
+}
+
+impl Default for ToolSettings {
+    fn default() -> Self {
+        Self {
+            read: Default::default(),
+            view_image: Default::default(),
+            hash_edit: Default::default(),
+            write: Default::default(),
+            grep: Default::default(),
+            find: Default::default(),
+            list_files: Default::default(),
+            ast_grep: Default::default(),
+            bash: Default::default(),
+            subagents: Default::default(),
+            magi_control: Default::default(),
+            code_mode: Default::default(),
+            disabled: default_disabled_tools(),
+        }
+    }
+}
+
+fn default_disabled_tools() -> Vec<String> {
+    vec![crate::tools::contract::tool_name::SUBAGENTS.to_string()]
+}
+
+fn disabled_tools_are_default(disabled: &[String]) -> bool {
+    disabled == default_disabled_tools()
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -58,7 +86,10 @@ struct ToolSettingsWire {
     #[serde(default, skip_serializing_if = "CodeModeToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     code_mode: CodeModeToolSettings,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default = "default_disabled_tools",
+        skip_serializing_if = "disabled_tools_are_default"
+    )]
     #[schemars(!skip_serializing_if)]
     disabled: Vec<String>,
 }
@@ -120,7 +151,7 @@ impl Default for CodeModeToolSettings {
             enabled: true,
             compact_direct_tools: false,
             nudges_enabled: true,
-            disabled: Vec::new(),
+            disabled: default_disabled_tools(),
             limits: Default::default(),
         }
     }

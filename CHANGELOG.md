@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Disable subagents by default for direct calls and Code Mode independently, preserving explicit tool exclusion lists. Delegate only when the user explicitly requests it.
+
+### Documentation
+
+- Present subagents as an optional, user-directed workflow on the website and document independent enablement, provider quota use, and shared-file risks.
+
 ## [0.105.1] - 2026-11-03
 
 ### Fixed

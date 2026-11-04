@@ -23,7 +23,7 @@ Code Mode is enabled by default. Configure it through `/settings` → **Tools > 
 
 Project settings override global settings. An explicit `enabled: false` disables Code Mode; when neither scope sets it, the default is `true`. Save and restart after changes. When disabling it, also clear `compact_direct_tools` if enabled: compact inventory requires Code Mode.
 
-**Manage Code Mode tools** opens a scoped enable/disable picker for built-in and approved MCP tools. Its `capabilities.tools.code_mode.disabled` list defaults to `[]` (all eligible tools enabled), independently of `capabilities.tools.disabled`, which controls direct calls. Disable direct tools while leaving Code Mode tools enabled to route work through Code Mode. Set a project list to `[]` to override global exclusions. Changes require restart.
+**Manage Code Mode tools** opens a scoped enable/disable picker for built-in and approved MCP tools. Its `capabilities.tools.code_mode.disabled` list defaults to `["subagents"]`, independently of `capabilities.tools.disabled`, which controls direct calls and also defaults to `["subagents"]`. Subagents are opt-in on each surface. Disable direct tools while leaving Code Mode tools enabled to route work through Code Mode. Explicit lists replace defaults; set a project list to `[]` to override global exclusions and enable all eligible tools, including subagents. Changes require restart.
 
 - Disabled: existing provider tool inventory.
 - Enabled, full: existing inventory plus `code_mode`.

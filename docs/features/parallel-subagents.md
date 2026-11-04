@@ -2,7 +2,27 @@
 
 [Feature docs index](README.md) · [Repository README](../../README.md)
 
-Ask the assistant to delegate independent tasks with the `subagents` tool. Each child gets its own task and bounded inherited context; optional identity profiles supply a persona, model, tool restrictions, or output format.
+Subagents are optional and disabled by default for both direct calls and Code Mode. Enable them when you want to delegate a specific, independent task. Each child gets its own task and bounded inherited context; optional identity profiles supply a persona, model, tool restrictions, or output format.
+
+## Enable subagents
+
+In `/settings` → **Tools**, enable `subagents` in the tool availability picker for direct calls, or in **Code Mode → Manage Code Mode tools** for scripted calls. Save and restart. These controls are independent; enabling one does not enable the other. `/subagents` manages identity profiles, not tool availability.
+
+In global or project `settings.json`, both `capabilities.tools.disabled` and `capabilities.tools.code_mode.disabled` default to `["subagents"]`. Remove `subagents` from the relevant list to enable it while preserving other exclusions. To enable it on both surfaces with no exclusions:
+
+```json
+{
+  "schema_version": 2,
+  "capabilities": {
+    "tools": {
+      "disabled": [],
+      "code_mode": { "disabled": [] }
+    }
+  }
+}
+```
+
+Explicit lists replace defaults, and project lists replace global lists. Once enabled, ask the assistant which tasks to delegate and define their scope. Enablement makes the tool available to the model; it does not require approval for each delegation. Children share the repository unless configured otherwise and use additional provider quota.
 
 ## Define independent tasks
 

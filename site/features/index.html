@@ -172,14 +172,14 @@ magi-code --provider claude-subscription --model claude-opus-5-5</code></pre><p>
       </section>
 
       <section class="feature-guide container" id="delegation" aria-labelledby="delegation-title">
-        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">07 /</span> More than one thread</p><h2 id="delegation-title">Side agents and parallel work</h2><p>Open a separate conversation or ask the primary agent to delegate independent tasks.</p></div>
+        <div class="feature-guide-heading"><p class="eyebrow"><span class="section-number">07 /</span> More than one thread</p><h2 id="delegation-title">Optional side conversations and subagents</h2><p>Keep the main task in one conversation. Open a side conversation or opt in to subagents when you want to assign independent work.</p></div>
         <div class="feature-guide-body">
           <div><h3>Side conversation</h3><p>Run <code>/side</code> in a saved session. It has separate context, usage, cancellation, and transcript. Configure its provider and model under Agent settings.</p></div>
-          <div><h3>Parallel subagents</h3><p>Ask the agent to investigate independent tasks in parallel. A batch supports up to ten tasks with up to four running at once. Use inspect mode when tool-level read-only work matters.</p></div>
+          <div><h3>Opt-in subagents</h3><p>Subagents are off by default for direct calls and Code Mode. Enable <code>subagents</code> in the relevant tool picker under <code>/settings</code> → Tools, save, and restart. Then ask for specific independent tasks. A batch supports up to ten tasks with up to four running at once. Use inspect mode when tool-level read-only work matters.</p></div>
           <div><h3>Avoid collisions</h3><p>Primary, side, and delegated agents share the same repository by default. They are not isolated worktrees. Avoid assigning overlapping edits.</p></div>
         </div>
         <div class="feature-playbook">
-          <div><h3>Delegation prompt</h3><pre tabindex="0"><code>Investigate these independently with subagents:
+          <div><h3>After enabling subagents</h3><pre tabindex="0"><code>Investigate these independently with subagents:
 authentication flow, session storage, and updates.
 Combine findings without editing files.</code></pre><p>Say to use subagent <code>inspect</code> mode when read-only enforcement matters.</p></div>
           <div><h3>Profiles and cost</h3><p>Subagent profiles live under <code>~/.magi-code/subagents/</code> and are managed with <code>/subagents</code>. They can narrow tools, select models, and require structured output. Every child request uses provider quota.</p></div>
