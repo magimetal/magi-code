@@ -9,12 +9,23 @@ type ConversationMcp = Option<Arc<std::sync::Mutex<crate::mcp::manager::McpManag
 struct CreatedSide {
     state: ShellState,
     mcp: ConversationMcp,
+    thinking_levels: Vec<crate::thinking::ThinkingLevel>,
 }
 
 /// Only conversation-owned fields are exchanged when calling the shared prompt
 /// and worker lifecycle code. There is one app, input reader, and terminal loop.
 struct ConversationExecution {
     state: ShellState,
+    config: EffectiveConfig,
+    session_generation: u64,
+    session_preferences: Option<crate::sessions::preferences::SessionPreferences>,
+    preference_save_worker: Option<CompletionWorker<()>>,
+    next_model_selection_request_id: u64,
+    pending_model_selection: Option<super::PendingModelSelection>,
+    model_selection_workers: Vec<super::ModelSelectionWorker>,
+    model_catalog_loading: bool,
+    next_model_catalog_request_id: u64,
+    pending_model_catalog_consumer: Option<super::PendingModelCatalogConsumer>,
     events: Sender<TuiEvent>,
     receiver: Receiver<TuiEvent>,
     worker: Option<WorkerState>,
@@ -41,6 +52,37 @@ impl ConversationExecution {
     }
     fn exchange(&mut self, app: &mut MissionControlApp) {
         std::mem::swap(&mut self.state, &mut app.state);
+        std::mem::swap(&mut self.config, &mut app.config);
+        std::mem::swap(&mut self.session_generation, &mut app.session_generation);
+        std::mem::swap(&mut self.session_preferences, &mut app.session_preferences);
+        std::mem::swap(
+            &mut self.preference_save_worker,
+            &mut app.preference_save_worker,
+        );
+        std::mem::swap(
+            &mut self.next_model_selection_request_id,
+            &mut app.next_model_selection_request_id,
+        );
+        std::mem::swap(
+            &mut self.pending_model_selection,
+            &mut app.pending_model_selection,
+        );
+        std::mem::swap(
+            &mut self.model_selection_workers,
+            &mut app.model_selection_workers,
+        );
+        std::mem::swap(
+            &mut self.model_catalog_loading,
+            &mut app.model_catalog_loading,
+        );
+        std::mem::swap(
+            &mut self.next_model_catalog_request_id,
+            &mut app.next_model_catalog_request_id,
+        );
+        std::mem::swap(
+            &mut self.pending_model_catalog_consumer,
+            &mut app.pending_model_catalog_consumer,
+        );
         std::mem::swap(&mut self.events, &mut app.events);
         std::mem::swap(&mut self.worker, &mut app.worker);
         std::mem::swap(&mut self.clipboard_paste, &mut app.clipboard_paste);
@@ -54,10 +96,20 @@ impl ConversationExecution {
     }
 
     fn cancel(&self) {
+        for worker in &self.model_selection_workers {
+            worker.cancel.store(true, Ordering::SeqCst);
+        }
         if let Some(worker) = &self.worker {
             worker.cancel.store(true, Ordering::SeqCst);
             worker.steering.clear();
         }
+    }
+
+    fn selection_pending(&self) -> bool {
+        self.pending_model_selection.is_some()
+            || !self.model_selection_workers.is_empty()
+            || self.preference_save_worker.is_some()
+            || self.model_catalog_loading
     }
 }
 
@@ -83,12 +135,10 @@ impl SideRuntime {
     pub(super) fn is_pending(&self) -> bool {
         self.creation.is_some()
             || self.reset_requested
-            || self
-                .conversation
-                .as_ref()
-                .is_some_and(|side| side.worker.is_some() || !side.receiver.is_empty())
+            || self.conversation.as_ref().is_some_and(|side| {
+                side.worker.is_some() || !side.receiver.is_empty() || side.selection_pending()
+            })
     }
-
     pub(super) fn request_shutdown(&self) {
         if let Some(cancel) = &self.creation_cancel {
             cancel.cancel();
@@ -107,10 +157,27 @@ impl SideRuntime {
         }
         // Drop the event receiver before joining: terminal teardown no longer
         // drains it, so a full preview queue must not hold a worker in delivery.
-        let worker = self
+        let (worker, model_workers, preference_worker) = self
             .conversation
             .take()
-            .and_then(|mut side| side.worker.take());
+            .map(|mut side| {
+                (
+                    side.worker.take(),
+                    std::mem::take(&mut side.model_selection_workers),
+                    side.preference_save_worker.take(),
+                )
+            })
+            .unwrap_or_default();
+        for worker in model_workers {
+            if worker.handle.join().is_err() {
+                errors.push("side model selection worker panicked".into());
+            }
+        }
+        if let Some(worker) = preference_worker
+            && let Err(error) = worker.join()
+        {
+            errors.push(format!("side: {error}"));
+        }
         if let Some(worker) = worker
             && let Some(error) = join_provider_worker(worker)
         {
@@ -220,10 +287,20 @@ impl MissionControlApp {
                 .and_then(|session| session.admit_standalone_writer())
                 .map_err(|error| error.to_string())?;
             let model = config.model.clone().unwrap_or_default();
+            let thinking_levels = cached_thinking_levels_for_model(
+                &config.paths,
+                config.provider_id(),
+                &model,
+                crate::thinking::capability_scope_for_provider(
+                    &config.custom_providers,
+                    config.provider_id(),
+                ),
+            );
             Ok(CreatedSide {
                 state: ShellState::new(manager, Some(session), cwd, model, config.auth_state())
                     .with_config(config),
                 mcp,
+                thinking_levels,
             })
         };
         match CompletionWorker::spawn("magi-side-session", self.events.clone(), task) {
@@ -247,7 +324,11 @@ impl MissionControlApp {
         let changed = result.is_some();
         if let Some(result) = result {
             match result {
-                Ok(CreatedSide { state: shell, mcp }) => {
+                Ok(CreatedSide {
+                    state: shell,
+                    mcp,
+                    thinking_levels,
+                }) => {
                     let (events, receiver) = bounded(1024);
                     if let Some(modal) = &mut ui.conversation_modal {
                         modal.state.reset_for_new_session();
@@ -255,7 +336,9 @@ impl MissionControlApp {
                         modal.state.provider = shell.auth_state.provider().to_string();
                         modal.state.provider_ready = shell.auth_state.is_ready();
                         if let Some(config) = &shell.config {
-                            modal.state.thinking_level = config.thinking_level;
+                            modal
+                                .state
+                                .refresh_thinking_levels(config.thinking_level, thinking_levels);
                         }
                         crate::tui::sessions::commands::apply_footer_context(
                             &mut modal.state,
@@ -269,6 +352,19 @@ impl MissionControlApp {
                         modal.active = false;
                     }
                     self.side.conversation = Some(ConversationExecution {
+                        config: shell
+                            .config
+                            .clone()
+                            .expect("created side has runtime config"),
+                        session_generation: 0,
+                        session_preferences: None,
+                        preference_save_worker: None,
+                        next_model_selection_request_id: 0,
+                        pending_model_selection: None,
+                        model_selection_workers: Vec::new(),
+                        model_catalog_loading: false,
+                        next_model_catalog_request_id: 0,
+                        pending_model_catalog_consumer: None,
                         state: shell,
                         mcp,
                         events,
@@ -321,6 +417,10 @@ impl MissionControlApp {
             );
             changed |= outcome.result.changed;
             changed |= side.with_app(self, |app| {
+                let preferences = app.reap_preference_save(&mut modal.state);
+                let model = app.reap_model_selection_workers(&mut modal.state)
+                    | app.handle_model_selection_drain(&mut modal.state, &outcome.result)
+                    | app.handle_model_catalog_drain(&mut modal.state, &outcome.result);
                 let finished = app.finish_worker_if_ready(&mut modal.state);
                 let pasted = app.poll_clipboard_paste(&mut modal.state);
                 if pasted {
@@ -328,7 +428,11 @@ impl MissionControlApp {
                         .state
                         .recompute_autocomplete(&side_autocomplete_candidates(primary_candidates));
                 }
-                app.sync_steering_feedback(&mut modal.state) || finished || pasted
+                app.sync_steering_feedback(&mut modal.state)
+                    || finished
+                    || pasted
+                    || preferences
+                    || model
             });
             modal.active = side.worker.is_some();
             if modal.visible {
@@ -362,6 +466,7 @@ impl MissionControlApp {
         let reset_ready = self.side.reset_requested
             && self.side.creation.is_none()
             && side.worker.is_none()
+            && !side.selection_pending()
             && !side.clipboard_paste.is_running()
             && side.receiver.is_empty();
         if reset_ready {
@@ -379,18 +484,18 @@ impl MissionControlApp {
         }
     }
 
-    fn submit_side(&mut self, prompt: String, modal: &mut TranscriptModal) {
+    fn submit_side(
+        &mut self,
+        prompt: String,
+        modal: &mut TranscriptModal,
+        area: ratatui::layout::Rect,
+    ) {
         if prompt.trim() == "/reset" {
             modal.state.commit_prompt_submission();
             modal.state.clear_prompt_input();
             self.side.reset_requested = true;
             self.side.request_shutdown();
             modal.state.status = "Resetting side; waiting for cleanup…".into();
-            return;
-        }
-        if prompt.trim_start().starts_with('/') {
-            modal.state.restore_rejected_prompt(prompt);
-            modal.state.status = "Only /reset is available in the side conversation".into();
             return;
         }
         if self.side.reset_requested || self.side.creation.is_some() {
@@ -403,9 +508,36 @@ impl MissionControlApp {
             modal.state.status = "Side session unavailable; close and retry /side".into();
             return;
         };
-        side.with_app(self, |app| {
-            app.submit_conversation_prompt(prompt, &mut modal.state, InvocationMode::Side);
-        });
+        if side.pending_model_selection.is_some() || side.preference_save_worker.is_some() {
+            modal.state.restore_rejected_prompt(prompt);
+            modal.state.status =
+                "Side model/thinking selection is still being saved; please wait".into();
+        } else {
+            side.with_app(self, |app| {
+                match tui_submit_command(&prompt, &app.commands) {
+                    TuiSubmitCommand::Model(model) => {
+                        modal.state.commit_prompt_submission();
+                        if let Some(model) = model {
+                            app.select_model_from_text(model, &mut modal.state);
+                        } else {
+                            app.open_model_picker(&mut modal.state, area);
+                        }
+                    }
+                    _ if prompt.trim_start().starts_with('/') => {
+                        modal.state.restore_rejected_prompt(prompt);
+                        modal.state.status =
+                            "Only /model and /reset are available in the side conversation".into();
+                    }
+                    _ => {
+                        app.submit_conversation_prompt(
+                            prompt,
+                            &mut modal.state,
+                            InvocationMode::Side,
+                        );
+                    }
+                }
+            });
+        }
         modal.active = side.worker.is_some();
         self.side.conversation = Some(side);
     }
@@ -481,7 +613,7 @@ impl MissionControlApp {
                 }
                 _ => input::InputCommand::None,
             };
-            self.apply_side_input(command, &mut modal, &candidates, clipboard);
+            self.apply_side_input(command, &mut modal, area, &candidates, clipboard);
         }
         if !modal.visible {
             std::mem::swap(&mut modal.state.images, &mut ui.images);
@@ -493,6 +625,7 @@ impl MissionControlApp {
         &mut self,
         command: input::InputCommand,
         modal: &mut TranscriptModal,
+        area: ratatui::layout::Rect,
         candidates: &[state::AutocompleteCandidate],
         clipboard: &mut impl input::clipboard::ClipboardWriter,
     ) {
@@ -541,6 +674,38 @@ impl MissionControlApp {
         } else {
             action
         };
+        if matches!(
+            action,
+            input::InputAction::OpenModel
+                | input::InputAction::SelectModel(_)
+                | input::InputAction::ThinkingLevelSelectionChanged(_)
+        ) {
+            if self.side.reset_requested || self.side.creation.is_some() {
+                modal.state.status = "Side session is still being prepared".into();
+            } else if let Some(mut side) = self.side.conversation.take() {
+                if side.pending_model_selection.is_some() || side.preference_save_worker.is_some() {
+                    modal.state.status =
+                        "Side model/thinking selection is still being saved; please wait".into();
+                } else {
+                    side.with_app(self, |app| match action {
+                        input::InputAction::OpenModel => {
+                            app.open_model_picker(&mut modal.state, area)
+                        }
+                        input::InputAction::SelectModel(model) => {
+                            app.select_model(&model, &mut modal.state)
+                        }
+                        input::InputAction::ThinkingLevelSelectionChanged(level) => {
+                            app.persist_thinking_level(level, &mut modal.state);
+                        }
+                        _ => unreachable!(),
+                    });
+                }
+                self.side.conversation = Some(side);
+            } else {
+                modal.state.status = "Side session unavailable; close and retry /side".into();
+            }
+            return;
+        }
         // Runtime-changing primary shortcuts are blocked before their display
         // half can consume the side draft. Pure display commands remain shared.
         if !matches!(
@@ -552,7 +717,8 @@ impl MissionControlApp {
                 | input::InputAction::CancelRunningPrompt
                 | input::InputAction::Exit
         ) {
-            modal.state.status = "Only /reset is available in the side conversation".into();
+            modal.state.status =
+                "Only /model and /reset are available in the side conversation".into();
             return;
         }
         if let Some(display) = display {
@@ -563,7 +729,7 @@ impl MissionControlApp {
             }
         }
         match action {
-            input::InputAction::Submit(prompt) => self.submit_side(prompt, modal),
+            input::InputAction::Submit(prompt) => self.submit_side(prompt, modal, area),
             input::InputAction::PasteClipboard(viewport) => {
                 if let Some(mut side) = self.side.conversation.take() {
                     side.with_app(self, |app| {
@@ -587,7 +753,9 @@ fn side_autocomplete_candidates(
 ) -> Vec<state::AutocompleteCandidate> {
     let mut candidates = primary
         .iter()
-        .filter(|candidate| candidate.kind != state::AutocompleteKind::SlashCommand)
+        .filter(|candidate| {
+            candidate.kind != state::AutocompleteKind::SlashCommand || candidate.name == "model"
+        })
         .cloned()
         .collect::<Vec<_>>();
     candidates.push(state::AutocompleteCandidate::slash_command(

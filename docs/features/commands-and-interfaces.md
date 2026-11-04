@@ -68,7 +68,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/logout anthropic` | Remove the local provider-keyed auth record after confirmation; cannot unset or override higher-priority `ANTHROPIC_API_KEY`. |
 | `/logout <custom-provider-id>` | Remove local custom-provider metadata after confirmation. |
 | `/new` | Create and switch to a new session. |
-| `/side` | Open or reopen the independent [side conversation](side-agent.md); no arguments, unavailable with `--no-session`. Only `/reset` is accepted inside it. |
+| `/side` | Open or reopen the independent [side conversation](side-agent.md); no arguments, unavailable with `--no-session`. Inside it, `/model` selects its model, `Alt-T` cycles its thinking level, and `/reset` starts fresh. |
 | `/compact [custom instructions]` | Summarize the active persisted session for future requests; retain raw history locally. |
 | `/summarize-start`, `/summarize-stop` | Start or stop the active session's [Summary pane observer](session-summarizer.md); preserves existing entries. |
 | `/fast [on\|off\|status]` | Toggle Fast with no argument, set it with `on`/`off`, or report without writing with `status`. |
