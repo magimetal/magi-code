@@ -12,12 +12,12 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 // Cache schema 9 invalidates legacy Codex speed names used as wire-tier IDs.
-// Enrichment version 3 requires provider reasoning metadata; Anthropic version 4 uses models.dev.
+// Enrichment version 3 requires provider reasoning metadata; Anthropic version 5 adds Fable 5.2 metadata.
 pub(super) const CACHE_SCHEMA_VERSION: u32 = 9;
 pub(super) const ENRICHMENT_VERSION: u32 = 3;
-const ANTHROPIC_ENRICHMENT_VERSION: u32 = 4;
-// Version 5 surfaces only one-million-token Claude subscription variants.
-const CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION: u32 = 5;
+const ANTHROPIC_ENRICHMENT_VERSION: u32 = 5;
+// Version 6 adds the Fable 5.2 candidate before models.dev lists it.
+const CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub(super) struct CatalogCacheFingerprint {

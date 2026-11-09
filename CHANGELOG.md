@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Select a side conversation's model with `/model` or `Alt-M` and cycle its thinking level with `Alt-T`, independently of primary work and global settings. Preserve selections when hiding/reopening the side conversation; `/reset` restores configured defaults.
+- Add Claude Fable 5.2 to subscription model candidates before models.dev lists it, and supplement missing Anthropic API metadata with published context limits, output limits, effort levels and pricing. Refresh affected cached catalogs without changing model selections.
 
 ### Changed
 

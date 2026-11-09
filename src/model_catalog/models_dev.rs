@@ -10,6 +10,8 @@ const MODEL_CATALOG_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const MODELS_DEV_BODY_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MODEL_CATALOG_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
+const CLAUDE_FABLE_5_2: &str = "claude-fable-5-2";
+
 #[derive(Debug, Default)]
 pub(super) struct SharedModelsDevLookup {
     value: OnceLock<Result<serde_json::Value, ModelsDevFetchError>>,
@@ -158,6 +160,14 @@ pub(super) fn enrich_with_models_dev_namespace(
     value: &serde_json::Value,
     namespace: &str,
 ) -> Vec<ModelCatalogEntry> {
+    // Release metadata until models.dev catches up; upstream metadata takes precedence.
+    // https://platform.claude.com/docs/en/models/fable-5-2/overview
+    let fable_5_2 = serde_json::json!({
+        "limit": { "context": 1_000_000, "output": 128_000 },
+        "reasoning": true,
+        "reasoning_options": [{ "type": "effort", "values": ["low", "medium", "high", "xhigh", "max"] }],
+        "cost": { "input": 8, "output": 40 },
+    });
     for entry in &mut entries {
         let preserve_provider_reasoning =
             entry.provider == crate::provider_ids::OPENAI_CODEX_PROVIDER;
@@ -181,6 +191,9 @@ pub(super) fn enrich_with_models_dev_namespace(
             .get(namespace)
             .and_then(|provider| provider.get("models"))
             .and_then(|models| models.get(&entry.model))
+            .or_else(|| {
+                (namespace == "anthropic" && entry.model == CLAUDE_FABLE_5_2).then_some(&fable_5_2)
+            })
         else {
             continue;
         };
@@ -242,6 +255,8 @@ pub(super) fn claude_subscription_candidates(
         .ok_or("models.dev Anthropic model list is missing")?;
     let mut names = models
         .keys()
+        .map(String::as_str)
+        .chain(std::iter::once(CLAUDE_FABLE_5_2))
         .filter(|name| {
             crate::providers::claude_subscription_supports_extended_context(name)
                 && name.len() <= 128
@@ -251,20 +266,20 @@ pub(super) fn claude_subscription_candidates(
         })
         .collect::<Vec<_>>();
     names.sort_unstable();
+    names.dedup();
     names.truncate(64);
-    if names.is_empty() {
-        return Err("models.dev Anthropic model list has no eligible 1M Claude candidates".into());
-    }
     let provider = crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER;
     let entries = names
         .into_iter()
         .map(|name| {
             let mut entry = ModelCatalogEntry::new(provider, name);
-            entry.display_name = models[name]
-                .get("name")
+            entry.display_name = models
+                .get(name)
+                .and_then(|model| model.get("name"))
                 .and_then(serde_json::Value::as_str)
                 .filter(|name| name.len() <= 128)
-                .map(str::to_string);
+                .map(str::to_string)
+                .or_else(|| (name == CLAUDE_FABLE_5_2).then(|| "Claude Fable 5.2".to_owned()));
             entry
         })
         .collect();
