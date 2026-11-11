@@ -759,6 +759,17 @@ impl SettingsEditor {
         area: ratatui::layout::Rect,
     ) -> EditorRequest {
         use crossterm::event::{MouseButton, MouseEventKind};
+        if matches!(
+            mouse.kind,
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+        ) {
+            let arrow_key = if mouse.kind == MouseEventKind::ScrollDown {
+                KeyCode::Down
+            } else {
+                KeyCode::Up
+            };
+            return self.key(KeyEvent::new(arrow_key, KeyModifiers::NONE));
+        }
         if self.busy || self.tab != MODELS_TAB {
             return EditorRequest::None;
         }
@@ -774,33 +785,20 @@ impl SettingsEditor {
             height: list.height.saturating_sub(2),
             ..list
         };
-        if list.contains(point) {
-            let controls = self.model_controls();
-            match mouse.kind {
-                MouseEventKind::ScrollDown => {
-                    self.selected = (self.selected + 1).min(controls.len())
-                }
-                MouseEventKind::ScrollUp => self.selected = self.selected.saturating_sub(1),
-                MouseEventKind::Down(MouseButton::Left) => {
-                    let selected_row =
-                        self.model_control_document_row(self.selected.saturating_sub(1));
-                    let document_row = models_scroll_offset(selected_row, list.height)
-                        + usize::from(mouse.row - list.y);
-                    if let Some(control_index) = self.model_control_at_document_row(document_row) {
-                        self.selected = control_index + 1;
-                        let clicked_fold_arrow = mouse.column < list.x + MODEL_FOLD_ARROW_COLUMNS;
-                        match self.model_controls()[control_index] {
-                            ModelControl::Provider { start, .. } if clicked_fold_arrow => {
-                                let provider = model_provider(&self.models[start].0);
-                                self.set_selected_provider_collapsed(
-                                    !self.provider_collapsed(provider),
-                                );
-                            }
-                            _ => self.toggle_selected_model_control(),
-                        }
+        if list.contains(point) && mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            let selected_row = self.model_control_document_row(self.selected.saturating_sub(1));
+            let document_row =
+                models_scroll_offset(selected_row, list.height) + usize::from(mouse.row - list.y);
+            if let Some(control_index) = self.model_control_at_document_row(document_row) {
+                self.selected = control_index + 1;
+                let clicked_fold_arrow = mouse.column < list.x + MODEL_FOLD_ARROW_COLUMNS;
+                match self.model_controls()[control_index] {
+                    ModelControl::Provider { start, .. } if clicked_fold_arrow => {
+                        let provider = model_provider(&self.models[start].0);
+                        self.set_selected_provider_collapsed(!self.provider_collapsed(provider));
                     }
+                    _ => self.toggle_selected_model_control(),
                 }
-                _ => {}
             }
         }
         EditorRequest::None

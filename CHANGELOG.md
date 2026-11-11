@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- List "Enable/disable tools" first on the settings Tools tab.
+
+### Fixed
+
+- Scroll every settings tab and picker with the mouse wheel; previously only the Models list responded.
+
 ## [0.106.0] - 2026-11-09
 
 ### Added

@@ -191,6 +191,15 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         3,
+        "capabilities.tools.manage",
+        "Enable/disable tools",
+        Action,
+        "Open",
+        "Choose which built-in, Code Mode, and MCP tools are available.",
+        "Tool availability"
+    );
+    field!(
+        3,
         "agent.subagents.execution.absolute_paths",
         "Allow outside-project paths",
         Boolean,
@@ -534,15 +543,6 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         s.integrations.herdr.enabled,
         "Enable Herdr integration after restart.",
         "Integrations"
-    );
-    field!(
-        3,
-        "capabilities.tools.manage",
-        "Enable/disable tools",
-        Action,
-        "Open",
-        "Choose which built-in, Code Mode, and MCP tools are available.",
-        "Tool availability"
     );
     field!(
         3,
