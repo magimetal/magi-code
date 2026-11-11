@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.106.1] - 2026-11-11
+
 ### Added
 
 - Add Claude Sonnet 5.5 and Haiku 5.5 one-million-token `[1m]` variants and standard-context Claude Sonnet 5 and Haiku 5 to subscription model candidates before models.dev lists them. Explicit `[1m]` selections for Sonnet 5.5 and newer and Haiku 5.5 and newer use the 1,000,000-token input ceiling. Refresh affected cached catalogs without changing model selections.
