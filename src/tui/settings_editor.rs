@@ -42,6 +42,33 @@ enum SettingsControl {
     Field(usize),
 }
 
+/// Tools-tab settings grouped by owning tool; a disabled tool hides its settings.
+const TOOL_SETTING_PATH_PREFIXES: &[(&str, &str)] = &[
+    ("capabilities.tools.code_mode.", crate::code_mode::TOOL_NAME),
+    (
+        "capabilities.tools.view_image.",
+        crate::tools::contract::tool_name::VIEW_IMAGE,
+    ),
+    (
+        "agent.subagents.execution.",
+        crate::tools::contract::tool_name::SUBAGENTS,
+    ),
+    (
+        "capabilities.tools.magi_control.",
+        crate::tools::contract::tool_name::MAGI_CONTROL,
+    ),
+];
+
+fn disabled_tool_names_including_code_mode(
+    settings: &Settings,
+) -> std::collections::BTreeSet<String> {
+    let mut disabled = crate::config::disabled_tool_names_from_settings(settings);
+    if !settings.tools.code_mode.enabled {
+        disabled.insert(crate::code_mode::TOOL_NAME.to_string());
+    }
+    disabled
+}
+
 const REASONING_CHOICES: &[&str] = &["default", "low", "medium", "high", "x_high", "max"];
 const PROTECTION_LEVEL_CHOICES: &[&str] =
     &["permissive", "relaxed", "balanced", "cautious", "strict"];
@@ -119,6 +146,7 @@ pub(crate) struct SettingsEditor {
     pub models: Vec<(String, String)>,
     collapsed_providers: std::collections::BTreeSet<String>,
     expanded_categories: std::collections::BTreeSet<&'static str>,
+    disabled_tools: std::collections::BTreeSet<String>,
     pub catalog_loading: bool,
     pub catalog_notice: String,
     discard_armed: bool,
@@ -155,6 +183,7 @@ impl SettingsEditor {
             models: Vec::new(),
             collapsed_providers: std::collections::BTreeSet::new(),
             expanded_categories: std::collections::BTreeSet::new(),
+            disabled_tools: std::collections::BTreeSet::new(),
             catalog_loading: false,
             catalog_notice: String::new(),
             discard_armed: false,
@@ -164,6 +193,7 @@ impl SettingsEditor {
 
     pub fn loaded(&mut self, settings: &Settings) {
         self.fields = fields(settings);
+        self.disabled_tools = disabled_tool_names_including_code_mode(settings);
         let value = json!(settings.models.enabled);
         self.fields.push(SettingsField {
             path: "providers.catalog.enabled",
@@ -235,6 +265,38 @@ impl SettingsEditor {
         }
     }
 
+    /// Tool picker saves return effective settings, which match Project drafts only.
+    pub fn sync_tool_enabled(
+        &mut self,
+        changed_scope: SettingsScope,
+        tool_name: &str,
+        enabled: bool,
+        effective_settings: &Settings,
+    ) {
+        match self.scope {
+            SettingsScope::Project => {
+                self.disabled_tools = disabled_tool_names_including_code_mode(effective_settings);
+            }
+            SettingsScope::Global if changed_scope == SettingsScope::Global => {
+                if enabled {
+                    self.disabled_tools.remove(tool_name);
+                } else {
+                    self.disabled_tools.insert(tool_name.to_string());
+                }
+            }
+            SettingsScope::Global => {}
+        }
+        if self.tab != MODELS_TAB {
+            self.selected = self.selected.min(self.controls().len().saturating_sub(1));
+        }
+    }
+
+    fn setting_belongs_to_disabled_tool(&self, path: &str) -> bool {
+        TOOL_SETTING_PATH_PREFIXES
+            .iter()
+            .any(|(prefix, tool)| path.starts_with(prefix) && self.disabled_tools.contains(*tool))
+    }
+
     pub fn insert_paste(&mut self, text: &str) {
         if self.busy {
             return;
@@ -252,7 +314,10 @@ impl SettingsEditor {
         let mut controls = Vec::new();
         let mut expanded = true;
         for (index, field) in self.fields.iter().enumerate() {
-            if field.tab != self.tab || field.kind == FieldType::Hidden {
+            if field.tab != self.tab
+                || field.kind == FieldType::Hidden
+                || self.setting_belongs_to_disabled_tool(field.path)
+            {
                 continue;
             }
             if self.tab == AGENT_TAB

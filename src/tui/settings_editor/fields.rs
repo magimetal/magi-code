@@ -195,25 +195,8 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Enable/disable tools",
         Action,
         "Open",
-        "Choose which built-in, Code Mode, and MCP tools are available.",
+        "Choose which built-in, Code Mode, and MCP tools are available. Settings for disabled tools are hidden.",
         "Tool availability"
-    );
-    field!(
-        3,
-        "agent.subagents.execution.absolute_paths",
-        "Allow outside-project paths",
-        Boolean,
-        s.tools.subagents.absolute_paths,
-        "Allow subagents to access paths outside the project.",
-        "Subagents"
-    );
-    field!(
-        3,
-        "agent.subagents.execution.max_depth",
-        "Maximum nesting depth",
-        Number,
-        s.tools.subagents.max_depth,
-        "Maximum nested subagent depth; validated on save."
     );
     field!(
         0,
@@ -608,7 +591,8 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Maximum source bytes",
         Number,
         s.tools.code_mode.limits.max_source_bytes,
-        "1 to 1048576 UTF-8 bytes of JavaScript source."
+        "1 to 1048576 UTF-8 bytes of JavaScript source.",
+        subheading: "Limits"
     );
     field!(
         3,
@@ -657,6 +641,32 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         Number,
         s.tools.code_mode.limits.max_return_bytes,
         "1 to 4194304 JSON bytes; host warnings remain separate."
+    );
+    field!(
+        3,
+        "agent.subagents.execution.absolute_paths",
+        "Allow outside-project paths",
+        Boolean,
+        s.tools.subagents.absolute_paths,
+        "Allow subagents to access paths outside the project.",
+        "Subagents"
+    );
+    field!(
+        3,
+        "agent.subagents.execution.max_depth",
+        "Maximum nesting depth",
+        Number,
+        s.tools.subagents.max_depth,
+        "Maximum nested subagent depth; validated on save."
+    );
+    field!(
+        3,
+        "capabilities.tools.magi_control.compact",
+        "Allow agent-requested compaction",
+        Boolean,
+        s.tools.magi_control.compact,
+        "Allow compact through magi_control. Context usage remains available; disable the whole tool through tool availability.",
+        "Magi control"
     );
     field!(
         5,
@@ -716,15 +726,6 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         Number,
         s.provider_stream.subagent_semantic_progress_timeout_seconds,
         "Seconds without semantic progress; blank uses default."
-    );
-    field!(
-        3,
-        "capabilities.tools.magi_control.compact",
-        "Allow agent-requested compaction",
-        Boolean,
-        s.tools.magi_control.compact,
-        "Allow compact through magi_control. Context usage remains available; disable the whole tool through tool availability.",
-        "Magi control"
     );
     fields
 }

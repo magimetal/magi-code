@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - List "Enable/disable tools" first on the settings Tools tab.
+- Revamp the settings Tools tab: group settings by tool (Code Mode, View image, Subagents, Magi control), add a Code Mode "Limits" subsection, and hide settings for tools that are disabled in the edited scope.
 
 ### Fixed
 

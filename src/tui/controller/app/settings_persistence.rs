@@ -685,6 +685,24 @@ impl MissionControlApp {
         match result {
             Ok(settings) => {
                 change.set_row(ui, true);
+                if let Some(editor) = &mut ui.modals.settings_editor {
+                    match &change {
+                        SettingsChange::Toggle {
+                            kind: SettingsListKind::Tools,
+                            scope,
+                            name,
+                            enabled,
+                        } => editor.sync_tool_enabled(*scope, name, *enabled, &settings),
+                        SettingsChange::ToggleCodeMode { scope, enabled } => editor
+                            .sync_tool_enabled(
+                                *scope,
+                                crate::code_mode::TOOL_NAME,
+                                *enabled,
+                                &settings,
+                            ),
+                        _ => {}
+                    }
+                }
                 match &change {
                     SettingsChange::Mcp { .. } => {
                         if let Some(modal) = &mut ui.modals.mcp_modal {
