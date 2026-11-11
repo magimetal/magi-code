@@ -12,6 +12,16 @@ const MODEL_CATALOG_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 const CLAUDE_FABLE_5_2: &str = "claude-fable-5-2";
 
+/// Subscription candidates listed even when models.dev omits them, with fallback display names.
+/// Models without extended-context support are listed at standard context.
+const CLAUDE_SUBSCRIPTION_SUPPLEMENTAL_MODELS: [(&str, &str); 5] = [
+    (CLAUDE_FABLE_5_2, "Claude Fable 5.2"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5"),
+    ("claude-sonnet-5", "Claude Sonnet 5"),
+    ("claude-haiku-5", "Claude Haiku 5"),
+];
+
 #[derive(Debug, Default)]
 pub(super) struct SharedModelsDevLookup {
     value: OnceLock<Result<serde_json::Value, ModelsDevFetchError>>,
@@ -256,9 +266,12 @@ pub(super) fn claude_subscription_candidates(
     let mut names = models
         .keys()
         .map(String::as_str)
-        .chain(std::iter::once(CLAUDE_FABLE_5_2))
+        .chain(CLAUDE_SUBSCRIPTION_SUPPLEMENTAL_MODELS.map(|(model, _)| model))
         .filter(|name| {
-            crate::providers::claude_subscription_supports_extended_context(name)
+            (crate::providers::claude_subscription_supports_extended_context(name)
+                || CLAUDE_SUBSCRIPTION_SUPPLEMENTAL_MODELS
+                    .iter()
+                    .any(|(model, _)| model == name))
                 && name.len() <= 128
                 && name
                     .bytes()
@@ -279,18 +292,25 @@ pub(super) fn claude_subscription_candidates(
                 .and_then(serde_json::Value::as_str)
                 .filter(|name| name.len() <= 128)
                 .map(str::to_string)
-                .or_else(|| (name == CLAUDE_FABLE_5_2).then(|| "Claude Fable 5.2".to_owned()));
+                .or_else(|| {
+                    CLAUDE_SUBSCRIPTION_SUPPLEMENTAL_MODELS
+                        .iter()
+                        .find(|(model, _)| *model == name)
+                        .map(|(_, display_name)| (*display_name).to_owned())
+                });
             entry
         })
         .collect();
     let mut entries = enrich_with_models_dev_namespace(entries, value, "anthropic");
     for entry in &mut entries {
-        entry.display_name = Some(format!(
-            "{} (extended context)",
-            entry.display_name.as_deref().unwrap_or(&entry.model)
-        ));
-        entry.model.push_str("[1m]");
-        entry.id = format!("{provider}/{}", entry.model);
+        if crate::providers::claude_subscription_supports_extended_context(&entry.model) {
+            entry.display_name = Some(format!(
+                "{} (extended context)",
+                entry.display_name.as_deref().unwrap_or(&entry.model)
+            ));
+            entry.model.push_str("[1m]");
+            entry.id = format!("{provider}/{}", entry.model);
+        }
         entry.context_window =
             Some(crate::providers::claude_subscription_prompt_limit(&entry.model) as u64);
         // API token prices do not represent subscription billing.

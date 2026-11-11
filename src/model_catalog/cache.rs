@@ -16,8 +16,8 @@ use std::path::PathBuf;
 pub(super) const CACHE_SCHEMA_VERSION: u32 = 9;
 pub(super) const ENRICHMENT_VERSION: u32 = 3;
 const ANTHROPIC_ENRICHMENT_VERSION: u32 = 5;
-// Version 6 adds the Fable 5.2 candidate before models.dev lists it.
-const CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION: u32 = 6;
+// Version 7 adds Sonnet and Haiku 5.5 extended-context and 5 standard-context candidates.
+const CLAUDE_SUBSCRIPTION_ENRICHMENT_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub(super) struct CatalogCacheFingerprint {

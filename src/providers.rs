@@ -53,12 +53,17 @@ pub(crate) use crate::provider_ids::{
 /// Conservative input ceiling for Claude CLI selections without extended context.
 pub(crate) const CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS: usize = 202_000;
 
-/// Versioned Opus 4.6+ and Fable 5+ models support explicit extended context.
+/// Versioned Opus 4.6+, Fable 5+, Sonnet 5.5+ and Haiku 5.5+ models support explicit extended context.
 pub(crate) fn claude_subscription_supports_extended_context(model: &str) -> bool {
     let (version, minimum) = if let Some(version) = model.strip_prefix("claude-opus-") {
         (version, (4, 6))
     } else if let Some(version) = model.strip_prefix("claude-fable-") {
         (version, (5, 0))
+    } else if let Some(version) = model
+        .strip_prefix("claude-sonnet-")
+        .or_else(|| model.strip_prefix("claude-haiku-"))
+    {
+        (version, (5, 5))
     } else {
         return false;
     };
