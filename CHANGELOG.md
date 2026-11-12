@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.106.2] - 2026-11-12
+
+### Changed
+
+- Replace the `claude-haiku-5` subscription model candidate, which models.dev does not list, with standard-context `claude-haiku-4-5`. Cached catalogs refresh automatically; existing `claude-haiku-5` selections are not rewritten.
+
 ## [0.106.1] - 2026-11-11
 
 ### Added
