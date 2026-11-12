@@ -273,8 +273,6 @@ pub(crate) struct MissionControlState {
     pub(crate) release_notes_viewport: std::cell::Cell<(u16, u16)>,
     pub(crate) release_notes_area: std::cell::Cell<ratatui::layout::Rect>,
     pub(crate) release_notes_offset: std::cell::Cell<usize>,
-    pub(crate) release_notes_page_end: std::cell::Cell<usize>,
-    pub(crate) release_notes_viewed: std::cell::Cell<usize>,
     pub(crate) release_notes_total: std::cell::Cell<usize>,
     // Display-only update notice; never part of session history.
     pub(crate) available_update_version: Option<String>,

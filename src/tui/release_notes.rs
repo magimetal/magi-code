@@ -169,16 +169,8 @@ impl WelcomeReleaseNotes {
 }
 
 pub(super) fn confirm_draw(state: &MissionControlState) {
-    if state.release_notes_drawn.get()
-        && state.release_notes_offset.get() <= state.release_notes_viewed.get()
-    {
-        let end = state.release_notes_page_end.get();
-        state
-            .release_notes_viewed
-            .set(state.release_notes_viewed.get().max(end));
-        if state.release_notes_viewed.get() == state.release_notes_total.get() {
-            state.release_notes_displayed.set(true);
-        }
+    if state.release_notes_drawn.get() {
+        state.release_notes_displayed.set(true);
     }
 }
 

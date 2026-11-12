@@ -11,6 +11,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Start new sessions on an active provider. When the saved or default provider has no usable credentials and neither `--provider` nor `MC_PROVIDER` is set, startup uses the first active provider among `openai-codex`, `openai`, `anthropic` and `claude-subscription` with its default model. Saved settings are not rewritten.
 - Default models are now `gpt-6.1-sol` for `openai-codex` and the `openai` preset, and `claude-opus-5-5` for `anthropic` and `claude-subscription`. Explicit model selections are unchanged.
 
+### Fixed
+
+- Mark welcome release notes as seen once they are displayed. Previously they stayed unread until scrolled to the end, so notes from several versions back reappeared on every launch.
+
 ## [0.106.2] - 2026-11-12
 
 ### Changed

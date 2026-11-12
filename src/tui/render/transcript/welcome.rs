@@ -79,14 +79,10 @@ pub(super) fn draw_welcome(frame: &mut Frame<'_>, area: Rect, state: &MissionCon
     let viewport = (width, notes_height);
     if state.release_notes_viewport.replace(viewport) != viewport {
         state.release_notes_offset.set(0);
-        state.release_notes_viewed.set(0);
     }
     let offset = state.release_notes_offset.get();
     let (paragraph, rows) = release_notes_page(&text, width, notes_height, offset);
     state.release_notes_total.set(rows);
-    state
-        .release_notes_page_end
-        .set((offset + usize::from(notes_height)).min(rows));
     frame.render_widget(
         Paragraph::new(vec![
             Line::from(r"(\_/)"),

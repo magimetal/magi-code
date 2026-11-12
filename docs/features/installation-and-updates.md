@@ -49,7 +49,7 @@ magi-code --update
 
 Or enter `/update` while Mission Control is idle. Cargo progress appears in the terminal. After success, magi-code reopens the same session with the same working directory, provider/model, `MC_HOME`, and explicit theme. It does not replay `--prompt`. Runs without session persistence restart with `--no-session`.
 
-The restarted app shows unseen bundled [release notes](release-notes.md). Press **Esc** or submit a prompt to return to the conversation. Partially read notes remain unseen; ordinary resumes do not show this view.
+The restarted app shows unseen bundled [release notes](release-notes.md). Press **Esc** or submit a prompt to return to the conversation. Notes count as seen once displayed; ordinary resumes do not show this view.
 
 Updating waits for session writers to finish. If cleanup still holds a writer after 15 seconds, the update does not start.
 
