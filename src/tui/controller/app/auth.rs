@@ -672,11 +672,10 @@ impl MissionControlApp {
             return;
         }
         let provider = self.config.provider_id().to_string();
-        let model = self
-            .config
-            .model
-            .clone()
-            .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string());
+        let model =
+            self.config.model.clone().unwrap_or_else(|| {
+                crate::providers::default_model_for_provider(&provider).to_string()
+            });
         match crate::auth::load_effective_provider_selection(&self.config.paths, &provider, &model)
         {
             Ok(refreshed) => {

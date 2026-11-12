@@ -213,10 +213,9 @@ fn run_bash_mode_once_inner(
     if let Some(sink) = options.output_sink.as_deref_mut() {
         sink.output_event(OutputEvent::SessionHeader {
             session_id: options.session.map(|session| session.id().to_string()),
-            model: config
-                .model
-                .clone()
-                .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string()),
+            model: config.model.clone().unwrap_or_else(|| {
+                crate::providers::default_model_for_provider(config.provider_id()).to_string()
+            }),
             cwd: options.cwd.to_path_buf(),
         })?;
     }

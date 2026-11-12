@@ -83,7 +83,9 @@ Highest priority first:
 2. Environment variables such as `MC_PROVIDER`, `MC_MODEL`, and applicable API-key variables.
 3. Cwd project settings.
 4. Global settings and provider-keyed credentials.
-5. Runtime defaults: provider `openai-codex`, model `gpt-5.5`, and color based on stdout TTY.
+5. Runtime defaults: provider `openai-codex` and color based on stdout TTY. Default models: `gpt-6.1-sol` for `openai-codex` and the `openai` preset, `claude-opus-5-5` for `anthropic` and `claude-subscription`.
+
+A new session never starts on an inactive provider by default. When the saved or default provider has no usable credentials and neither `--provider` nor `MC_PROVIDER` is set, startup uses the first active provider among `openai-codex`, `openai`, `anthropic` and `claude-subscription` with its default model. `--model` still applies. Saved settings are not rewritten. With no active provider, the saved selection stays and reports missing authentication.
 
 Exceptions:
 
