@@ -349,11 +349,9 @@ impl MissionControlApp {
             config.settings.side.clone(),
             config.active_session.is_some(),
         );
-        let model = config
-            .config
-            .model
-            .clone()
-            .unwrap_or_else(|| crate::providers::DEFAULT_CODEX_MODEL.to_string());
+        let model = config.config.model.clone().unwrap_or_else(|| {
+            crate::providers::default_model_for_provider(config.config.provider_id()).to_string()
+        });
         let state = ShellState::new(
             config.manager,
             config.active_session,

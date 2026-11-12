@@ -97,8 +97,8 @@ pub(crate) fn claude_subscription_prompt_limit(model: &str) -> usize {
     }
 }
 
-pub const DEFAULT_CODEX_MODEL: &str = "gpt-5.5";
-pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-sonnet-4-5-20250929";
+pub const DEFAULT_CODEX_MODEL: &str = "gpt-6.1-sol";
+pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 

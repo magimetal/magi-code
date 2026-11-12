@@ -2,12 +2,20 @@
 
 use super::{
     AuthState, ProviderCredential, codex_credential_from_store, read_auth,
-    resolve_provider_credential,
+    readiness::resolve_provider_credential_with_readiness, resolve_provider_credential,
 };
 use crate::config::{
     CliConfigOverrides, ConfigError, EffectiveConfig, McPaths, Settings, read_settings,
     reject_retired_provider_selection, resolve_output_style,
 };
+
+/// Providers with a known default model, in the order tried when the saved provider is inactive.
+const DEFAULT_PROVIDER_FALLBACK_ORDER: [&str; 4] = [
+    crate::provider_ids::OPENAI_CODEX_PROVIDER,
+    super::login::OPENAI_PRESET_LOGIN_ID,
+    crate::provider_ids::ANTHROPIC_PROVIDER,
+    crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER,
+];
 
 impl EffectiveConfig {
     pub(crate) fn from_loaded_settings(
@@ -16,14 +24,45 @@ impl EffectiveConfig {
         settings: Settings,
     ) -> anyhow::Result<Self> {
         let (color_enabled, _) = resolve_output_style(&settings, cli.color);
+        let provider_is_explicit =
+            cli.provider.is_some() || std::env::var_os("MC_PROVIDER").is_some();
+        let explicit_model = cli.model.or_else(|| std::env::var("MC_MODEL").ok());
         let (provider, model) = Self::selected_provider_model(&settings);
-        let provider = cli.provider.or(provider);
-        let model = cli.model.or(model);
+        let mut provider = cli.provider.or(provider);
+        let mut model = explicit_model.clone().or(model);
+        let selected_provider_id = provider
+            .as_deref()
+            .unwrap_or(crate::provider_ids::OPENAI_CODEX_PROVIDER);
+        reject_retired_provider_selection(selected_provider_id, model.as_deref().unwrap_or(""))?;
+        let auth_file = read_auth(&paths)?;
+        let provider_is_active = |provider: &str| -> anyhow::Result<bool> {
+            let is_configured = provider != super::login::OPENAI_PRESET_LOGIN_ID
+                || settings.custom_providers.contains_key(provider);
+            Ok(is_configured
+                && resolve_provider_credential_with_readiness(
+                    provider,
+                    &auth_file,
+                    cli.api_key.clone(),
+                    &settings.custom_providers,
+                )?
+                .readiness
+                .is_ready())
+        };
+        // A saved or built-in default must never start a session on an inactive provider.
+        if !provider_is_explicit && !provider_is_active(selected_provider_id)? {
+            for candidate in DEFAULT_PROVIDER_FALLBACK_ORDER {
+                if candidate != selected_provider_id && provider_is_active(candidate)? {
+                    model = explicit_model.or_else(|| {
+                        Some(crate::providers::default_model_for_provider(candidate).to_string())
+                    });
+                    provider = Some(candidate.to_string());
+                    break;
+                }
+            }
+        }
         let provider_id = provider
             .as_deref()
             .unwrap_or(crate::provider_ids::OPENAI_CODEX_PROVIDER);
-        reject_retired_provider_selection(provider_id, model.as_deref().unwrap_or(""))?;
-        let auth_file = read_auth(&paths)?;
         let auth = resolve_provider_credential(
             provider_id,
             &auth_file,
