@@ -19,7 +19,7 @@ const CLAUDE_SUBSCRIPTION_SUPPLEMENTAL_MODELS: [(&str, &str); 5] = [
     ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
     ("claude-haiku-5-5", "Claude Haiku 5.5"),
     ("claude-sonnet-5", "Claude Sonnet 5"),
-    ("claude-haiku-5", "Claude Haiku 5"),
+    ("claude-haiku-4-5", "Claude Haiku 4.5"),
 ];
 
 #[derive(Debug, Default)]
