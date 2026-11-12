@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.106.3] - 2026-11-12
+
 ### Changed
 
 - Start new sessions on an active provider. When the saved or default provider has no usable credentials and neither `--provider` nor `MC_PROVIDER` is set, startup uses the first active provider among `openai-codex`, `openai`, `anthropic` and `claude-subscription` with its default model. Saved settings are not rewritten.
