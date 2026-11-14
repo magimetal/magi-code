@@ -78,12 +78,12 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/export` | Write an unencrypted, private local session ZIP. It may contain sensitive data; do not assume it is safe to share. |
 | `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
 | `/model <provider>/<model-name>` | Validate against the cached catalog and save the active session's provider/model preference. Does not change global defaults. |
-| `/model` | Open cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with missing cache. Use `/settings` → Models → **Refresh catalog** to fetch models. |
+| `/model` | Open cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with missing cache. Use Settings → Choose models → Available models → **Refresh catalog** to fetch models. |
 | `/settings` | Edit grouped Global/Project settings and apply saved changes to future actions. |
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
 | `/sessions` | Open the Mission Control session list and preview. |
 | `/background-jobs` | Open and focus the Background Jobs header panel (`Alt-4`) listing running background jobs in the primary conversation, including Code Mode. Up/Down selects, `k` stops the process group, Esc closes when unpinned. Available during active prompts. |
-| `/skills`, `/subagents` | Enable/disable discovered items in Mission Control. Enable/disable tools in `/settings` → Tools. |
+| `/skills`, `/subagents` | Enable/disable discovered items in Mission Control. Tool availability lives in Settings → Control tools and access. |
 | `/mcp` | Toggle configured MCP servers; changes apply on the next launch, not `/new`. |
 | `/system-prompt` | Inspect the computed system prompt as read-only source cards, each with its token estimate. |
 | `/theme` | Change appearance; see [Runtime theming](runtime-theming.md). |
@@ -121,11 +121,11 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 ## Use Mission Control settings
 
-`/settings` opens seven tabs (Agent settings, Knowledge, Models, Tools, Optional Features, TUI, PSM) with local drafts. `Tab` changes tabs, `Ctrl-G` switches Global/Project, and `Ctrl-S` saves after accepting any value edit with `Enter`. Successful saves reload settings for future actions. See [Edit settings](configuration.md#edit-settings-in-mission-control) for fields, keys, and discard behavior.
+`/settings` opens a task-first hub with Search and Browse every setting. `Ctrl-G` changes Global/Project scope, `Ctrl-S` saves accepted preferences as one batch, and `Tab` selects Review/Save/Discard. Availability edits inside Settings share the draft. Dirty close/scope changes offer Save/Discard/Stay. See [Edit settings](configuration.md#edit-settings-in-mission-control) for controls and application timing.
 
-`/skills` and `/subagents` use keyboard-only checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope; `Esc` closes. Project disabled lists replace global lists, so an empty project list can re-enable globally disabled items. Tool availability lives in `/settings` → Tools.
+Standalone `/skills` and `/subagents` keep immediate-save checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope; `Esc` closes. Inside Settings → Manage agents and skills, availability instead waits for Save. Project disabled lists replace Global lists, including explicit empty lists. Tool availability lives in Settings → Control tools and access.
 
-Model availability lives in `/settings` → Models. All models default disabled; enable the ones you want available in model pickers. The scrollable list includes enabled and disabled catalog models, grouped by provider. Use Up/Down and Enter or click a row to toggle its draft checkbox; Enter or click on a provider header toggles its whole group. Left folds the selected row's provider group and selects its header; Right unfolds it. Clicking the `▸`/`▾` arrow on a header also folds or unfolds it. Headers show the group's model count. Fold state is display-only and is not saved. Above the list, **Refresh catalog** accepts a click or Enter when selected; it is unavailable while refreshing. Refresh keeps drafts intact. Ctrl-S stores canonical `provider/model` IDs in `providers.catalog.enabled` and updates `/model`. Project enabled lists replace global lists; an empty project list disables every model in its pickers. Disabling the active model does not switch it or change startup selection. CLI `--model` remains an explicit override.
+Model availability lives in Settings → Choose models → Available models. Models default disabled; enable desired models for model pickers. Up/Down and Enter or clicking a model toggles its draft checkbox. Enter or clicking a provider toggles its group; Left folds and Right unfolds. Fold state stays display-only. **Refresh catalog** preserves drafts. Ctrl-S saves canonical `provider/model` IDs in `providers.catalog.enabled` and updates `/model`. Missing enabled IDs remain visible. Project lists replace Global lists, including explicit empty lists. Disabling the active model never switches it; CLI `--model` remains an explicit override.
 
 Opening Models uses cached rows and never requests a catalog refresh. At launch, a background worker reloads missing or invalid provider catalogs once; valid catalogs are reused. An empty cache after that attempt shows a manual-refresh hint.
 

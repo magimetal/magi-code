@@ -1,6 +1,6 @@
 use super::*;
 
-const MODEL_PAIRS: &[(&str, &str)] = &[
+pub(super) const MODEL_PAIRS: &[(&str, &str)] = &[
     ("agent.compaction.model", "agent.compaction.provider"),
     ("agent.summarizer.model", "agent.summarizer.provider"),
     ("agent.side.model", "agent.side.provider"),
@@ -48,7 +48,7 @@ impl From<&crate::model_catalog::ModelCatalogEntry> for ModelChoice {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ModelPicker {
-    field_index: usize,
+    pub(super) field_index: usize,
     pub selected: usize,
     pub choices: Vec<Option<ModelChoice>>,
     pub default_label: &'static str,
@@ -145,7 +145,6 @@ impl SettingsEditor {
         });
     }
 
-    // Tab and scope changes cancel the unaccepted choice before normal navigation.
     pub(super) fn model_picker_key(&mut self, key: KeyEvent) -> bool {
         let picker = self
             .model_picker
@@ -153,10 +152,6 @@ impl SettingsEditor {
             .expect("picker checked by caller");
         match (key.code, key.modifiers) {
             (KeyCode::Esc, _) => self.model_picker = None,
-            (KeyCode::Tab, _) | (KeyCode::Char('g'), KeyModifiers::CONTROL) => {
-                self.model_picker = None;
-                return false;
-            }
             (KeyCode::Up, _) => picker.selected = picker.selected.saturating_sub(1),
             (KeyCode::Down, _) => {
                 picker.selected = (picker.selected + 1).min(picker.choices.len().saturating_sub(1))
@@ -179,6 +174,8 @@ impl SettingsEditor {
                     .as_ref()
                     .map_or(Value::Null, |choice| json!(choice.provider));
                 self.model_picker = None;
+                self.track_field_edit(field_index);
+                self.track_field_edit(provider_index);
                 self.notice = "Draft updated. Ctrl-S saves all changed fields.".into();
             }
             _ => {}

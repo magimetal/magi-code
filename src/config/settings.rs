@@ -24,6 +24,10 @@ pub(crate) use core::{
     PromptInjectionProtectionSettings, Settings, SkillSuggestionSettings, TextVerbosity,
 };
 pub(crate) use core::{SettingsListKind, SettingsScope};
+pub(crate) use editor::{
+    SettingsDraftRejected, SettingsEditorSnapshot, load_settings_editor_snapshot,
+    save_settings_editor_draft,
+};
 pub(crate) use editor::{load_settings_editor, save_settings_editor, set_code_mode_tool_enabled};
 pub(crate) use mcp::{McpApprovalIdentity, McpApprovalSnapshot};
 pub(crate) use services::DEFAULT_MCP_TIMEOUT_SECONDS;

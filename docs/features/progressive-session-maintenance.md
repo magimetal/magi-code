@@ -4,7 +4,7 @@ Progressive Session Maintenance (PSM) writes background summaries of saved sessi
 
 ## Settings
 
-Open `/settings` → **PSM**. The tab contains **Progressive Session Maintenance** and **Progressive Event Summaries** controls. Save with `Ctrl-S` and restart to apply settings. An in-flight summary uses its captured settings.
+Open `/settings` → **Manage sessions and context → Background session summaries (PSM)**, or search for `PSM`. Enable **Maintain background summaries**, then configure the event threshold and optional model/reasoning. Save with `Ctrl-S` and restart. An in-flight summary uses its captured settings.
 
 ```json
 {

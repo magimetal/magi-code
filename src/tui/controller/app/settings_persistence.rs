@@ -5,9 +5,11 @@ use crate::config::{Settings, SettingsListKind, SettingsScope};
 #[derive(Debug, Clone)]
 pub(super) enum SettingsChange {
     EditorLoad(SettingsScope),
+    McpLoad,
     EditorSave {
         scope: SettingsScope,
         changes: Vec<(&'static str, serde_json::Value)>,
+        removals: Vec<&'static str>,
     },
     Toggle {
         kind: SettingsListKind,
@@ -37,8 +39,13 @@ impl SettingsChange {
     fn persist(&self, paths: &crate::config::McPaths) -> anyhow::Result<Settings> {
         match self {
             Self::EditorLoad(scope) => return crate::config::load_settings_editor(paths, *scope),
-            Self::EditorSave { scope, changes } => {
-                return crate::config::save_settings_editor(paths, *scope, changes);
+            Self::McpLoad => return crate::config::read_settings(paths),
+            Self::EditorSave {
+                scope,
+                changes,
+                removals,
+            } => {
+                return crate::config::save_settings_editor_draft(paths, *scope, changes, removals);
             }
             Self::Toggle {
                 kind,
@@ -149,10 +156,22 @@ impl SettingsChange {
     }
 }
 
+struct AppliedSettings {
+    settings: Settings,
+    warning: Option<String>,
+    snapshot: Option<crate::config::SettingsEditorSnapshot>,
+    skills: Option<crate::skills::SkillDiscovery>,
+}
+
+enum SettingsWorkerOutcome {
+    Applied(Box<AppliedSettings>),
+    Rejected(String),
+}
+
 struct SettingsWorker {
     request_id: u64,
     change: SettingsChange,
-    handle: super::completion_worker::CompletionWorker<(Settings, Option<String>)>,
+    handle: super::completion_worker::CompletionWorker<SettingsWorkerOutcome>,
 }
 
 #[derive(Default)]
@@ -229,16 +248,10 @@ impl MissionControlApp {
             return;
         }
         ui.hide_autocomplete();
-        let tab = ui
-            .modals
-            .settings_editor
-            .as_ref()
-            .map_or(0, |editor| editor.tab);
         let editor = ui
             .modals
             .settings_editor
             .insert(crate::tui::settings_editor::SettingsEditor::loading(scope));
-        editor.tab = tab;
         if let Some(catalog) = &self.model_catalog_cache {
             editor.set_catalog(catalog);
         }
@@ -265,40 +278,76 @@ impl MissionControlApp {
         key: crossterm::event::KeyEvent,
         ui: &mut state::MissionControlState,
     ) {
-        use crate::tui::settings_editor::EditorRequest;
         let Some(editor) = &mut ui.modals.settings_editor else {
             return;
         };
-        match editor.key(key) {
+        let request = editor.key(key);
+        self.handle_settings_editor_request(request, ui);
+    }
+
+    pub(super) fn handle_settings_editor_request(
+        &mut self,
+        request: crate::tui::settings_editor::EditorRequest,
+        ui: &mut state::MissionControlState,
+    ) {
+        use crate::tui::settings_editor::EditorRequest;
+        match request {
             EditorRequest::None => {}
             EditorRequest::Close => ui.modals.settings_editor = None,
             EditorRequest::Load(scope) => self.load_settings_editor(scope, ui),
             EditorRequest::RefreshCatalog => self.refresh_settings_catalog(ui),
             EditorRequest::RefreshSkills => self.refresh_settings_skills(ui),
-            EditorRequest::OpenSkills => {
-                self.open_skills_modal(ui, ratatui::layout::Rect::default());
-                if ui.modals.skills_modal.is_none() {
-                    self.update_settings_editor_pending(ui);
-                }
+            EditorRequest::OpenMcp => {
+                self.start_settings_persistence(SettingsChange::McpLoad, ui);
+                self.update_settings_editor_pending(ui);
             }
             EditorRequest::ResetJevCache => {
                 self.start_settings_persistence(SettingsChange::ResetJevCache, ui);
                 self.update_settings_editor_pending(ui);
             }
-            EditorRequest::OpenTools => {
-                self.open_tools_modal(ui, ratatui::layout::Rect::default());
-            }
-            EditorRequest::OpenCodeModeTools => {
-                self.open_code_mode_tools_modal(ui, ratatui::layout::Rect::default());
-            }
             EditorRequest::Save => {
+                let Some(editor) = &ui.modals.settings_editor else {
+                    return;
+                };
                 let change = SettingsChange::EditorSave {
                     scope: editor.scope,
                     changes: editor.changes(),
+                    removals: editor.removed_paths(),
                 };
-                self.start_settings_persistence(change, ui);
+                if !self.start_settings_persistence(change, ui)
+                    && let Some(editor) = &mut ui.modals.settings_editor
+                {
+                    editor.save_failed();
+                }
                 self.update_settings_editor_pending(ui);
             }
+        }
+    }
+
+    fn populate_settings_editor_availability(&self, ui: &mut state::MissionControlState) {
+        let mut tools: Vec<_> = crate::tools::MVP_TOOL_CAPABILITIES
+            .iter()
+            .map(|tool| tool.canonical_name().to_string())
+            .collect();
+        if let Some(manager) = &self.mcp
+            && let Ok(manager) = manager.try_lock()
+        {
+            tools.extend(
+                manager
+                    .list_tool_definitions()
+                    .into_iter()
+                    .map(|(name, _)| name.to_string()),
+            );
+        }
+        let skills = self.discovered_skills.skills.keys().cloned().collect();
+        let profiles = self
+            .subagent_profile_discovery
+            .profiles
+            .keys()
+            .cloned()
+            .collect();
+        if let Some(editor) = &mut ui.modals.settings_editor {
+            editor.set_availability_names(tools, skills, profiles);
         }
     }
 
@@ -354,6 +403,7 @@ impl MissionControlApp {
                         discovery.diagnostics.len(),
                     );
                     self.discovered_skills = discovery;
+                    self.populate_settings_editor_availability(ui);
                 }
                 Err(error) => ui.status = format!("Skill refresh failed: {error}"),
             }
@@ -465,7 +515,7 @@ impl MissionControlApp {
         &mut self,
         change: SettingsChange,
         ui: &mut state::MissionControlState,
-    ) {
+    ) -> bool {
         // Input toggles optimistically. Keep the old row until durable success.
         change.set_row(ui, false);
         if matches!(change, SettingsChange::PrimaryAgent(_)) {
@@ -473,35 +523,46 @@ impl MissionControlApp {
         }
         if self.pending_model_selection.is_some() {
             ui.status = "model selection pending; settings action blocked".into();
-            return;
+            return false;
         }
         if self.settings_persistence.is_pending() {
             ui.status = "settings persistence already in progress".into();
-            return;
+            return false;
         }
         if self.settings_persistence.retained_failure.is_some() {
             ui.status =
                 "settings persistence failed; restart Mission Control before retrying".into();
-            return;
+            return false;
         }
         let paths = self.config.paths.clone();
         let task = change.clone();
         let disabled_tools = Arc::clone(&self.disabled_tools);
         let disabled_subagents = Arc::clone(&self.disabled_subagent_profiles);
+        let cwd = self.state.cwd.clone();
         let handle = super::completion_worker::CompletionWorker::spawn(
             "magi-settings-persistence",
             self.events.clone(),
             move || {
                 panic::catch_unwind(panic::AssertUnwindSafe(
-                    || -> anyhow::Result<(Settings, Option<String>)> {
+                    || -> anyhow::Result<SettingsWorkerOutcome> {
+                        if let SettingsChange::EditorLoad(scope) = task {
+                            let snapshot = crate::config::load_settings_editor_snapshot(&paths, scope)?;
+                            return Ok(SettingsWorkerOutcome::Applied(Box::new(AppliedSettings {
+                                settings: snapshot.settings.clone(), warning: None,
+                                snapshot: Some(snapshot), skills: None,
+                            })));
+                        }
                         let settings = match task.persist(&paths) {
                             Ok(settings) => settings,
+                            Err(error) if matches!(task, SettingsChange::EditorSave { .. })
+                                && error.is::<crate::config::SettingsDraftRejected>() => {
+                                return Ok(SettingsWorkerOutcome::Rejected(error.to_string()));
+                            }
                             Err(error) if matches!(task, SettingsChange::Mcp { .. }) => {
-                                // Refresh a stale approval view off-thread, including failed saves.
-                                return Ok((
-                                    crate::config::read_settings(&paths)?,
-                                    Some(error.to_string()),
-                                ));
+                                return Ok(SettingsWorkerOutcome::Applied(Box::new(AppliedSettings {
+                                    settings: crate::config::read_settings(&paths)?,
+                                    warning: Some(error.to_string()), snapshot: None, skills: None,
+                                })));
                             }
                             Err(error) => return Err(error),
                         };
@@ -531,7 +592,18 @@ impl MissionControlApp {
                                 .into_iter()
                                 .collect();
                         }
-                        Ok((settings, None))
+                        let (snapshot, warning, skills) = if let SettingsChange::EditorSave { scope, .. } = task {
+                            let mut roots = crate::skills::SkillRoots::from_paths(&paths.root, &cwd);
+                            roots.additional_paths = settings.skills.additional_paths.clone();
+                            let skills = crate::skills::discover_skills(&roots);
+                            match crate::config::load_settings_editor_snapshot(&paths, scope) {
+                                Ok(snapshot) => (Some(snapshot), None, Some(skills)),
+                                Err(error) => (None, Some(format!("Saved, but scoped reload failed: {error}; restart Mission Control")), Some(skills)),
+                            }
+                        } else {
+                            (None, None, None)
+                        };
+                        Ok(SettingsWorkerOutcome::Applied(Box::new(AppliedSettings { settings, warning, snapshot, skills })))
                     },
                 ))
                 .map_err(|_| "settings persistence worker panicked".to_string())
@@ -551,8 +623,12 @@ impl MissionControlApp {
                     change,
                     handle,
                 });
+                true
             }
-            Err(error) => ui.status = format!("failed to start settings persistence: {error}"),
+            Err(error) => {
+                ui.status = format!("failed to start settings persistence: {error}");
+                false
+            }
         }
     }
 
@@ -560,11 +636,8 @@ impl MissionControlApp {
         &mut self,
         settings: Settings,
         ui: &mut state::MissionControlState,
+        discovered_skills: crate::skills::SkillDiscovery,
     ) -> anyhow::Result<()> {
-        let mut skill_roots =
-            crate::skills::SkillRoots::from_paths(&self.config.paths.root, &self.state.cwd);
-        skill_roots.additional_paths = settings.skills.additional_paths.clone();
-        let discovered_skills = crate::skills::discover_skills(&skill_roots);
         let skills = filter_enabled_skills(
             &discovered_skills,
             &crate::config::disabled_skill_names_from_settings(&settings),
@@ -576,18 +649,9 @@ impl MissionControlApp {
             crate::config::disabled_subagent_profile_names_from_settings(&settings)
                 .into_iter()
                 .collect();
-        {
-            let mut tools = self
-                .disabled_tools
-                .lock()
-                .map_err(|_| anyhow::anyhow!("disabled tools lock poisoned"))?;
-            let mut subagents = self
-                .disabled_subagent_profiles
-                .lock()
-                .map_err(|_| anyhow::anyhow!("disabled subagent profiles lock poisoned"))?;
-            *tools = disabled_tools;
-            *subagents = disabled_subagents;
-        }
+        // Existing runs retain their captured exclusions; future runs get new snapshots.
+        self.disabled_tools = Arc::new(std::sync::Mutex::new(disabled_tools));
+        self.disabled_subagent_profiles = Arc::new(std::sync::Mutex::new(disabled_subagents));
 
         self.config.file_autocomplete_respects_gitignore =
             settings.file_autocomplete_respects_gitignore;
@@ -614,6 +678,10 @@ impl MissionControlApp {
         let Some(worker) = self.settings_persistence.worker.as_mut() else {
             return catalog_changed;
         };
+        // Follow-up navigation must run after the completed worker releases admission.
+        if !worker.handle.is_finished() {
+            return catalog_changed;
+        }
         let result = worker.handle.take_result();
         let change = worker.change.clone();
         let mut editor_unblocked = false;
@@ -630,17 +698,42 @@ impl MissionControlApp {
         let Some(result) = result else {
             return editor_unblocked || catalog_changed;
         };
+        let mut snapshot = None;
+        let mut refreshed_skills = None;
+        let mut reload_warning = None;
         let result = match result {
-            Ok((settings, Some(error))) => {
-                if let Some(modal) = &mut ui.modals.mcp_modal {
-                    modal.rows = Self::mcp_rows(&settings);
-                    modal.selected = modal.selected.min(modal.rows.len().saturating_sub(1));
-                    modal.definition_scroll = 0;
+            Ok(SettingsWorkerOutcome::Rejected(error)) => {
+                if let Some(editor) = &mut ui.modals.settings_editor {
+                    editor.save_failed();
+                    editor.notice = format!("Not saved: {error}. Edit the draft and save again.");
+                    editor.busy = self.settings_persistence.is_pending();
+                    ui.status = editor.notice.clone();
                 }
-                ui.status = format!("MCP approval not saved: {error}; view refreshed");
                 return true;
             }
-            Ok((settings, None)) => Ok(settings),
+            Ok(SettingsWorkerOutcome::Applied(applied)) => {
+                let AppliedSettings {
+                    settings,
+                    warning,
+                    snapshot: loaded,
+                    skills,
+                } = *applied;
+                if matches!(change, SettingsChange::Mcp { .. })
+                    && let Some(error) = &warning
+                {
+                    if let Some(modal) = &mut ui.modals.mcp_modal {
+                        modal.rows = Self::mcp_rows(&settings);
+                        modal.selected = modal.selected.min(modal.rows.len().saturating_sub(1));
+                        modal.definition_scroll = 0;
+                    }
+                    ui.status = format!("MCP approval not saved: {error}; view refreshed");
+                    return true;
+                }
+                snapshot = loaded;
+                refreshed_skills = skills;
+                reload_warning = warning;
+                Ok(settings)
+            }
             Err(error) => Err(error),
         };
         if matches!(
@@ -648,33 +741,62 @@ impl MissionControlApp {
             SettingsChange::EditorLoad(_) | SettingsChange::EditorSave { .. }
         ) {
             match result {
-                Ok(settings) if matches!(change, SettingsChange::EditorLoad(_)) => {
+                Ok(_) if matches!(change, SettingsChange::EditorLoad(_)) => {
                     if let Some(editor) = &mut ui.modals.settings_editor {
-                        editor.loaded(&settings);
+                        if let Some(snapshot) = &snapshot {
+                            editor.loaded(snapshot);
+                        }
                         editor.busy = self.settings_persistence.is_pending();
-                        ui.status = editor.notice.clone();
+                        ui.status = "Settings: preferences wait for Save.".into();
                     }
+                    self.populate_settings_editor_availability(ui);
                 }
                 Ok(settings) => {
                     if let Some(editor) = &mut ui.modals.settings_editor {
                         editor.mark_saved();
-                    }
-                    match self.apply_editor_settings(settings, ui) {
-                        Ok(()) => ui.status = "Settings saved and reloaded".into(),
-                        Err(error) => {
-                            ui.status = format!(
-                                "Settings saved, but reload failed: {error}; restart Mission Control"
-                            );
+                        if let Some(snapshot) = &snapshot {
+                            editor.loaded(snapshot);
                         }
                     }
+                    let applied = refreshed_skills
+                        .ok_or_else(|| anyhow::anyhow!("missing refreshed skills"))
+                        .and_then(|skills| self.apply_editor_settings(settings, ui, skills));
+                    if let Err(error) = applied {
+                        reload_warning = Some(format!(
+                            "Settings saved, but reload failed: {error}; restart Mission Control"
+                        ));
+                    }
+                    let success = reload_warning.is_none();
+                    ui.status = reload_warning
+                        .unwrap_or_else(|| "Settings saved. Restart to apply all changes.".into());
+                    self.populate_settings_editor_availability(ui);
                     if let Some(editor) = &mut ui.modals.settings_editor {
                         editor.busy = self.settings_persistence.is_pending();
                         editor.notice = ui.status.clone();
                     }
+                    let request = ui.modals.settings_editor.as_mut().map(|editor| {
+                        if success {
+                            editor.after_saved()
+                        } else {
+                            editor.save_failed();
+                            crate::tui::settings_editor::EditorRequest::None
+                        }
+                    });
+                    if let Some(request) = request {
+                        self.handle_settings_editor_request(request, ui);
+                    }
                 }
                 Err(error) => {
+                    if matches!(change, SettingsChange::EditorSave { .. }) {
+                        self.settings_persistence.retained_failure = Some(error.clone());
+                    }
                     if let Some(editor) = &mut ui.modals.settings_editor {
-                        editor.notice = format!("Settings operation failed: {error}");
+                        editor.save_failed();
+                        editor.notice = if matches!(change, SettingsChange::EditorSave { .. }) {
+                            format!("Settings operation failed: {error}; restart before retrying.")
+                        } else {
+                            format!("Failed to load settings: {error}. Close and reopen to retry.")
+                        };
                         editor.busy = self.settings_persistence.is_pending();
                         ui.status = editor.notice.clone();
                     }
@@ -685,25 +807,11 @@ impl MissionControlApp {
         match result {
             Ok(settings) => {
                 change.set_row(ui, true);
-                if let Some(editor) = &mut ui.modals.settings_editor {
-                    match &change {
-                        SettingsChange::Toggle {
-                            kind: SettingsListKind::Tools,
-                            scope,
-                            name,
-                            enabled,
-                        } => editor.sync_tool_enabled(*scope, name, *enabled, &settings),
-                        SettingsChange::ToggleCodeMode { scope, enabled } => editor
-                            .sync_tool_enabled(
-                                *scope,
-                                crate::code_mode::TOOL_NAME,
-                                *enabled,
-                                &settings,
-                            ),
-                        _ => {}
-                    }
-                }
+                // Availability edits inside Settings never use these immediate-save paths.
                 match &change {
+                    SettingsChange::McpLoad => {
+                        ui.open_mcp_modal(Self::mcp_rows(&settings), 1);
+                    }
                     SettingsChange::Mcp { .. } => {
                         if let Some(modal) = &mut ui.modals.mcp_modal {
                             modal.rows = Self::mcp_rows(&settings);
@@ -723,9 +831,6 @@ impl MissionControlApp {
                     },
                     SettingsChange::ToggleCodeMode { .. }
                     | SettingsChange::ToggleCodeModeTool { .. } => {
-                        if let Some(editor) = &mut ui.modals.settings_editor {
-                            editor.sync_code_mode_settings(&settings.tools.code_mode);
-                        }
                         self.settings.tools.code_mode = settings.tools.code_mode;
                         self.settings_persistence.runtime_refresh_requested = true;
                     }
@@ -740,6 +845,9 @@ impl MissionControlApp {
                 ui.status = match change {
                     SettingsChange::EditorLoad(_) | SettingsChange::EditorSave { .. } => {
                         unreachable!("editor outcomes handled above")
+                    }
+                    SettingsChange::McpLoad => {
+                        "Review MCP approvals; changes save immediately in Global settings.".into()
                     }
                     SettingsChange::ResetJevCache => "Jev cache reset".into(),
                     SettingsChange::Mcp { .. } => {
@@ -782,6 +890,9 @@ impl MissionControlApp {
                     ),
                 };
             }
+            Err(error) if matches!(change, SettingsChange::McpLoad) => {
+                ui.status = format!("Failed to load MCP approvals: {error}");
+            }
             Err(error) => {
                 // A refresh failure can follow a durable write; do not retry an
                 // uncertain outcome until restart has restored disk truth.
@@ -791,6 +902,7 @@ impl MissionControlApp {
                 self.settings_persistence.retained_failure = Some(error);
             }
         }
+        self.update_settings_editor_pending(ui);
         true
     }
 }

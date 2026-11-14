@@ -16,46 +16,48 @@ Do not put API keys, OAuth/refresh tokens, account ids, bearer headers, auth met
 
 ## Edit settings in Mission Control
 
-Run `/settings` to open the editor. It starts in **Global** scope. **Project** shows project overrides with inherited global values. Edits remain drafts until saved. A successful save reloads settings for future actions and refreshes affected Mission Control views.
+Run `/settings` to open a task-first hub in **Global** scope. **Project** shows project overrides and inherited Global values. Choose a task, use `/` to search labels, help, and setting paths, or choose **Browse every setting**. All routes lead to the same controls and draft.
 
-| Tab | Settings |
+| Task | Settings |
 | --- | --- |
-| Agent settings | Compaction, fallback context budgets, side agent, and streaming timeouts. |
-| Knowledge | Skill directories, **Refresh Skills**, and **Enable/Disable Skills**. |
-| Models | Model availability and **Refresh catalog**. `/model` selects from the cache. |
-| Tools | Subagents, tool availability, vision model, Code Mode, and resource limits. |
-| Optional Features | Summary agent, session titles, optional [Jev features](jev-and-internal-tooling.md), and Herdr integration. |
-| TUI | Subagent cards and file suggestions. |
-| PSM | Progressive Session Maintenance, event threshold, and summary model/reasoning. |
+| Choose models | Model availability and advanced response timeouts. |
+| Manage agents and skills | Side agent, subagent profiles/execution, skill availability and directories. |
+| Control tools and access | Direct tools, Code Mode, images, and MCP approvals. |
+| Manage sessions and context | Compaction, context limits, Summary agent, session titles, and background summaries (PSM). |
+| Configure Jev checks and assistance | Safety checks, completion checks, suggestions, and Jev diagnostics. |
+| Change interface and integrations | Subagent cards, file suggestions, and Herdr. |
 
-On short terminals, the field list scrolls to keep the selection visible.
-
-Agent settings is the first tab. Its primary categories start collapsed whenever settings opens. Select a category with Up/Down and press Enter or Space to expand or collapse it. Right expands; Left collapses, including from a field inside the category. Collapsing preserves unsaved edits.
-
-Models initially shows the cached catalog and does not request a refresh when opened. At launch, a background worker reuses each valid provider catalog and attempts to reload missing or invalid catalogs once, without delaying UI readiness or prompts. Providers still require their configured credentials. Failed loads remain available for manual retry through **Refresh catalog**, which refreshes all available providers.
-
-In Models, Up/Down selects the refresh button or a model. Enter activates the selection. A refresh uses the existing catalog path without discarding drafts. Click a model to toggle its draft checkbox; use the mouse wheel to scroll. The button is disabled while its worker runs. Failures and stale-cache notices appear below the list. Model counts never enlarge the modal.
+Preferences—including model, tool, Code Mode tool, skill, and profile availability—remain drafts until **Save**. **Review** lists old/new values and the destination file. **Discard** restores saved preferences. Closing or changing scope with unsaved edits offers **Save**, **Discard**, or **Stay**. Operations and security approvals are separate from this draft.
 
 | Key | Action |
 | --- | --- |
-| `Tab` | Next tab. Shift-Tab is ignored. |
-| `Up` / `Down` | Select a field or category. |
-| `Enter` / `Space` | Expand/collapse an Agent category, toggle a checkbox, edit a value, or open a model picker. |
-| `Enter` while editing | Accept the value into the draft; does not save. |
-| `Esc` while editing | Cancel that value edit. |
-| `Ctrl-S` outside a value edit | Validate and save all changed fields across tabs. |
-| `Ctrl-G` outside a value edit | Switch Global / Project; blocked while changes are unsaved. |
-| `Esc` outside a value edit | Close; with unsaved changes, press again to discard. Any other key cancels discard confirmation. |
+| `Up` / `Down`, `Home` / `End`, `PageUp` / `PageDown` | Navigate; lists scroll within the modal. |
+| `Enter` / `Space` | Open a task/group, toggle availability, or edit a field. |
+| `/` or `Ctrl-F` | Search all settings; Enter opens the selected result, Down focuses results. |
+| `Tab` / `Shift-Tab` | Cycle focus through the list, Review, Save, and Discard. Up/Down returns from actions to the list; Left/Right moves between actions. |
+| `Enter` while editing | Accept a value into the draft, without saving. |
+| `Esc` | Cancel an unaccepted value or directory list; return from a page. Multichoice toggles remain in the draft. |
+| `Ctrl-S` outside a value editor | Validate and save every preference edit as one scoped batch. |
+| `Ctrl-G` | Change Global / Project scope, confirming unsaved preferences first. |
+| `Ctrl-R` | Stage removal of the selected override: Project inherits Global; Global uses application defaults. |
+| `Ctrl-O` | Stage an explicit override, including a value equal to its inherited value. |
+| `F1` | Read full help, status, and shortcuts; Up/Down scroll, Esc returns. |
 
-Field help lists valid values and blank-value behavior. Separate skill directories with semicolons; blank clears the list. Invalid settings are not saved. Credentials and arbitrary JSON are not editable here. Use `/login` for authentication, `/theme` for colors, and the settings file for unlisted fields.
+Saving preserves unknown JSON fields and writes only changed paths under the existing settings locks. Validation rejection keeps the draft editable and writes nothing. An uncertain storage failure blocks retries until restart. A durable save followed by reload failure remains reported as saved, with a restart warning.
 
-In Knowledge → Skill Directories, **Refresh Skills** rescans saved directories in the background and updates available skills without restarting. It preserves unsaved drafts; save directory edits first to include them. **Enable/Disable Skills** opens the `/skills` list in the editor's current scope. Save or discard drafts before opening it; Esc returns to settings.
+Saving updates future actions and affected Mission Control views. Active work keeps its captured settings. Restart to apply all changes, particularly Jev initialization, Herdr, side-agent defaults, PSM, and MCP approvals. Credentials and arbitrary JSON are not editable here: use `/login`, `/theme`, or the settings file for unlisted fields.
 
-Compaction, Side agent, Summary, Session titles, PSM, and View image each have one model picker. Up/Down selects an enabled cached model; Home/End jumps to the first/last choice. Enter accepts it into the draft. Ctrl-S then saves provider and model together. Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. Choices include unsaved Models-tab toggles in the current scope without refreshing on entry. Stored selections still display when disabled or missing, but cannot be selected.
+**Additional skill directories** edits one absolute directory per row. Enter edits/adds, Delete removes, and Ctrl-S accepts the list into the preference draft; save again to persist it. Esc cancels the list. **Rescan saved skill directories** runs separately in the background and requires directory edits to be saved or discarded first. Catalog refresh and skill rescan preserve other drafts. Jev cache deletion requires confirmation and cannot be undone by Discard.
 
-Compaction, Summary, and PSM offer **Use active conversation model**. Side agent offers **Use primary provider/model**. View image offers **No image model override**. You can clear the title selection only while title generation is disabled. Clearing writes null overrides; project values otherwise inherit global values. **Subagent auto compact limit** caps automatic compactions per run, including main-agent runs. Blank uses 4; 0 removes the cap.
+**Review MCP server approvals** opens a separate security destination. Approval/revocation saves immediately in Global settings, outside the preference draft, and applies next launch. Existing definition-identity checks remain enforced.
 
-The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Both default unset, so a new side session inherits the primary provider/model at creation. Later primary model changes do not alter that side session; `/reset` creates one with the current saved configuration.
+**Available models** opens cached rows without refreshing. Startup attempts missing/invalid provider catalogs once in the background; valid caches are reused. **Refresh catalog** explicitly refreshes available providers, preserving drafts. Enter/Space on a provider toggles its whole group; Left folds and Right unfolds it. Enabled IDs absent from the catalog remain visible and retained. Project availability lists replace Global lists; an explicit empty list disables all models. `/model` selects the active conversation model separately.
+
+Compaction, Side agent, Summary, Session titles, PSM, and Images use paired provider/model pickers. Choices include unsaved availability edits. Enter accepts; Esc cancels. Stored disabled or missing selections still display but cannot be newly selected. Opening a picker never refreshes catalogs.
+
+Compaction, Summary, and PSM offer **Use active conversation model**; Side agent offers **Use primary provider/model**; Images offers **No image model override**. Clear the title selection only while title generation is disabled. Clearing writes null overrides; Ctrl-R instead removes scoped overrides to inherit defaults. **Subagent auto compact limit** accepts blank for 4 or 0 for no count cap.
+
+The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Unset values inherit the primary selection at side creation. Restart after changing these defaults; `/reset` recreates the side conversation from the process's loaded defaults.
 
 ## Settings file example
 
@@ -138,7 +140,7 @@ Startup does not create project settings. In Mission Control, `/skills` and `/su
 | `providers.openai_codex.experimental_reasoning_updates` | Boolean, default `false`. Opts primary `gpt-6-astra` conversations into experimental in-history reasoning updates. Codex support is unverified; disable if rejected. |
 | `providers.openai_responses.text_verbosity` | Optional `low`, `medium`, `high`. Custom Responses providers require this value plus Responses mode and explicit verbosity support; otherwise they omit the field. |
 | `providers.anthropic.cache_ttl` | `"5m"` or `"1h"`, default `"1h"`; explicit `null` disables cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
-| `providers.catalog.enabled` | Canonical `provider/model` IDs, default empty (all models disabled), saved by `/settings` → Models. Model pickers show only these models; `/model` blocks other IDs without switching the active one or changing startup selection. Project lists replace global lists, including empty lists. CLI `--model` bypasses the list. |
+| `providers.catalog.enabled` | Canonical `provider/model` IDs, default empty (all models disabled), saved by Settings → Choose models → Available models. Model pickers show only these models; `/model` blocks other IDs without switching the active one or changing startup selection. Project lists replace global lists, including empty lists. CLI `--model` bypasses the list. |
 | `agent.primary_agent` | Profile id selected in Mission Control, or `null` for `None`; never the prompt body. |
 
 Thinking controls effort. It does not expose hidden reasoning, encrypted reasoning, chain-of-thought, or raw provider payloads. Known model profiles prevent generic catalog booleans from changing supported levels:

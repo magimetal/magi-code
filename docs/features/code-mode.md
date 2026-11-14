@@ -4,7 +4,7 @@ Code Mode runs synchronous JavaScript that calls existing tools and returns sele
 
 ## Configuration
 
-Code Mode is enabled by default. Configure it through `/settings` → **Tools > Code Mode**, or global/project `settings.json`:
+Code Mode is enabled by default. Configure it through `/settings` → **Control tools and access → Code Mode**, with resource budgets under **Advanced Code Mode limits**, or global/project `settings.json`:
 
 ```json
 {

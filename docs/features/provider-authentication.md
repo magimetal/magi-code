@@ -41,7 +41,7 @@ Export `OPENAI_API_KEY` before launching magi-code, then choose **OpenAI** in `/
 - API-key variable: `OPENAI_API_KEY`
 - models.dev provider: `openai`
 
-This uses the existing custom-provider Responses transport, not ChatGPT OAuth. Setup stores only metadata and asks before replacing an existing `openai` configuration. Refresh the catalog in `/settings` → Models, then select `/model openai/<model-name>`. `/logout openai` removes the custom-provider configuration; it does not unset the environment variable.
+This uses the existing custom-provider Responses transport, not ChatGPT OAuth. Setup stores only metadata and asks before replacing an existing `openai` configuration. Refresh the catalog in Settings → Choose models → Available models, then select `/model openai/<model-name>`. `/logout openai` removes the custom-provider configuration; it does not unset the environment variable.
 
 ### Anthropic
 
@@ -63,7 +63,7 @@ To save the model selection without storing a key:
   } }
 ```
 
-Use `/settings` → Models → **Refresh catalog**, then `/model anthropic/<model-name>` to select a cached model. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
+Use Settings → Choose models → Available models → **Refresh catalog**, then `/model anthropic/<model-name>` to select a cached model. Missing Anthropic auth does not block Codex or custom-provider catalogs. `/logout anthropic` removes only the local API-key record; it cannot unset or override `ANTHROPIC_API_KEY`.
 
 Anthropic API retries only before text, reasoning, tool, usage or completion progress. HTTP `429`/`529` and stream `rate_limit_error`/`overloaded_error` allow four total attempts, waiting 2/10/20 seconds; HTTP `408`, `425`, `500`, `502`, `503`, `504` and stream `api_error` allow three total attempts, waiting approximately 250/750 milliseconds (±20%). Other stream error types do not retry. Message-start usage counts as progress. Valid `retry-after-ms` or `retry-after` (seconds or HTTP-date) replaces a scheduled wait; milliseconds take precedence, invalid values use the schedule, and waits above 60 seconds fail immediately. All waits remain cancellable. Shared behavior, including OpenAI/Codex/compatible endpoints and the separate incomplete-response continuation: [automatic retries](troubleshooting.md#automatic-retries-before-progress). Claude Subscription admission is unchanged.
 

@@ -66,7 +66,7 @@ Existing mutual dependencies are bounded responsibilities, not permission for un
 - CLI routing must not recreate provider/auth/tool/session policy. `AppError::Usage` exits 2; `AppError::Runtime` exits 1. Clap owns parsing, `cli/validation.rs` cross-mode checks before side effects, config override precedence.
 - `serve --stdio` routes before terminal setup. `--update` runs standalone before TTY/config/provider/session setup. TUI passes restart data only; update/restart runs after terminal cleanup, app drop, writer-lease release and Herdr release.
 - `parse_slash_command` separates empty input, prompts, built-ins and unknown slash commands. Keep grammar/names/help in registry entries, not callers.
-- `/settings` drafts belong in `tui/settings_editor.rs`; writes in `config/settings/editor.rs`. Model availability belongs in Settings → Models; keep retired `/models` out of help/autocomplete. `/model` selects cached models without refresh.
+- `/settings` task navigation/drafts belong in `tui/settings_editor.rs` and its children; scoped snapshots and batch writes in `config/settings/editor.rs`. Availability shares Save/Discard; operations and approvals remain separate. Model availability is Settings → Choose models → Available models; `/model` selects cached models without refresh. Keep retired `/models` out of help/autocomplete.
 - Logout distinguishes removed credentials from absent entries. Command status is local, never provider conversation content.
 
 ## Hooks, rendering and shell

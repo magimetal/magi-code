@@ -34,9 +34,9 @@ After readiness, an input fence checks for later queue decisions, then runs the 
 
 ## Edit settings
 
-`/settings` opens seven tabs (Agent settings, Knowledge, Models, Tools, Optional Features, TUI, PSM) for Global or Project settings. Edits remain drafts until `Ctrl-S`. Saving reloads settings for future actions and refreshes affected Mission Control state. `Tab` switches tabs; `Ctrl-G` switches scope. Knowledge includes **Refresh Skills** and **Enable/Disable Skills**. Models shows cached rows without refreshing. Its **Refresh catalog** button refreshes only when clicked or selected with Up/Down and activated with Enter. See [Configuration](configuration.md#edit-settings-in-mission-control) for all controls and editable groups.
+`/settings` opens six task groups, plus **Search** and **Browse every setting**. Preferences—including availability lists—share one Global/Project draft. `Ctrl-S` saves, `Ctrl-G` changes scope, and `Tab` selects Review/Save/Discard. Dirty close or scope changes offer Save/Discard/Stay. `F1` shows full help. Catalog refresh, skill rescan, cache deletion, and MCP approvals remain separate operations. See [Configuration](configuration.md#edit-settings-in-mission-control) for controls and application timing.
 
-Compaction, Side agent, Summary, Session titles, and View image each use one model picker for paired provider/model settings. It lists enabled cached models, including unsaved availability changes. Enter accepts into the draft; Esc cancels. Tab or Ctrl-G cancels an unaccepted choice before navigating. Opening the picker does not refresh the catalog.
+Compaction, Side agent, Summary, Session titles, PSM, and Images each use one paired provider/model picker. It lists enabled cached models, including unsaved availability edits. Enter accepts into the draft; Esc cancels. Opening the picker does not refresh catalogs.
 
 ## Side conversation
 

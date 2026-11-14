@@ -208,12 +208,7 @@ impl MissionControlApp {
             input::InputAction::SettingsEditorMouse(mouse, area) => {
                 if let Some(editor) = &mut ui_state.modals.settings_editor {
                     let request = editor.mouse(mouse, area);
-                    if matches!(
-                        request,
-                        crate::tui::settings_editor::EditorRequest::RefreshCatalog
-                    ) {
-                        self.refresh_settings_catalog(ui_state);
-                    }
+                    self.handle_settings_editor_request(request, ui_state);
                 }
             }
             input::InputAction::SettingsEditorPaste(text) => {

@@ -109,25 +109,6 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.skills_modal, 0);
         self.hide_autocomplete();
     }
-    pub(crate) fn open_tools_modal_scoped(
-        &mut self,
-        rows: Vec<ToolToggleRow>,
-        _visible: usize,
-        scope: SettingsScope,
-        label: String,
-    ) -> &mut ToolsModalState {
-        let mut m = ToolsModalState {
-            rows,
-            selected: 0,
-            settings_scope: scope,
-            scope_label: label,
-            code_mode_tools: false,
-        };
-        m.clamp();
-        self.set_scroll_offset(&self.scroll_views.tools_modal, 0);
-        self.hide_autocomplete();
-        self.modals.tools_modal.insert(m)
-    }
     pub(crate) fn open_subagents_modal_scoped(
         &mut self,
         rows: Vec<SubagentProfileToggleRow>,

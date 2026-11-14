@@ -47,6 +47,10 @@ pub(crate) use settings::{DEFAULT_MCP_TIMEOUT_SECONDS, SettingsListKind, Setting
 pub(crate) use settings::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 pub(crate) use settings::{McpApprovalIdentity, McpApprovalSnapshot};
 pub(crate) use settings::{
+    SettingsDraftRejected, SettingsEditorSnapshot, load_settings_editor_snapshot,
+    save_settings_editor_draft,
+};
+pub(crate) use settings::{
     disabled_skill_names_from_settings, disabled_subagent_profile_names_from_settings,
     disabled_tool_names_from_settings, enabled_model_ids_from_settings,
     load_startup_config_with_settings,

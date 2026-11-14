@@ -152,6 +152,9 @@ impl MissionControlState {
         if self.modals.skills_modal.is_some() {
             return Some(ModalKind::Skills);
         }
+        if self.modals.settings_editor.is_some() && self.modals.mcp_modal.is_some() {
+            return Some(ModalKind::Mcp);
+        }
         if self.modals.settings_editor.is_some() {
             return Some(ModalKind::Settings);
         }

@@ -321,32 +321,6 @@ impl MissionControlApp {
             .collect()
     }
 
-    pub(crate) fn open_tools_modal(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
-    ) {
-        let scope = ui_state
-            .modals
-            .settings_editor
-            .as_ref()
-            .map_or(SettingsScope::Global, |editor| editor.scope);
-        let rows = match self.tool_rows_for_scope(scope) {
-            Ok(rows) => rows,
-            Err(error) => {
-                ui_state.status = format!("failed to read tool settings: {error}");
-                return;
-            }
-        };
-        ui_state.open_tools_modal_scoped(
-            rows,
-            tools_modal_visible_rows(terminal_area),
-            scope,
-            self.scope_label(scope),
-        );
-        ui_state.status = self.showing_scope_status("tools", scope);
-    }
-
     fn code_mode_tool_rows_for_scope(
         &self,
         scope: SettingsScope,
@@ -365,31 +339,6 @@ impl MissionControlApp {
             row.enabled = !disabled.contains(&row.name);
         }
         Ok(rows)
-    }
-
-    pub(crate) fn open_code_mode_tools_modal(
-        &mut self,
-        ui: &mut state::MissionControlState,
-        area: ratatui::layout::Rect,
-    ) {
-        let scope = ui
-            .modals
-            .settings_editor
-            .as_ref()
-            .map_or(SettingsScope::Global, |editor| editor.scope);
-        match self.code_mode_tool_rows_for_scope(scope) {
-            Ok(rows) => {
-                ui.open_tools_modal_scoped(
-                    rows,
-                    tools_modal_visible_rows(area),
-                    scope,
-                    self.scope_label(scope),
-                )
-                .code_mode_tools = true;
-                ui.status = self.showing_scope_status("Code Mode tools", scope);
-            }
-            Err(error) => ui.status = format!("failed to read Code Mode tool settings: {error}"),
-        }
     }
 
     pub(crate) fn open_subagents_modal(

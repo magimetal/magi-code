@@ -17,7 +17,7 @@ Terminal input, worker events and display projections. Cross-feature code belong
 | Transcript store/cards/selection projection | `transcript/`, `transcript_cards/` |
 | Activity detail/read summaries | `activity.rs`, `activity/read_metadata.rs` |
 | Changes refresh/comment saves | `diff.rs`, `diff/render.rs`, `diff/worker.rs` |
-| Settings drafts/fields/geometry | `settings_editor.rs`, `settings_editor/{fields,render}.rs` |
+| Settings task navigation/drafts/fields/geometry | `settings_editor.rs`, `settings_editor/{navigation,draft,fields,render}.rs` |
 | Shared modal shell/tabs/sizing | `modal_container.rs` |
 | Usage/quota/side conversation | `session_usage.rs`, `usage.rs`, `controller/app/codex_quota.rs`, `controller/app/side.rs` |
 | Child editor/runtime controls | `controller/app/subagent_prompt.rs`, `../subagents/control.rs` |
@@ -28,7 +28,7 @@ Terminal input, worker events and display projections. Cross-feature code belong
 
 ## Modal and layout contracts
 
-- Use `modal_container.rs`: plain border, `theme.app()` background, name top-left, truthful Esc hint top-right, shortcuts bottom, shared Settings tabs. Default size 60% × 60%, clamped to 30–80%; diff comments explicitly 40% × 20%. Drawing and input share geometry.
+- Use `modal_container.rs`: plain border, `theme.app()` background, name top-left, truthful Esc hint top-right, shortcuts bottom. Default size 60% × 60%, clamped to 30–80%; Settings uses 80% × 80%, diff comments 40% × 20%. Drawing and input share geometry.
 - Activities/Session Files/AI Summary/Background Jobs are header panels (`HEADER_PANELS`, `Alt-1/2/3/4`), never rail tabs. Header row 1: right-aligned ``[Alt+`] Panels • [Alt-A] Pin``; row 2: `[Shift-Tab] Cycle Tabs`. Panels/`` Alt-` `` toggles a card below the header listing each panel with `[•]`/`[ ]` and its shortcut; row click toggles that panel, Esc or outside click hides the card. `header_panel_menu_open` is UI-only, never persisted. Active controls and open rows use accent color; shortcuts always hotkey color.
 - Unique `header_modals` follow opening order, stack top-to-bottom with equal heights/leftover rows from top; close expands remaining, reopen appends. Column is below header/above Prompt, one third of body, minimum 27 columns clamped to space, modal shell without surround.
 - Pinned modals reserve Transcript column, capped at half body on narrow terminals. Pinning empty stack opens all four in shortcut order and sets `header_modals_opened_by_pin`; unpin closes that stack, otherwise restores overlays. Last close clears pin flags. Session switching preserves visibility/order/focus and both pin flags.
@@ -41,7 +41,7 @@ Terminal input, worker events and display projections. Cross-feature code belong
 
 - Primary queue is bounded at 1024 events; best-effort previews reserve 64 slots when capacity permits. Critical sends wait boundedly and report failure; synchronous delivery and worker-outcome reconciliation survive missing final wake events.
 - Usage starts/snapshots persist before delivery; reconcile worker usage before folding completion. Totals outlive transcript/activity retention.
-- Settings retains scoped changed-path drafts and requires restart. Model availability is Settings → Models; `/model` is cache-only even stale/missing. Startup reloads missing/invalid provider catalogs once off-thread, reusing valid caches. Startup and explicit catalog refresh share one worker with completion retained outside wake queue.
+- Settings uses task-first navigation, Search/Browse, and one scoped Save/Discard draft including availability. Dirty close/scope offers Save/Discard/Stay; resets remove overrides, explicit pins preserve equal values. Operations/security approvals stay separate. Worker owns reads, validation, atomic batch writes, discovery and scoped reload; rejected validation preserves draft, uncertain storage outcomes block retries. Replacing exclusion snapshots preserves active runs. Restart applies captured services. `/model` stays cache-only; startup and explicit catalog refresh share one worker with retained completion.
 - Primary switching is blocked during runs. `controller/app/preferences.rs` writes local-only requested thinking through owned worker; resume/compaction preserve it without global changes, `/new` restores startup defaults.
 - Side owns session/worker/events/steering/MCP and model/thinking selection workers/preferences but shares prompt execution/primary renderer. Hiding does not cancel; reset reconciles/joins before replacement and closes old MCP off-thread. Side history stays outside primary selection; `/model`, Alt-M and Alt-T change only side selection, `/reset` restores creation defaults. Shared selection helpers must not reconfigure the primary Summary observer during side execution.
 - `TranscriptEntries` owns IDs/timestamps/activity links/revisions. Move complete store during hydration; decode tool history at ingestion. Lazy width-specific indexes/cache reuse preserve final Markdown and width/theme/focus invalidation.

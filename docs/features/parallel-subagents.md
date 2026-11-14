@@ -6,7 +6,7 @@ Subagents are optional and disabled by default for both direct calls and Code Mo
 
 ## Enable subagents
 
-In `/settings` → **Tools**, enable `subagents` in the tool availability picker for direct calls, or in **Code Mode → Manage Code Mode tools** for scripted calls. Save and restart. These controls are independent; enabling one does not enable the other. `/subagents` manages identity profiles, not tool availability.
+In `/settings` → **Control tools and access → Tool availability and MCP approvals → Direct tool availability**, enable `subagents` for direct calls; use **Code Mode → Manage Code Mode tools** for scripted calls. Both changes stay drafts until Save. Save and restart. These controls are independent. **Manage agents and skills → Subagent profiles and execution** controls profiles; standalone `/subagents` still saves profile availability immediately.
 
 In global or project `settings.json`, both `capabilities.tools.disabled` and `capabilities.tools.code_mode.disabled` default to `["subagents"]`. Remove `subagents` from the relevant list to enable it while preserving other exclusions. To enable it on both surfaces with no exclusions:
 

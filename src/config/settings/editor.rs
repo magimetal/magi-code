@@ -4,13 +4,14 @@ use crate::config::{
     McPaths,
     settings_storage::{
         insert_default_schema_ref_if_absent, merge_local_settings_json,
-        merge_local_settings_values, read_settings_json_or_empty, update_settings_json,
+        merge_local_settings_values, read_settings_json_or_empty, settings_path_for_scope,
+        update_settings_json,
     },
 };
 
 use super::{
     Settings, SettingsScope,
-    json::set_path,
+    json::{remove_path, set_path, value_at_path},
     persistence::{parse_settings_document, read_settings},
     tools::{
         validate_model_identifier, validate_view_image_identifier,
@@ -21,6 +22,9 @@ use super::{
 /// Canonical leaf paths accepted by the settings modal. No credential or arbitrary JSON writes.
 pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "providers.catalog.enabled",
+    "knowledge.skills.disabled",
+    "capabilities.tools.disabled",
+    "agent.subagents.disabled",
     "agent.compaction.provider",
     "agent.compaction.model",
     "agent.compaction.auto.enabled",
@@ -100,6 +104,52 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "sessions.psm.reasoning",
 ];
 
+/// Validation failed before the storage layer could write the document.
+#[derive(Debug, thiserror::Error)]
+#[error("{0:#}")]
+pub(crate) struct SettingsDraftRejected(anyhow::Error);
+
+#[derive(Debug, Clone)]
+pub(crate) struct SettingsEditorSnapshot {
+    pub settings: Settings,
+    pub inherited: Settings,
+    pub explicit: std::collections::BTreeSet<&'static str>,
+    pub destination: String,
+}
+
+/// Read origin metadata on the settings worker, never during drawing or input.
+pub(crate) fn load_settings_editor_snapshot(
+    paths: &McPaths,
+    scope: SettingsScope,
+) -> anyhow::Result<SettingsEditorSnapshot> {
+    let settings = load_settings_editor(paths, scope)?;
+    let target = settings_path_for_scope(paths, scope);
+    let raw = read_settings_json_or_empty(&target)?;
+    let inherited = match scope {
+        SettingsScope::Global => parse_editor_settings(serde_json::json!({}))?,
+        SettingsScope::Project => load_settings_editor(paths, SettingsScope::Global)?,
+    };
+    let explicit = EDITABLE_SETTINGS_PATHS
+        .iter()
+        .copied()
+        .filter(|path| {
+            value_at_path(&raw, &path.split('.').collect::<Vec<_>>()).is_some()
+                || (path.starts_with("capabilities.tools.view_image.vision_model.")
+                    && value_at_path(
+                        &raw,
+                        &["capabilities", "tools", "view_image", "vision_model"],
+                    )
+                    .is_some_and(Value::is_null))
+        })
+        .collect();
+    Ok(SettingsEditorSnapshot {
+        settings,
+        inherited,
+        explicit,
+        destination: target.display().to_string(),
+    })
+}
+
 /// Global editing shows global values; project editing shows inherited effective values.
 pub(crate) fn load_settings_editor(
     paths: &McPaths,
@@ -155,6 +205,42 @@ pub(crate) fn save_settings_editor(
     })
 }
 
+/// One validated scoped write for all preference edits, including availability and resets.
+pub(crate) fn save_settings_editor_draft(
+    paths: &McPaths,
+    scope: SettingsScope,
+    changes: &[(&str, Value)],
+    removals: &[&str],
+) -> anyhow::Result<Settings> {
+    for path in changes
+        .iter()
+        .map(|(path, _)| *path)
+        .chain(removals.iter().copied())
+    {
+        anyhow::ensure!(
+            EDITABLE_SETTINGS_PATHS.contains(&path),
+            "setting is not editable: {path}"
+        );
+    }
+    for (path, value) in changes {
+        if *path == "capabilities.tools.view_image.vision_model" {
+            anyhow::ensure!(
+                value.is_null(),
+                "set image provider/model fields together, or use null to clear the selection"
+            );
+        }
+    }
+    update_editor_settings(paths, scope, |raw| {
+        for path in removals {
+            remove_path(raw, &path.split('.').collect::<Vec<_>>());
+        }
+        for (path, value) in changes {
+            set_path(raw, &path.split('.').collect::<Vec<_>>(), value.clone())?;
+        }
+        Ok(())
+    })
+}
+
 pub(crate) fn set_code_mode_tool_enabled(
     paths: &McPaths,
     scope: SettingsScope,
@@ -192,29 +278,31 @@ fn update_editor_settings(
 ) -> anyhow::Result<Settings> {
     let mut saved = None;
     update_settings_json(paths, scope, |raw| {
-        mutate(raw)?;
-        // A project layer may be partial (for example inheriting an image provider).
-        // Global values must also be valid without project overrides hiding bad input.
-        if scope == SettingsScope::Global {
-            parse_editor_settings(raw.clone())?;
-        }
-        let effective = match scope {
-            SettingsScope::Global => {
-                insert_default_schema_ref_if_absent(raw);
-                merge_local_settings_json(paths, raw.clone())?
+        let validate = || -> anyhow::Result<Settings> {
+            mutate(raw)?;
+            // Validate Global independently of Project overrides.
+            if scope == SettingsScope::Global {
+                parse_editor_settings(raw.clone())?;
             }
-            SettingsScope::Project => {
-                let global = read_settings_json_or_empty(&paths.settings_file)?;
-                parse_editor_settings(global.clone())?;
-                merge_local_settings_values(global, raw.clone())?
-            }
+            let effective = match scope {
+                SettingsScope::Global => {
+                    insert_default_schema_ref_if_absent(raw);
+                    merge_local_settings_json(paths, raw.clone())?
+                }
+                SettingsScope::Project => {
+                    let global = read_settings_json_or_empty(&paths.settings_file)?;
+                    parse_editor_settings(global.clone())?;
+                    merge_local_settings_values(global, raw.clone())?
+                }
+            };
+            let settings = parse_editor_settings(effective)?;
+            settings
+                .session_titles
+                .eligible_config()
+                .map_err(anyhow::Error::msg)?;
+            Ok(settings)
         };
-        let settings = parse_editor_settings(effective)?;
-        settings
-            .session_titles
-            .eligible_config()
-            .map_err(anyhow::Error::msg)?;
-        saved = Some(settings);
+        saved = Some(validate().map_err(SettingsDraftRejected)?);
         Ok(())
     })?;
     saved.ok_or_else(|| anyhow::anyhow!("settings update produced no result"))

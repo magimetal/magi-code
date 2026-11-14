@@ -38,7 +38,7 @@ Each conversation owns its session writer, worker, event queue, steering, and ca
 
 By default, `agent.side.provider` and `agent.side.model` are both unset. A new side session inherits the primary provider/model at creation. Later primary model changes do not switch an existing side conversation; `/reset` creates a new one using the then-current primary selection when no override is configured.
 
-To choose a separate model, open `/settings` → **Agent settings** → **Side agent** and use its model picker. **Use primary provider/model** clears both overrides. Save with `Ctrl-S`; new side conversations use the saved choice. An existing side conversation keeps the provider and model selected when it was created. `/reset` creates a new side conversation.
+To choose a separate model, open `/settings` → **Manage agents and skills → Side agent** and use its model picker. **Use primary provider/model** clears both overrides. Save with `Ctrl-S` and restart to apply defaults. Existing side conversations keep their captured selection; `/reset` creates a new conversation using the process's loaded defaults.
 
 Inside an existing side conversation, `/model` or `Alt-M` changes its provider/model without resetting history. `Alt-T` changes its requested thinking level. These selections survive hiding and reopening the modal and are recorded in side-session history. `/reset` discards these live selections and creates a fresh conversation using the configured defaults described above; there is no cross-launch side resume.
 
