@@ -19,6 +19,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Make Settings selection visible with a cursor and full-row highlight. Add row spacing and section dividers, cycle keyboard focus between the list and footer actions, and open search results with Enter.
 - Preserve editable drafts after validation rejection, retain enabled models missing from the catalog, and save paired provider/model settings together without dropping unknown JSON fields.
+- Open Available models directly from its Settings task, search result, or Browse entry without a duplicate intermediate page.
 
 ### Documentation
 

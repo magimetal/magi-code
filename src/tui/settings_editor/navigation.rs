@@ -563,10 +563,14 @@ impl SettingsEditor {
             _ => match self.controls().get(self.selected).copied() {
                 Some(SettingsControl::Category(index)) => {
                     let field = &self.fields[index];
-                    self.open_page(Page::Group {
-                        task: field.tab,
-                        heading: field.section_heading.unwrap_or_default(),
-                    });
+                    if field.path == "providers.catalog.manage" {
+                        self.open_page(Page::Models);
+                    } else {
+                        self.open_page(Page::Group {
+                            task: field.tab,
+                            heading: field.section_heading.unwrap_or_default(),
+                        });
+                    }
                 }
                 Some(SettingsControl::Field(index))
                     if self.page == Page::Search || self.page == Page::Browse =>
@@ -619,7 +623,10 @@ impl SettingsEditor {
 
     fn go_to_field(&mut self, index: usize) {
         let field = &self.fields[index];
-        if field.path == "providers.catalog.enabled" {
+        if matches!(
+            field.path,
+            "providers.catalog.enabled" | "providers.catalog.manage"
+        ) {
             self.open_page(Page::Models);
             return;
         }
