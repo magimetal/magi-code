@@ -5,7 +5,7 @@ use std::time::Duration;
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    io,
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -41,6 +41,16 @@ pub(crate) enum HerdrAgentState {
     Blocked,
 }
 
+impl HerdrAgentState {
+    fn osc_7501_name(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Working => "working",
+            Self::Blocked => "blocked",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum HerdrSessionStartSource {
@@ -50,7 +60,7 @@ pub(crate) enum HerdrSessionStartSource {
     Select,
 }
 
-/// The application-lifetime authority for one HERDR pane.
+/// The application-lifetime authority for one HERDR pane or Herdr App terminal.
 ///
 /// This type is intentionally not cloneable. Reporting code receives [`HerdrReporter`] handles,
 /// while only this owner can release the lifecycle authority.
@@ -58,7 +68,7 @@ pub(crate) struct HerdrOwner {
     shared: Arc<HerdrShared>,
 }
 
-/// A cloneable, reporting-only handle to an application-owned HERDR pane.
+/// A cloneable, reporting-only handle to an application-owned HERDR pane or Herdr App terminal.
 #[derive(Clone)]
 pub(crate) struct HerdrReporter {
     shared: Arc<HerdrShared>,
@@ -71,12 +81,69 @@ impl std::fmt::Debug for HerdrReporter {
     }
 }
 
+/// Exactly one transport is set, so one process never reports the same state twice.
 struct HerdrShared {
-    pane_id: String,
-    socket_path: PathBuf,
-    transport: Arc<dyn HerdrTransport>,
+    socket: Option<HerdrSocket>,
+    terminal_status: Option<Mutex<HerdrTerminalStatus>>,
     clock: Arc<dyn HerdrClock>,
     io: Mutex<HerdrIoState>,
+}
+
+struct HerdrSocket {
+    pane_id: String,
+    path: PathBuf,
+    transport: Arc<dyn HerdrTransport>,
+}
+
+impl HerdrSocket {
+    fn from_env<E: HerdrEnv>(env: &E) -> Option<Self> {
+        if env.get_os("HERDR_ENV")? != OsStr::new("1") {
+            return None;
+        }
+        Some(Self {
+            pane_id: sanitize_identifier(&env.get_os("HERDR_PANE_ID")?.to_string_lossy())?,
+            path: resolve_socket_path(env)?,
+            transport: Arc::new(UnixSocketTransport),
+        })
+    }
+}
+
+/// Lifecycle state for the Herdr App terminal that owns this process, reported as OSC 7501.
+///
+/// Any thread records the latest state. Only the thread that owns terminal output writes it, so
+/// control bytes never interleave with a frame and an unchanged state is written once.
+#[derive(Default)]
+struct HerdrTerminalStatus {
+    reported: Option<HerdrAgentState>,
+    written: Option<HerdrAgentState>,
+}
+
+impl HerdrTerminalStatus {
+    fn write_pending(&mut self, waiting_for_user_approval: bool, writer: &mut impl Write) {
+        let Some(reported) = self.reported else {
+            return;
+        };
+        let state = if waiting_for_user_approval {
+            HerdrAgentState::Blocked
+        } else {
+            reported
+        };
+        if self.written == Some(state) {
+            return;
+        }
+        // Best effort: a failed write is not retried, which keeps reporting bounded.
+        self.written = Some(state);
+        let _ = writer
+            .write_all(osc_7501_status_sequence(state).as_bytes())
+            .and_then(|()| writer.flush());
+    }
+}
+
+fn osc_7501_status_sequence(state: HerdrAgentState) -> String {
+    format!(
+        "\x1b]7501;state={}:app={AGENT}\x1b\\",
+        state.osc_7501_name()
+    )
 }
 
 struct HerdrIoState {
@@ -115,54 +182,41 @@ impl HerdrClock for SystemHerdrClock {
 
 impl HerdrOwner {
     pub(crate) fn from_env(settings: &HerdrSettings) -> Option<Self> {
-        Self::from_env_map(settings, RealEnv)
+        Self::from_env_map(settings, RealEnv, io::stdout().is_terminal())
     }
 
-    fn from_env_map<E: HerdrEnv>(settings: &HerdrSettings, env: E) -> Option<Self> {
-        if !settings.enabled || env.get_os("HERDR_ENV")? != OsStr::new("1") {
+    /// The HERDR pane socket wins when its environment is present. Otherwise a Herdr App
+    /// terminal, identified by `HC_TERMINAL_ID`, receives OSC 7501 on a TTY stdout.
+    fn from_env_map<E: HerdrEnv>(
+        settings: &HerdrSettings,
+        env: E,
+        stdout_is_terminal: bool,
+    ) -> Option<Self> {
+        if !settings.enabled {
             return None;
         }
-        let pane_id = sanitize_identifier(&env.get_os("HERDR_PANE_ID")?.to_string_lossy())?;
-        let socket_path = resolve_socket_path(&env)?;
-        Some(Self::new_with_transport(
-            pane_id,
-            socket_path,
-            Arc::new(UnixSocketTransport),
-        ))
-    }
-
-    fn new_with_transport(
-        pane_id: String,
-        socket_path: PathBuf,
-        transport: Arc<dyn HerdrTransport>,
-    ) -> Self {
-        Self::new_with_transport_and_clock(
-            pane_id,
-            socket_path,
-            transport,
-            Arc::new(SystemHerdrClock),
-        )
-    }
-
-    fn new_with_transport_and_clock(
-        pane_id: String,
-        socket_path: PathBuf,
-        transport: Arc<dyn HerdrTransport>,
-        clock: Arc<dyn HerdrClock>,
-    ) -> Self {
-        Self {
+        let socket = HerdrSocket::from_env(&env);
+        let terminal_status = (socket.is_none()
+            && stdout_is_terminal
+            && env
+                .get_os("HC_TERMINAL_ID")
+                .is_some_and(|terminal_id| !terminal_id.is_empty()))
+        .then(Mutex::default);
+        if socket.is_none() && terminal_status.is_none() {
+            return None;
+        }
+        Some(Self {
             shared: Arc::new(HerdrShared {
-                pane_id,
-                socket_path,
-                transport,
-                clock,
+                socket,
+                terminal_status,
+                clock: Arc::new(SystemHerdrClock),
                 io: Mutex::new(HerdrIoState {
                     released: false,
                     active_session_id: None,
                     session_generation: 0,
                 }),
             }),
-        }
+        })
     }
 
     pub(crate) fn reporter(&self) -> HerdrReporter {
@@ -174,6 +228,10 @@ impl HerdrOwner {
     /// Fence every reporting handle, clear metadata owned by the metadata source, then release
     /// the lifecycle source. Consuming the owner makes release exclusive by construction.
     pub(crate) fn release(self) {
+        self.release_terminal_status();
+        let Some(socket) = &self.shared.socket else {
+            return;
+        };
         let mut io = self
             .shared
             .io
@@ -192,28 +250,54 @@ impl HerdrOwner {
             return;
         };
         let Ok(clear_line) =
-            report_metadata_line(&self.shared.pane_id, MetadataUpdate::clear_all(), clear_seq)
+            report_metadata_line(&socket.pane_id, MetadataUpdate::clear_all(), clear_seq)
         else {
             return;
         };
-        let Ok(release_line) = release_agent_line(&self.shared.pane_id, release_seq) else {
+        let Ok(release_line) = release_agent_line(&socket.pane_id, release_seq) else {
             return;
         };
 
-        let _ = self
-            .shared
-            .transport
-            .write_line(&self.shared.socket_path, &clear_line);
-        let _ = self
-            .shared
-            .transport
-            .write_line(&self.shared.socket_path, &release_line);
+        let _ = socket.transport.write_line(&socket.path, &clear_line);
+        let _ = socket.transport.write_line(&socket.path, &release_line);
+    }
+
+    /// OSC 7501 has no release state. Herdr App clears status itself when the program exits or
+    /// its root shell returns to the foreground, but not for a nested shell, so a terminal that
+    /// showed an active state is left `idle`. Runs after the interactive UI has stopped writing.
+    fn release_terminal_status(&self) {
+        let Some(status) = &self.shared.terminal_status else {
+            return;
+        };
+        let mut status = status.lock().unwrap_or_else(|p| p.into_inner());
+        if status.written.is_some() {
+            status.reported = Some(HerdrAgentState::Idle);
+            status.write_pending(false, &mut io::stdout());
+        }
     }
 }
 
 impl HerdrReporter {
+    /// Write the latest lifecycle state to the Herdr App terminal when it changed. Only the
+    /// thread that owns terminal output may call this, between frames.
+    pub(crate) fn write_pending_terminal_status(
+        &self,
+        waiting_for_user_approval: bool,
+        writer: &mut impl Write,
+    ) {
+        if let Some(status) = &self.shared.terminal_status {
+            status
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .write_pending(waiting_for_user_approval, writer);
+        }
+    }
+
     /// Called by the title worker, never the UI thread. Resolve this pane rather than global focus.
     pub(crate) fn rename_workspace_from_generated_title(&self, session_id: &str, title: &str) {
+        let Some(socket) = &self.shared.socket else {
+            return;
+        };
         let generation = {
             let io = self.shared.io.lock().unwrap_or_else(|p| p.into_inner());
             if io.released || io.active_session_id.as_deref() != Some(session_id) {
@@ -228,13 +312,12 @@ impl HerdrReporter {
         let request = serde_json::json!({
             "id": request_id,
             "method": "pane.current",
-            "params": {"caller_pane_id": self.shared.pane_id},
+            "params": {"caller_pane_id": socket.pane_id},
         });
         // Do not hold the lifecycle mutex while waiting for the lookup response.
-        let Ok(response) = self
-            .shared
+        let Ok(response) = socket
             .transport
-            .request_line(&self.shared.socket_path, &format!("{request}\n"))
+            .request_line(&socket.path, &format!("{request}\n"))
         else {
             return;
         };
@@ -250,7 +333,7 @@ impl HerdrReporter {
         else {
             return;
         };
-        self.with_open_request(|_, io| {
+        self.with_open_request(|_, _, io| {
             if io.active_session_id.as_deref() != Some(session_id)
                 || io.session_generation != generation
             {
@@ -267,8 +350,11 @@ impl HerdrReporter {
 
     fn with_open_request<F>(&self, build: F)
     where
-        F: FnOnce(u64, &mut HerdrIoState) -> Option<String>,
+        F: FnOnce(&HerdrSocket, u64, &mut HerdrIoState) -> Option<String>,
     {
+        let Some(socket) = &self.shared.socket else {
+            return;
+        };
         let mut io = self
             .shared
             .io
@@ -281,37 +367,20 @@ impl HerdrReporter {
         let Some(seq) = next_report_seq(self.shared.clock.as_ref()) else {
             return;
         };
-        if let Some(line) = build(seq, &mut io) {
-            let _ = self
-                .shared
-                .transport
-                .write_line(&self.shared.socket_path, &line);
+        if let Some(line) = build(socket, seq, &mut io) {
+            let _ = socket.transport.write_line(&socket.path, &line);
         }
-    }
-
-    fn send_agent_report(
-        &self,
-        state: HerdrAgentState,
-        message: Option<&str>,
-        session_id: Option<&str>,
-    ) {
-        let message = message.and_then(sanitize_message);
-        let session_id = session_id.and_then(validate_session_id);
-        self.with_open_request(|seq, _| {
-            report_agent_line(
-                &self.shared.pane_id,
-                state,
-                message.as_deref(),
-                seq,
-                session_id,
-            )
-            .ok()
-        });
     }
 
     /// Report semantic lifecycle state. Presentation fields belong in [`Self::report_metadata`].
     fn report(&self, state: HerdrAgentState, message: Option<&str>) {
-        self.send_agent_report(state, message, None);
+        if let Some(status) = &self.shared.terminal_status {
+            status.lock().unwrap_or_else(|p| p.into_inner()).reported = Some(state);
+        }
+        let message = message.and_then(sanitize_message);
+        self.with_open_request(|socket, seq, _| {
+            report_agent_line(&socket.pane_id, state, message.as_deref(), seq, None).ok()
+        });
     }
 
     pub(crate) fn report_ready(&self) {
@@ -364,11 +433,10 @@ impl HerdrReporter {
         let Some(session_id) = validate_session_id(session_id) else {
             return;
         };
-        self.with_open_request(|seq, io| {
+        self.with_open_request(|socket, seq, io| {
             io.active_session_id = Some(session_id.to_owned());
             io.session_generation = io.session_generation.wrapping_add(1);
-            report_agent_session_line(&self.shared.pane_id, session_id, session_start_source, seq)
-                .ok()
+            report_agent_session_line(&socket.pane_id, session_id, session_start_source, seq).ok()
         });
     }
 
@@ -381,9 +449,9 @@ impl HerdrReporter {
         let Some(summary) = metadata_field(summary) else {
             return;
         };
-        self.with_open_request(|seq, _| {
+        self.with_open_request(|socket, seq, _| {
             report_metadata_line(
-                &self.shared.pane_id,
+                &socket.pane_id,
                 MetadataUpdate {
                     title,
                     summary,
@@ -400,9 +468,9 @@ impl HerdrReporter {
         let Some(title) = metadata_field(title) else {
             return;
         };
-        self.with_open_request(|seq, _| {
+        self.with_open_request(|socket, seq, _| {
             report_metadata_line(
-                &self.shared.pane_id,
+                &socket.pane_id,
                 MetadataUpdate {
                     title,
                     summary: MetadataField::Keep,

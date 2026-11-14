@@ -194,6 +194,7 @@ impl MissionControlApp {
                 continue;
             }
             let post_drain = self.drain_control_events(state, run_loop, receiver, input_events)?;
+            self.write_pending_herdr_terminal_status(state);
             if post_drain.flow == PostDrainFlow::Exit {
                 return Ok(());
             }
@@ -230,6 +231,17 @@ impl MissionControlApp {
             if matches!(flow, AppControlFlow::Exit) {
                 return Ok(());
             }
+        }
+    }
+
+    /// This thread owns terminal output, so OSC 7501 status is written here, between frames.
+    /// An open approval modal is a wait for the user and overrides the worker's state.
+    fn write_pending_herdr_terminal_status(&self, state: &state::MissionControlState) {
+        if let Some(reporter) = self.state.herdr_reporter.as_ref() {
+            reporter.write_pending_terminal_status(
+                state.modals.bash_approval.is_some(),
+                &mut std::io::stdout(),
+            );
         }
     }
 
