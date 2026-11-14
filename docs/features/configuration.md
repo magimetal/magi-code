@@ -347,9 +347,30 @@ See [Tool-call hooks](tool-call-hooks.md) for scripts, payloads, failure policie
 
 ### Herdr reporting
 
-`automation.integrations.herdr.enabled` defaults false. Enable only for best-effort local reporting when already running inside Herdr; runtime also needs `HERDR_ENV=1` and `HERDR_PANE_ID`. Optional `HERDR_SOCKET_PATH` overrides `~/.config/herdr/herdr.sock`.
+`automation.integrations.herdr.enabled` defaults false and takes effect after restart. Enable it for best-effort local status reporting when running inside Herdr. One transport is chosen at startup, so a process never reports the same state twice:
 
-It reports protocol states `idle|working|blocked`, app-lifetime outcomes `ready|thinking|running|done|cancelled|needs attention`, a final `release`, selected session id, bounded/sanitized title metadata, safe canonical/generic provider-tool labels, and direct Bash progress. Subagents are excluded. It never launches Herdr, changes stdout/stderr, or adds Herdr data to prompts, provider requests, tools, or replay. Socket failures do not fail execution. Native Herdr session recognition/restore is not supported; see [issue #366](https://github.com/magimetal/magi-code/issues/366).
+| Transport | Chosen when | Reports |
+| --- | --- | --- |
+| Pane socket | `HERDR_ENV=1` and `HERDR_PANE_ID` are set. Optional `HERDR_SOCKET_PATH` overrides `~/.config/herdr/herdr.sock`. | Protocol states `idle\|working\|blocked`, app-lifetime outcomes `ready\|thinking\|running\|done\|cancelled\|needs attention`, a final `release`, selected session id, bounded/sanitized title metadata, safe canonical/generic provider-tool labels, and direct Bash progress. |
+| Terminal status (OSC 7501) | The pane socket variables are absent, `HC_TERMINAL_ID` is non-empty, and stdout is a TTY. | State only: `ESC ] 7501 ; state=<idle\|working\|blocked> : app=magi-code ST`, without spaces. |
+
+Herdr App sets `HC_TERMINAL_ID` in the terminals it starts, and lists a terminal in its Agents panel once that terminal has written OSC 7501. No bridge installer or extra variable is needed. The value of `HC_TERMINAL_ID` is only checked for presence: Herdr App attaches a report to the terminal that received the bytes, so simultaneous terminals keep independent status.
+
+Terminal status states:
+
+| Runtime transition | State |
+| --- | --- |
+| Interactive startup or resume is ready | `idle` |
+| Turn starts, including provider thinking before any tool; tools; provider continuation | `working` |
+| Bash approval is waiting for the user | `blocked` |
+| Approval resolved | The turn's own state, normally `working` |
+| Turn completes or is cancelled | `idle` |
+| Turn fails or ends incomplete | `blocked`, until the next turn starts |
+| Exit | `idle`, then Herdr App clears the status |
+
+OSC 7501 has no release state. Herdr App clears status when the program exits or its root interactive shell returns to the foreground. It does not detect a return to a nested shell, so magi-code writes `idle` on exit; a nested shell can keep showing `idle`. Session id, title, tool labels and workspace rename are socket-only.
+
+Mission Control's UI thread writes the sequence between frames, only when the state changes. Failed writes are not retried. `serve --stdio`, non-TTY execution and a disabled setting write no control bytes. Subagents are excluded from both transports. Reporting never launches Herdr, never appears in rendered text, tool output or logs, and adds no Herdr data to session history, prompts, provider requests, tools, or replay. Transport failures do not fail execution. Native Herdr session recognition/restore is not supported; see [issue #366](https://github.com/magimetal/magi-code/issues/366).
 
 After a generated primary-session title is saved, the title worker also renames the workspace label. It resolves the caller pane's current workspace, not the globally focused workspace or inherited workspace ID. `Audit the Value of Output Compression` becomes `audit-value-output-compression`: words are lowercased, punctuation becomes hyphens, and `a`, `an`, `the`, and `of` are removed. Labels are limited to 64 characters; stopword-only titles keep their words, and empty labels are skipped. Startup, resume, manual titles, and subagents do not rename workspaces. Lookup and rename are best effort with bounded socket I/O; failures leave the saved title intact. Git branches and worktree directories are unchanged.
 
@@ -401,6 +422,7 @@ Current schema is `2`. Explicit unsupported versions fail locally without rewrit
 | Custom `api_key_env_var` name | Secret custom-provider value read only at runtime. |
 | MCP `${VAR}` / `${VAR:-default}` references | Expanded once when loading `.mcp.json` command, args, env, URL, and headers. |
 | `EXA_API_KEY` | Secret process credential for non-Codex web search. URL open needs no API key. |
-| `HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH` | Optional local Herdr reporting. |
+| `HERDR_ENV`, `HERDR_PANE_ID`, `HERDR_SOCKET_PATH` | Optional local Herdr pane-socket reporting. |
+| `HC_TERMINAL_ID` | Set by Herdr App. Its presence selects OSC 7501 terminal status when Herdr reporting is enabled. |
 
 Manage Codex OAuth with `/login openai-codex`, not manual credential edits. See [Provider authentication](provider-authentication.md) for storage, refresh, and logout.
