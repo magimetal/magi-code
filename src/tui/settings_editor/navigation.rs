@@ -74,6 +74,9 @@ pub(super) enum PendingAction {
 
 /// One canonical destination per field, independent of the historical tab order.
 pub(super) fn field_location(path: &str) -> (usize, &'static str) {
+    if path == "beta" {
+        return (5, "Beta features");
+    }
     if path.starts_with("providers.") {
         return (
             0,

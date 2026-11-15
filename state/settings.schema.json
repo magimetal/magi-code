@@ -9,6 +9,11 @@
     "automation": {
       "$ref": "#/$defs/AutomationSettingsSchema"
     },
+    "beta": {
+      "description": "Enable beta functionality and its settings. Disabled by default.",
+      "type": "boolean",
+      "default": false
+    },
     "capabilities": {
       "$ref": "#/$defs/CapabilitiesSettingsSchema"
     },

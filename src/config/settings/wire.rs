@@ -29,6 +29,9 @@ pub(crate) const SETTINGS_SCHEMA_VERSION: u64 = 2;
 struct SettingsSchema {
     #[schemars(range(min = 2, max = 2))]
     pub schema_version: u64,
+    /// Enable beta functionality and its settings. Disabled by default.
+    #[serde(default)]
+    pub beta: bool,
     #[serde(default)]
     #[schemars(skip_serializing_if = "omit_schema_default")]
     pub agent: AgentSettingsSchema,
@@ -340,6 +343,9 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
         "schema_version".to_string(),
         Value::Number(SETTINGS_SCHEMA_VERSION.into()),
     );
+    if settings.beta {
+        root.insert("beta".to_string(), Value::Bool(true));
+    }
 
     insert_wire_group(
         &mut root,
@@ -516,6 +522,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
     tools.subagents = agent.subagents.execution;
 
     let settings = Settings {
+        beta: parse_group(root, "beta")?,
         selected_model: agent.model,
         fast: agent.fast,
         openai_codex: providers.openai_codex,

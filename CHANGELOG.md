@@ -9,11 +9,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 - Report `idle`, `working` and `blocked` to Herdr App's Agents panel with OSC 7501 (`app=magi-code`) when `automation.integrations.herdr.enabled` is true, `HC_TERMINAL_ID` is set and stdout is a TTY. No bridge installer, `HERDR_ENV` or `HERDR_PANE_ID` is needed. Bash approval waits report `blocked`. Existing pane-socket reporting is unchanged and takes precedence when its variables are present (#943).
+- Add a default-off `beta` setting in Global and Project scope, exposed as **Enable beta features** in Settings.
 
 ### Changed
 
 - Replace Settings tabs with six task groups, shared search, and a Browse view. Model, tool, skill, and subagent availability now share one scoped Save/Discard draft. Review shows changes before saving, and closing or switching scope offers Save, Discard, or Stay.
 - Add inherited-value labels, explicit overrides, and resets that remove scoped overrides. Keep catalog refresh, skill rescans, cache deletion, and MCP approvals separate from preference drafts.
+- Require `beta: true` for Progressive Session Maintenance (PSM) background work and settings visibility. Hide PSM controls from tasks, Search, and Browse when beta is off without deleting saved configuration or summaries.
 
 ### Fixed
 
@@ -24,6 +26,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Documentation
 
 - Update Settings navigation and keyboard instructions across feature guides and generated site pages.
+- Document beta setup, PSM requirements, and retained configuration; refresh generated site pages.
 
 ## [0.106.3] - 2026-11-12
 

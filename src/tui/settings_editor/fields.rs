@@ -64,6 +64,15 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         }};
     }
     field!(
+        5,
+        "beta",
+        "Enable beta features",
+        Boolean,
+        s.beta,
+        "Show beta settings and allow beta functionality. Off by default. Disabling preserves saved beta configuration. Save and restart to apply background-service changes.",
+        "Beta features"
+    );
+    field!(
         6,
         "sessions.psm.enabled",
         "Enable Progressive Session Maintenance",

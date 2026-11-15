@@ -441,7 +441,7 @@ fn details(editor: &SettingsEditor) -> String {
         );
     }
     if editor.page == Page::Search {
-        "No matching settings. Try a feature name, PSM, or a setting path.".into()
+        "No matching settings. Try a feature name or a setting path.".into()
     } else {
         String::new()
     }

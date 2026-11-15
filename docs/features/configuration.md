@@ -23,9 +23,9 @@ Run `/settings` to open a task-first hub in **Global** scope. **Project** shows 
 | Choose models | Model availability and advanced response timeouts. |
 | Manage agents and skills | Side agent, subagent profiles/execution, skill availability and directories. |
 | Control tools and access | Direct tools, Code Mode, images, and MCP approvals. |
-| Manage sessions and context | Compaction, context limits, Summary agent, session titles, and background summaries (PSM). |
+| Manage sessions and context | Compaction, context limits, Summary agent, session titles, and beta-only background summaries (PSM). |
 | Configure Jev checks and assistance | Safety checks, completion checks, suggestions, and Jev diagnostics. |
-| Change interface and integrations | Subagent cards, file suggestions, and Herdr. |
+| Change interface and integrations | Subagent cards, file suggestions, Herdr, and beta features. |
 
 Preferences—including model, tool, Code Mode tool, skill, and profile availability—remain drafts until **Save**. **Review** lists old/new values and the destination file. **Discard** restores saved preferences. Closing or changing scope with unsaved edits offers **Save**, **Discard**, or **Stay**. Operations and security approvals are separate from this draft.
 
@@ -58,6 +58,22 @@ Compaction, Side agent, Summary, Session titles, PSM, and Images use paired prov
 Compaction, Summary, and PSM offer **Use active conversation model**; Side agent offers **Use primary provider/model**; Images offers **No image model override**. Clear the title selection only while title generation is disabled. Clearing writes null overrides; Ctrl-R instead removes scoped overrides to inherit defaults. **Subagent auto compact limit** accepts blank for 4 or 0 for no count cap.
 
 The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Unset values inherit the primary selection at side creation. Restart after changing these defaults; `/reset` recreates the side conversation from the process's loaded defaults.
+
+## Beta features
+
+One boolean, `beta`, controls access to beta functionality and its settings. It defaults to `false` and supports Global and Project scope with normal override precedence. No per-feature beta flags are required.
+
+In `/settings`, open **Change interface and integrations → Beta features** and enable **Enable beta features**, or search for `beta`. PSM controls appear immediately in the draft, including Search and Browse. Save with `Ctrl-S` and restart to apply background-service changes.
+
+```json
+{
+  "schema_version": 2,
+  "beta": true,
+  "sessions": { "psm": { "enabled": true } }
+}
+```
+
+PSM requires both `beta: true` and `sessions.psm.enabled: true`. With beta off, PSM settings remain stored but hidden; no new PSM observer, background request, summary, or status snapshot starts. PSM semantic constraints are checked when beta is enabled; JSON types remain checked when disabled. Active work keeps its captured settings. Existing summary/status files remain available to export and pruning regardless of beta state.
 
 ## Settings file example
 
@@ -238,7 +254,7 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 | Setting | Default and constraints |
 | --- | --- |
 | `sessions.titles` | Disabled by default. Enabling requires explicit nonblank `provider` and `model`; no fallback to active selection, CLI, or environment. Disabled settings may retain the pair. |
-| `sessions.psm` | [Progressive Session Maintenance](progressive-session-maintenance.md): disabled by default; `event_threshold` defaults to 20 (1 through 1000). Set both `provider` and `model` or omit both to inherit; optional `reasoning` inherits when unset. |
+| `sessions.psm` | [Progressive Session Maintenance](progressive-session-maintenance.md): requires `beta: true`; hidden and inactive otherwise. Disabled by default; `event_threshold` defaults to 20 (1 through 1000). Set both `provider` and `model` or omit both to inherit; optional `reasoning` inherits when unset. |
 | `agent.compaction.provider`, `.model` | Omit both to inherit the active selection; if either exists, both must be nonblank. Shared by `/compact` and automatic compaction. Credentials stay in provider auth/environment. |
 | `agent.compaction.auto.enabled` | Default `true`; set `false` to disable. Enabling requires at least one valid trigger below. |
 | `agent.compaction.auto.threshold_percent` | Default `80`; `1..=100`, projected next-request tokens as a percentage of the active model maximum, not `max_tokens - reserve_tokens`. `null` disables this trigger. |

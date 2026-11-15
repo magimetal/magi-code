@@ -463,6 +463,8 @@ impl JevSettings {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
+    /// Enables beta functionality and its settings. Disabled by default.
+    pub beta: bool,
     pub selected_model: SelectedModelSettings,
     pub fast: FastSettings,
     pub openai_codex: OpenAiCodexSettings,
@@ -497,6 +499,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            beta: false,
             fast: FastSettings::default(),
 
             openai_responses: OpenAiResponsesSettings::default(),
@@ -531,6 +534,10 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(crate) fn psm_enabled(&self) -> bool {
+        self.beta && self.psm.enabled
+    }
+
     pub(crate) fn text_verbosity_for(&self, provider: &str) -> Option<TextVerbosity> {
         if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
             return Some(

@@ -278,11 +278,17 @@ impl SettingsEditor {
     fn controls(&self) -> Vec<SettingsControl> {
         let mut headings = BTreeSet::new();
         let query = self.query.to_lowercase();
+        let beta = self
+            .fields
+            .iter()
+            .any(|field| field.path == "beta" && field.value == json!(true));
         self.fields
             .iter()
             .enumerate()
             .filter_map(|(index, field)| {
-                if field.kind == FieldType::Hidden {
+                if field.kind == FieldType::Hidden
+                    || (!beta && field.path.starts_with("sessions.psm."))
+                {
                     return None;
                 }
                 match &self.page {

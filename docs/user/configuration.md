@@ -4,9 +4,9 @@ Use Mission Control for common settings. Edit JSON directly for options not expo
 
 ## Open settings
 
-Enter `/settings`. Settings are grouped into Agent settings, Knowledge, Models, Tools, Optional Features, TUI, and PSM.
+Enter `/settings`. Choose a task, search with `/`, or select **Browse every setting**.
 
-- `Tab` changes tabs.
+- `Tab` moves between the list, Review, Save, and Discard.
 - `Ctrl-G` switches between Global and Project scope.
 - `Enter` edits or accepts a value.
 - `Ctrl-S` saves and reloads settings for future actions.
@@ -24,6 +24,12 @@ Knowledge → Skill Directories includes **Refresh Skills** to rescan saved dire
 Project values override matching global values. Use global settings for preferences and project settings for repository-specific behavior.
 
 Fast mode, appearance, panel layout, and MCP approvals are global-only. Arrays replace inherited lists rather than adding to them. Code Mode, MCP, and Bash file-tracking changes require a restart; most other settings saved through Mission Control apply to future actions.
+
+## Beta features
+
+Open **Change interface and integrations → Beta features**, or search for `beta`. **Enable beta features** controls all beta functionality and its settings; it is off by default. The equivalent JSON setting is `"beta": true`, in Global or Project scope.
+
+PSM controls appear only while beta is enabled. PSM also needs **Maintain background summaries** enabled. Save with `Ctrl-S` and restart. Turning beta off preserves PSM settings and saved summaries but prevents new background work after restart.
 
 ## Edit JSON directly
 

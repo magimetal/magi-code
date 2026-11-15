@@ -21,6 +21,7 @@ use super::{
 
 /// Canonical leaf paths accepted by the settings modal. No credential or arbitrary JSON writes.
 pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
+    "beta",
     "providers.catalog.enabled",
     "knowledge.skills.disabled",
     "capabilities.tools.disabled",

@@ -1,13 +1,14 @@
 # Progressive Session Maintenance
 
-Progressive Session Maintenance (PSM) writes background summaries of saved session events. It is disabled by default and separate from the [Summary pane](session-summarizer.md).
+Progressive Session Maintenance (PSM) writes background summaries of saved session events. It requires the shared [`beta` flag](configuration.md#beta-features), is disabled by default, and is separate from the [Summary pane](session-summarizer.md).
 
 ## Settings
 
-Open `/settings` → **Manage sessions and context → Background session summaries (PSM)**, or search for `PSM`. Enable **Maintain background summaries**, then configure the event threshold and optional model/reasoning. Save with `Ctrl-S` and restart. An in-flight summary uses its captured settings.
+First enable **Enable beta features** in `/settings` → **Change interface and integrations → Beta features**. Then open **Manage sessions and context → Background session summaries (PSM)**, or search for `PSM`. Enable **Maintain background summaries**, then configure the event threshold and optional model/reasoning. Save with `Ctrl-S` and restart. An in-flight summary uses its captured settings.
 
 ```json
 {
+  "beta": true,
   "sessions": {
     "psm": {
       "enabled": true,
@@ -26,6 +27,8 @@ Open `/settings` → **Manage sessions and context → Background session summar
 | `event_threshold` | Default `20`; accepts 1 through 1000 tracked events. Turn completion also triggers maintenance. |
 | `provider`, `model` | Set both or omit both. Omitted values use the active conversation provider and model. |
 | `reasoning` | Omit or select `default` to inherit conversation reasoning. Explicit levels depend on provider/model support. |
+
+With `beta` unset or `false`, PSM controls are hidden from task navigation, Search, and Browse. Saved PSM configuration is retained but cannot start background work, even if `sessions.psm.enabled` remains `true`. Existing summary and status files remain exportable and are still removed during session pruning.
 
 PSM observes persisted primary, side, and local-agent turns. Separate subagent sessions and nested Code Mode event types are not independently summarized. `--no-session` produces no PSM output.
 

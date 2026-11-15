@@ -45,7 +45,7 @@ pub(crate) fn configure(
     let Ok(mut slot) = session.maintenance.lock() else {
         return;
     };
-    if !settings.psm.enabled && slot.is_none() {
+    if !settings.psm_enabled() && slot.is_none() {
         return;
     }
     let job = Job {
@@ -55,12 +55,12 @@ pub(crate) fn configure(
     };
     if let Some(observer) = slot.as_mut() {
         observer.job = job;
-        if !settings.psm.enabled {
+        if !settings.psm_enabled() {
             observer.pending = None;
             observer.count = 0;
             observer.waiting_for_response = false;
         }
-    } else if settings.psm.enabled {
+    } else if settings.psm_enabled() {
         *slot = Some(Observer {
             job,
             count: 0,
@@ -80,7 +80,7 @@ pub(crate) fn observe(session: &Session, events: &[SessionEvent]) {
     let Some(observer) = slot.as_mut() else {
         return;
     };
-    if !observer.job.settings.psm.enabled {
+    if !observer.job.settings.psm_enabled() {
         return;
     }
     for event in events {
@@ -137,7 +137,7 @@ impl Drop for TurnGuard<'_> {
         let Some(observer) = slot.as_mut() else {
             return;
         };
-        if !observer.job.settings.psm.enabled {
+        if !observer.job.settings.psm_enabled() {
             return;
         }
         let Some(id) = observer.latest_event_id.clone() else {
@@ -162,6 +162,10 @@ pub(crate) fn is_tracked(kind: &str) -> bool {
 fn run(session: Session) {
     while let Some((job, trigger)) = session.maintenance.lock().ok().and_then(|mut slot| {
         let observer = slot.as_mut()?;
+        if !observer.job.settings.psm_enabled() {
+            observer.pending = None;
+            return None;
+        }
         let trigger = observer.pending.take()?;
         Some((observer.job.clone(), trigger))
     }) {
