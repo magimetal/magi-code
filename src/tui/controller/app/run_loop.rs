@@ -90,6 +90,7 @@ impl MissionControlApp {
                 &initial_prompt,
                 initial_prompt_cursor,
             ),
+            changes_disabled: !self.settings.tui.changes_enabled,
             focus_pane: state::TuiFocusPane::Prompt,
             startup_prompt_queued: self.pending_initial_prompt.is_some(),
             status: self.startup_initial_status(),
@@ -142,7 +143,8 @@ impl MissionControlApp {
     {
         // The first frame must not touch the Fast catalog. The decorative
         // startup worker supplies capability evidence after this frame.
-        let autocomplete_candidates = tui_autocomplete_candidates(&self.commands);
+        let autocomplete_candidates =
+            tui_autocomplete_candidates(&self.commands, self.settings.tui.changes_enabled);
         state.update_restart_welcome = self.update_restart_launch;
         self.release_notes = crate::tui::release_notes::WelcomeReleaseNotes::start(
             self.config.paths.clone(),
@@ -391,6 +393,7 @@ impl MissionControlApp {
             &mut state.diff,
             &self.state.cwd,
             state.right_column_tab == state::RightColumnTab::Diff,
+            !state.changes_disabled,
         ) {
             run_loop.redraw_intent.request_immediate();
         }

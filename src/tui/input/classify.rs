@@ -11,7 +11,7 @@ pub(super) fn classify_key_inner_at(
     if key.kind == KeyEventKind::Release && !standalone_ctrl {
         return InputCommand::None;
     }
-    if state.can_switch_main_tabs() && is_main_tab_cycle_key(key) {
+    if state.changes_enabled() && state.can_switch_main_tabs() && is_main_tab_cycle_key(key) {
         let tab = match state.right_column_tab {
             super::state::RightColumnTab::Activity => super::state::RightColumnTab::Diff,
             super::state::RightColumnTab::Diff => super::state::RightColumnTab::Activity,

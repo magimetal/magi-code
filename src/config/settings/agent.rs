@@ -2,7 +2,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, num::NonZeroUsize, path::PathBuf};
 
-use super::helpers::is_false;
+use super::helpers::{default_true, is_false};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct SideAgentSettings {
@@ -122,8 +122,10 @@ impl PanelLayoutSettings {
     }
 }
 
-#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TuiSettings {
+    #[serde(default = "default_true")]
+    pub(crate) changes_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 50))]
     pub(crate) subagent_card_rows: Option<usize>,
@@ -131,6 +133,17 @@ pub struct TuiSettings {
     pub(crate) panel_layout: PanelLayoutSettings,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl Default for TuiSettings {
+    fn default() -> Self {
+        Self {
+            changes_enabled: true,
+            subagent_card_rows: None,
+            panel_layout: PanelLayoutSettings::default(),
+            extra: BTreeMap::new(),
+        }
+    }
 }
 
 impl TuiSettings {

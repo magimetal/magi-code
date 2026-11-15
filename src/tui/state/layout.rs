@@ -2,6 +2,10 @@ use super::*;
 use unicode_segmentation::UnicodeSegmentation;
 
 impl MissionControlState {
+    pub(crate) fn changes_enabled(&self) -> bool {
+        !self.changes_disabled
+    }
+
     pub(crate) fn is_prompt_focused(&self) -> bool {
         self.focus_pane == TuiFocusPane::Prompt
     }
@@ -161,7 +165,7 @@ impl MissionControlState {
     }
 
     pub(crate) fn select_right_column_tab(&mut self, tab: RightColumnTab) -> bool {
-        if self.transcript_only_layout {
+        if self.transcript_only_layout || !self.changes_enabled() {
             return false;
         }
         let before = (self.right_column_tab, self.focus_pane);

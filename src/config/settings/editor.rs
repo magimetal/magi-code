@@ -93,6 +93,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "internal_tooling.jev.compaction_timing.enabled",
     "internal_tooling.jev.compaction_timing.soft_threshold_percent",
     "internal_tooling.jev.compaction_timing.threshold",
+    "interface.tui.changes_enabled",
     "interface.tui.subagent_card_rows",
     "interface.tui.autocomplete.respects_gitignore",
     "knowledge.skills.additional_paths",

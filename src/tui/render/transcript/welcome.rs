@@ -340,6 +340,9 @@ fn welcome_lines(
     }
     lines.push(Line::default());
     for (index, (key, description)) in SHORTCUTS.into_iter().enumerate() {
+        if key == "[Shift-Tab]" && !state.changes_enabled() {
+            continue;
+        }
         if index == 0 || key == "/skills" {
             if key == "/skills" {
                 lines.push(Line::default());

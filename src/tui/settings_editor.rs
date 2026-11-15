@@ -317,6 +317,9 @@ impl SettingsEditor {
                     }
                     Page::Task(task) if field.tab == *task && !beta_feature => {
                         let heading = field.section_heading?;
+                        if heading == TASKS[*task].0 {
+                            return Some(SettingsControl::Field(index));
+                        }
                         headings
                             .insert(heading)
                             .then_some(SettingsControl::Category(index))

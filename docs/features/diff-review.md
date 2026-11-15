@@ -2,6 +2,12 @@
 
 [Feature docs index](README.md) · [Mission Control](mission-control-tui.md)
 
+## Enable or disable Changes
+
+**Settings → Change interface and integrations → Enable diff/changes tab with inline comments for the agent** controls the entire feature. It defaults to enabled and applies on save. Global and project scopes are supported through `interface.tui.changes_enabled`.
+
+When disabled, Transcript uses the space previously occupied by the right tab rail, `Shift-Tab` no longer switches Transcript/Changes, and background review scans stop. `#diff-changes` disappears from autocomplete and remains literal text if typed; saved comments are preserved. Re-enabling restores diff review without restarting.
+
 ## Review changes
 
 Click **Changes** on Mission Control's right rail or press `Shift-Tab` from Transcript. Changes replaces the conversation body while keeping the prompt and rail. The three columns use 20% for folders, files and comments, 40% for Original, and 40% for Diff. Select Transcript or press `Shift-Tab` again to return to the conversation.

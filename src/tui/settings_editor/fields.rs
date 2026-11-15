@@ -704,6 +704,15 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         5,
+        "interface.tui.changes_enabled",
+        "Enable diff/changes tab with inline comments for the agent",
+        Boolean,
+        s.tui.changes_enabled,
+        "Review diffs in Changes, add inline comments, and send them to the agent with #diff-changes. Enables background review scans. Off keeps Transcript only. Applies on save.",
+        "Appearance"
+    );
+    field!(
+        5,
         "interface.tui.subagent_card_rows",
         "Subagent card rows",
         Number,

@@ -696,6 +696,18 @@ impl MissionControlApp {
         if let Some(modal) = &mut ui.conversation_modal {
             modal.state.refresh_compaction_settings(&self.settings);
         }
+        ui.changes_disabled = !self.settings.tui.changes_enabled;
+        self.steering
+            .set_changes_enabled(self.settings.tui.changes_enabled);
+        self.side
+            .set_changes_enabled(self.settings.tui.changes_enabled);
+        if ui.changes_disabled {
+            ui.right_column_tab = state::RightColumnTab::Activity;
+            if !ui.diff.saving {
+                ui.diff = Default::default();
+            }
+        }
+        *ui.welcome_render_cache.borrow_mut() = None;
         ui.subagent_card_rows = self.settings.tui.subagent_card_rows();
         ui.invalidate_transcript_cache();
         self.settings_persistence.runtime_refresh_requested = true;

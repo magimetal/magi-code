@@ -966,6 +966,10 @@
         "autocomplete": {
           "$ref": "#/$defs/AutocompleteSettingsSchema"
         },
+        "changes_enabled": {
+          "type": "boolean",
+          "default": true
+        },
         "panel_layout": {
           "$ref": "#/$defs/PanelLayoutSettings"
         },

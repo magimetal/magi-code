@@ -19,7 +19,7 @@ pub(super) const TASKS: &[(&str, &str)] = &[
     ),
     (
         "Change interface and integrations",
-        "Display, file completion, and Herdr",
+        "Diff/changes with inline agent comments, display, file completion, and Herdr",
     ),
     (
         "Beta features",
@@ -125,6 +125,9 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
             "Jev status and diagnostics"
         };
         return (BETA_TASK_INDEX, heading);
+    }
+    if path == "interface.tui.changes_enabled" {
+        return (4, TASKS[4].0);
     }
     if path.starts_with("interface.") || path.starts_with("automation.") {
         return (
@@ -671,6 +674,8 @@ impl SettingsEditor {
             && field.section_heading == Some("Jev status and diagnostics")
         {
             Page::Jev
+        } else if field.section_heading == Some(TASKS[field.tab].0) {
+            Page::Task(field.tab)
         } else {
             Page::Group {
                 task: field.tab,

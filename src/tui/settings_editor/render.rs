@@ -434,7 +434,9 @@ fn details(editor: &SettingsEditor) -> String {
                 (*help).into()
             });
     }
-    if let Page::Task(task) = editor.page {
+    if let Page::Task(task) = editor.page
+        && editor.current_index().is_none()
+    {
         return TASKS[task].1.into();
     }
     if editor.page == Page::Models {

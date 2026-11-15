@@ -126,6 +126,10 @@ impl MissionControlApp {
         if self.reap_settings_persistence_worker(ui_state) {
             refresh_skill_autocomplete_candidates(autocomplete_candidates, &self.skills);
             if self.settings_persistence.take_runtime_refresh_requested() {
+                input::autocomplete_sources::refresh_context_injection_autocomplete_candidates(
+                    autocomplete_candidates,
+                    self.settings.tui.changes_enabled,
+                );
                 refresh_file_autocomplete_candidates(
                     autocomplete_candidates,
                     &self.state.cwd,

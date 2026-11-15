@@ -147,15 +147,17 @@ pub(crate) fn layout_for(area: Rect, state: &MissionControlState) -> TuiLayout {
         .split(area);
     let [header, body_area] =
         Layout::vertical([Constraint::Length(3), Constraint::Min(0)]).areas(root[0]);
-    let right_column_rail = (!state.transcript_only_layout && right_column_rail_usable(body_area))
-        .then(|| {
-            Rect::new(
-                body_area.right().saturating_sub(RIGHT_COLUMN_RAIL_WIDTH),
-                body_area.y,
-                RIGHT_COLUMN_RAIL_WIDTH,
-                body_area.height,
-            )
-        });
+    let right_column_rail = (!state.transcript_only_layout
+        && state.changes_enabled()
+        && right_column_rail_usable(body_area))
+    .then(|| {
+        Rect::new(
+            body_area.right().saturating_sub(RIGHT_COLUMN_RAIL_WIDTH),
+            body_area.y,
+            RIGHT_COLUMN_RAIL_WIDTH,
+            body_area.height,
+        )
+    });
     let mut transcript = Rect {
         width: body_area
             .width

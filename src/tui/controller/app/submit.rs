@@ -560,6 +560,7 @@ impl MissionControlApp {
         let worker_cancel = Arc::clone(&cancel);
         let worker_outcome = Arc::clone(&outcome);
         let steering = crate::agent::steering::AgentSteering::new();
+        steering.set_changes_enabled(settings.tui.changes_enabled);
         self.last_steering_pending_count = 0;
         let worker_steering = steering.clone();
         self.steering = steering.clone();

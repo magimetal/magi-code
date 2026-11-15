@@ -10,6 +10,7 @@ pub(crate) const STEERING_HEADER: &str = "Steering update from user while curren
 pub(crate) struct AgentSteering {
     inner: Arc<Mutex<SteeringQueue>>,
     closed: Arc<AtomicBool>,
+    changes_enabled: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Default)]
@@ -67,7 +68,16 @@ impl AgentSteering {
         Self {
             inner: Arc::new(Mutex::new(SteeringQueue::default())),
             closed: Arc::new(AtomicBool::new(false)),
+            changes_enabled: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    pub(crate) fn set_changes_enabled(&self, enabled: bool) {
+        self.changes_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(crate) fn changes_enabled_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.changes_enabled)
     }
 
     pub(crate) fn try_enqueue(&self, text: String) -> Result<SteeringQueued, SteeringRejected> {

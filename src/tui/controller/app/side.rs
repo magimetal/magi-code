@@ -132,6 +132,11 @@ impl SideRuntime {
             ..Default::default()
         }
     }
+    pub(super) fn set_changes_enabled(&self, enabled: bool) {
+        if let Some(side) = &self.conversation {
+            side.steering.set_changes_enabled(enabled);
+        }
+    }
     pub(super) fn is_pending(&self) -> bool {
         self.creation.is_some()
             || self.reset_requested

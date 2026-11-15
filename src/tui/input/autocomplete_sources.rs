@@ -3,6 +3,7 @@ use std::path::{Component, Path};
 
 pub(crate) fn tui_autocomplete_candidates(
     commands: &CommandRegistry,
+    changes_enabled: bool,
 ) -> Vec<state::AutocompleteCandidate> {
     let mut candidates = commands
         .list()
@@ -14,17 +15,20 @@ pub(crate) fn tui_autocomplete_candidates(
             )
         })
         .collect::<Vec<_>>();
-    candidates.extend(tui_context_injection_autocomplete_candidates());
+    refresh_context_injection_autocomplete_candidates(&mut candidates, changes_enabled);
     candidates
 }
 
-fn tui_context_injection_autocomplete_candidates() -> Vec<state::AutocompleteCandidate> {
-    crate::agent::prompt_injections::definitions()
-        .iter()
-        .map(|definition| {
+pub(crate) fn refresh_context_injection_autocomplete_candidates(
+    candidates: &mut Vec<state::AutocompleteCandidate>,
+    changes_enabled: bool,
+) {
+    candidates.retain(|candidate| candidate.kind != state::AutocompleteKind::ContextInjection);
+    candidates.extend(
+        crate::agent::prompt_injections::definitions(changes_enabled).map(|definition| {
             state::AutocompleteCandidate::context_injection(definition.name, definition.description)
-        })
-        .collect()
+        }),
+    );
 }
 
 pub(crate) fn tui_skill_autocomplete_candidates(

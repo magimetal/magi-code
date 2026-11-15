@@ -31,15 +31,22 @@ const DEFINITIONS: [ContextInjectionDefinition; 3] = [
     },
 ];
 
-pub(crate) fn definitions() -> &'static [ContextInjectionDefinition] {
-    &DEFINITIONS
+pub(crate) fn definitions(
+    changes_enabled: bool,
+) -> impl Iterator<Item = &'static ContextInjectionDefinition> {
+    DEFINITIONS
+        .iter()
+        .filter(move |definition| changes_enabled || definition.name != "diff-changes")
 }
 
-pub(crate) fn injection_tags_in_prompt(prompt: &str) -> Vec<ContextInjectionDefinition> {
+pub(crate) fn injection_tags_in_prompt(
+    prompt: &str,
+    changes_enabled: bool,
+) -> Vec<ContextInjectionDefinition> {
     let mut seen = HashSet::new();
     let mut matches = Vec::new();
     for (index, _) in prompt.match_indices('#') {
-        for definition in definitions() {
+        for definition in definitions(changes_enabled) {
             if standalone_tag_at(prompt, index, definition.tag) && seen.insert(definition.name) {
                 matches.push(*definition);
             }
@@ -50,9 +57,10 @@ pub(crate) fn injection_tags_in_prompt(prompt: &str) -> Vec<ContextInjectionDefi
 
 pub(crate) fn expand_prompt_with_context_injections(
     prompt: &str,
+    changes_enabled: bool,
     mut run: impl FnMut(&ContextInjectionDefinition) -> ToolResult,
 ) -> Option<String> {
-    let definitions = injection_tags_in_prompt(prompt);
+    let definitions = injection_tags_in_prompt(prompt, changes_enabled);
     if definitions.is_empty() {
         return None;
     }
@@ -68,23 +76,14 @@ pub(super) fn expand_user_prompt(
     prompt: &str,
     cwd: &std::path::Path,
     cancellation: &crate::cancellation::AgentCancellation,
-    run: impl FnMut(&ContextInjectionDefinition) -> ToolResult,
-) -> Option<String> {
-    expand_user_prompt_with_diff_context(prompt, run, || {
-        crate::diff_review::comments_context(cwd, cancellation)
-    })
-}
-
-fn expand_user_prompt_with_diff_context(
-    prompt: &str,
+    changes_enabled: bool,
     mut run: impl FnMut(&ContextInjectionDefinition) -> ToolResult,
-    mut diff_context: impl FnMut() -> Result<String, String>,
 ) -> Option<String> {
-    expand_prompt_with_context_injections(prompt, |definition| {
+    expand_prompt_with_context_injections(prompt, changes_enabled, |definition| {
         if definition.name != "diff-changes" {
             return run(definition);
         }
-        let context = diff_context();
+        let context = crate::diff_review::comments_context(cwd, cancellation);
         ToolResult {
             tool_name: "diff_review".to_string(),
             success: context.is_ok(),

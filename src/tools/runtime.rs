@@ -11,7 +11,10 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone)]
@@ -28,6 +31,7 @@ pub struct ToolRuntime {
     prompt_injection_protection:
         Option<crate::protection::prompt_injection::PromptInjectionProtection>,
     subdir_discovery: bool,
+    changes_enabled: Arc<AtomicBool>,
     subagent_depth: usize,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
     path_search: Arc<find::FindSearchService>,
@@ -146,6 +150,7 @@ impl ToolRuntime {
             humanize_protection: None,
             prompt_injection_protection: None,
             subdir_discovery: false,
+            changes_enabled: Arc::new(AtomicBool::new(true)),
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
             path_search: Arc::new(find::FindSearchService),
@@ -188,6 +193,7 @@ impl ToolRuntime {
         let jev_enabled = settings.jev_enabled();
         let mut runtime =
             Self::new_with_settings_and_disabled_tools(cwd, settings.tools, disabled_tools)?;
+        runtime.changes_enabled = Arc::new(AtomicBool::new(settings.tui.changes_enabled));
         if jev_enabled && settings.jev.bash_file_tracking.enabled {
             runtime.bash.file_tracking =
                 Some(crate::typesafe::TypeSafeClient::for_background_inference(
@@ -436,6 +442,7 @@ impl ToolRuntime {
             humanize_protection: self.humanize_protection.clone(),
             prompt_injection_protection: self.prompt_injection_protection.clone(),
             subdir_discovery: self.subdir_discovery,
+            changes_enabled: Arc::clone(&self.changes_enabled),
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
             path_search: Arc::clone(&self.path_search),
@@ -479,6 +486,14 @@ impl ToolRuntime {
 
     pub(crate) fn is_subagent(&self) -> bool {
         self.subagent_depth > 0
+    }
+
+    pub(crate) fn changes_enabled(&self) -> bool {
+        self.changes_enabled.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_changes_enabled_flag(&mut self, enabled: Arc<AtomicBool>) {
+        self.changes_enabled = enabled;
     }
 
     pub(crate) fn subdir_discovery_enabled(&self) -> bool {

@@ -39,13 +39,17 @@ pub(super) fn run(
         parent_agent_for_provider,
         provider,
         hooks,
-        tools,
+        mut tools,
         mut title_job,
         auto,
         auto_eligible,
         auto_policy,
         herdr_reporter,
     } = prepared;
+    // Share the live UI policy across initial, consumed, and deferred steering prompts.
+    if let Some(steering) = &steering {
+        tools.set_changes_enabled_flag(steering.changes_enabled_flag());
+    }
     let request_sequence = Arc::new(AtomicU64::new(0));
     let scope = CompactionScope {
         config: active_config.as_ref(),

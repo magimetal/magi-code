@@ -142,7 +142,7 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
         let y = content.y.saturating_add(row as u16);
         let controls_left = if row == 0 {
             panels.map(|panels| panels.x)
-        } else if !state.transcript_only_layout {
+        } else if !state.transcript_only_layout && state.changes_enabled() {
             Some(
                 content
                     .right()
@@ -187,7 +187,7 @@ pub(super) fn draw_header(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
             panels,
         );
     }
-    if !state.transcript_only_layout && content.height > 1 {
+    if !state.transcript_only_layout && state.changes_enabled() && content.height > 1 {
         let width = (CYCLE_TABS_LABEL.len() as u16).min(content.width);
         frame.render_widget(
             hotkey_line_with_theme(theme, CYCLE_TABS_LABEL, title_style)

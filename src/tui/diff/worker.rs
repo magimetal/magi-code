@@ -38,8 +38,21 @@ impl DiffWorker {
     pub(crate) fn is_pending(&self) -> bool {
         self.task.is_some()
     }
-    pub(crate) fn poll(&mut self, page: &mut DiffPage, cwd: &Path, active: bool) -> bool {
+    pub(crate) fn poll(
+        &mut self,
+        page: &mut DiffPage,
+        cwd: &Path,
+        active: bool,
+        enabled: bool,
+    ) -> bool {
         let mut changed = false;
+        if !enabled
+            && !self.mutation_in_flight
+            && let Some(cancel) = &self.cancel
+        {
+            cancel.cancel();
+            self.refresh_invalidated = true;
+        }
         if active && page.has_unseen_changes {
             page.has_unseen_changes = false;
             changed = true;
@@ -146,6 +159,12 @@ impl DiffWorker {
                 });
         }
         if self.task.is_some() {
+            return changed;
+        }
+        if !enabled {
+            if changed && !page.saving {
+                *page = DiffPage::default();
+            }
             return changed;
         }
         if self.cwd != cwd {

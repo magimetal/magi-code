@@ -109,29 +109,35 @@ impl AgentSession {
         if !should_expand_prompt_context(invocation_mode) {
             return None;
         }
-        prompt_injections::expand_user_prompt(prompt, cwd, cancellation, |definition| match tools {
-            Some(tools) => tools.dispatch_with_context(
-                "bash",
-                json!({
-                    "command": definition.command,
-                    "intent": definition.description,
-                    "timeout": 30,
-                }),
-                crate::output::ToolDispatchContext::new_with_hook_context_and_cancellation(
-                    None,
-                    None,
-                    HookContextMetadata::new(invocation_mode),
-                    cancellation.clone(),
+        prompt_injections::expand_user_prompt(
+            prompt,
+            cwd,
+            cancellation,
+            tools.is_some_and(ToolRuntime::changes_enabled),
+            |definition| match tools {
+                Some(tools) => tools.dispatch_with_context(
+                    "bash",
+                    json!({
+                        "command": definition.command,
+                        "intent": definition.description,
+                        "timeout": 30,
+                    }),
+                    crate::output::ToolDispatchContext::new_with_hook_context_and_cancellation(
+                        None,
+                        None,
+                        HookContextMetadata::new(invocation_mode),
+                        cancellation.clone(),
+                    ),
                 ),
-            ),
-            None => ToolResult {
-                tool_name: "context_injection".to_string(),
-                success: false,
-                content: "Context command unavailable: tools are disabled".to_string(),
-                metadata: serde_json::Value::Null,
-                display: Default::default(),
+                None => ToolResult {
+                    tool_name: "context_injection".to_string(),
+                    success: false,
+                    content: "Context command unavailable: tools are disabled".to_string(),
+                    metadata: serde_json::Value::Null,
+                    display: Default::default(),
+                },
             },
-        })
+        )
     }
 
     pub(super) fn record_initial_user_input(
