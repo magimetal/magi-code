@@ -19,6 +19,8 @@ Built-in CLI tools and skills are disabled. User/project/local settings are disa
 
 The [subscription guidance](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan) permits CLI, SDK and third-party usage against subscription limits. It does not specifically certify this history-rewriting relay. API-key and alternate-backend environment overrides are removed from children, but existing subscription usage credits may still be charged. Magi-code never enables credits or changes billing settings.
 
+Readiness accepts signed-in CLI status for either `claude.ai` or `oauth_token`. The probe and request share the same subscription-only environment and preserve `CLAUDE_CODE_OAUTH_TOKEN`; the CLI chooses that token before a stored login. Magi-code does not inspect, log, or store the variable's value. Both methods use the same relay. Setup-token logins remain connected without account metadata, but quota lookup is unavailable; magi-code does not substitute a stored account's usage.
+
 ## Execution and failure policy
 
 `CLAUDE_CODE_MAX_RETRIES=0` and `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1` constrain native retries. They are not enforcement: the relay refuses every Messages request after the first admission. Unexpected history replacement fails before upstream I/O. Both native and restored requests are capped at 8 MiB; captured response at 16 MiB.

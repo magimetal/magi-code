@@ -82,7 +82,7 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
         LoginProvider {
             id: CLAUDE_SUBSCRIPTION_PROVIDER,
             label: "Claude Subscription",
-            description: "Claude Code CLI-managed claude.ai subscription; run `claude auth login`",
+            description: "Claude Code subscription; use `claude auth login` or `claude setup-token` with CLAUDE_CODE_OAUTH_TOKEN",
         },
         LoginProvider {
             id: OPENAI_PRESET_LOGIN_ID,

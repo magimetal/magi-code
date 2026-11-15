@@ -22,6 +22,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Make Settings selection visible with a cursor and full-row highlight. Add row spacing and section dividers, cycle keyboard focus between the list and footer actions, and open search results with Enter.
 - Preserve editable drafts after validation rejection, retain enabled models missing from the catalog, and save paired provider/model settings together without dropping unknown JSON fields.
 - Open Available models directly from its Settings task, search result, or Browse entry without a duplicate intermediate page.
+- Accept Claude Code `setup-token` authentication through `CLAUDE_CODE_OAUTH_TOKEN` alongside stored claude.ai logins. Preserve CLI credential precedence and the one-generation relay; show usage as unavailable for setup-token logins without reading or storing the token (#952).
 
 ### Documentation
 
