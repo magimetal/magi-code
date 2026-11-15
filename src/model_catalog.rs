@@ -247,7 +247,7 @@ fn load_claude_subscription_catalog(
         }
     }
     if !cli_ready() {
-        return Err("Claude subscription CLI is not ready; sign in with claude auth login".into());
+        return Err("Claude subscription CLI is not ready; run `claude auth login`, or `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN`".into());
     }
     let live = models_dev
         .get()

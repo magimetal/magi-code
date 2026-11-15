@@ -15,6 +15,15 @@ use crate::{
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const AUTH_ERROR: &str = "Claude usage authentication failed; run `claude auth login`";
+pub(crate) const SETUP_TOKEN_USAGE_UNAVAILABLE: &str =
+    "Claude usage unavailable with a `claude setup-token` login";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClaudeAccount {
+    Subscription([u8; 32]),
+    // No account metadata is available, and the token itself is never inspected.
+    SetupToken,
+}
 
 #[derive(Debug, Deserialize)]
 struct CredentialFile {
@@ -40,10 +49,15 @@ pub(crate) struct ClaudeWindow {
     pub(crate) resets_at: Option<String>,
 }
 
-/// Hash the CLI-reported account, not its rotating OAuth token.
+/// Identify the CLI-reported account without inspecting a setup token.
 /// `status` is a signed-in `claude auth status --json` result.
-pub(crate) fn connected_account(status: &serde_json::Value) -> Option<[u8; 32]> {
+pub(crate) fn connected_account(status: &serde_json::Value) -> Option<ClaudeAccount> {
     use sha2::{Digest, Sha256};
+    match status.get("authMethod").and_then(serde_json::Value::as_str) {
+        Some("oauth_token") => return Some(ClaudeAccount::SetupToken),
+        Some("claude.ai") => {}
+        _ => return None,
+    }
     let email = status.get("email")?.as_str()?.trim();
     let org = status
         .get("orgId")
@@ -52,12 +66,17 @@ pub(crate) fn connected_account(status: &serde_json::Value) -> Option<[u8; 32]> 
     if email.is_empty() {
         return None;
     }
-    Some(Sha256::digest(format!("{email}\0{org}").as_bytes()).into())
+    Some(ClaudeAccount::Subscription(
+        Sha256::digest(format!("{email}\0{org}").as_bytes()).into(),
+    ))
 }
 
 /// Blocking: call only on a worker. Read credentials from CLI-owned storage, never magi-code auth.
 /// `status` is the caller's signed-in probe; it is not re-probed here.
 pub(crate) fn load_claude_usage(status: &serde_json::Value) -> Result<ClaudeUsage, String> {
+    if status.get("authMethod").and_then(serde_json::Value::as_str) == Some("oauth_token") {
+        return Err(SETUP_TOKEN_USAGE_UNAVAILABLE.into());
+    }
     let token = read_cli_token(status)?;
     let client = Client::builder()
         .timeout(Duration::from_secs(15))

@@ -7,7 +7,10 @@ use super::MissionControlApp;
 use crate::{
     providers::{
         claude_subscription::refresh_cli_subscription_status,
-        claude_usage::{ClaudeUsage, connected_account, load_claude_usage, quota_label},
+        claude_usage::{
+            ClaudeAccount, ClaudeUsage, SETUP_TOKEN_USAGE_UNAVAILABLE, connected_account,
+            load_claude_usage, quota_label,
+        },
     },
     tui::{TuiEvent, state::MissionControlState},
 };
@@ -21,7 +24,7 @@ const DISCONNECT_AFTER_MISSED_CHECKS: u8 = 3;
 #[derive(Default)]
 pub(super) struct ClaudeQuotaRefresh {
     worker: Option<JoinHandle<QuotaCheck>>,
-    account: Option<[u8; 32]>,
+    account: Option<ClaudeAccount>,
     missed_connection_checks: u8,
     last_attempt: Option<Instant>,
     last_load_failed: bool,
@@ -32,7 +35,7 @@ pub(super) struct ClaudeQuotaRefresh {
 }
 
 struct QuotaCheck {
-    account: Option<[u8; 32]>,
+    account: Option<ClaudeAccount>,
     usage: Option<ClaudeUsage>,
     attempted_at: Option<Instant>,
 }
@@ -102,7 +105,15 @@ impl MissionControlApp {
                 .usage
                 .as_ref()
                 .and_then(|usage| quota_label(usage, chrono::Utc::now()))
-                .or_else(|| quota.account.map(|_| "Claude usage unavailable".to_owned()));
+                .or_else(|| match quota.account {
+                    Some(ClaudeAccount::SetupToken) => {
+                        Some(SETUP_TOKEN_USAGE_UNAVAILABLE.to_owned())
+                    }
+                    Some(ClaudeAccount::Subscription(_)) => {
+                        Some("Claude usage unavailable".to_owned())
+                    }
+                    None => None,
+                });
             quota.last_label_update = Some(now);
             changed = old_label != state.claude_quota_label;
         }
@@ -127,7 +138,7 @@ impl MissionControlApp {
             .last_agent_activity
             .is_some_and(|last| now.duration_since(last) < REFRESH_INTERVAL);
         // Without any quota shown, keep retrying even while idle.
-        let refresh_due = quota.account.is_some()
+        let refresh_due = matches!(quota.account, Some(ClaudeAccount::Subscription(_)))
             && quota
                 .last_attempt
                 .is_none_or(|last| now.duration_since(last) >= refresh_interval)
@@ -151,7 +162,9 @@ impl MissionControlApp {
                     usage: None,
                     attempted_at: None,
                 };
-                if let Some(status) = status.as_ref().filter(|_| account.is_some())
+                if let Some(status) = status
+                    .as_ref()
+                    .filter(|_| matches!(account, Some(ClaudeAccount::Subscription(_))))
                     && (force || previous != account)
                 {
                     check.attempted_at = Some(Instant::now());

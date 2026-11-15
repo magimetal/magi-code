@@ -180,21 +180,27 @@ fn probe_cli_subscription_uncached() -> Result<Value, String> {
     if let Some(warning) = output.cleanup_warning {
         return Err(format!("`claude auth status --json` {warning}"));
     }
+    const LOGIN_GUIDANCE: &str =
+        "run `claude auth login`, or `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN`";
     if !output.status.is_some_and(|status| status.success()) {
-        return Err(
-            "`claude auth status --json` exited unsuccessfully; run `claude auth login`".into(),
-        );
+        return Err(format!(
+            "`claude auth status --json` exited unsuccessfully; {LOGIN_GUIDANCE}"
+        ));
     }
     let status = serde_json::from_str::<Value>(&output.stdout)
         .map_err(|_| "`claude auth status --json` returned invalid JSON; update Claude Code")?;
     if status.get("loggedIn").and_then(Value::as_bool) != Some(true) {
-        return Err("Claude CLI not signed in; run `claude auth login`".into());
+        return Err(format!("Claude CLI not signed in; {LOGIN_GUIDANCE}"));
     }
-    if status.get("authMethod").and_then(Value::as_str) != Some("claude.ai") {
-        return Err(
-            "Claude CLI not signed in with a claude.ai subscription; run `claude auth login`"
-                .into(),
-        );
+    // Let the CLI select its subscription credential. Both the probe and request
+    // inherit CLAUDE_CODE_OAUTH_TOKEN unchanged; never inspect its value here.
+    if !matches!(
+        status.get("authMethod").and_then(Value::as_str),
+        Some("claude.ai" | "oauth_token")
+    ) {
+        return Err(format!(
+            "Claude CLI not signed in with a subscription; {LOGIN_GUIDANCE}"
+        ));
     }
     Ok(status)
 }

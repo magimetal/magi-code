@@ -87,7 +87,16 @@ The TUI's session input total includes uncached input, cache reads, and cache wr
 
 This provider uses your claude.ai subscription through installed Claude Code. It needs no separate Agent SDK package or Anthropic API key. The separate `anthropic` provider still requires an API key.
 
-Install Claude Code and run `claude auth login`. Opus 5.5 needs Claude Code 2.1.280 or newer. Then select `/model claude-subscription/claude-opus-5-5`, or launch with `--provider claude-subscription --model claude-opus-5-5`. Readiness runs `claude auth status --json` and expects a signed-in `claude.ai` account. Magi-code never installs dependencies, copies OAuth tokens, or uses `--bare`. To sign out, run `claude auth logout`.
+Install Claude Code, then choose either authentication method:
+
+- Run `claude auth login` for a stored claude.ai login.
+- Run `claude setup-token`, then export `CLAUDE_CODE_OAUTH_TOKEN` in the shell that launches magi-code. Keep the token out of chat, settings, and logs.
+
+Opus 5.5 needs Claude Code 2.1.280 or newer. Select `/model claude-subscription/claude-opus-5-5`, or launch with `--provider claude-subscription --model claude-opus-5-5`. Readiness accepts a successful `claude auth status --json` with `loggedIn: true` and `authMethod: "claude.ai"` or `"oauth_token"`.
+
+The CLI chooses the credential for both readiness checks and requests. When both methods are available, `CLAUDE_CODE_OAUTH_TOKEN` takes precedence. Magi-code inherits the variable without reading, logging, or storing its value. Setup-token logins have no account metadata for quota lookup; the usage display reports that usage is unavailable instead of showing another account's quota.
+
+Magi-code never installs dependencies, copies OAuth tokens, or uses `--bare`. To stop using a setup token, unset `CLAUDE_CODE_OAUTH_TOKEN` before launching magi-code. To remove a stored login, run `claude auth logout`.
 
 Readiness checks and requests remove `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_FOUNDRY_API_KEY`, and the `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`, and `CLAUDE_CODE_USE_FOUNDRY` backend selectors from the Claude child environment. The parent environment stays unchanged, so Anthropic API and Claude subscription models can be enabled together without sending an API key through the subscription provider.
 
