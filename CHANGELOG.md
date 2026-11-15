@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.107.0] - 2026-11-15
+
 ### Added
 
 - Report `idle`, `working` and `blocked` to Herdr App's Agents panel with OSC 7501 (`app=magi-code`) when `automation.integrations.herdr.enabled` is true, `HC_TERMINAL_ID` is set and stdout is a TTY. No bridge installer, `HERDR_ENV` or `HERDR_PANE_ID` is needed. Bash approval waits report `blocked`. Existing pane-socket reporting is unchanged and takes precedence when its variables are present (#943).
