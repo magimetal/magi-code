@@ -310,7 +310,9 @@ impl SettingsEditor {
 
     pub(super) fn apply_hint(&self, index: usize) -> &'static str {
         let path = self.fields[index].path;
-        if path.starts_with("agent.side.")
+        if path.starts_with("agent.model.") {
+            "Applies to the next /new and future launches, not the current session."
+        } else if path.starts_with("agent.side.")
             || path.starts_with("sessions.psm.")
             || path.starts_with("automation.")
             || path.starts_with("internal_tooling.jev.")

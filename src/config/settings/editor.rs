@@ -22,6 +22,9 @@ use super::{
 /// Canonical leaf paths accepted by the settings modal. No credential or arbitrary JSON writes.
 pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "beta",
+    "agent.model.provider",
+    "agent.model.model",
+    "agent.model.thinking_level",
     "providers.catalog.enabled",
     "knowledge.skills.disabled",
     "capabilities.tools.disabled",
@@ -337,6 +340,8 @@ fn validate_editor_settings(settings: &Settings) -> anyhow::Result<()> {
         crate::subagents::MAX_SUBAGENT_MAX_DEPTH
     );
     for (field, value) in [
+        ("agent.model.provider", &settings.selected_model.provider),
+        ("agent.model.model", &settings.selected_model.model),
         (
             "sessions.titles.provider",
             &settings.session_titles.provider,

@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add **New session defaults** under Settings → Choose models for scoped default model and reasoning selection. Save updates the next `/new` and future launches without changing current or saved session choices; automatic selection and override reset remain available.
+
+### Documentation
+
+- Document new-session model defaults, selection precedence, and session-only controls; refresh generated site pages.
+
 ## [0.107.0] - 2026-11-15
 
 ### Added

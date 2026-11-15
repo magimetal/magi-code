@@ -64,6 +64,31 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         }};
     }
     field!(
+        0,
+        "agent.model.model",
+        "Default model",
+        Model,
+        s.selected_model.model,
+        "Choose an enabled model for new sessions. Save applies to the next /new and future launches, not the current conversation.",
+        "New session defaults"
+    );
+    field!(
+        0,
+        "agent.model.provider",
+        "Default provider",
+        Hidden,
+        s.selected_model.provider,
+        ""
+    );
+    field!(
+        0,
+        "agent.model.thinking_level",
+        "Default reasoning level",
+        Choice(REASONING_CHOICES),
+        s.selected_model.thinking_level,
+        "Reasoning requested for new sessions. default sends no explicit effort; unsupported levels use default. Current and resumed session choices stay unchanged."
+    );
+    field!(
         5,
         "beta",
         "Enable beta features",

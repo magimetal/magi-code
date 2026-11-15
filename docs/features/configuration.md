@@ -20,7 +20,7 @@ Run `/settings` to open a task-first hub in **Global** scope. **Project** shows 
 
 | Task | Settings |
 | --- | --- |
-| Choose models | Model availability and advanced response timeouts. |
+| Choose models | New session defaults, model availability, and advanced response timeouts. |
 | Manage agents and skills | Side agent, subagent profiles/execution, skill availability and directories. |
 | Control tools and access | Direct tools, Code Mode, images, and MCP approvals. |
 | Manage sessions and context | Compaction, context limits, Summary agent, and session titles. |
@@ -53,7 +53,11 @@ Saving updates future actions and affected Mission Control views. Active work ke
 
 **Available models** opens cached rows without refreshing. Startup attempts missing/invalid provider catalogs once in the background; valid caches are reused. **Refresh catalog** explicitly refreshes available providers, preserving drafts. Enter/Space on a provider toggles its whole group; Left folds and Right unfolds it. Enabled IDs absent from the catalog remain visible and retained. Project availability lists replace Global lists; an explicit empty list disables all models. `/model` selects the active conversation model separately.
 
-Compaction, Side agent, Summary, Session titles, PSM, and Images use paired provider/model pickers. Choices include unsaved availability edits. Enter accepts; Esc cancels. Stored disabled or missing selections still display but cannot be newly selected. Opening a picker never refreshes catalogs.
+**New session defaults** sets **Default model** and **Default reasoning level** in either Global or Project scope. Project overrides Global; Ctrl-R removes an override to inherit again. Save updates the next `/new` and future launches without changing the current conversation or saved session choices. `/model` and prompt reasoning controls remain session-only. A saved model change replaces a CLI startup selection for subsequent `/new`; environment overrides still apply, and CLI overrides apply again on future launches.
+
+**Use automatic startup selection** clears the scoped provider/model with null overrides. This uses built-in provider/model defaults and the active-provider fallback described below; it does not reuse the current conversation model. Reasoning `default` sends no explicit effort; unsupported levels resolve to `default`.
+
+New session defaults, Compaction, Side agent, Summary, Session titles, PSM, and Images use paired provider/model pickers. Choices include unsaved availability edits. Enter accepts; Esc cancels. Stored disabled or missing selections still display but cannot be newly selected. Opening a picker never refreshes catalogs.
 
 Compaction, Summary, and PSM offer **Use active conversation model**; Side agent offers **Use primary provider/model**; Images offers **No image model override**. Clear the title selection only while title generation is disabled. Clearing writes null overrides; Ctrl-R instead removes scoped overrides to inherit defaults. **Subagent auto compact limit** accepts blank for 4 or 0 for no count cap.
 
@@ -152,6 +156,7 @@ Startup does not create project settings. In Mission Control, `/skills` and `/su
 
 | Setting | Values and behavior |
 | --- | --- |
+| `agent.model.provider`, `agent.model.model` | Startup provider/model defaults, editable under Choose models → New session defaults in Global or Project scope. Null selects automatic startup defaults; Ctrl-R removes scoped overrides. |
 | `agent.model.thinking_level` | JSON values: `default`, `low`, `medium`, `high`, `x_high`, `max`; available levels depend on the model. Unsupported selections clamp to `default`, which sends no explicit reasoning-effort parameter. |
 | `agent.fast.enabled` | Boolean, default `false`, global-only. `/fast` and `/ultrafast` save it while preserving unrelated/unknown fields. Applies to eligible primary turns, subagents, and blocking manual/automatic compaction; excludes session titles. |
 | `agent.fast.ultrafast` | Boolean, default `false`, global-only. When enabled with `agent.fast.enabled`, select catalog-advertised Codex `ultrafast` instead of Fast. `/ultrafast on` sets both; `/fast on` clears this flag. Unsupported models stay Standard, never silently fall back to Fast. Higher provider usage charges apply. |

@@ -1,7 +1,10 @@
 use super::*;
 
 pub(super) const TASKS: &[(&str, &str)] = &[
-    ("Choose models", "Available models and response timeouts"),
+    (
+        "Choose models",
+        "New session defaults, availability, and timeouts",
+    ),
     (
         "Manage agents and skills",
         "Supporting agents, profiles, and skills",
@@ -80,6 +83,9 @@ pub(super) enum PendingAction {
 pub(super) fn field_location(path: &str) -> (usize, &'static str) {
     if path == "beta" {
         return (BETA_TASK_INDEX, "Beta features");
+    }
+    if path.starts_with("agent.model.") {
+        return (0, "New session defaults");
     }
     if path.starts_with("providers.") {
         return (

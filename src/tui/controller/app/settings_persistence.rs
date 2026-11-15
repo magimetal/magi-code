@@ -167,6 +167,7 @@ struct AppliedSettings {
     warning: Option<String>,
     snapshot: Option<crate::config::SettingsEditorSnapshot>,
     skills: Option<crate::skills::SkillDiscovery>,
+    default_config: Option<EffectiveConfig>,
 }
 
 enum SettingsWorkerOutcome {
@@ -545,6 +546,8 @@ impl MissionControlApp {
         let disabled_tools = Arc::clone(&self.disabled_tools);
         let disabled_subagents = Arc::clone(&self.disabled_subagent_profiles);
         let cwd = self.state.cwd.clone();
+        let previous_selection = self.settings.selected_model.clone();
+        let default_config = self.default_config.clone();
         let handle = super::completion_worker::CompletionWorker::spawn(
             "magi-settings-persistence",
             self.events.clone(),
@@ -555,7 +558,7 @@ impl MissionControlApp {
                             let snapshot = crate::config::load_settings_editor_snapshot(&paths, scope)?;
                             return Ok(SettingsWorkerOutcome::Applied(Box::new(AppliedSettings {
                                 settings: snapshot.settings.clone(), warning: None,
-                                snapshot: Some(snapshot), skills: None,
+                                snapshot: Some(snapshot), skills: None, default_config: None,
                             })));
                         }
                         let settings = match task.persist(&paths) {
@@ -567,7 +570,7 @@ impl MissionControlApp {
                             Err(error) if matches!(task, SettingsChange::Mcp { .. }) => {
                                 return Ok(SettingsWorkerOutcome::Applied(Box::new(AppliedSettings {
                                     settings: crate::config::read_settings(&paths)?,
-                                    warning: Some(error.to_string()), snapshot: None, skills: None,
+                                    warning: Some(error.to_string()), snapshot: None, skills: None, default_config: None,
                                 })));
                             }
                             Err(error) => return Err(error),
@@ -598,7 +601,7 @@ impl MissionControlApp {
                                 .into_iter()
                                 .collect();
                         }
-                        let (snapshot, warning, skills) = if let SettingsChange::EditorSave { scope, .. } = task {
+                        let (snapshot, mut warning, skills) = if let SettingsChange::EditorSave { scope, .. } = task {
                             let mut roots = crate::skills::SkillRoots::from_paths(&paths.root, &cwd);
                             roots.additional_paths = settings.skills.additional_paths.clone();
                             let skills = crate::skills::discover_skills(&roots);
@@ -609,7 +612,31 @@ impl MissionControlApp {
                         } else {
                             (None, None, None)
                         };
-                        Ok(SettingsWorkerOutcome::Applied(Box::new(AppliedSettings { settings, warning, snapshot, skills })))
+                        let default_config = if matches!(task, SettingsChange::EditorSave { .. })
+                            && settings.selected_model != previous_selection
+                        {
+                            let selection = &settings.selected_model;
+                            let resolved = if selection.provider != previous_selection.provider
+                                || selection.model != previous_selection.model
+                            {
+                                EffectiveConfig::from_loaded_settings(paths.clone(), Default::default(), settings.clone())
+                            } else {
+                                let mut config = default_config.clone();
+                                config.thinking_level = selection.thinking_level.unwrap_or_default();
+                                Ok(config)
+                            };
+                            match resolved {
+                                Ok(config) => Some(config),
+                                Err(error) => {
+                                    let message = format!("Saved, but new session defaults could not reload: {error}; restart Mission Control");
+                                    warning = Some(warning.map_or_else(|| message.clone(), |prior| format!("{prior}; {message}")));
+                                    None
+                                }
+                            }
+                        } else {
+                            None
+                        };
+                        Ok(SettingsWorkerOutcome::Applied(Box::new(AppliedSettings { settings, warning, snapshot, skills, default_config })))
                     },
                 ))
                 .map_err(|_| "settings persistence worker panicked".to_string())
@@ -723,6 +750,7 @@ impl MissionControlApp {
                     warning,
                     snapshot: loaded,
                     skills,
+                    default_config,
                 } = *applied;
                 if matches!(change, SettingsChange::Mcp { .. })
                     && let Some(error) = &warning
@@ -737,6 +765,9 @@ impl MissionControlApp {
                 }
                 snapshot = loaded;
                 refreshed_skills = skills;
+                if let Some(config) = default_config {
+                    self.default_config = config;
+                }
                 reload_warning = warning;
                 Ok(settings)
             }

@@ -22,7 +22,7 @@ Local-only events (`hook_diagnostic`, `hook_lifecycle`, `context_cache`, `sessio
 
 Explicit provider/model and requested thinking selections use local-only `session_preferences` events. Resume validates cached model availability and provider readiness without writing global defaults or generating a turn. Failed restoration retains the destination model and saved preference, with a notice describing the failure. Requested thinking resolves against that retained model. Compaction checkpoints preserve the last valid preference across repeated rotations.
 
-`/new` and `/sessions` require an idle primary conversation. `/new` resets model and thinking choices to startup defaults; switching or resuming restores choices saved in that session.
+`/new` and `/sessions` require an idle primary conversation. `/new` resets model and thinking choices to startup defaults, updated by saved changes in Settings → Choose models → New session defaults; switching or resuming restores choices saved in that session.
 
 ## Provider cache affinity and diagnostics
 
