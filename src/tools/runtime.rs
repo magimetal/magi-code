@@ -185,27 +185,28 @@ impl ToolRuntime {
         let codex_text_verbosity = settings
             .text_verbosity_for(crate::provider_ids::OPENAI_CODEX_PROVIDER)
             .expect("Codex text verbosity always resolves");
+        let jev_enabled = settings.jev_enabled();
         let mut runtime =
             Self::new_with_settings_and_disabled_tools(cwd, settings.tools, disabled_tools)?;
-        if settings.jev.enabled && settings.jev.bash_file_tracking.enabled {
+        if jev_enabled && settings.jev.bash_file_tracking.enabled {
             runtime.bash.file_tracking =
                 Some(crate::typesafe::TypeSafeClient::for_background_inference(
                     super::bash_file_tracking::ASSESSMENT_TIMEOUT,
                 )?);
         }
-        if settings.jev.enabled && settings.jev.bash_protection.enabled {
+        if jev_enabled && settings.jev.bash_protection.enabled {
             runtime.bash.protection = Some(crate::protection::bash::BashProtection::from_settings(
                 settings.jev.bash_protection.clone(),
             )?);
         }
-        if settings.jev.enabled && settings.jev.humanize_protection.enabled {
+        if jev_enabled && settings.jev.humanize_protection.enabled {
             runtime.humanize_protection = Some(
                 crate::protection::humanize::HumanizeProtection::from_settings(
                     settings.jev.humanize_protection.clone(),
                 )?,
             );
         }
-        if settings.jev.enabled && settings.jev.prompt_injection_protection.enabled {
+        if jev_enabled && settings.jev.prompt_injection_protection.enabled {
             runtime.prompt_injection_protection = Some(
                 crate::protection::prompt_injection::PromptInjectionProtection::from_settings(
                     settings.jev.prompt_injection_protection.clone(),

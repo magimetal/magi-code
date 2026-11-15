@@ -69,7 +69,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Enable beta features",
         Boolean,
         s.beta,
-        "Show beta settings and allow beta functionality. Off by default. Disabling preserves saved beta configuration. Save and restart to apply background-service changes.",
+        "Show beta settings here and allow beta functionality. Each feature remains separately opt-in. Disabling preserves saved configuration. Save and restart to apply runtime changes.",
         "Beta features"
     );
     field!(
@@ -288,7 +288,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Enable Jev tooling",
         Boolean,
         s.jev.enabled,
-        "Enable TypeSafe Jev features. Requires TYPESAFE_API_KEY after restart.",
+        "Enable beta TypeSafe Jev features. Requires beta opt-in and TYPESAFE_API_KEY after restart.",
         "Jev"
     );
     field!(
@@ -524,7 +524,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Reset Jev cache",
         Action,
         "Reset",
-        "Delete all cached Jev responses. New requests will call TypeSafe again."
+        "Delete all cached Jev responses. Save beta opt-in first. New requests will call TypeSafe again."
     );
 
     field!(

@@ -36,6 +36,9 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
             .any(|name| name.trim() == "code_mode"),
         "use capabilities.tools.code_mode.enabled instead of disabling code_mode in tools.disabled"
     );
+    if !settings.beta {
+        return Ok(());
+    }
     for (name, threshold) in [
         (
             "internal_tooling.jev.humanize_protection.content_threshold",

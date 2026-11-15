@@ -13,11 +13,14 @@ use ratatui::{
     widgets::{Block, Borders, HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap},
 };
 
+const BETA_FEATURE_SUMMARY: &str = "Current beta features\n\nProgressive Session Maintenance (PSM): background summaries of saved session events, separate from conversation compaction.\n\nJev: optional command-risk, prose, prompt-injection and completion checks, plus skill suggestions, early compaction decisions and Bash file tracking. Requires TYPESAFE_API_KEY.\n\nEnable beta features to reveal their settings here. Each feature remains separately opt-in. Save and restart to apply runtime changes.";
+
 struct Geometry {
     modal: Rect,
     scope: Rect,
     search: Rect,
     body: Rect,
+    beta_summary: Rect,
     detail: Rect,
     notice: Rect,
     separator: Rect,
@@ -65,11 +68,23 @@ fn geometry(area: Rect, editor: &SettingsEditor) -> Geometry {
         Constraint::Length(1),
     ])
     .split(inner);
+    let (body, beta_summary) = if editor.page == Page::Beta
+        && !editor.beta_enabled()
+        && !editor.expanded_details
+        && editor.confirm.is_none()
+    {
+        let beta_rows =
+            Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).split(rows[3]);
+        (beta_rows[0], beta_rows[1])
+    } else {
+        (rows[3], Rect::default())
+    };
     Geometry {
         modal,
         scope: rows[0],
         search: rows[1],
-        body: rows[3],
+        body,
+        beta_summary,
         separator: rows[4],
         detail: rows[5],
         notice: rows[6],
@@ -336,12 +351,23 @@ fn items(
                 SettingsControl::Category(index) => {
                     let field = &editor.fields[index];
                     let dirty = editor.fields.iter().any(|candidate| {
-                        candidate.section_heading == field.section_heading
-                            && editor.field_dirty(candidate)
+                        (if editor.page == Page::Beta
+                            && field.path.starts_with("internal_tooling.jev.")
+                        {
+                            candidate.path.starts_with("internal_tooling.jev.")
+                        } else {
+                            candidate.section_heading == field.section_heading
+                        }) && editor.field_dirty(candidate)
                     });
                     ListItem::new(format!(
                         "{}{}  >",
-                        field.section_heading.unwrap_or_default(),
+                        if editor.page == Page::Beta
+                            && field.path.starts_with("internal_tooling.jev.")
+                        {
+                            "Jev"
+                        } else {
+                            field.section_heading.unwrap_or_default()
+                        },
                         if dirty { " *" } else { "" }
                     ))
                 }
@@ -363,6 +389,9 @@ fn items(
 }
 
 fn details(editor: &SettingsEditor) -> String {
+    if editor.page == Page::Beta && !editor.beta_enabled() && editor.expanded_details {
+        return BETA_FEATURE_SUMMARY.into();
+    }
     if let Some(picker) = &editor.path_picker {
         return format!(
             "{} · Enter edit/add · Delete remove · Ctrl-S accept list into draft · Esc cancel list",
@@ -611,6 +640,12 @@ pub(crate) fn draw(
             );
         }
     }
+    frame.render_widget(
+        Paragraph::new(BETA_FEATURE_SUMMARY)
+            .wrap(Wrap { trim: true })
+            .style(theme.muted(false)),
+        geometry.beta_summary,
+    );
     if let Some(edit) = &editor.editing {
         edit.render(
             frame,

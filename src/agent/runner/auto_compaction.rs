@@ -539,7 +539,8 @@ fn early_compaction_reason(
     output_sink: &mut Option<&mut dyn AgentOutputSink>,
 ) -> Result<Option<String>> {
     let timing = &settings.jev.compaction_timing;
-    if !timing.enabled
+    if !settings.jev_enabled()
+        || !timing.enabled
         || projected.projection.tokens
             <= crate::agent::compaction_timing::soft_threshold_tokens(timing, max_tokens)
     {

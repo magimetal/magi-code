@@ -23,9 +23,9 @@ Run `/settings` to open a task-first hub in **Global** scope. **Project** shows 
 | Choose models | Model availability and advanced response timeouts. |
 | Manage agents and skills | Side agent, subagent profiles/execution, skill availability and directories. |
 | Control tools and access | Direct tools, Code Mode, images, and MCP approvals. |
-| Manage sessions and context | Compaction, context limits, Summary agent, session titles, and beta-only background summaries (PSM). |
-| Configure Jev checks and assistance | Safety checks, completion checks, suggestions, and Jev diagnostics. |
-| Change interface and integrations | Subagent cards, file suggestions, Herdr, and beta features. |
+| Manage sessions and context | Compaction, context limits, Summary agent, and session titles. |
+| Change interface and integrations | Subagent cards, file suggestions, and Herdr. |
+| Beta features | Beta opt-in, Jev checks and assistance, and background session summaries (PSM). |
 
 Preferences—including model, tool, Code Mode tool, skill, and profile availability—remain drafts until **Save**. **Review** lists old/new values and the destination file. **Discard** restores saved preferences. Closing or changing scope with unsaved edits offers **Save**, **Discard**, or **Stay**. Operations and security approvals are separate from this draft.
 
@@ -63,7 +63,7 @@ The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` an
 
 One boolean, `beta`, controls access to beta functionality and its settings. It defaults to `false` and supports Global and Project scope with normal override precedence. No per-feature beta flags are required.
 
-In `/settings`, open **Change interface and integrations → Beta features** and enable **Enable beta features**, or search for `beta`. PSM controls appear immediately in the draft, including Search and Browse. Save with `Ctrl-S` and restart to apply background-service changes.
+In `/settings`, open **Beta features**, or search for `beta`. With **Enable beta features** off, an overview below the toggle describes PSM and Jev. Turning it on reveals their grouped settings below the toggle on the same page. All beta settings live here rather than in separate root tasks or session management. Search and Browse reach the same settings while beta is enabled. Each feature remains separately opt-in. Save with `Ctrl-S` and restart to apply all runtime changes.
 
 ```json
 {
@@ -74,6 +74,8 @@ In `/settings`, open **Change interface and integrations → Beta features** and
 ```
 
 PSM requires both `beta: true` and `sessions.psm.enabled: true`. With beta off, PSM settings remain stored but hidden; no new PSM observer, background request, summary, or status snapshot starts. PSM semantic constraints are checked when beta is enabled; JSON types remain checked when disabled. Active work keeps its captured settings. Existing summary/status files remain available to export and pruning regardless of beta state.
+
+[Jev](jev-and-internal-tooling.md) requires both `beta: true` and `internal_tooling.jev.enabled: true`, plus each feature's enable setting. With beta off, all Jev settings and cache-reset controls are hidden, no new Jev functionality runs, and Jev semantic validation and API-key checks are skipped. Saved configuration, caches, and historical assessments are retained. Existing replay protection and ordinary tool permissions remain enforced. Save and restart to apply all runtime changes.
 
 ## Settings file example
 

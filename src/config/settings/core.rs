@@ -538,6 +538,10 @@ impl Settings {
         self.beta && self.psm.enabled
     }
 
+    pub(crate) fn jev_enabled(&self) -> bool {
+        self.beta && self.jev.enabled
+    }
+
     pub(crate) fn text_verbosity_for(&self, provider: &str) -> Option<TextVerbosity> {
         if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
             return Some(

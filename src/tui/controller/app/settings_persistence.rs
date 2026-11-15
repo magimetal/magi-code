@@ -96,7 +96,13 @@ impl SettingsChange {
             Self::PrimaryAgent(id) => {
                 crate::config::set_selected_primary_agent(paths, id.as_deref())?;
             }
-            Self::ResetJevCache => crate::typesafe::reset_cache(paths)?,
+            Self::ResetJevCache => {
+                anyhow::ensure!(
+                    crate::config::read_settings(paths)?.beta,
+                    "Save beta opt-in before resetting the Jev cache."
+                );
+                crate::typesafe::reset_cache(paths)?;
+            }
         }
         crate::config::read_settings(paths)
     }

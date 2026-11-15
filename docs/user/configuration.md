@@ -27,9 +27,11 @@ Fast mode, appearance, panel layout, and MCP approvals are global-only. Arrays r
 
 ## Beta features
 
-Open **Change interface and integrations → Beta features**, or search for `beta`. **Enable beta features** controls all beta functionality and its settings; it is off by default. The equivalent JSON setting is `"beta": true`, in Global or Project scope.
+Open **Beta features**, or search for `beta`. **Enable beta features** controls all beta functionality and its settings; it is off by default. While off, the page describes current beta features. Turn it on to reveal grouped PSM and Jev settings below the toggle, in one place. The equivalent JSON setting is `"beta": true`, in Global or Project scope.
 
 PSM controls appear only while beta is enabled. PSM also needs **Maintain background summaries** enabled. Save with `Ctrl-S` and restart. Turning beta off preserves PSM settings and saved summaries but prevents new background work after restart.
+
+Jev settings also require beta opt-in. Open **Jev** on the **Beta features** page, enable **Jev tooling** at the top, then individual checks in the groups below, with `TYPESAFE_API_KEY` in the launch environment. All seven check groups require Jev tooling. Turning beta off hides Jev settings and stops new Jev work after restart without deleting configuration, caches, or historical assessments.
 
 ## Edit JSON directly
 

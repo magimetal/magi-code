@@ -16,6 +16,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Replace Settings tabs with six task groups, shared search, and a Browse view. Model, tool, skill, and subagent availability now share one scoped Save/Discard draft. Review shows changes before saving, and closing or switching scope offers Save, Discard, or Stay.
 - Add inherited-value labels, explicit overrides, and resets that remove scoped overrides. Keep catalog refresh, skill rescans, cache deletion, and MCP approvals separate from preference drafts.
 - Require `beta: true` for Progressive Session Maintenance (PSM) background work and settings visibility. Hide PSM controls from tasks, Search, and Browse when beta is off without deleting saved configuration or summaries.
+- Require beta opt-in for all Jev functionality and settings, including checks, suggestions, compaction timing, Bash file tracking, and cache reset. With beta off, skip Jev semantic validation and API-key checks while retaining saved configuration, caches, historical assessments, and replay protection.
+- Give **Beta features** its own Settings root entry. Show a PSM/Jev overview when disabled and feature settings when enabled. Group all seven Jev check categories under **Jev**, beneath **Enable Jev tooling**.
 
 ### Fixed
 
@@ -28,6 +30,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Update Settings navigation and keyboard instructions across feature guides and generated site pages.
 - Document beta setup, PSM requirements, and retained configuration; refresh generated site pages.
+- Update beta and Jev setup instructions and generated site pages for the centralized Settings hierarchy.
 
 ## [0.106.3] - 2026-11-12
 

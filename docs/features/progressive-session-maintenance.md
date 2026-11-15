@@ -4,7 +4,7 @@ Progressive Session Maintenance (PSM) writes background summaries of saved sessi
 
 ## Settings
 
-First enable **Enable beta features** in `/settings` → **Change interface and integrations → Beta features**. Then open **Manage sessions and context → Background session summaries (PSM)**, or search for `PSM`. Enable **Maintain background summaries**, then configure the event threshold and optional model/reasoning. Save with `Ctrl-S` and restart. An in-flight summary uses its captured settings.
+Open `/settings` → **Beta features**. With **Enable beta features** off, this page shows an overview. Enable it, then open **Background session summaries (PSM)** below the toggle, or search for `PSM`. Enable **Maintain background summaries**, then configure the event threshold and optional model/reasoning. Save with `Ctrl-S` and restart. An in-flight summary uses its captured settings.
 
 ```json
 {

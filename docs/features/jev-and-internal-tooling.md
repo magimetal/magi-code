@@ -4,7 +4,7 @@
 
 magi-code uses [TypeSafe Jev](https://docs.typesafe.ai/) for bounded semantic judgments. Jev receives state plus a typed question and returns structured probabilities. It does not replace the main conversation model.
 
-All Jev features are optional and disabled by default.
+All Jev features require the shared [`beta` opt-in](configuration.md#beta-features) and are disabled by default.
 
 ## Set up Jev
 
@@ -16,11 +16,13 @@ All Jev features are optional and disabled by default.
    magi-code
    ```
 
-3. Open `/settings` → **Configure Jev checks and assistance → Jev status and diagnostics**.
-4. Enable **Jev tooling**, then return to the relevant check group and enable only the features you need.
+3. Open `/settings` → **Beta features** and enable **Enable beta features**.
+4. On the **Beta features** page, open **Jev**. Enable **Jev tooling** at the top, then open the check groups below it to enable only the features you need. All seven groups require Jev tooling: Bash file tracking, Bash protection, compaction timing, completion checks, humanize protection, prompt injection protection, and skill suggestions.
 5. Save settings and restart magi-code.
 
-Do not put the API key in `settings.json`. Enabling Jev without a non-empty `TYPESAFE_API_KEY` causes settings validation to fail.
+All Jev runtime features require both `beta: true` and `internal_tooling.jev.enabled: true`, plus each feature's own enable setting. With beta off, the Beta features page shows an overview instead of Jev controls; Jev Search/Browse controls and the cache-reset action are hidden. No new Jev assessments, skill suggestions, completion checks, early compaction decisions, or Bash file inferences run. Saved Jev configuration, cache entries, and historical assessments remain intact; existing replay protection remains enforced. Active work retains its captured settings, so restart after saving to apply all changes.
+
+Do not put the API key in `settings.json`. With beta enabled, enabling Jev without a non-empty `TYPESAFE_API_KEY` causes settings validation to fail. With beta off, Jev semantic validation and credential checks are skipped; JSON types remain checked.
 
 ## Bash protection
 
@@ -45,7 +47,7 @@ Metadata records all dimensions and the returned model. The displayed score is t
 
 ## Bash file tracking
 
-**Track Bash file activity** adds inferred reads, writes, and edits to **Session files**. Enable it under `/settings` → **Configure Jev checks and assistance → Bash file tracking**, or set `internal_tooling.jev.bash_file_tracking.enabled` to `true` with Jev enabled. Restart after saving.
+**Track Bash file activity** adds inferred reads, writes, and edits to **Session files**. Enable it under `/settings` → **Beta features → Jev → Bash file tracking**, or set `internal_tooling.jev.bash_file_tracking.enabled` to `true` with beta and Jev enabled. Restart after saving.
 
 The tracker extracts literal path candidates without executing them. Plain `cat`, `head`, and `tail` calls with literal filenames are handled locally. Other supported commands go to Jev in one batch. Entries carry an **(inferred)** label; a later dedicated-tool operation replaces the inferred label for that operation. Inferences survive session reloads but never grant `hash_edit` anchors, load directory instructions, or count as confirmed mutations.
 
@@ -141,7 +143,7 @@ Compaction timing requires Jev to be enabled. It does not verify generated summa
 
 Jev requests send the state needed for an enabled assessment to TypeSafe. This may include commands, proposed file edits, selected tool output, or bounded conversation evidence. Do not enable a feature for data you cannot send to TypeSafe.
 
-Responses are cached by request hash under the magi-code cache directory in `jev/`; cache files use owner-only permissions on Unix. Open `/settings` → **Configure Jev checks and assistance → Jev status and diagnostics → Reset Jev cache**, then confirm deletion. This operation runs immediately, outside Save/Discard. A repeated request may use its cached response instead of calling TypeSafe again.
+Responses are cached by request hash under the magi-code cache directory in `jev/`; cache files use owner-only permissions on Unix. Save beta opt-in before opening `/settings` → **Beta features → Jev → Reset Jev cache**, then confirm deletion. This operation runs immediately, outside Save/Discard. A repeated request may use its cached response instead of calling TypeSafe again.
 
 Requests pin `jev-1.13.0`; the request hash includes that model and the questions. Assessment metadata retains the returned model where available. Cache writes are best effort; network requests do not hold the cache lock. Reset prevents in-flight requests in the current process from restoring deleted entries. Cached clients allow one retry for HTTP 408, 429, or server errors within the original 15-second deadline. Background inference keeps its own deadline without retries. Response bodies are limited to 2 MiB.
 

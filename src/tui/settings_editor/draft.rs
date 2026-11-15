@@ -135,6 +135,7 @@ pub(super) fn draft_fields(settings: &Settings) -> Vec<SettingsField> {
         };
         (
             field.tab,
+            field.path != "beta",
             priority,
             heading,
             field.path != "capabilities.tools.code_mode.enabled",

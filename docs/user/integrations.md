@@ -65,9 +65,9 @@ Hook scripts receive JSON on standard input. They run with your local permission
 Jev features provide optional semantic checks for command risk, prose edits, prompt injection, and completion quality, plus optional Bash file tracking for Session Files.
 
 1. Set `TYPESAFE_API_KEY` in the launch environment.
-2. Open `/settings` → **Optional Features**.
-3. Enable **Jev tooling** and only the checks you need.
-4. Save. Future actions use the new settings; Bash file tracking applies after restart.
+2. Open `/settings` → **Beta features** and enable **Enable beta features**.
+3. On the same page, open **Jev** and enable **Jev tooling** at the top, then open the check groups below it to enable only the features you need.
+4. Save and restart. Turning beta off hides Jev settings and stops new Jev work after restart without deleting saved configuration or history.
 
 Enabled checks send relevant commands, edits, tool output, or turn evidence to TypeSafe. Review data handling before enabling them.
 

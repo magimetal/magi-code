@@ -275,24 +275,47 @@ impl SettingsEditor {
         }
     }
 
+    fn beta_enabled(&self) -> bool {
+        self.fields
+            .iter()
+            .any(|field| field.path == "beta" && field.value == json!(true))
+    }
+
     fn controls(&self) -> Vec<SettingsControl> {
         let mut headings = BTreeSet::new();
         let query = self.query.to_lowercase();
-        let beta = self
-            .fields
-            .iter()
-            .any(|field| field.path == "beta" && field.value == json!(true));
+        let beta = self.beta_enabled();
         self.fields
             .iter()
             .enumerate()
             .filter_map(|(index, field)| {
-                if field.kind == FieldType::Hidden
-                    || (!beta && field.path.starts_with("sessions.psm."))
-                {
+                let beta_feature = field.path.starts_with("sessions.psm.")
+                    || field.path.starts_with("internal_tooling.jev.");
+                if field.kind == FieldType::Hidden || (!beta && beta_feature) {
                     return None;
                 }
                 match &self.page {
-                    Page::Task(task) if field.tab == *task => {
+                    Page::Beta if field.path == "beta" => Some(SettingsControl::Field(index)),
+                    Page::Beta if field.path.starts_with("internal_tooling.jev.") => (field.path
+                        == "internal_tooling.jev.enabled")
+                        .then_some(SettingsControl::Category(index)),
+                    Page::Beta if beta_feature => {
+                        let heading = field.section_heading?;
+                        headings
+                            .insert(heading)
+                            .then_some(SettingsControl::Category(index))
+                    }
+                    Page::Jev if field.path.starts_with("internal_tooling.jev.") => {
+                        let heading = field.section_heading?;
+                        if heading == "Jev status and diagnostics" {
+                            Some(SettingsControl::Field(index))
+                        } else {
+                            headings
+                                .insert(heading)
+                                .then_some(SettingsControl::Category(index))
+                        }
+                    }
+                    Page::Task(task) if field.tab == *task && !beta_feature => {
                         let heading = field.section_heading?;
                         headings
                             .insert(heading)

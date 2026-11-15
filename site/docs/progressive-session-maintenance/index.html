@@ -13,7 +13,7 @@
 <article class="docs-article"><p class="docs-breadcrumb"><a href="/docs/">Technical documentation</a> / Reference</p><h1 id="progressive-session-maintenance">Progressive Session Maintenance</h1>
 <p>Progressive Session Maintenance (PSM) writes background summaries of saved session events. It requires the shared <a href="/docs/configuration/#beta-features"><code>beta</code> flag</a>, is disabled by default, and is separate from the <a href="/docs/session-summarizer/">Summary pane</a>.</p>
 <h2 id="settings"><a href="#settings" aria-label="Link to this section">Settings</a></h2>
-<p>First enable <strong>Enable beta features</strong> in <code>/settings</code> → <strong>Change interface and integrations → Beta features</strong>. Then open <strong>Manage sessions and context → Background session summaries (PSM)</strong>, or search for <code>PSM</code>. Enable <strong>Maintain background summaries</strong>, then configure the event threshold and optional model/reasoning. Save with <code>Ctrl-S</code> and restart. An in-flight summary uses its captured settings.</p>
+<p>Open <code>/settings</code> → <strong>Beta features</strong>. With <strong>Enable beta features</strong> off, this page shows an overview. Enable it, then open <strong>Background session summaries (PSM)</strong> below the toggle, or search for <code>PSM</code>. Enable <strong>Maintain background summaries</strong>, then configure the event threshold and optional model/reasoning. Save with <code>Ctrl-S</code> and restart. An in-flight summary uses its captured settings.</p>
 <pre tabindex="0"><code class="language-json">{
   &quot;beta&quot;: true,
   &quot;sessions&quot;: {

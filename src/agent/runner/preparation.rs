@@ -200,6 +200,11 @@ fn prepare_with_codex_auth<'config>(
         session_id: options.session.map(crate::sessions::Session::id),
         cwd: options.cwd,
     };
+    let jev = if settings.jev_enabled() {
+        settings.jev.clone()
+    } else {
+        Default::default()
+    };
     let agent = AgentSession::new_with_prompt_dir_and_subagents(
         model.clone(),
         Some(&config.paths.prompts),
@@ -210,11 +215,11 @@ fn prepare_with_codex_auth<'config>(
         prompt_context,
     )?
     .with_config(agent_config.clone())
-    .with_completion_verification(settings.jev.completion_verification.clone())
-    .with_jev_debug_messages(settings.jev.show_debug_messages)
+    .with_completion_verification(jev.completion_verification.clone())
+    .with_jev_debug_messages(jev.show_debug_messages)
     .with_skill_suggestion(
         crate::agent::skill_suggestion::SkillSuggestionContext::from_settings(
-            &settings.jev.skill_suggestion,
+            &jev.skill_suggestion,
             skills,
         ),
     );
@@ -228,11 +233,11 @@ fn prepare_with_codex_auth<'config>(
         prompt_context,
     )?
     .with_config(agent_config)
-    .with_completion_verification(settings.jev.completion_verification.clone())
-    .with_jev_debug_messages(settings.jev.show_debug_messages)
+    .with_completion_verification(jev.completion_verification.clone())
+    .with_jev_debug_messages(jev.show_debug_messages)
     .with_skill_suggestion(
         crate::agent::skill_suggestion::SkillSuggestionContext::from_settings(
-            &settings.jev.skill_suggestion,
+            &jev.skill_suggestion,
             skills,
         ),
     )

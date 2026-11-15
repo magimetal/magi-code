@@ -15,14 +15,16 @@ pub(super) const TASKS: &[(&str, &str)] = &[
         "Compaction, summaries, and session titles",
     ),
     (
-        "Configure Jev checks and assistance",
-        "Safety checks, completion checks, and suggestions",
-    ),
-    (
         "Change interface and integrations",
         "Display, file completion, and Herdr",
     ),
+    (
+        "Beta features",
+        "Beta opt-in, Jev, and background session summaries",
+    ),
 ];
+
+const BETA_TASK_INDEX: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Availability {
@@ -58,6 +60,8 @@ pub(super) enum Page {
     Task(usize),
     Group { task: usize, heading: &'static str },
     Browse,
+    Beta,
+    Jev,
     Search,
     Models,
     Availability(Availability),
@@ -75,7 +79,7 @@ pub(super) enum PendingAction {
 /// One canonical destination per field, independent of the historical tab order.
 pub(super) fn field_location(path: &str) -> (usize, &'static str) {
     if path == "beta" {
-        return (5, "Beta features");
+        return (BETA_TASK_INDEX, "Beta features");
     }
     if path.starts_with("providers.") {
         return (
@@ -114,11 +118,11 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
         } else {
             "Jev status and diagnostics"
         };
-        return (4, heading);
+        return (BETA_TASK_INDEX, heading);
     }
     if path.starts_with("interface.") || path.starts_with("automation.") {
         return (
-            5,
+            4,
             if path.starts_with("automation.") {
                 "Integrations"
             } else {
@@ -149,7 +153,7 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
         return (3, "Session titles");
     }
     if path.starts_with("sessions.psm.") {
-        return (3, "Background session summaries (PSM)");
+        return (BETA_TASK_INDEX, "Background session summaries (PSM)");
     }
     if path.starts_with("capabilities.tools.code_mode.") {
         return (
@@ -197,6 +201,8 @@ impl SettingsEditor {
             Page::Home => "Settings".into(),
             Page::Task(task) => format!("Settings > {}", TASKS[*task].0),
             Page::Group { heading, .. } => format!("Settings > {heading}"),
+            Page::Beta => "Settings > Beta features".into(),
+            Page::Jev => "Settings > Beta features > Jev".into(),
             Page::Browse => "Settings > Browse every setting".into(),
             Page::Search => "Settings > Search".into(),
             Page::Models => "Settings > Available models".into(),
@@ -540,7 +546,9 @@ impl SettingsEditor {
 
     fn activate(&mut self) -> EditorRequest {
         match self.page.clone() {
-            Page::Home => self.open_page(if self.selected < TASKS.len() {
+            Page::Home => self.open_page(if self.selected == BETA_TASK_INDEX {
+                Page::Beta
+            } else if self.selected < TASKS.len() {
                 Page::Task(self.selected)
             } else {
                 Page::Browse
@@ -568,6 +576,12 @@ impl SettingsEditor {
                     let field = &self.fields[index];
                     if field.path == "providers.catalog.manage" {
                         self.open_page(Page::Models);
+                    } else if field.path == "beta" {
+                        self.open_page(Page::Beta);
+                    } else if self.page == Page::Beta
+                        && field.path.starts_with("internal_tooling.jev.")
+                    {
+                        self.open_page(Page::Jev);
                     } else {
                         self.open_page(Page::Group {
                             task: field.tab,
@@ -645,9 +659,17 @@ impl SettingsEditor {
             self.open_page(Page::Availability(kind));
             return;
         }
-        let page = Page::Group {
-            task: field.tab,
-            heading: field.section_heading.unwrap_or_default(),
+        let page = if field.path == "beta" {
+            Page::Beta
+        } else if field.path.starts_with("internal_tooling.jev.")
+            && field.section_heading == Some("Jev status and diagnostics")
+        {
+            Page::Jev
+        } else {
+            Page::Group {
+                task: field.tab,
+                heading: field.section_heading.unwrap_or_default(),
+            }
         };
         self.open_page(page);
         self.selected = self
