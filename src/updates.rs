@@ -356,23 +356,40 @@ fn prepare_running_executable(executable: &Path, temporary: &Path) -> Result<()>
     Ok(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RestartKind {
+    Restart,
+    Update,
+}
+
+impl RestartKind {
+    pub(crate) fn command_name(self) -> &'static str {
+        match self {
+            Self::Restart => "/restart",
+            Self::Update => "/update",
+        }
+    }
+}
+
 // No Debug implementation: child environment may include provider credentials.
 pub(crate) struct RestartContext {
+    pub(crate) kind: RestartKind,
     pub(crate) command: Command,
     pub(crate) session: Option<(PathBuf, String)>,
 }
 
-pub(crate) fn update_and_restart(mut restart: RestartContext) -> Result<()> {
+pub(crate) fn restart(mut restart: RestartContext) -> Result<()> {
     if let Some((root, id)) = &restart.session {
         // Some background observers can retain session clones during cancellation.
         // App drop alone is not proof that the last writer lease has gone away.
         wait_for_session_release(root, id, CHECK_TIMEOUT)?;
-        eprintln!(
-            "After the update, reopening session {id}. If it fails, use magi-code --resume {id}."
-        );
+        eprintln!("Reopening session {id}. If it fails, use magi-code --resume {id}.");
     }
-    let executable = run_update()?;
-    // Capture restart settings before shutdown, but execute the exact updated path,
+    let executable = match restart.kind {
+        RestartKind::Restart => PathBuf::from(restart.command.get_program()),
+        RestartKind::Update => run_update()?,
+    };
+    // Capture restart settings before shutdown, but execute the exact binary,
     // not a PATH lookup or --continue (which might select a different session).
     let mut command = Command::new(executable);
     command.args(restart.command.get_args());
@@ -391,14 +408,13 @@ pub(crate) fn update_and_restart(mut restart: RestartContext) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        Err(command.exec())
-            .context("updated, but could not reopen the session; use --resume with its session ID")
+        Err(command.exec()).context("could not reopen magi-code; use --resume with its session ID")
     }
     #[cfg(not(unix))]
     {
         let status = command
             .status()
-            .context("updated, but could not reopen the session")?;
+            .context("could not reopen magi-code; use --resume with its session ID")?;
         if !status.success() {
             anyhow::bail!("restarted magi-code exited with {status}");
         }
@@ -416,7 +432,7 @@ fn wait_for_session_release(root: &Path, id: &str, timeout: Duration) -> Result<
         }
         ensure!(
             Instant::now() < deadline,
-            "session {id} still has a writer; update was not started. Wait for background work to stop, then resume with --resume {id}"
+            "session {id} still has a writer; restart was not started. Wait for background work to stop, then resume with --resume {id}"
         );
         thread::sleep(Duration::from_millis(20));
     }

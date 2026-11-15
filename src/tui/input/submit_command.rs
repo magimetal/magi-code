@@ -18,6 +18,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Rewind(Option<&'a str>),
     Help,
     Update(Option<&'a str>),
+    Restart(Option<&'a str>),
     Login(Option<&'a str>),
     Logout(Option<&'a str>),
     Model(Option<&'a str>),
@@ -55,6 +56,7 @@ impl TuiSubmitCommand<'_> {
             self,
             Self::Compact(_)
                 | Self::Update(_)
+                | Self::Restart(_)
                 | Self::Export(_)
                 | Self::Rewind(_)
                 | Self::Login(_)
@@ -80,6 +82,7 @@ impl TuiSubmitCommand<'_> {
         match self {
             Self::Compact(_) => Some("cannot compact while a prompt is running"),
             Self::Update(_) => Some("cannot update while a prompt is running"),
+            Self::Restart(_) => Some("cannot restart while a prompt is running"),
             Self::Export(_) => Some("cannot export while a prompt is running"),
             Self::Rewind(_) => Some("cannot rewind while a prompt is running"),
             Self::Login(_) => Some("cannot start login while a prompt is running"),
@@ -126,6 +129,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
         ParsedSlashCommand::BuiltIn { command, arg } => match command {
             BuiltInCommand::Help => TuiSubmitCommand::Help,
             BuiltInCommand::Update => TuiSubmitCommand::Update(arg),
+            BuiltInCommand::Restart => TuiSubmitCommand::Restart(arg),
             BuiltInCommand::Login => TuiSubmitCommand::Login(arg),
             BuiltInCommand::Logout => TuiSubmitCommand::Logout(arg),
             BuiltInCommand::Compact => TuiSubmitCommand::Compact(arg),

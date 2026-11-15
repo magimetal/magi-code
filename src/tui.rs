@@ -541,7 +541,7 @@ pub(crate) fn run_tui(config: TuiSessionConfig) -> Result<Option<crate::updates:
     )?;
     // Only data leaves the app. The CLI also checks that background session
     // clones released the last writer before updating or restarting.
-    app.finish_update_handoff()
+    app.finish_restart_handoff()
 }
 
 pub(crate) fn run_with_cleanup(

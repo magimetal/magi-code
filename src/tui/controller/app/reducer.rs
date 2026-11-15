@@ -238,9 +238,9 @@ impl MissionControlApp {
             }
             input::InputAction::Submit(prompt) => {
                 if self.submit(prompt, ui_state, context.receiver, context.last_area)
-                    && self.update_restart.is_some()
+                    && self.pending_restart.is_some()
                 {
-                    // Restore the terminal and clean up workers before running Cargo.
+                    // Restore the terminal and clean up workers before restarting.
                     return AppControlFlow::Exit;
                 }
             }

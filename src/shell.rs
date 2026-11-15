@@ -139,6 +139,9 @@ pub fn handle_builtin(
                 "/update requires idle Mission Control; use magi-code --update from your terminal"
             )
         }
+        BuiltInCommand::Restart => {
+            anyhow::bail!("/restart requires idle Mission Control")
+        }
         BuiltInCommand::Side => {
             anyhow::bail!("/side is only available in Mission Control TUI")
         }

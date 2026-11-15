@@ -60,6 +60,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | --- | --- |
 | `/help` | Open Mission Control help, also available with `F1`. |
 | `/update` | Update with Cargo while idle, then reopen this exact session; see [Installation and updates](installation-and-updates.md#update-with-cargo). |
+| `/restart` | Restart the running executable while idle and reopen this exact session without updating; accepts no arguments. See [Restart without updating](installation-and-updates.md#restart-without-updating). |
 | `/login` | Open Connect Provider. |
 | `/login openai-codex` | Start Codex OAuth or select it in the TUI modal. |
 | `/login custom-provider` | Configure a label, base URL, and optional API-key environment-variable name, never the key value. |

@@ -211,7 +211,7 @@ pub(crate) struct MissionControlApp {
     release_notes_eligible: bool,
     update_restart_launch: bool,
     update_checks: crate::updates::UpdateChecks,
-    pub(crate) update_restart: Option<crate::updates::RestartContext>,
+    pub(crate) pending_restart: Option<crate::updates::RestartContext>,
     pub(crate) config: EffectiveConfig,
     default_config: EffectiveConfig,
     pub(crate) settings: crate::config::Settings,
@@ -370,7 +370,7 @@ impl MissionControlApp {
             ),
             update_restart_launch: config.update_restart && config.initial_prompt.is_none(),
             update_checks: crate::updates::UpdateChecks::default(),
-            update_restart: None,
+            pending_restart: None,
             summarizer: crate::summarizer::SummarizerRuntime::new(
                 config.config.clone(),
                 config.settings.clone(),

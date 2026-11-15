@@ -1,14 +1,15 @@
 use super::{MissionControlApp, state};
 use crate::auth::ProviderCredential;
+use crate::updates::RestartKind;
 
 impl MissionControlApp {
     /// Called after terminal restoration and worker cleanup, while still owning
     /// the writer. Materialize an empty session with a lifecycle diagnostic
     /// so --resume can reopen its exact ID.
-    pub(crate) fn finish_update_handoff(
+    pub(crate) fn finish_restart_handoff(
         &mut self,
     ) -> anyhow::Result<Option<crate::updates::RestartContext>> {
-        if self.update_restart.is_some()
+        if self.pending_restart.is_some()
             && let Some(session) = &self.state.current_session
             && !session.path().try_exists()?
         {
@@ -19,23 +20,32 @@ impl MissionControlApp {
                 serde_json::json!({"lifecycle": "created"}),
             ))?;
         }
-        Ok(self.update_restart.take())
+        Ok(self.pending_restart.take())
     }
 
-    pub(super) fn request_update(
+    pub(super) fn request_restart(
         &mut self,
+        kind: RestartKind,
         argument: Option<&str>,
         ui_state: &mut state::MissionControlState,
     ) -> bool {
+        let command_name = kind.command_name();
         if argument.is_some() {
-            ui_state.status = "usage: /update (no arguments)".into();
+            ui_state.status = format!("usage: {command_name} (no arguments)");
             return false;
         }
-        if self.has_work_blocking_update_restart() {
-            ui_state.status = "Wait for the current work to finish before /update.".into();
+        if self.has_work_blocking_restart() {
+            ui_state.status = format!("Wait for the current work to finish before {command_name}.");
             return false;
         }
-        let mut command = std::process::Command::new("magi-code");
+        let executable = match std::env::current_exe() {
+            Ok(executable) => executable,
+            Err(error) => {
+                ui_state.status = format!("Cannot locate magi-code for restart: {error}");
+                return false;
+            }
+        };
+        let mut command = std::process::Command::new(executable);
         command
             .current_dir(&self.state.cwd)
             .env("MC_HOME", &self.config.paths.root);
@@ -44,7 +54,9 @@ impl MissionControlApp {
         } else {
             command.arg("--no-session");
         }
-        command.arg("--update-restart");
+        if kind == RestartKind::Update {
+            command.arg("--update-restart");
+        }
         if let Some(provider) = &self.config.provider {
             command.arg("--provider").arg(provider);
         }
@@ -67,9 +79,7 @@ impl MissionControlApp {
                     .and_then(|provider| provider.api_key_env_var.as_deref())
             };
             let Some(variable) = variable else {
-                ui_state.status =
-                    "Cannot safely preserve this credential; use --update outside Mission Control."
-                        .into();
+                ui_state.status = "Cannot safely preserve this credential for restart.".into();
                 return false;
             };
             command.env(variable, key);
@@ -78,13 +88,17 @@ impl MissionControlApp {
             .state
             .active_session_id()
             .map(|id| (self.config.paths.sessions.clone(), id.to_owned()));
-        self.update_restart = Some(crate::updates::RestartContext { command, session });
+        self.pending_restart = Some(crate::updates::RestartContext {
+            kind,
+            command,
+            session,
+        });
         true
     }
 
-    /// Every run, pending request, or durable write that an update restart would
-    /// interrupt. Add new workers here so `/update` cannot race their completion.
-    fn has_work_blocking_update_restart(&self) -> bool {
+    /// Every run, pending request, or durable write that a restart would interrupt.
+    /// Add new workers here so `/update` and `/restart` cannot race their completion.
+    fn has_work_blocking_restart(&self) -> bool {
         self.active_run
             || self.worker.is_some()
             || self.side.is_pending()

@@ -68,6 +68,12 @@ cargo install magi-code --version X.Y.Z --locked --force
 
 Updates need Rust/Cargo, a working native build toolchain, network access, and permission to write the installation root. A newer release may require a newer Rust toolchain.
 
+## Restart without updating
+
+Enter `/restart` while Mission Control is idle to quit and reopen the running executable without installing anything. No arguments are accepted. The same session, working directory, provider/model, `MC_HOME`, and explicit theme are preserved; `--prompt` is not replayed. Runs without session persistence keep `--no-session`.
+
+Restart restores the terminal, cleans up workers, and releases session writers before relaunching. Pending work blocks the command. If a writer remains after 15 seconds, restart stops with an error; reopen with `magi-code --resume <SESSION_ID>`. Linux and macOS replace the current process; Windows launches the executable and waits for it to exit.
+
 ## Build or install from source
 
 ```sh

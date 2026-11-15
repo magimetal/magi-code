@@ -223,7 +223,12 @@ impl MissionControlApp {
             ui_state.commit_prompt_submission();
         }
         match command {
-            TuiSubmitCommand::Update(arg) => return self.request_update(arg, ui_state),
+            TuiSubmitCommand::Update(arg) => {
+                return self.request_restart(crate::updates::RestartKind::Update, arg, ui_state);
+            }
+            TuiSubmitCommand::Restart(arg) => {
+                return self.request_restart(crate::updates::RestartKind::Restart, arg, ui_state);
+            }
             TuiSubmitCommand::Summarize { .. } | TuiSubmitCommand::Side(_) => return false,
             TuiSubmitCommand::Fast { command, ultrafast } => {
                 self.handle_fast_mode_command(command, ultrafast, ui_state);

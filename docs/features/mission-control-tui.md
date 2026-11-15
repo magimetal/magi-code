@@ -157,6 +157,8 @@ Submit `!command` with `!` as the first character to run immediately through gua
 
 After the first frame and every four hours, a bounded background check announces newer stable crates.io versions. `/update` requires idle state, leaves the TUI for Cargo's build output, and reopens the exact session only after cleanup and a successful update. It never replays the initial prompt. See [Installation and updates](installation-and-updates.md#update-with-cargo) for platform behavior, supported installations, and recovery.
 
+`/restart` uses the same idle-only cleanup and session handoff without running Cargo. It reopens the current executable, including source builds, and reloads startup settings. See [Restart without updating](installation-and-updates.md#restart-without-updating).
+
 ## Fast mode
 
 `/fast [on|off|status]` and `/ultrafast [on|off|status]` select mutually exclusive global speed modes while idle. A bare command toggles its mode; enabling the other selects it, and either command's `off` restores Standard. Neither switches models. Status and invalid usage work during a run. Writes share the existing worker off the UI loop; memory changes only after disk success. Pending writes block another mutation, new prompt, or compaction and restore input, while status/help/quit stay usable. Accepted writes settle during cleanup. The startup snapshot is authoritative and successful writes update it for later work.
