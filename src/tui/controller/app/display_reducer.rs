@@ -613,32 +613,6 @@ fn apply_scroll_command(
                 )
             }
         }
-        input::ScrollTarget::Skills => {
-            let before = ui_state.scroll_offset(&ui_state.scroll_views.skills_modal);
-            let document_rows = ui_state
-                .modals
-                .skills_modal
-                .as_ref()
-                .map(|modal| {
-                    modal
-                        .rows
-                        .chunk_by(|left, right| left.source == right.source)
-                        .map(|rows| rows.len().saturating_add(3))
-                        .sum::<usize>()
-                        .saturating_sub(1)
-                })
-                .unwrap_or(0);
-            let max_offset = document_rows.saturating_sub(usize::from(command.visible_rows));
-            let next = if command.down {
-                before
-                    .saturating_add(usize::from(command.rows))
-                    .min(max_offset)
-            } else {
-                before.saturating_sub(usize::from(command.rows))
-            };
-            ui_state.set_scroll_offset(&ui_state.scroll_views.skills_modal, next);
-            next != before
-        }
     };
     DisplayApplyResult::changed(changed)
 }
@@ -761,13 +735,6 @@ fn apply_modal_command(
             down,
             visible_rows,
         } => match kind {
-            input::SettingsModalKind::Skills => {
-                if down {
-                    ui_state.skills_modal_down(visible_rows)
-                } else {
-                    ui_state.skills_modal_up(visible_rows)
-                }
-            }
             input::SettingsModalKind::Mcp => {
                 if down {
                     ui_state.mcp_modal_down(visible_rows)
@@ -792,7 +759,6 @@ fn apply_modal_command(
         },
         input::ModalCommand::SetSettingRow { kind, key, enabled } => {
             match kind {
-                input::SettingsModalKind::Skills => ui_state.set_skill_row_enabled(&key, enabled),
                 input::SettingsModalKind::Mcp => ui_state.set_mcp_server_row_enabled(&key, enabled),
                 input::SettingsModalKind::Tools => ui_state.set_tool_row_enabled(&key, enabled),
                 input::SettingsModalKind::Subagents => {
@@ -802,7 +768,6 @@ fn apply_modal_command(
             true
         }
         input::ModalCommand::CloseSettings(kind) => match kind {
-            input::SettingsModalKind::Skills => ui_state.close_skills_modal(),
             input::SettingsModalKind::Mcp => ui_state.close_mcp_modal(),
             input::SettingsModalKind::Tools => ui_state.close_tools_modal(),
             input::SettingsModalKind::Subagents => ui_state.close_subagents_modal(),

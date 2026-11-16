@@ -46,46 +46,6 @@ impl MissionControlApp {
         )
     }
 
-    fn skill_rows_for_scope(
-        &self,
-        scope: SettingsScope,
-    ) -> anyhow::Result<Vec<state::SkillToggleRow>> {
-        let disabled = crate::config::list_names_for_modal_scope(
-            &self.config.paths,
-            scope,
-            SettingsListKind::Skills,
-        )?;
-        let mut skill_roots =
-            crate::skills::SkillRoots::from_paths(&self.config.paths.root, &self.state.cwd);
-        skill_roots.additional_paths = self.settings.skills.additional_paths.clone();
-        let source_roots = std::iter::once(skill_roots.repo_skills)
-            .chain(skill_roots.additional_paths)
-            .chain([skill_roots.mc_skills, skill_roots.legacy_agents_skills])
-            .collect::<Vec<_>>();
-        let mut rows = self
-            .discovered_skills
-            .skills
-            .values()
-            .map(|skill| state::SkillToggleRow {
-                name: skill.name.clone(),
-                source: source_roots
-                    .iter()
-                    .map(std::path::PathBuf::as_path)
-                    .find(|root| skill.path.starts_with(root))
-                    .unwrap_or_else(|| skill.path.parent().unwrap_or(&skill.path))
-                    .display()
-                    .to_string(),
-                enabled: !disabled.contains(&skill.name),
-            })
-            .collect::<Vec<_>>();
-        rows.sort_by(|left, right| {
-            left.source
-                .cmp(&right.source)
-                .then_with(|| left.name.cmp(&right.name))
-        });
-        Ok(rows)
-    }
-
     fn tool_rows_for_scope(
         &self,
         scope: SettingsScope,
@@ -152,33 +112,6 @@ impl MissionControlApp {
             .collect())
     }
 
-    pub(crate) fn toggle_skills_settings_scope(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
-    ) {
-        if self.settings_persistence.is_pending() {
-            ui_state.status = "settings save pending; scope change blocked".into();
-            return;
-        }
-        let scope = ui_state
-            .skills_modal_scope()
-            .unwrap_or(SettingsScope::Global)
-            .toggle();
-        match self.skill_rows_for_scope(scope) {
-            Ok(rows) => {
-                ui_state.set_skills_modal_scope_rows(
-                    scope,
-                    self.scope_label(scope),
-                    rows,
-                    skills_modal_visible_rows(terminal_area),
-                );
-                ui_state.status = self.showing_scope_status("skills", scope);
-            }
-            Err(error) => ui_state.status = format!("failed to switch skill scope: {error}"),
-        }
-    }
-
     pub(crate) fn toggle_tools_settings_scope(
         &mut self,
         ui_state: &mut state::MissionControlState,
@@ -240,32 +173,6 @@ impl MissionControlApp {
             }
             Err(error) => ui_state.status = format!("failed to switch subagent scope: {error}"),
         }
-    }
-
-    pub(crate) fn open_skills_modal(
-        &mut self,
-        ui_state: &mut state::MissionControlState,
-        terminal_area: ratatui::layout::Rect,
-    ) {
-        let scope = ui_state
-            .modals
-            .settings_editor
-            .as_ref()
-            .map_or(SettingsScope::Global, |editor| editor.scope);
-        let rows = match self.skill_rows_for_scope(scope) {
-            Ok(rows) => rows,
-            Err(error) => {
-                ui_state.status = format!("failed to read skill settings: {error}");
-                return;
-            }
-        };
-        ui_state.open_skills_modal_scoped(
-            rows,
-            skills_modal_visible_rows(terminal_area),
-            scope,
-            self.scope_label(scope),
-        );
-        ui_state.status = self.showing_scope_status("skills", scope);
     }
 
     pub(crate) fn open_mcp_modal(
@@ -477,26 +384,6 @@ impl MissionControlApp {
         ui_state: &mut state::MissionControlState,
     ) -> bool {
         self.request_selected_session_preview(ui_state)
-    }
-
-    pub(crate) fn set_skill_enabled(
-        &mut self,
-        name: &str,
-        enabled: bool,
-        ui_state: &mut state::MissionControlState,
-    ) {
-        let scope = ui_state
-            .skills_modal_scope()
-            .unwrap_or(SettingsScope::Global);
-        self.start_settings_persistence(
-            super::settings_persistence::SettingsChange::Toggle {
-                kind: SettingsListKind::Skills,
-                scope,
-                name: name.to_string(),
-                enabled,
-            },
-            ui_state,
-        );
     }
 
     pub(crate) fn set_mcp_server_enabled(

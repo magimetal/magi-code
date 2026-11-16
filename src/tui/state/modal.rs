@@ -22,7 +22,6 @@ pub(crate) use login_logout::LogoutPickerState;
 use picker::clamp_picker_selection;
 use picker::keep_picker_selection_visible;
 use picker::picker_selection_after_move;
-use picker::skill_row_visual_position;
 
 pub(crate) use connect_provider::ConnectProviderState;
 pub(crate) use model_picker::ModelPickerState;
@@ -39,8 +38,6 @@ pub(crate) use theme_picker::ThemeSaveState;
 use crate::{config::SettingsScope, output::ActivityId, tui::single_line_field::SingleLineField};
 pub(crate) use capability_picker::McpModalState;
 pub(crate) use capability_picker::McpServerToggleRow;
-pub(crate) use capability_picker::SkillToggleRow;
-pub(crate) use capability_picker::SkillsModalState;
 pub(crate) use capability_picker::SubagentProfileToggleRow;
 pub(crate) use capability_picker::SubagentsModalState;
 pub(crate) use capability_picker::ToolToggleRow;
@@ -60,7 +57,6 @@ pub(crate) enum ModalKind {
     ActivityDetail,
     SubagentViewer,
     SessionPicker,
-    Skills,
     Mcp,
     Tools,
     Subagents,
@@ -121,7 +117,6 @@ pub(crate) struct ModalState {
     pub(crate) background_jobs: BackgroundJobsModal,
     pub(crate) usage_modal: Option<UsageModalState>,
     pub(crate) rewind_modal: Option<RewindModalState>,
-    pub(crate) skills_modal: Option<SkillsModalState>,
     pub(crate) mcp_modal: Option<McpModalState>,
     pub(crate) tools_modal: Option<ToolsModalState>,
     pub(crate) subagents_modal: Option<SubagentsModalState>,
@@ -148,9 +143,6 @@ impl MissionControlState {
     pub(crate) fn top_modal(&self) -> Option<ModalKind> {
         if self.modals.tools_modal.is_some() {
             return Some(ModalKind::Tools);
-        }
-        if self.modals.skills_modal.is_some() {
-            return Some(ModalKind::Skills);
         }
         if self.modals.settings_editor.is_some() && self.modals.mcp_modal.is_some() {
             return Some(ModalKind::Mcp);

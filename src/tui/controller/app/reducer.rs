@@ -166,7 +166,6 @@ impl MissionControlApp {
                 | input::InputAction::ConfirmTheme
                 | input::InputAction::SettingsEditorKey(_)
                 | input::InputAction::SettingsEditorMouse(..)
-                | input::InputAction::SetSkillEnabled { .. }
                 | input::InputAction::SetMcpServerEnabled { .. }
                 | input::InputAction::SetToolEnabled { .. }
                 | input::InputAction::SetSubagentProfileEnabled { .. }
@@ -262,12 +261,6 @@ impl MissionControlApp {
             }
             input::InputAction::SelectSession(session_id) => {
                 self.start_session_switch_worker(session_id, ui_state);
-            }
-            input::InputAction::SetSkillEnabled { name, enabled } => {
-                self.set_skill_enabled(&name, enabled, ui_state);
-            }
-            input::InputAction::ToggleSkillsSettingsScope => {
-                self.toggle_skills_settings_scope(ui_state, context.last_area);
             }
             input::InputAction::SetMcpServerEnabled {
                 name,

@@ -751,7 +751,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "Enable/Disable Skills",
         Action,
         "Open",
-        "Open /skills to choose which discovered skills are enabled in the current scope."
+        "Choose discovered skills available to agents in the current scope. Changes wait for Save."
     );
     field!(
         0,

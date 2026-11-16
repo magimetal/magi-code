@@ -24,8 +24,6 @@ pub(super) struct ModalKeyViewports {
     pub(super) model_picker: Option<PickerViewport>,
     pub(super) sessions_modal: Option<SessionPickerViewport>,
     pub(super) subagent_viewer: SystemPromptViewport,
-    pub(super) skills_modal: Option<PickerViewport>,
-    pub(super) skills_scope_visible: bool,
     pub(super) mcp_modal: Option<PickerViewport>,
     pub(super) mcp_definition: Option<SystemPromptViewport>,
     pub(super) tools_modal: Option<PickerViewport>,
@@ -81,13 +79,6 @@ pub(super) fn classify_modal_key(
             key,
             state,
             viewports.sessions_modal,
-        )),
-        ModalKind::Skills => Some(classify_settings_modal_key(
-            key,
-            state,
-            super::SettingsModalKind::Skills,
-            viewports.skills_modal,
-            viewports.skills_scope_visible,
         )),
         ModalKind::Mcp => Some(
             if matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) && key.modifiers.is_empty() {
@@ -601,7 +592,6 @@ fn classify_settings_modal_key(
     match (key.code, key.modifiers) {
         (KeyCode::Tab, KeyModifiers::NONE) if scope_visible => {
             super::InputCommand::action(match kind {
-                super::SettingsModalKind::Skills => super::InputAction::ToggleSkillsSettingsScope,
                 super::SettingsModalKind::Mcp => super::InputAction::None,
                 super::SettingsModalKind::Tools => super::InputAction::ToggleToolsSettingsScope,
                 super::SettingsModalKind::Subagents => {
@@ -622,21 +612,6 @@ fn classify_settings_modal_key(
                 return super::InputCommand::None;
             }
             let toggle = match kind {
-                super::SettingsModalKind::Skills => state
-                    .modals
-                    .skills_modal
-                    .as_ref()
-                    .and_then(|modal| modal.rows.get(modal.selected))
-                    .map(|row| (row.name.clone(), !row.enabled))
-                    .map(|(key, enabled)| {
-                        (
-                            super::InputAction::SetSkillEnabled {
-                                name: key.clone(),
-                                enabled,
-                            },
-                            super::ModalCommand::SetSettingRow { kind, key, enabled },
-                        )
-                    }),
                 super::SettingsModalKind::Mcp => state
                     .modals
                     .mcp_modal

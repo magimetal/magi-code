@@ -13,7 +13,7 @@ Enter `/settings`. Choose a task, search with `/`, or select **Browse every sett
 
 Changes remain drafts until saved. Mission Control refreshes affected views after a successful save.
 
-Knowledge → Skill Directories includes **Refresh Skills** to rescan saved directories and **Enable/Disable Skills** to open `/skills` in the current scope. Save directory edits before refreshing. Save or discard drafts before managing skill availability.
+Manage agents and skills → Skills includes **Rescan saved skill directories** and **Enable/Disable Skills**. `/skills` opens the same availability page directly. Availability and directory edits share the settings draft; save directory edits before rescanning.
 
 ## Choose a scope
 

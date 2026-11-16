@@ -254,13 +254,6 @@ pub(crate) fn classify_mouse_input(
             return input::InputCommand::action(input::InputAction::CopyOAuthUrl);
         }
     }
-    if state.top_modal() == Some(state::ModalKind::Skills)
-        && mouse.kind == crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
-        && let Some((name, enabled)) = render::skill_row_at(area, state, mouse.column, mouse.row)
-    {
-        return input::InputCommand::action(input::InputAction::SetSkillEnabled { name, enabled });
-    }
-
     classify_mouse_event(mouse, area, state, scroll_rows)
         .map(input::InputCommand::display)
         .unwrap_or(input::InputCommand::None)
@@ -547,26 +540,6 @@ pub(crate) fn classify_mouse_event(
                         })
                     })
                 })
-            }
-            _ => None,
-        };
-        return Some(command.unwrap_or(input::DisplayCommand::Mouse(input::MouseCommand::Consume)));
-    }
-
-    if top_modal == Some(state::ModalKind::Skills) {
-        let command = match mouse.kind {
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
-                render::skills_modal_list_area(terminal_area)
-                    .filter(|area| point_in_rect(mouse.column, mouse.row, *area))
-                    .map(|area| {
-                        input::DisplayCommand::Scroll(input::ScrollCommand {
-                            target: input::ScrollTarget::Skills,
-                            down: mouse.kind == MouseEventKind::ScrollDown,
-                            rows: scroll_rows,
-                            visible_rows: area.height.max(1),
-                            wrap_width: render::scroll_view_content_width(area).max(1),
-                        })
-                    })
             }
             _ => None,
         };

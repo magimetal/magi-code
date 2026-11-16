@@ -1,5 +1,3 @@
-use super::*;
-
 pub(super) fn clamp_picker_selection(selected: &mut usize, item_count: usize) {
     *selected = (*selected).min(item_count.saturating_sub(1));
 }
@@ -39,27 +37,4 @@ pub(super) fn picker_selection_after_move(
     };
     keep_picker_selection_visible(selected, item_count, visible_rows, &mut offset);
     (selected, offset)
-}
-
-pub(super) fn skill_row_visual_position(
-    rows: &[SkillToggleRow],
-    selected: usize,
-) -> (usize, usize) {
-    let mut visual_row: usize = 0;
-    let mut previous_source: Option<&str> = None;
-    let mut selected_visual_row: usize = 0;
-    for (index, row) in rows.iter().enumerate() {
-        if previous_source != Some(row.source.as_str()) {
-            if previous_source.is_some() {
-                visual_row = visual_row.saturating_add(2);
-            }
-            visual_row = visual_row.saturating_add(1);
-            previous_source = Some(&row.source);
-        }
-        if index == selected {
-            selected_visual_row = visual_row;
-        }
-        visual_row = visual_row.saturating_add(1);
-    }
-    (selected_visual_row, visual_row.saturating_add(1))
 }

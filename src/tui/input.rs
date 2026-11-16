@@ -88,11 +88,6 @@ pub(crate) enum InputAction {
     PreviewTheme(String),
     ConfirmTheme,
     CancelTheme,
-    SetSkillEnabled {
-        name: String,
-        enabled: bool,
-    },
-    ToggleSkillsSettingsScope,
     SetMcpServerEnabled {
         name: String,
         enabled: bool,
@@ -329,7 +324,6 @@ pub(crate) enum ScrollTarget {
     Usage,
     SessionPreview,
     SubagentViewer,
-    Skills,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,7 +337,6 @@ pub(crate) struct ScrollCommand {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SettingsModalKind {
-    Skills,
     Mcp,
     Tools,
     Subagents,

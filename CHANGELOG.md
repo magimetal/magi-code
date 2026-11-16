@@ -12,11 +12,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Add `/restart` to reopen the running executable and exact session without updating. Reuse `/update` cleanup and platform relaunch behavior, require idle state, preserve `--no-session`, and never replay the initial prompt.
 - Add default-on `interface.tui.changes_enabled` under Settings → Change interface and integrations as **Enable diff/changes tab with inline comments for the agent**. Apply on save in Global or Project scope; disabling hides the tab rail, keeps Transcript active, stops review scans, and disables `#diff-changes` expansion and autocomplete without deleting comments.
 
+### Changed
+
+- Open Settings → Skill availability directly from `/skills` instead of a separate immediate-save list. Start in Global scope and use the shared draft, Save/Discard controls, and `Ctrl-G` scope switching.
+
 ### Documentation
 
 - Document new-session model defaults, selection precedence, and session-only controls; refresh generated site pages.
 - Document `/restart`, session preservation, and platform relaunch behavior; refresh generated site pages.
 - Document the Changes toggle, inline agent comments, and live enable/disable behavior; refresh generated site pages.
+- Update `/skills` navigation, save behavior, and scope controls across configuration guides and generated site pages.
 
 ## [0.107.0] - 2026-11-15
 

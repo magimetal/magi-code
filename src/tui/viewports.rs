@@ -87,8 +87,6 @@ pub(crate) fn key_viewports(
             picker.notice.is_some(),
         ))
     });
-    let skills_modal_viewport = picker_viewport(render::skills_modal_list_area(terminal_area));
-    let skills_scope_visible = render::settings_scope_visible(terminal_area);
     let mcp_modal_viewport = picker_viewport(render::mcp_modal_list_area(terminal_area));
     let tools_modal_viewport = picker_viewport(render::tools_modal_list_area(terminal_area));
     let tools_scope_visible = render::settings_scope_visible(terminal_area);
@@ -137,8 +135,6 @@ pub(crate) fn key_viewports(
                 wrap_width: render::scroll_view_content_width(text_area).max(1),
             }
         }),
-        skills_modal: skills_modal_viewport,
-        skills_scope_visible,
         mcp_modal: mcp_modal_viewport,
         mcp_definition: render::mcp_definition_area(terminal_area).map(|area| {
             input::SystemPromptViewport {

@@ -1,13 +1,6 @@
 use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SkillToggleRow {
-    pub(crate) name: String,
-    pub(crate) source: String,
-    pub(crate) enabled: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct McpServerToggleRow {
     pub(crate) name: String,
     pub(crate) kind: &'static str,
@@ -28,21 +21,6 @@ pub(crate) struct SubagentProfileToggleRow {
     pub(crate) id: String,
     pub(crate) description: String,
     pub(crate) enabled: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SkillsModalState {
-    pub(crate) rows: Vec<SkillToggleRow>,
-    pub(crate) selected: usize,
-    pub(crate) settings_scope: SettingsScope,
-    pub(crate) scope_label: String,
-}
-
-impl SkillsModalState {
-    pub(in crate::tui::state) fn clamp(&mut self) {
-        let item_count = self.rows.len();
-        clamp_picker_selection(&mut self.selected, item_count);
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,24 +69,6 @@ impl SubagentsModalState {
 }
 
 impl MissionControlState {
-    pub(crate) fn open_skills_modal_scoped(
-        &mut self,
-        rows: Vec<SkillToggleRow>,
-        _visible: usize,
-        scope: SettingsScope,
-        label: String,
-    ) {
-        let mut m = SkillsModalState {
-            rows,
-            selected: 0,
-            settings_scope: scope,
-            scope_label: label,
-        };
-        m.clamp();
-        self.modals.skills_modal = Some(m);
-        self.set_scroll_offset(&self.scroll_views.skills_modal, 0);
-        self.hide_autocomplete();
-    }
     pub(crate) fn open_subagents_modal_scoped(
         &mut self,
         rows: Vec<SubagentProfileToggleRow>,
@@ -127,77 +87,6 @@ impl MissionControlState {
         self.set_scroll_offset(&self.scroll_views.subagents_modal, 0);
         self.hide_autocomplete();
     }
-    pub(crate) fn skills_modal_scope(&self) -> Option<SettingsScope> {
-        self.modals
-            .skills_modal
-            .as_ref()
-            .map(|modal| modal.settings_scope)
-    }
-    pub(crate) fn set_skills_modal_scope_rows(
-        &mut self,
-        scope: SettingsScope,
-        label: String,
-        rows: Vec<SkillToggleRow>,
-        _visible: usize,
-    ) {
-        if let Some(m) = &mut self.modals.skills_modal {
-            m.settings_scope = scope;
-            m.scope_label = label;
-            m.rows = rows;
-            m.clamp();
-        }
-        self.set_scroll_offset(&self.scroll_views.skills_modal, 0);
-    }
-    pub(crate) fn close_skills_modal(&mut self) -> bool {
-        self.modals.skills_modal.take().is_some()
-    }
-    pub(crate) fn skills_modal_up(&mut self, visible_rows: usize) -> bool {
-        self.move_skill_selection(false, visible_rows)
-    }
-    pub(crate) fn skills_modal_down(&mut self, visible_rows: usize) -> bool {
-        self.move_skill_selection(true, visible_rows)
-    }
-    pub(super) fn move_skill_selection(&mut self, down: bool, visible_rows: usize) -> bool {
-        let before_offset = self.scroll_offset(&self.scroll_views.skills_modal);
-        let (before_selected, selected, offset) = {
-            let Some(modal) = self.modals.skills_modal.as_mut() else {
-                return false;
-            };
-            let before_selected = modal.selected;
-            let last = modal.rows.len().saturating_sub(1);
-            modal.selected = if down {
-                modal.selected.saturating_add(1).min(last)
-            } else {
-                modal.selected.saturating_sub(1)
-            };
-            let (selected_visual_row, document_rows) =
-                skill_row_visual_position(&modal.rows, modal.selected);
-            let visible_rows = visible_rows.max(1);
-            let mut offset = before_offset.min(document_rows.saturating_sub(visible_rows));
-            if modal.selected == 0 {
-                offset = 0;
-            }
-            if selected_visual_row < offset {
-                offset = selected_visual_row;
-            } else if selected_visual_row >= offset.saturating_add(visible_rows) {
-                offset = selected_visual_row
-                    .saturating_add(1)
-                    .saturating_sub(visible_rows);
-            }
-            (before_selected, modal.selected, offset)
-        };
-        self.set_scroll_offset(&self.scroll_views.skills_modal, offset);
-        before_selected != selected
-            || before_offset != self.scroll_offset(&self.scroll_views.skills_modal)
-    }
-    pub(crate) fn set_skill_row_enabled(&mut self, name: &str, enabled: bool) {
-        if let Some(m) = &mut self.modals.skills_modal
-            && let Some(r) = m.rows.iter_mut().find(|r| r.name == name)
-        {
-            r.enabled = enabled;
-        }
-    }
-
     pub(crate) fn open_mcp_modal(&mut self, rows: Vec<McpServerToggleRow>, _visible: usize) {
         let mut m = McpModalState {
             rows,

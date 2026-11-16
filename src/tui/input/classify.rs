@@ -87,7 +87,6 @@ pub(super) fn classify_key_inner_at(
     let connect_provider_viewport = viewports.connect_provider.map(PickerViewport::safe);
     let logout_picker_viewport = viewports.logout_picker.map(PickerViewport::safe);
     let model_picker_viewport = viewports.model_picker.map(PickerViewport::safe);
-    let skills_modal_viewport = viewports.skills_modal.map(PickerViewport::safe);
     let mcp_modal_viewport = viewports.mcp_modal.map(PickerViewport::safe);
     let tools_modal_viewport = viewports.tools_modal.map(PickerViewport::safe);
     let subagents_modal_viewport = viewports.subagents_modal.map(PickerViewport::safe);
@@ -111,8 +110,6 @@ pub(super) fn classify_key_inner_at(
             .subagent_viewer
             .unwrap_or(DEFAULT_SYSTEM_PROMPT_VIEWPORT)
             .safe(),
-        skills_modal: skills_modal_viewport,
-        skills_scope_visible: viewports.skills_scope_visible,
         mcp_modal: mcp_modal_viewport,
         mcp_definition: viewports.mcp_definition,
         tools_modal: tools_modal_viewport,

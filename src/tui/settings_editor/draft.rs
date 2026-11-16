@@ -119,7 +119,7 @@ pub(super) fn draft_fields(settings: &Settings) -> Vec<SettingsField> {
                 field.kind = FieldType::Probability
             }
             "knowledge.skills.manage" => {
-                field.help = "Choose discovered skills available to agents. Changes wait for Save; standalone /skills still saves immediately."
+                field.help = "Choose discovered skills available to agents. Changes wait for Save."
             }
             _ => {}
         }

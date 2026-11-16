@@ -509,21 +509,15 @@ fn seed_closed_modal_state() -> MissionControlState {
     seed_render_heavy_transcript_state(8)
 }
 
-fn open_synthetic_skills_modal(state: &mut MissionControlState) {
-    state.open_skills_modal(
+fn open_synthetic_skills_settings(state: &mut MissionControlState) {
+    let mut settings = crate::config::Settings::default();
+    settings.skills.disabled = vec!["disabled-render-skill".into()];
+    state.open_skills_settings(
+        settings,
         vec![
-            crate::tui::state::SkillToggleRow {
-                name: "synthetic-render-skill".to_string(),
-                source: "test".to_string(),
-                enabled: true,
-            },
-            crate::tui::state::SkillToggleRow {
-                name: "disabled-render-skill".to_string(),
-                source: "test".to_string(),
-                enabled: false,
-            },
+            "synthetic-render-skill".into(),
+            "disabled-render-skill".into(),
         ],
-        8,
     );
 }
 
@@ -782,7 +776,7 @@ fn render_scenario_modal() -> RenderScenarioSummary {
         seed_closed_modal_state(),
         |state, frame, _| {
             if frame == 1 {
-                open_synthetic_skills_modal(state);
+                open_synthetic_skills_settings(state);
             }
         },
     )

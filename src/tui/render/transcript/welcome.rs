@@ -27,7 +27,7 @@ const SHORTCUTS: [(&str, &str); 16] = [
     ("[Alt-2]", "Show/hide Session Files"),
     ("[Alt-3]", "Show/hide AI Summary"),
     ("[Alt-4]", "Show/hide Background Jobs"),
-    ("/skills", "Manage global / project skills"),
+    ("/skills", "Open skill availability settings"),
     ("/settings", "Edit settings / model availability"),
     ("/side", "Open side-chat agent"),
     (

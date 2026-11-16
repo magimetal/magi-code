@@ -84,7 +84,8 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
 | `/sessions` | Open the Mission Control session list and preview. |
 | `/background-jobs` | Open and focus the Background Jobs header panel (`Alt-4`) listing running background jobs in the primary conversation, including Code Mode. Up/Down selects, `k` stops the process group, Esc closes when unpinned. Available during active prompts. |
-| `/skills`, `/subagents` | Enable/disable discovered items in Mission Control. Tool availability lives in Settings → Control tools and access. |
+| `/skills` | Open skill availability in Settings; changes wait for Save. |
+| `/subagents` | Enable/disable discovered subagent profiles immediately. |
 | `/mcp` | Toggle configured MCP servers; changes apply on the next launch, not `/new`. |
 | `/system-prompt` | Inspect the computed system prompt as read-only source cards, each with its token estimate. |
 | `/theme` | Change appearance; see [Runtime theming](runtime-theming.md). |
@@ -124,7 +125,7 @@ For retention, export contents, compaction, and permission repair, see [Sessions
 
 `/settings` opens a task-first hub with Search and Browse every setting. `Ctrl-G` changes Global/Project scope, `Ctrl-S` saves accepted preferences as one batch, and `Tab` selects Review/Save/Discard. Availability edits inside Settings share the draft. Dirty close/scope changes offer Save/Discard/Stay. See [Edit settings](configuration.md#edit-settings-in-mission-control) for controls and application timing.
 
-Standalone `/skills` and `/subagents` keep immediate-save checkbox lists. `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search). `Enter` writes only that scope; `Esc` closes. Inside Settings → Manage agents and skills, availability instead waits for Save. Project disabled lists replace Global lists, including explicit empty lists. Tool availability lives in Settings → Control tools and access.
+`/skills` opens the skill availability page in Settings, starting in Global scope. `Ctrl-G` changes scope; toggles remain drafts until Save, with the same Save/Discard controls as `/settings`. Standalone `/subagents` keeps its immediate-save checkbox list: `Tab` selects Global (`$MC_HOME/settings.json`, default `~/.magi-code/settings.json`) or Project (exact cwd `.magi-code/settings.json`, no parent search), `Enter` writes only that scope, and `Esc` closes. Project disabled lists replace Global lists, including explicit empty lists. Tool availability lives in Settings → Control tools and access.
 
 Model availability lives in Settings → Choose models → Available models. Models default disabled; enable desired models for model pickers. Up/Down and Enter or clicking a model toggles its draft checkbox. Enter or clicking a provider toggles its group; Left folds and Right unfolds. Fold state stays display-only. **Refresh catalog** preserves drafts. Ctrl-S saves canonical `provider/model` IDs in `providers.catalog.enabled` and updates `/model`. Missing enabled IDs remain visible. Project lists replace Global lists, including explicit empty lists. Disabling the active model never switches it; CLI `--model` remains an explicit override.
 

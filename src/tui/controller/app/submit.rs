@@ -298,7 +298,11 @@ impl MissionControlApp {
                 return false;
             }
             TuiSubmitCommand::Skills => {
-                self.open_skills_modal(ui_state, terminal_area);
+                if self.load_settings_editor(crate::config::SettingsScope::Global, ui_state)
+                    && let Some(editor) = &mut ui_state.modals.settings_editor
+                {
+                    editor.open_skill_availability();
+                }
                 return false;
             }
             TuiSubmitCommand::Sessions(Some(_)) => {

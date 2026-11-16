@@ -80,12 +80,6 @@ pub(super) fn draw_top_modal(frame: &mut Frame<'_>, area: Rect, state: &MissionC
         }
         Some(ModalKind::SubagentViewer) => draw_subagent_viewer_modal(frame, area, state),
         Some(ModalKind::SessionPicker) => draw_sessions_modal(frame, area, state),
-        Some(ModalKind::Skills) => {
-            if let Some(editor) = &state.modals.settings_editor {
-                crate::tui::settings_editor::draw(frame, area, editor, state.theme);
-            }
-            draw_skills_modal(frame, area, state);
-        }
         Some(ModalKind::Mcp) => draw_mcp_modal(frame, area, state),
         Some(ModalKind::Tools) => {
             if let Some(editor) = &state.modals.settings_editor {
@@ -153,8 +147,7 @@ pub(crate) fn top_modal_close_control_area(
             }
             modal_rect(area, PICKER_MODAL)?
         }
-        ModalKind::Skills
-        | ModalKind::Mcp
+        ModalKind::Mcp
         | ModalKind::Tools
         | ModalKind::Subagents
         | ModalKind::LogoutPicker
@@ -170,7 +163,6 @@ pub(super) mod mcp;
 pub(super) mod model;
 pub(super) mod rewind;
 pub(super) mod sessions;
-pub(super) mod skills;
 pub(super) mod subagent_viewer;
 pub(super) mod subagents;
 pub(super) mod system_prompt;
@@ -195,8 +187,6 @@ pub(super) use sessions::draw_sessions_modal;
 pub(crate) use sessions::{
     sessions_modal_areas, sessions_modal_list_area, sessions_modal_preview_area,
 };
-pub(super) use skills::draw_skills_modal;
-pub(crate) use skills::{skill_row_at, skills_modal_list_area};
 pub(super) use subagent_viewer::draw_subagent_viewer_modal;
 pub(crate) use subagent_viewer::{
     subagent_viewer_prompt_area, subagent_viewer_tab_at, subagent_viewer_timeline_area,

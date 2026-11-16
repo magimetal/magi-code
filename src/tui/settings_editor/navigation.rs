@@ -181,6 +181,10 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
 }
 
 impl SettingsEditor {
+    pub(crate) fn open_skill_availability(&mut self) {
+        self.open_page(Page::Availability(Availability::Skills));
+    }
+
     pub(super) fn open_page(&mut self, page: Page) {
         if self.history.len() < 8 {
             self.history.push((self.page.clone(), self.selected));

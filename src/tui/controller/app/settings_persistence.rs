@@ -117,9 +117,6 @@ impl SettingsChange {
             } => {
                 let value = if saved { *enabled } else { !enabled };
                 match kind {
-                    SettingsListKind::Skills if ui.skills_modal_scope() == Some(*scope) => {
-                        ui.set_skill_row_enabled(name, value)
-                    }
                     SettingsListKind::Tools
                         if ui.tools_modal_scope() == Some(*scope)
                             && ui
@@ -246,13 +243,13 @@ impl MissionControlApp {
         &mut self,
         scope: SettingsScope,
         ui: &mut state::MissionControlState,
-    ) {
+    ) -> bool {
         if self.settings_persistence.is_pending()
             || self.pending_model_selection.is_some()
             || self.model_catalog_loading
         {
             ui.status = "Wait for the current settings operation to finish.".into();
-            return;
+            return false;
         }
         ui.hide_autocomplete();
         let editor = ui
@@ -271,6 +268,7 @@ impl MissionControlApp {
             editor.catalog_loading =
                 self.settings_persistence.catalog.is_some() || self.model_catalog_loading;
         }
+        true
     }
 
     fn update_settings_editor_pending(&self, ui: &mut state::MissionControlState) {
@@ -301,7 +299,9 @@ impl MissionControlApp {
         match request {
             EditorRequest::None => {}
             EditorRequest::Close => ui.modals.settings_editor = None,
-            EditorRequest::Load(scope) => self.load_settings_editor(scope, ui),
+            EditorRequest::Load(scope) => {
+                self.load_settings_editor(scope, ui);
+            }
             EditorRequest::RefreshCatalog => self.refresh_settings_catalog(ui),
             EditorRequest::RefreshSkills => self.refresh_settings_skills(ui),
             EditorRequest::OpenMcp => {

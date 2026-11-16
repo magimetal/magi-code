@@ -1,5 +1,4 @@
 use super::*;
-use crate::config::SettingsScope;
 use ratatui::text::Line;
 
 impl MissionControlState {
@@ -40,7 +39,22 @@ impl MissionControlState {
         self.cached_visible_nodes().clone()
     }
 
-    pub(crate) fn open_skills_modal(&mut self, rows: Vec<SkillToggleRow>, visible: usize) {
-        self.open_skills_modal_scoped(rows, visible, SettingsScope::Global, "Global".to_string());
+    pub(crate) fn open_skills_settings(
+        &mut self,
+        settings: crate::config::Settings,
+        skills: Vec<String>,
+    ) {
+        let mut editor = crate::tui::settings_editor::SettingsEditor::loading(
+            crate::config::SettingsScope::Global,
+        );
+        editor.loaded(&crate::config::SettingsEditorSnapshot {
+            settings,
+            inherited: crate::config::Settings::default(),
+            explicit: Default::default(),
+            destination: "synthetic/settings.json".into(),
+        });
+        editor.set_availability_names(Vec::new(), skills, Vec::new());
+        editor.open_skill_availability();
+        self.modals.settings_editor = Some(editor);
     }
 }

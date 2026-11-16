@@ -256,7 +256,6 @@ impl MissionControlState {
         self.activity_follow_tail = false;
         self.modals.system_prompt_modal = None;
         self.modals.background_jobs = Default::default();
-        self.modals.skills_modal = None;
         self.modals.session_picker = None;
         self.modals.subagent_viewer = None;
         self.modals.activity_detail = None;
