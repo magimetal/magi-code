@@ -91,6 +91,7 @@ impl MissionControlApp {
                 initial_prompt_cursor,
             ),
             changes_disabled: !self.settings.tui.changes_enabled,
+            prompt_visibility: self.settings.tui.prompt_visibility.clone(),
             focus_pane: state::TuiFocusPane::Prompt,
             startup_prompt_queued: self.pending_initial_prompt.is_some(),
             status: self.startup_initial_status(),

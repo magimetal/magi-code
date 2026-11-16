@@ -13,6 +13,7 @@ mod tools;
 mod validation;
 mod wire;
 
+pub(crate) use agent::PromptVisibilitySettings;
 pub(crate) use agent::SideAgentSettings;
 pub(crate) use agent::{AutoCompactionLimit, DEFAULT_TUI_SUBAGENT_CARD_ROWS};
 pub(crate) use agent::{AutoCompactionSettings, CompactionSettings, HerdrSettings};

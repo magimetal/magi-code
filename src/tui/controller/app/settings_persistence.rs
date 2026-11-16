@@ -695,8 +695,10 @@ impl MissionControlApp {
         ui.refresh_compaction_settings(&self.settings);
         if let Some(modal) = &mut ui.conversation_modal {
             modal.state.refresh_compaction_settings(&self.settings);
+            modal.state.prompt_visibility = self.settings.tui.prompt_visibility.clone();
         }
         ui.changes_disabled = !self.settings.tui.changes_enabled;
+        ui.prompt_visibility = self.settings.tui.prompt_visibility.clone();
         self.steering
             .set_changes_enabled(self.settings.tui.changes_enabled);
         self.side

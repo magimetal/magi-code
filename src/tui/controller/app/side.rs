@@ -223,6 +223,7 @@ impl MissionControlApp {
         let mut side_ui = state::MissionControlState {
             theme: ui.theme,
             color_enabled: ui.color_enabled,
+            prompt_visibility: ui.prompt_visibility.clone(),
             thinking_level: ui.thinking_level,
             status: "Creating side session…".into(),
             ..Default::default()

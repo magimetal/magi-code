@@ -24,14 +24,16 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let theme = state.theme;
     let is_bash_mode = state.prompt_starts_with_bang();
     let mut controls = prompt_metadata_title_with_theme(state, theme);
-    let agent = prompt_agent_title(state, theme);
-    if !controls.spans.is_empty() {
-        controls.spans.pop();
-        controls
-            .spans
-            .push(Span::styled(" •", theme.muted(state.is_prompt_focused())));
+    if state.prompt_visibility.agent {
+        let agent = prompt_agent_title(state, theme);
+        if !controls.spans.is_empty() {
+            controls.spans.pop();
+            controls
+                .spans
+                .push(Span::styled(" •", theme.muted(state.is_prompt_focused())));
+        }
+        controls.spans.extend(agent.spans);
     }
-    controls.spans.extend(agent.spans);
     let available = usize::from(area.width.saturating_sub(2));
     let minimum_status_width = if state.running_prompt_cancelable()
         || !state.status.is_empty()
@@ -272,29 +274,31 @@ fn prompt_metadata_title_with_theme(
     let muted = theme.muted(state.is_prompt_focused());
     let provider = state.provider.trim();
     let model = state.model.trim();
-    let model_metadata = (!provider.is_empty() || !model.is_empty()).then(|| {
-        if !provider.is_empty() && !model.is_empty() {
-            format!("{provider}/{model}")
-        } else {
-            format!("{provider}{model}")
-        }
-    });
+    let visibility = &state.prompt_visibility;
+    let model_metadata =
+        (visibility.model && (!provider.is_empty() || !model.is_empty())).then(|| {
+            if !provider.is_empty() && !model.is_empty() {
+                format!("{provider}/{model}")
+            } else {
+                format!("{provider}{model}")
+            }
+        });
     let show_login = !state.provider_ready;
 
-    if !show_login
-        && model_metadata.is_none()
-        && state.codex_quota_label.is_none()
-        && state.claude_quota_label.is_none()
-    {
-        return Line::default();
+    let mut spans = Vec::new();
+    for (visible, label) in [
+        (visibility.claude_subscription, &state.claude_quota_label),
+        (visibility.codex_subscription, &state.codex_quota_label),
+    ] {
+        if visible && let Some(label) = label {
+            if !spans.is_empty() {
+                spans.push(Span::styled(" • ", muted));
+            }
+            spans.push(Span::styled(label.clone(), muted));
+        }
     }
-
-    let mut spans = vec![Span::styled(" ", muted)];
-    if let Some(label) = &state.claude_quota_label {
-        spans.push(Span::styled(format!("{label} • "), muted));
-    }
-    if let Some(label) = &state.codex_quota_label {
-        spans.push(Span::styled(format!("{label} • "), muted));
+    if !spans.is_empty() && (show_login || model_metadata.is_some()) {
+        spans.push(Span::styled(" • ", muted));
     }
     if show_login {
         spans.push(Span::styled("Use /login to add a provider", muted));
@@ -326,7 +330,10 @@ fn prompt_metadata_title_with_theme(
             muted,
         ));
     }
-    spans.push(Span::styled(" ", muted));
+    if !spans.is_empty() {
+        spans.insert(0, Span::styled(" ", muted));
+        spans.push(Span::styled(" ", muted));
+    }
     Line::from(spans)
 }
 

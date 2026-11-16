@@ -7,6 +7,7 @@ mod settings_storage;
 
 use crate::thinking::ThinkingLevel;
 pub(crate) use settings::DEFAULT_TUI_SUBAGENT_CARD_ROWS;
+pub(crate) use settings::PromptVisibilitySettings;
 pub(crate) use settings::{HeaderPanel, PanelLayoutSettings, set_panel_layout};
 use std::{collections::BTreeMap, env, fmt, io::IsTerminal};
 

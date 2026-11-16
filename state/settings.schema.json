@@ -973,6 +973,21 @@
         "panel_layout": {
           "$ref": "#/$defs/PanelLayoutSettings"
         },
+        "prompt_visibility": {
+          "$ref": "#/$defs/PromptVisibilitySettings",
+          "default": {
+            "agent": true,
+            "claude_subscription": true,
+            "codex_subscription": true,
+            "compact_notification": true,
+            "current_context": true,
+            "model": true,
+            "session_time": true,
+            "token_cache": true,
+            "tokens_in": true,
+            "tokens_out": true
+          }
+        },
         "subagent_card_rows": {
           "type": [
             "integer",
@@ -1300,6 +1315,51 @@
           "items": {
             "type": "string"
           }
+        }
+      }
+    },
+    "PromptVisibilitySettings": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "boolean",
+          "default": true
+        },
+        "claude_subscription": {
+          "type": "boolean",
+          "default": true
+        },
+        "codex_subscription": {
+          "type": "boolean",
+          "default": true
+        },
+        "compact_notification": {
+          "type": "boolean",
+          "default": true
+        },
+        "current_context": {
+          "type": "boolean",
+          "default": true
+        },
+        "model": {
+          "type": "boolean",
+          "default": true
+        },
+        "session_time": {
+          "type": "boolean",
+          "default": true
+        },
+        "token_cache": {
+          "type": "boolean",
+          "default": true
+        },
+        "tokens_in": {
+          "type": "boolean",
+          "default": true
+        },
+        "tokens_out": {
+          "type": "boolean",
+          "default": true
         }
       }
     },

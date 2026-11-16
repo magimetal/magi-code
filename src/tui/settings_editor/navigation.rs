@@ -19,7 +19,7 @@ pub(super) const TASKS: &[(&str, &str)] = &[
     ),
     (
         "Change interface and integrations",
-        "Diff/changes with inline agent comments, display, file completion, and Herdr",
+        "Prompt customization, display, and file completion\nDiff/changes with inline agent comments, and Herdr",
     ),
     (
         "Beta features",
@@ -128,6 +128,9 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
     }
     if path == "interface.tui.changes_enabled" {
         return (4, TASKS[4].0);
+    }
+    if path.starts_with("interface.tui.prompt_visibility.") {
+        return (4, "Prompt visibility");
     }
     if path.starts_with("interface.") || path.starts_with("automation.") {
         return (

@@ -713,6 +713,86 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         5,
+        "interface.tui.prompt_visibility.claude_subscription",
+        "Claude subscription",
+        Boolean,
+        s.tui.prompt_visibility.claude_subscription,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.codex_subscription",
+        "Codex subscription",
+        Boolean,
+        s.tui.prompt_visibility.codex_subscription,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.model",
+        "Currently set model",
+        Boolean,
+        s.tui.prompt_visibility.model,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.agent",
+        "Currently set agent",
+        Boolean,
+        s.tui.prompt_visibility.agent,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.session_time",
+        "Session time",
+        Boolean,
+        s.tui.prompt_visibility.session_time,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.tokens_in",
+        "Tokens in",
+        Boolean,
+        s.tui.prompt_visibility.tokens_in,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.tokens_out",
+        "Tokens out",
+        Boolean,
+        s.tui.prompt_visibility.tokens_out,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.token_cache",
+        "Token cache",
+        Boolean,
+        s.tui.prompt_visibility.token_cache,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.current_context",
+        "Current Ctx",
+        Boolean,
+        s.tui.prompt_visibility.current_context,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
+        "interface.tui.prompt_visibility.compact_notification",
+        "Compact at notification",
+        Boolean,
+        s.tui.prompt_visibility.compact_notification,
+        "Show this item on the prompt border. Display only; applies on save."
+    );
+    field!(
+        5,
         "interface.tui.subagent_card_rows",
         "Subagent card rows",
         Number,

@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.109.0] - 2026-11-16
+
+### Added
+
+- Add **Prompt visibility** under Settings → Change interface and integrations with ten default-on controls for Claude subscription, Codex subscription, model and reasoning controls, agent, session time, tokens in, tokens out, token cache, Current Ctx, and Compact at notification. Save applies to primary and side prompts in Global or Project scope; hiding details leaves shortcuts, usage tracking, subscriptions, and automatic compaction active.
+
+### Documentation
+
+- Document prompt visibility settings, scoped Save/Discard and reset behavior, and display-only effects; refresh generated site pages.
+
 ## [0.108.0] - 2026-11-16
 
 ### Added

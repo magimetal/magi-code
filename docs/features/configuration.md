@@ -24,7 +24,7 @@ Run `/settings` to open a task-first hub in **Global** scope. **Project** shows 
 | Manage agents and skills | Side agent, subagent profiles/execution, skill availability and directories. |
 | Control tools and access | Direct tools, Code Mode, images, and MCP approvals. |
 | Manage sessions and context | Compaction, context limits, Summary agent, and session titles. |
-| Change interface and integrations | Subagent cards, file suggestions, and Herdr. |
+| Change interface and integrations | Prompt visibility, diff/changes, subagent cards, file suggestions, and Herdr. |
 | Beta features | Beta opt-in, Jev checks and assistance, and background session summaries (PSM). |
 
 Preferences—including model, tool, Code Mode tool, skill, and profile availability—remain drafts until **Save**. **Review** lists old/new values and the destination file. **Discard** restores saved preferences. Closing or changing scope with unsaved edits offers **Save**, **Discard**, or **Stay**. Operations and security approvals are separate from this draft.
@@ -46,6 +46,8 @@ Preferences—including model, tool, Code Mode tool, skill, and profile availabi
 Saving preserves unknown JSON fields and writes only changed paths under the existing settings locks. Validation rejection keeps the draft editable and writes nothing. An uncertain storage failure blocks retries until restart. A durable save followed by reload failure remains reported as saved, with a restart warning.
 
 Saving updates future actions and affected Mission Control views. Active work keeps its captured settings. Restart to apply all changes, particularly Jev initialization, Herdr, side-agent defaults, PSM, and MCP approvals. Credentials and arbitrary JSON are not editable here: use `/login`, `/theme`, or the settings file for unlisted fields.
+
+**Prompt visibility** under **Change interface and integrations** controls Claude subscription, Codex subscription, currently set model (including reasoning controls), currently set agent, session time, tokens in, tokens out, token cache, Current Ctx (percentage, bar, and capacity), and Compact at notification. All ten default on. Toggle with Enter/Space, then Save to apply to primary and side prompts. Global and Project scopes, Save/Discard, and reset work as usual. Values live under `interface.tui.prompt_visibility`: `claude_subscription`, `codex_subscription`, `model`, `agent`, `session_time`, `tokens_in`, `tokens_out`, `token_cache`, `current_context`, and `compact_notification`. Hiding items changes display only; shortcuts, usage tracking, subscriptions, and automatic compaction remain active.
 
 **Additional skill directories** edits one absolute directory per row. Enter edits/adds, Delete removes, and Ctrl-S accepts the list into the preference draft; save again to persist it. Esc cancels the list. **Rescan saved skill directories** runs separately in the background and requires directory edits to be saved or discarded first. Catalog refresh and skill rescan preserve other drafts. Jev cache deletion requires confirmation and cannot be undone by Discard.
 

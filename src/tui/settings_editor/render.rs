@@ -167,7 +167,7 @@ fn field_line(
     ])
 }
 
-fn row_height(editor: &SettingsEditor, height: u16) -> usize {
+fn row_height(editor: &SettingsEditor, height: u16, index: usize) -> usize {
     if editor.model_picker.is_some()
         || editor.choice_picker.is_some()
         || editor.multi_choice_picker.is_some()
@@ -176,7 +176,7 @@ fn row_height(editor: &SettingsEditor, height: u16) -> usize {
     {
         1
     } else if editor.page == Page::Home && height >= 21 {
-        3
+        2 + TASKS.get(index).map_or(1, |(_, help)| help.lines().count())
     } else {
         2
     }
@@ -196,14 +196,32 @@ fn selected_row(editor: &SettingsEditor) -> usize {
     }
 }
 
-fn offset(editor: &SettingsEditor, height: u16, count: usize) -> usize {
-    let visible = usize::from(height)
-        .checked_div(row_height(editor, height))
-        .unwrap_or(0)
-        .max(1);
-    selected_row(editor)
-        .saturating_sub(visible.saturating_sub(1))
-        .min(count.saturating_sub(visible))
+fn visible_rows(editor: &SettingsEditor, height: u16, count: usize) -> std::ops::Range<usize> {
+    if count == 0 {
+        return 0..0;
+    }
+    let selected = selected_row(editor).min(count - 1);
+    if editor.page != Page::Home || height < 21 {
+        let visible = (usize::from(height) / row_height(editor, height, 0)).max(1);
+        let start = selected
+            .saturating_sub(visible - 1)
+            .min(count.saturating_sub(visible));
+        return start..(start + visible).min(count);
+    }
+    let mut start = 0;
+    let mut end = selected + 1;
+    let mut used: usize = (start..end)
+        .map(|index| row_height(editor, height, index))
+        .sum();
+    while used > usize::from(height) && start < selected {
+        used -= row_height(editor, height, start);
+        start += 1;
+    }
+    while end < count && used + row_height(editor, height, end) <= usize::from(height) {
+        used += row_height(editor, height, end);
+        end += 1;
+    }
+    start..end
 }
 
 fn items(
@@ -260,14 +278,17 @@ fn items(
             .iter()
             .map(|(title, help)| {
                 let mut lines = vec![Line::styled(*title, theme.title(true))];
-                if row_height(editor, height) == 3 {
-                    lines.push(Line::styled(*help, theme.muted(false)));
+                if height >= 21 {
+                    lines.extend(
+                        help.lines()
+                            .map(|line| Line::styled(line, theme.muted(false))),
+                    );
                 }
                 ListItem::new(lines)
             })
             .chain(std::iter::once({
                 let mut lines = vec![Line::styled("Browse every setting  >", theme.title(true))];
-                if row_height(editor, height) == 3 {
+                if height >= 21 {
                     lines.push(Line::styled("All controls in one list", theme.muted(false)));
                 }
                 ListItem::new(lines)
@@ -591,26 +612,19 @@ pub(crate) fn draw(
             theme,
         );
         let count = items.len();
-        let offset = offset(editor, geometry.body.height, count);
+        let rows = visible_rows(editor, geometry.body.height, count);
+        let offset = rows.start;
+        let visible = rows.len();
         let selected = selected_row(editor);
-        let visible = usize::from(geometry.body.height)
-            .checked_div(row_height(editor, geometry.body.height))
-            .unwrap_or(0)
-            .max(1);
         let focused =
             !editor.search_editing && editor.action_focus.is_none() && editor.editing.is_none();
-        let spacing = row_height(editor, geometry.body.height);
+        let mut row_y = 0;
         let area = Rect {
             width: geometry.body.width.saturating_sub(1),
             ..geometry.body
         };
-        for (row, (index, item)) in items
-            .into_iter()
-            .enumerate()
-            .skip(offset)
-            .take(visible)
-            .enumerate()
-        {
+        for (index, item) in items.into_iter().enumerate().skip(offset).take(visible) {
+            let spacing = row_height(editor, geometry.body.height, index);
             let list = List::new([item])
                 .style(theme.app())
                 .highlight_symbol("› ")
@@ -618,14 +632,15 @@ pub(crate) fn draw(
                 .highlight_style(theme.label(true, true).add_modifier(Modifier::BOLD));
             let row_area = Rect::new(
                 area.x,
-                area.y.saturating_add((row * spacing) as u16),
+                area.y.saturating_add(row_y as u16),
                 area.width,
                 (spacing.saturating_sub(1).max(1) as u16)
-                    .min(area.height.saturating_sub((row * spacing) as u16)),
+                    .min(area.height.saturating_sub(row_y as u16)),
             );
             let mut selection =
                 ListState::default().with_selected((focused && selected == index).then_some(0));
             frame.render_stateful_widget(list, row_area, &mut selection);
+            row_y += spacing;
         }
         if count > visible {
             render_scrollbar_with_theme(frame, geometry.body, count, offset, visible, theme);
@@ -853,11 +868,14 @@ pub(super) fn mouse(
         } else {
             editor.control_count()
         };
-        let selected = offset(editor, geometry.body.height, count)
-            + usize::from(mouse.row - geometry.body.y) / row_height(editor, geometry.body.height);
-        if selected >= count {
+        let mut row_y = 0;
+        let selected = visible_rows(editor, geometry.body.height, count).find(|&index| {
+            row_y += row_height(editor, geometry.body.height, index);
+            usize::from(mouse.row - geometry.body.y) < row_y
+        });
+        let Some(selected) = selected else {
             return EditorRequest::None;
-        }
+        };
         editor.action_focus = None;
         if let Some(picker) = &mut editor.model_picker {
             picker.selected = selected;

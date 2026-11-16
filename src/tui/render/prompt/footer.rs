@@ -43,60 +43,92 @@ pub(super) fn draw_prompt_footer(frame: &mut Frame<'_>, area: Rect, state: &Miss
 }
 
 fn footer_text(state: &MissionControlState, show_bar: bool) -> Line<'static> {
-    let auto = &state.compaction_settings.auto;
-    let policy = state
-        .context_usage
-        .and_then(|usage| crate::agent::runner::auto_compaction_policy(auto, usage.max_tokens));
-    let auto_label = auto_compaction_label(auto, state.context_usage.map(|usage| usage.max_tokens));
-    let usage = state.context_usage;
-    let context = usage.map_or_else(
-        || "—%".to_string(),
-        |usage| context_usage_label(usage.current_tokens, usage.max_tokens),
-    );
+    let visibility = &state.prompt_visibility;
     let muted = state.theme.muted(state.is_prompt_focused());
-    let session = usage_metric_spans(
+    let mut groups = Vec::new();
+    if visibility.session_time {
+        let elapsed = state
+            .session_active_time
+            .elapsed(std::time::Instant::now())
+            .as_secs();
+        groups.push(vec![Span::styled(
+            format!("Session: {}m{:02}s", elapsed / 60, elapsed % 60),
+            muted,
+        )]);
+    }
+    let mut session = Vec::new();
+    for (visible, field) in [
+        visibility.tokens_in,
+        visibility.tokens_out,
+        visibility.token_cache,
+    ]
+    .into_iter()
+    .zip(usage_metric_spans(
         state.session_usage_totals(),
         state.session_cache_percent(),
         muted,
         state.theme,
-    );
-    let elapsed = state
-        .session_active_time
-        .elapsed(std::time::Instant::now())
-        .as_secs();
-    let mut spans = vec![Span::styled(
-        format!(" Session: {}m{:02}s • ", elapsed / 60, elapsed % 60),
-        muted,
-    )];
-    for (index, field) in session.into_iter().enumerate() {
-        if index > 0 {
-            spans.push(Span::styled(USAGE_SEPARATOR, muted));
+    )) {
+        if visible {
+            if !session.is_empty() {
+                session.push(Span::styled(USAGE_SEPARATOR, muted));
+            }
+            session.push(field);
         }
-        spans.push(field);
     }
-    spans.push(Span::styled(" • Current Ctx: ", muted));
-    spans.push(Span::styled(context, muted.fg(state.theme.text_status())));
-    spans.push(Span::styled(" ", muted));
-    if show_bar {
-        let bar = context_bar(
-            usage.map_or(0, |usage| usage.current_tokens),
-            usage.map_or(0, |usage| usage.max_tokens),
-            policy.as_ref().map(|(tokens, _)| *tokens),
+    if !session.is_empty() {
+        groups.push(session);
+    }
+    let usage = state.context_usage;
+    let auto = &state.compaction_settings.auto;
+    if visibility.current_context {
+        let context = usage.map_or_else(
+            || "—%".to_string(),
+            |usage| context_usage_label(usage.current_tokens, usage.max_tokens),
         );
-        spans.push(Span::styled(bar, muted.fg(state.theme.text_accent())));
+        let mut context_spans = vec![
+            Span::styled("Current Ctx: ", muted),
+            Span::styled(context, muted.fg(state.theme.text_status())),
+            Span::styled(" ", muted),
+        ];
+        if show_bar {
+            let policy = usage
+                .filter(|_| visibility.compact_notification)
+                .and_then(|usage| {
+                    crate::agent::runner::auto_compaction_policy(auto, usage.max_tokens)
+                });
+            let bar = context_bar(
+                usage.map_or(0, |usage| usage.current_tokens),
+                usage.map_or(0, |usage| usage.max_tokens),
+                policy.as_ref().map(|(tokens, _)| *tokens),
+            );
+            context_spans.push(Span::styled(bar, muted.fg(state.theme.text_accent())));
+            context_spans.push(Span::styled(" ", muted));
+        }
+        let total = usage.map_or_else(
+            || "—".to_string(),
+            |usage| compact_tokens(usage.max_tokens as u64),
+        );
+        context_spans.push(Span::styled(total, muted.fg(state.theme.text_status())));
+        groups.push(context_spans);
+    }
+    if visibility.compact_notification {
+        groups.push(vec![Span::styled(
+            auto_compaction_label(auto, usage.map(|usage| usage.max_tokens)),
+            muted.fg(state.theme.text_command()),
+        )]);
+    }
+    let mut spans = Vec::new();
+    for group in groups {
+        spans.push(Span::styled(
+            if spans.is_empty() { " " } else { " • " },
+            muted,
+        ));
+        spans.extend(group);
+    }
+    if !spans.is_empty() {
         spans.push(Span::styled(" ", muted));
     }
-    let total = usage.map_or_else(
-        || "—".to_string(),
-        |usage| compact_tokens(usage.max_tokens as u64),
-    );
-    spans.push(Span::styled(total, muted.fg(state.theme.text_status())));
-    spans.push(Span::styled(" • ", muted));
-    spans.push(Span::styled(
-        auto_label,
-        muted.fg(state.theme.text_command()),
-    ));
-    spans.push(Span::styled(" ", muted));
     Line::from(spans)
 }
 

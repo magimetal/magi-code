@@ -123,9 +123,43 @@ impl PanelLayoutSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(default)]
+pub(crate) struct PromptVisibilitySettings {
+    pub(crate) claude_subscription: bool,
+    pub(crate) codex_subscription: bool,
+    pub(crate) model: bool,
+    pub(crate) agent: bool,
+    pub(crate) session_time: bool,
+    pub(crate) tokens_in: bool,
+    pub(crate) tokens_out: bool,
+    pub(crate) token_cache: bool,
+    pub(crate) current_context: bool,
+    pub(crate) compact_notification: bool,
+}
+
+impl Default for PromptVisibilitySettings {
+    fn default() -> Self {
+        Self {
+            claude_subscription: true,
+            codex_subscription: true,
+            model: true,
+            agent: true,
+            session_time: true,
+            tokens_in: true,
+            tokens_out: true,
+            token_cache: true,
+            current_context: true,
+            compact_notification: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub struct TuiSettings {
     #[serde(default = "default_true")]
     pub(crate) changes_enabled: bool,
+    #[serde(default)]
+    pub(crate) prompt_visibility: PromptVisibilitySettings,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 50))]
     pub(crate) subagent_card_rows: Option<usize>,
@@ -139,6 +173,7 @@ impl Default for TuiSettings {
     fn default() -> Self {
         Self {
             changes_enabled: true,
+            prompt_visibility: PromptVisibilitySettings::default(),
             subagent_card_rows: None,
             panel_layout: PanelLayoutSettings::default(),
             extra: BTreeMap::new(),
