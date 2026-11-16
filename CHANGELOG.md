@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Open Settings → Skill availability directly from `/skills` instead of a separate immediate-save list. Start in Global scope and use the shared draft, Save/Discard controls, and `Ctrl-G` scope switching.
+- Make Flexoki Dark the default and fallback theme. Preserve saved theme selections and keep Matrix Green available.
 
 ### Fixed
 
@@ -29,6 +30,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Update `/skills` navigation, save behavior, and scope controls across configuration guides and generated site pages.
 - Document `/models` in command references and help; refresh the generated site page.
 - Document relayed Claude quota for setup-token and claude.ai logins; refresh generated site pages.
+- Document the Flexoki Dark default and refresh theme settings examples and generated site documentation.
 
 ## [0.107.0] - 2026-11-15
 

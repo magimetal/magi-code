@@ -45,7 +45,7 @@ A small settings file looks like this:
     "fast": { "enabled": false }
   },
   "interface": {
-    "appearance": { "theme": "matrix-green", "reduced_motion": false }
+    "appearance": { "theme": "flexoki-dark", "reduced_motion": false }
   }
 }
 ```

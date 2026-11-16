@@ -4,7 +4,7 @@ Customize Mission Control's colors, motion, layout, and image previews.
 
 ## Change theme
 
-Enter `/theme` to preview available themes and save one. A temporary launch override is also available:
+Flexoki Dark is the default. Enter `/theme` to preview available themes and save one. A temporary launch override is also available:
 
 ```sh
 magi-code --theme matrix-green
@@ -22,7 +22,7 @@ Edit global `settings.json`. Theme and reduced-motion settings are global-only:
 {
   "interface": {
     "appearance": {
-      "theme": "matrix-green",
+      "theme": "flexoki-dark",
       "reduced_motion": true
     },
     "no_color": false

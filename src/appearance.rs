@@ -21,7 +21,7 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const DEFAULT_THEME_ID: &str = "matrix-green";
+pub(crate) const DEFAULT_THEME_ID: &str = "flexoki-dark";
 const FAST_GRADIENT_NAME: &str = "magi.gradient.fast";
 const MAX_CUSTOM_THEME_BYTES: usize = 512 * 1024;
 const MAX_CUSTOM_THEME_FILES: usize = 128;
@@ -60,7 +60,8 @@ pub(crate) struct RuntimeAppearance {
 
 impl Default for RuntimeAppearance {
     fn default() -> Self {
-        let theme = load_matrix_theme();
+        let theme =
+            load_builtin_theme(DEFAULT_THEME_ID).expect("default Opaline builtin must load");
         Self {
             theme: Arc::new(ResolvedTheme::from_theme(DEFAULT_THEME_ID, &theme)),
             policy: ColorPolicy {
@@ -121,7 +122,7 @@ impl ThemeCatalog {
             catalog.insert_builtin(id, theme);
         }
 
-        catalog.insert_builtin(DEFAULT_THEME_ID, load_matrix_theme());
+        catalog.insert_builtin("matrix-green", load_matrix_theme());
         catalog.scan_custom(mc_home);
         catalog
     }
@@ -540,7 +541,7 @@ fn validate_opened_theme_file(file: CapFile) -> Result<CapFile, ThemeLoadFailure
 }
 
 fn load_selected_theme(mc_home: &Path, id: &str) -> Result<Option<Theme>, ThemeLoadFailure> {
-    if id == DEFAULT_THEME_ID {
+    if id == "matrix-green" {
         return Ok(Some(load_matrix_theme()));
     }
     if builtin_names()
@@ -611,11 +612,12 @@ pub(crate) fn resolve_startup(
         }
         Ok(None) | Err(_) => {
             diagnostics.push(format!(
-                "saved theme '{}' is unavailable; using Matrix Green",
+                "saved theme '{}' is unavailable; using {DEFAULT_THEME_ID}",
                 sanitize_name(selected_id)
             ));
-            let matrix = load_matrix_theme();
-            ResolvedTheme::from_theme(DEFAULT_THEME_ID, &matrix)
+            let theme =
+                load_builtin_theme(DEFAULT_THEME_ID).expect("default Opaline builtin must load");
+            ResolvedTheme::from_theme(DEFAULT_THEME_ID, &theme)
         }
     };
     let policy = resolve_color_policy_from_env(

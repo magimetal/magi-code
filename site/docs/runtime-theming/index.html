@@ -13,12 +13,12 @@
 <article class="docs-article"><p class="docs-breadcrumb"><a href="/docs/">Technical documentation</a> / Reference</p><h1 id="runtime-theming">Runtime theming</h1>
 <p>Magi-code uses one Opaline semantic theme for Mission Control. Machine output, protocol output, sessions, provider requests, and tool payloads remain unstyled.</p>
 <h2 id="theme-ids-and-precedence"><a href="#theme-ids-and-precedence" aria-label="Link to this section">Theme IDs and precedence</a></h2>
-<p><code>matrix-green</code> is the embedded Matrix theme. Opaline built-ins use their registered IDs. Custom files are loaded from <code>$MC_HOME/themes/*.toml</code>; their ID is the exact, case-sensitive filename including extension (for example <code>Solarized.toml</code> has ID <code>custom:Solarized.toml</code>).</p>
-<p>Resolution order is: explicit temporary <code>--theme ID</code>, saved <code>interface.appearance.theme</code>, then Matrix fallback. An invalid explicit theme is a launch error with exit code 2. An invalid saved theme emits a bounded warning and is not rewritten; runtime falls back to Matrix. A successful <code>/theme</code> save clears a temporary CLI override; cancel and save failure do not.</p>
+<p><code>flexoki-dark</code> (Flexoki Dark) is the default theme. <code>matrix-green</code> remains available as the embedded Matrix theme. Opaline built-ins use their registered IDs. Custom files are loaded from <code>$MC_HOME/themes/*.toml</code>; their ID is the exact, case-sensitive filename including extension (for example <code>Solarized.toml</code> has ID <code>custom:Solarized.toml</code>).</p>
+<p>Resolution order is: explicit temporary <code>--theme ID</code>, saved <code>interface.appearance.theme</code>, then Flexoki Dark fallback. An invalid explicit theme is a launch error with exit code 2. An invalid saved theme emits a bounded warning and is not rewritten; runtime falls back to Flexoki Dark. A successful <code>/theme</code> save clears a temporary CLI override; cancel and save failure do not.</p>
 <h2 id="settings"><a href="#settings" aria-label="Link to this section">Settings</a></h2>
 <pre tabindex="0"><code class="language-json">{
   &quot;interface&quot;: {
-    &quot;appearance&quot;: { &quot;theme&quot;: &quot;matrix-green&quot;, &quot;reduced_motion&quot;: false },
+    &quot;appearance&quot;: { &quot;theme&quot;: &quot;flexoki-dark&quot;, &quot;reduced_motion&quot;: false },
     &quot;no_color&quot;: false
   }
 }</code></pre>

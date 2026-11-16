@@ -4,16 +4,16 @@ Magi-code uses one Opaline semantic theme for Mission Control. Machine output, p
 
 ## Theme IDs and precedence
 
-`matrix-green` is the embedded Matrix theme. Opaline built-ins use their registered IDs. Custom files are loaded from `$MC_HOME/themes/*.toml`; their ID is the exact, case-sensitive filename including extension (for example `Solarized.toml` has ID `custom:Solarized.toml`).
+`flexoki-dark` (Flexoki Dark) is the default theme. `matrix-green` remains available as the embedded Matrix theme. Opaline built-ins use their registered IDs. Custom files are loaded from `$MC_HOME/themes/*.toml`; their ID is the exact, case-sensitive filename including extension (for example `Solarized.toml` has ID `custom:Solarized.toml`).
 
-Resolution order is: explicit temporary `--theme ID`, saved `interface.appearance.theme`, then Matrix fallback. An invalid explicit theme is a launch error with exit code 2. An invalid saved theme emits a bounded warning and is not rewritten; runtime falls back to Matrix. A successful `/theme` save clears a temporary CLI override; cancel and save failure do not.
+Resolution order is: explicit temporary `--theme ID`, saved `interface.appearance.theme`, then Flexoki Dark fallback. An invalid explicit theme is a launch error with exit code 2. An invalid saved theme emits a bounded warning and is not rewritten; runtime falls back to Flexoki Dark. A successful `/theme` save clears a temporary CLI override; cancel and save failure do not.
 
 ## Settings
 
 ```json
 {
   "interface": {
-    "appearance": { "theme": "matrix-green", "reduced_motion": false },
+    "appearance": { "theme": "flexoki-dark", "reduced_motion": false },
     "no_color": false
   }
 }
