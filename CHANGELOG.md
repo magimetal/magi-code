@@ -17,6 +17,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Open Settings → Skill availability directly from `/skills` instead of a separate immediate-save list. Start in Global scope and use the shared draft, Save/Discard controls, and `Ctrl-G` scope switching.
 
+### Fixed
+
+- Show Claude subscription usage for `claude setup-token` logins. The relay reads quota from Anthropic's `anthropic-ratelimit-unified-5h-*` and `-7d-*` response headers on each completed `claude-subscription` request and keeps only the latest values in memory. Stored claude.ai logins also update after each request. Setup-token sessions show usage unavailable until their first request finishes, and an account switch discards quota relayed before the switch.
+
 ### Documentation
 
 - Document new-session model defaults, selection precedence, and session-only controls; refresh generated site pages.
@@ -24,6 +28,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Document the Changes toggle, inline agent comments, and live enable/disable behavior; refresh generated site pages.
 - Update `/skills` navigation, save behavior, and scope controls across configuration guides and generated site pages.
 - Document `/models` in command references and help; refresh the generated site page.
+- Document relayed Claude quota for setup-token and claude.ai logins; refresh generated site pages.
 
 ## [0.107.0] - 2026-11-15
 

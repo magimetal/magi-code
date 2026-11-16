@@ -94,7 +94,7 @@ Install Claude Code, then choose either authentication method:
 
 Opus 5.5 needs Claude Code 2.1.280 or newer. Select `/model claude-subscription/claude-opus-5-5`, or launch with `--provider claude-subscription --model claude-opus-5-5`. Readiness accepts a successful `claude auth status --json` with `loggedIn: true` and `authMethod: "claude.ai"` or `"oauth_token"`.
 
-The CLI chooses the credential for both readiness checks and requests. When both methods are available, `CLAUDE_CODE_OAUTH_TOKEN` takes precedence. Magi-code inherits the variable without reading, logging, or storing its value. Setup-token logins have no account metadata for quota lookup; the usage display reports that usage is unavailable instead of showing another account's quota.
+The CLI chooses the credential for both readiness checks and requests. When both methods are available, `CLAUDE_CODE_OAUTH_TOKEN` takes precedence. Magi-code inherits the variable without reading, logging, or storing its value. Setup-token logins have no account metadata for a direct quota lookup. Instead, quota comes from the rate-limit headers on each completed request, and the usage display reports usage unavailable until the first request finishes.
 
 Magi-code never installs dependencies, copies OAuth tokens, or uses `--bare`. To stop using a setup token, unset `CLAUDE_CODE_OAUTH_TOKEN` before launching magi-code. To remove a stored login, run `claude auth logout`.
 

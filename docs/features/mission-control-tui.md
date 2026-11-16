@@ -105,7 +105,7 @@ The prompt border shows Claude and Codex subscription usage whenever their accou
 
 Claude prefers the five-hour window, falling back to the weekly window. Codex Pro prefers the weekly window; other plans prefer five hours. A missing preferred Codex window falls back to an available one. Claude's five-hour window and Codex's windows show a reset countdown when available.
 
-Background refresh runs at most every five minutes during or shortly after agent work. Missing quota data also retries while idle; failed Claude loads retry after 60 seconds. `/usage` requests fresh data. Keyboard and mouse activity alone do not refresh known quota. Failed Codex auth reads hide its indicator; Claude hides its indicator after three consecutive failed status probes.
+Background refresh runs at most every five minutes during or shortly after agent work. Missing quota data also retries while idle; failed Claude loads retry after 60 seconds. `/usage` requests fresh data. Keyboard and mouse activity alone do not refresh known quota. Each completed `claude-subscription` request also updates Claude quota from Anthropic's rate-limit response headers. Failed Codex auth reads hide its indicator; Claude hides its indicator after three consecutive failed status probes.
 
 Tool cards show status and bounded, sanitized summaries. Write/edit cards update in place; a successful `hash_edit` previews at most four changed lines. Use activity detail for captured output and metadata.
 

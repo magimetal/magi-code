@@ -9,7 +9,7 @@ use crate::{
         claude_subscription::refresh_cli_subscription_status,
         claude_usage::{
             ClaudeAccount, ClaudeUsage, SETUP_TOKEN_USAGE_UNAVAILABLE, connected_account,
-            load_claude_usage, quota_label,
+            load_claude_usage, quota_label, relayed_usage_after,
         },
     },
     tui::{TuiEvent, state::MissionControlState},
@@ -32,6 +32,8 @@ pub(super) struct ClaudeQuotaRefresh {
     last_label_update: Option<Instant>,
     last_check: Option<Instant>,
     manual_refresh: bool,
+    /// Observation time of the last applied relayed quota; older relayed quota is ignored.
+    relayed_seen: Option<Instant>,
 }
 
 struct QuotaCheck {
@@ -92,6 +94,8 @@ impl MissionControlApp {
                 quota.last_attempt = None;
                 quota.last_load_failed = false;
                 quota.usage = None;
+                // Relayed quota from before the switch belongs to the previous account.
+                quota.relayed_seen = Some(now);
             }
             if let Some(attempted_at) = check.attempted_at {
                 quota.last_attempt = Some(attempted_at);
@@ -116,6 +120,14 @@ impl MissionControlApp {
                 });
             quota.last_label_update = Some(now);
             changed = old_label != state.claude_quota_label;
+        }
+        // Request headers carry quota for every login method, including setup tokens.
+        if quota.account.is_some()
+            && let Some((observed_at, usage)) = relayed_usage_after(quota.relayed_seen)
+        {
+            quota.relayed_seen = Some(observed_at);
+            quota.usage = Some(usage);
+            quota.last_label_update = None;
         }
         if let Some(usage) = quota.usage.as_ref()
             && quota

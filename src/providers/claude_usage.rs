@@ -1,7 +1,8 @@
 //! Claude subscription quota: CLI-owned credentials, never persisted or logged here.
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use reqwest::{blocking::Client, redirect::Policy};
 use serde::Deserialize;
@@ -16,7 +17,11 @@ use crate::{
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const AUTH_ERROR: &str = "Claude usage authentication failed; run `claude auth login`";
 pub(crate) const SETUP_TOKEN_USAGE_UNAVAILABLE: &str =
-    "Claude usage unavailable with a `claude setup-token` login";
+    "Claude usage unavailable until a `claude setup-token` request completes";
+
+/// Latest quota from upstream `anthropic-ratelimit-unified-*` response headers seen by the
+/// relay. The CLI's own credential picks the account, so this works for every login method.
+static RELAYED_USAGE: Mutex<Option<(Instant, ClaudeUsage)>> = Mutex::new(None);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClaudeAccount {
@@ -119,6 +124,10 @@ pub(crate) fn load_claude_usage(status: &serde_json::Value) -> Result<ClaudeUsag
 fn parse_usage(body: &str) -> Result<ClaudeUsage, String> {
     let usage: ClaudeUsage =
         serde_json::from_str(body).map_err(|_| "Invalid Claude usage response".to_owned())?;
+    validate_usage(usage)
+}
+
+fn validate_usage(usage: ClaudeUsage) -> Result<ClaudeUsage, String> {
     if usage.five_hour.is_none() && usage.seven_day.is_none() {
         return Err("Claude usage response has no quota windows".into());
     }
@@ -130,6 +139,43 @@ fn parse_usage(body: &str) -> Result<ClaudeUsage, String> {
         return Err("Invalid Claude usage percentage".into());
     }
     Ok(usage)
+}
+
+/// Records quota from upstream Messages response headers; ignores responses without them.
+/// Header utilization is a 0–1 fraction and reset is epoch seconds.
+pub(crate) fn record_relayed_usage(headers: &reqwest::header::HeaderMap) {
+    let window = |name: &str| {
+        let header = |field: &str| {
+            headers
+                .get(format!("anthropic-ratelimit-unified-{name}-{field}"))?
+                .to_str()
+                .ok()
+                .map(str::trim)
+        };
+        Some(ClaudeWindow {
+            utilization: header("utilization")?.parse::<f64>().ok()? * 100.0,
+            resets_at: header("reset")
+                .and_then(|reset| reset.parse::<i64>().ok())
+                .and_then(|reset| chrono::DateTime::from_timestamp(reset, 0))
+                .map(|reset| reset.to_rfc3339()),
+        })
+    };
+    if let Ok(usage) = validate_usage(ClaudeUsage {
+        five_hour: window("5h"),
+        seven_day: window("7d"),
+    }) {
+        *RELAYED_USAGE.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), usage));
+    }
+}
+
+/// Relayed quota observed after `seen`, if any; clones only when newer.
+pub(crate) fn relayed_usage_after(seen: Option<Instant>) -> Option<(Instant, ClaudeUsage)> {
+    RELAYED_USAGE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|(observed_at, _)| seen.is_none_or(|seen| *observed_at > seen))
+        .cloned()
 }
 
 fn read_cli_token(status: &serde_json::Value) -> Result<String, String> {

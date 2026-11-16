@@ -653,6 +653,7 @@ fn serve(
                 }
             };
             let status = response.status().as_u16();
+            super::claude_usage::record_relayed_usage(response.headers());
             {
                 let mut state = state.lock().unwrap_or_else(|p| p.into_inner());
                 state.phase = RelayPhase::StreamingUpstream;
