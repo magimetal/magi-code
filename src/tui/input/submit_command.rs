@@ -22,6 +22,7 @@ pub(in crate::tui) enum TuiSubmitCommand<'a> {
     Login(Option<&'a str>),
     Logout(Option<&'a str>),
     Model(Option<&'a str>),
+    Models,
     Usage(Option<&'a str>),
     Mcp(Option<&'a str>),
     Subagents(Option<&'a str>),
@@ -62,6 +63,7 @@ impl TuiSubmitCommand<'_> {
                 | Self::Login(_)
                 | Self::Logout(_)
                 | Self::Model(_)
+                | Self::Models
                 | Self::Usage(_)
                 | Self::Mcp(_)
                 | Self::Subagents(_)
@@ -88,6 +90,7 @@ impl TuiSubmitCommand<'_> {
             Self::Login(_) => Some("cannot start login while a prompt is running"),
             Self::Logout(_) => Some("cannot logout while a prompt is running"),
             Self::Model(_) => Some("cannot change model while a prompt is running"),
+            Self::Models => Some("cannot manage models while a prompt is running"),
             Self::Usage(_) => Some("wait for the active run to finish before opening usage"),
             Self::Mcp(_) => Some("cannot manage MCP servers while a prompt is running"),
             Self::Subagents(_) => Some("cannot manage subagents while a prompt is running"),
@@ -152,6 +155,7 @@ pub(in crate::tui) fn tui_submit_command<'a>(
             BuiltInCommand::Rewind => TuiSubmitCommand::Rewind(arg),
             BuiltInCommand::New => TuiSubmitCommand::New,
             BuiltInCommand::Model => TuiSubmitCommand::Model(arg),
+            BuiltInCommand::Models => TuiSubmitCommand::Models,
             BuiltInCommand::Usage => TuiSubmitCommand::Usage(arg),
             BuiltInCommand::Mcp => TuiSubmitCommand::Mcp(arg),
             BuiltInCommand::Subagents => TuiSubmitCommand::Subagents(arg),

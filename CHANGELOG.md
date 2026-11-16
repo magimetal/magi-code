@@ -11,6 +11,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Add **New session defaults** under Settings → Choose models for scoped default model and reasoning selection. Save updates the next `/new` and future launches without changing current or saved session choices; automatic selection and override reset remain available.
 - Add `/restart` to reopen the running executable and exact session without updating. Reuse `/update` cleanup and platform relaunch behavior, require idle state, preserve `--no-session`, and never replay the initial prompt.
 - Add default-on `interface.tui.changes_enabled` under Settings → Change interface and integrations as **Enable diff/changes tab with inline comments for the agent**. Apply on save in Global or Project scope; disabling hides the tab rail, keeps Transcript active, stops review scans, and disables `#diff-changes` expansion and autocomplete without deleting comments.
+- Add `/models` to open Settings → Available models directly in Global scope. Enable/disable changes use the shared Save/Discard draft; `/model` still selects the active conversation model.
 
 ### Changed
 
@@ -22,6 +23,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Document `/restart`, session preservation, and platform relaunch behavior; refresh generated site pages.
 - Document the Changes toggle, inline agent comments, and live enable/disable behavior; refresh generated site pages.
 - Update `/skills` navigation, save behavior, and scope controls across configuration guides and generated site pages.
+- Document `/models` in command references and help; refresh the generated site page.
 
 ## [0.107.0] - 2026-11-15
 

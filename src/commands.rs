@@ -22,6 +22,7 @@ pub enum BuiltInCommand {
     Rewind,
     Export,
     Model,
+    Models,
     Usage,
     Mcp,
     Subagents,
@@ -56,7 +57,7 @@ pub(crate) fn parse_fast_mode_command(arg: Option<&str>) -> Result<FastModeComma
 }
 
 impl BuiltInCommand {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Help,
         Self::Update,
         Self::Restart,
@@ -75,6 +76,7 @@ impl BuiltInCommand {
         Self::Rewind,
         Self::Export,
         Self::Model,
+        Self::Models,
         Self::Usage,
         Self::Mcp,
         Self::Subagents,
@@ -106,6 +108,7 @@ impl BuiltInCommand {
             Self::Rewind => "rewind",
             Self::Export => "export",
             Self::Model => "model",
+            Self::Models => "models",
 
             Self::Usage => "usage",
             Self::Mcp => "mcp",
@@ -141,6 +144,7 @@ impl BuiltInCommand {
                 "export active session to a unique Unix-only unencrypted ZIP; contains sensitive raw data"
             }
             Self::Model => "select a provider-qualified model",
+            Self::Models => "manage model availability in Settings",
 
             Self::Usage => "show provider usage and quota remaining",
             Self::Mcp => "manage MCP server availability",

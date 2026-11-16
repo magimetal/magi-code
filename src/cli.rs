@@ -170,7 +170,7 @@ fn prepare_session_for_launch(
     about = "Coding agent with Mission Control",
     version,
     args_conflicts_with_subcommands = true,
-    after_long_help = "Mission Control slash commands: /help, /update, /restart, /login, /logout, /model, /settings, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /ultrafast [on|off|status], /prune-sessions, /sessions, /skills, /subagents, /mcp, /system-prompt, /quit"
+    after_long_help = "Mission Control slash commands: /help, /update, /restart, /login, /logout, /model, /models, /settings, /new, /changes, /rewind [--to <turn>] [--dry-run], /compact, /fast [on|off|status], /ultrafast [on|off|status], /prune-sessions, /sessions, /skills, /subagents, /mcp, /system-prompt, /quit"
 )]
 pub struct CliArgs {
     #[arg(

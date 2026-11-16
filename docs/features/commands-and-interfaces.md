@@ -80,6 +80,7 @@ Exit codes: `0` success/help, `1` runtime/provider/tool/general failure, `2` usa
 | `/prune-sessions [days]` | Delete sessions strictly older than 30 days by default, or the supplied positive integer. Active sessions stay. |
 | `/model <provider>/<model-name>` | Validate against the cached catalog and save the active session's provider/model preference. Does not change global defaults. |
 | `/model` | Open cached model picker, also available with `Alt-M` while idle. Never refreshes catalogs, even on selection or with missing cache. Use Settings → Choose models → Available models → **Refresh catalog** to fetch models. |
+| `/models` | Open model availability directly in Settings, in Global scope; enable/disable changes wait for Save. |
 | `/settings` | Edit grouped Global/Project settings and apply saved changes to future actions. |
 | `/usage` | Fetch current Codex quota directly using magi-code's Codex login. |
 | `/sessions` | Open the Mission Control session list and preview. |

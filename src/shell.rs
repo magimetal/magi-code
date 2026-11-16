@@ -195,6 +195,9 @@ pub fn handle_builtin(
                 .unwrap_or_default();
             Ok(format!("model switched to {model_id}{suffix}"))
         }
+        BuiltInCommand::Models => {
+            anyhow::bail!("/models is only available in Mission Control TUI")
+        }
         BuiltInCommand::Usage => {
             anyhow::bail!("/usage is only available in Mission Control TUI")
         }

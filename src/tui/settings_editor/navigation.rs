@@ -181,6 +181,10 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
 }
 
 impl SettingsEditor {
+    pub(crate) fn open_model_availability(&mut self) {
+        self.open_page(Page::Models);
+    }
+
     pub(crate) fn open_skill_availability(&mut self) {
         self.open_page(Page::Availability(Availability::Skills));
     }

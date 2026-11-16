@@ -273,6 +273,14 @@ impl MissionControlApp {
                 self.open_model_picker(ui_state, terminal_area);
                 return false;
             }
+            TuiSubmitCommand::Models => {
+                if self.load_settings_editor(crate::config::SettingsScope::Global, ui_state)
+                    && let Some(editor) = &mut ui_state.modals.settings_editor
+                {
+                    editor.open_model_availability();
+                }
+                return false;
+            }
             TuiSubmitCommand::Usage(Some(_)) => {
                 ui_state.status = "usage: /usage".to_string();
                 return false;
