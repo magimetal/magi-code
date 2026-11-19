@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Claude subscription no longer fails every request when an MCP tool name exceeds 50 bytes. Longer names are sent to Claude as stable hashed aliases and mapped back for dispatch and replay. Names of 50 bytes or less are unchanged. A tool with an invalid name or unsupported schema is left out of the request instead of failing it (#955).
+- OpenAI providers (`openai-codex`, `openai-api` and Chat Completions-compatible providers) no longer reject every request when an MCP tool schema contains a regex `pattern` with lookaround (`(?=`, `(?!`, `(?<=`, `(?<!`). Such patterns are removed from the tool definition and added to that field's description. Other patterns and the arguments sent to the MCP server are unchanged (#956).
 
 ## [0.109.1] - 2026-11-18
 
