@@ -2,6 +2,10 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TranscriptHitTarget {
+    CopyCard {
+        /// Absolute transcript entry index of the card's first entry.
+        entry_index: usize,
+    },
     SelectTask {
         batch_id: crate::output::ActivityId,
         task_id: crate::output::ActivityId,

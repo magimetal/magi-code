@@ -214,6 +214,10 @@ pub(crate) enum DisplayCommand {
     },
     Modal(ModalCommand),
     Mouse(MouseCommand),
+    CopyTranscriptCard {
+        entry_index: usize,
+        wrap_width: u16,
+    },
     SetPrimaryAgent(Option<String>),
     SetThinkingLevel(crate::thinking::ThinkingLevel),
     RefreshAutocomplete,

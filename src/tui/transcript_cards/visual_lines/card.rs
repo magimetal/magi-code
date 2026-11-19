@@ -422,13 +422,57 @@ pub(super) fn append_wide_card_lines(
     }
     if card.role == TranscriptCardRole::UserPrompt {
         append_user_prompt_lines(lines, state, card, body_style, width);
-        return;
+    } else {
+        push_body_blank(lines, card, width, theme);
+        append_card_body_lines(lines, state, card, active, body_style, width);
+        append_image_preview_rows(state, lines, card, width);
     }
-    push_body_blank(lines, card, width, theme);
-    append_card_body_lines(lines, state, card, active, body_style, width);
-    append_image_preview_rows(state, lines, card, width);
-    push_body_blank(lines, card, width, theme);
+    // Streaming bodies are inserted before this final row.
+    push_card_footer(lines, state, card, entry_index, active, width);
 }
+
+fn push_card_footer(
+    lines: &mut Vec<TranscriptVisualLine>,
+    state: &MissionControlState,
+    card: &TranscriptCard,
+    entry_index: usize,
+    active: bool,
+    width: u16,
+) {
+    const LABEL: &str = "[Copy]";
+    let background = card_body_background(card.role, state.theme);
+    let label_width = display_width_to_u16(UnicodeWidthStr::width(LABEL));
+    let Some(entry_index) = state
+        .transcript_absolute_index(entry_index)
+        .filter(|_| width >= label_width + 2)
+    else {
+        push_styled_blank(lines, width, background);
+        return;
+    };
+    let end = width - 1;
+    let start = end - label_width;
+    let style = Style::default().bg(background);
+    lines.push(TranscriptVisualLine {
+        image_row: None,
+        status_indicators: Vec::new(),
+        line: Line::from(vec![
+            Span::styled(" ".repeat(usize::from(start)), style),
+            Span::styled(LABEL, state.theme.accent(active).bg(background)),
+            Span::styled(" ", style),
+        ]),
+        copy_text: String::new(),
+        copy_byte_range: None,
+        copyable: false,
+        copy_continuation: false,
+        visual_copy_column_offset: 0,
+        visual_copy_byte_boundaries: Vec::new(),
+        hit_regions: vec![TranscriptHitRegion {
+            columns: start..end,
+            target: TranscriptHitTarget::CopyCard { entry_index },
+        }],
+    });
+}
+
 pub(super) fn push_body_blank(
     lines: &mut Vec<TranscriptVisualLine>,
     card: &TranscriptCard,

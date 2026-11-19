@@ -1,4 +1,4 @@
-use super::visual_lines::{TranscriptVisualLine, visit_visual_lines};
+use super::visual_lines::{TranscriptVisualLine, visit_card_visual_lines, visit_visual_lines};
 use crate::tui::{state::MissionControlState, transcript};
 
 fn copy_position_for_visual_cell(
@@ -78,21 +78,38 @@ pub(crate) fn text_position_for_visual_cell(
     .flatten()
 }
 
+fn append_copy_text(line: &TranscriptVisualLine, text: &mut String, copy_line_seen: &mut bool) {
+    if !line.copyable {
+        return;
+    }
+    if !line.copy_continuation {
+        if *copy_line_seen {
+            text.push('\n');
+        }
+        *copy_line_seen = true;
+    }
+    text.push_str(&line.copy_text);
+}
+
 pub(crate) fn visual_text_for_width(state: &MissionControlState, wrap_width: u16) -> String {
     let mut text = String::new();
     let mut copy_line_seen = false;
     visit_visual_lines(state, wrap_width, |line, _| {
-        if !line.copyable {
-            return None::<()>;
-        }
-        if !line.copy_continuation {
-            if copy_line_seen {
-                text.push('\n');
-            }
-            copy_line_seen = true;
-        }
-        text.push_str(&line.copy_text);
-        None
+        append_copy_text(line, &mut text, &mut copy_line_seen);
+        None::<()>
     });
     text
+}
+
+pub(crate) fn copy_card_text(
+    state: &MissionControlState,
+    entry_index: usize,
+    wrap_width: u16,
+) -> Option<String> {
+    let mut text = String::new();
+    let mut copy_line_seen = false;
+    visit_card_visual_lines(state, entry_index, wrap_width, |line| {
+        append_copy_text(line, &mut text, &mut copy_line_seen);
+    })?;
+    (!text.is_empty()).then_some(text)
 }

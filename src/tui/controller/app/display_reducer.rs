@@ -127,6 +127,18 @@ pub(super) fn apply_display_command(
         input::DisplayCommand::Scroll(command) => apply_scroll_command(command, ui_state),
         input::DisplayCommand::Modal(command) => apply_modal_command(command, ui_state),
         input::DisplayCommand::Mouse(command) => apply_mouse_command(command, ui_state),
+        input::DisplayCommand::CopyTranscriptCard {
+            entry_index,
+            wrap_width,
+        } => {
+            let copy =
+                crate::tui::transcript_cards::copy_card_text(ui_state, entry_index, wrap_width);
+            let selection_cleared = ui_state.clear_selection();
+            DisplayApplyResult {
+                changed: copy.is_some() || selection_cleared,
+                copy,
+            }
+        }
         input::DisplayCommand::SetPrimaryAgent(id) => {
             let changed = ui_state.set_selected_primary_agent_id(id.as_deref());
             DisplayApplyResult::changed(changed)

@@ -4,7 +4,9 @@ mod selection_projection;
 mod visual_lines;
 pub(crate) use visual_lines::StreamingBody;
 
-pub(crate) use copy_mapping::{text_position_for_visual_cell, visual_text_for_width};
+pub(crate) use copy_mapping::{
+    copy_card_text, text_position_for_visual_cell, visual_text_for_width,
+};
 #[cfg(test)]
 pub(crate) use projection::profiling_support::{
     project_entry_count_for_profiling, reset_project_entry_count_for_profiling,

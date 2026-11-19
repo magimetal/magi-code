@@ -46,6 +46,24 @@ fn next_forward_span(state: &MissionControlState, first: usize) -> usize {
     end
 }
 
+pub(crate) fn project_card_span_at(
+    state: &MissionControlState,
+    first: usize,
+) -> Option<ProjectedTranscriptCard> {
+    let entry = state.transcript.get(first)?;
+    if entry.kind().is_thinking()
+        && first > 0
+        && state.transcript.get(first - 1)?.kind().is_thinking()
+    {
+        return None;
+    }
+    Some(project_card_span(
+        state,
+        first,
+        next_forward_span(state, first),
+    ))
+}
+
 pub(crate) fn project_card_spans(
     state: &MissionControlState,
 ) -> impl Iterator<Item = ProjectedTranscriptCard> + '_ {

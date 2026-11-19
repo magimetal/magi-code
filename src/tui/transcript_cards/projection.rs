@@ -16,7 +16,8 @@ mod subagent_aggregation;
 mod tool_adapters;
 
 pub(crate) use span_cache::{
-    ProjectedTranscriptCard, project_card_spans, project_card_spans_reverse_from,
+    ProjectedTranscriptCard, project_card_span_at, project_card_spans,
+    project_card_spans_reverse_from,
 };
 
 #[cfg(test)]

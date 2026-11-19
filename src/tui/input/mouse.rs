@@ -691,35 +691,40 @@ pub(crate) fn classify_mouse_event(
             })
             .or_else(|| Some(clear_selection_command())),
         (Some(render::TuiPane::Transcript), MouseEventKind::Down(MouseButton::Left)) => {
-            if let Some(target) = subagent_card_target(mouse, terminal_area, state) {
-                Some(input::DisplayCommand::Mouse(match target {
-                    crate::tui::transcript_cards::TranscriptHitTarget::SelectTask {
-                        batch_id,
-                        task_id,
-                    } => input::MouseCommand::PinSubagentCard { batch_id, task_id },
-                    crate::tui::transcript_cards::TranscriptHitTarget::OpenTranscript {
-                        batch_id,
-                        task_id,
-                    } => input::MouseCommand::OpenSubagentViewer { batch_id, task_id },
-                }))
-            } else {
-                layout
-                    .pane_area(render::TuiPane::Transcript)
-                    .and_then(|area| transcript_text_cell(mouse.column, mouse.row, area))
-                    .and_then(|(row, col, text_area)| {
-                        state.transcript_text_position_for_cell(
-                            row,
-                            col,
-                            text_area.height.max(1),
-                            render::transcript_scroll_view_content_width(text_area).max(1),
-                        )
+            use crate::tui::transcript_cards::TranscriptHitTarget;
+
+            let Some((row, col, text_area)) = layout
+                .pane_area(render::TuiPane::Transcript)
+                .and_then(|area| transcript_text_cell(mouse.column, mouse.row, area))
+            else {
+                return Some(clear_selection_command());
+            };
+            let wrap_width = render::transcript_scroll_view_content_width(text_area);
+            match transcript_card_target(state, row, col, wrap_width, text_area.height) {
+                Some(TranscriptHitTarget::CopyCard { entry_index }) => {
+                    Some(input::DisplayCommand::CopyTranscriptCard {
+                        entry_index,
+                        wrap_width,
                     })
+                }
+                Some(TranscriptHitTarget::SelectTask { batch_id, task_id }) => {
+                    Some(input::DisplayCommand::Mouse(
+                        input::MouseCommand::PinSubagentCard { batch_id, task_id },
+                    ))
+                }
+                Some(TranscriptHitTarget::OpenTranscript { batch_id, task_id }) => {
+                    Some(input::DisplayCommand::Mouse(
+                        input::MouseCommand::OpenSubagentViewer { batch_id, task_id },
+                    ))
+                }
+                None => state
+                    .transcript_text_position_for_cell(row, col, text_area.height, wrap_width)
                     .map(|position| {
                         input::DisplayCommand::Mouse(
                             input::MouseCommand::StartTranscriptSelection { position },
                         )
                     })
-                    .or_else(|| Some(clear_selection_command()))
+                    .or_else(|| Some(clear_selection_command())),
             }
         }
         (Some(render::TuiPane::Prompt), MouseEventKind::Drag(MouseButton::Left)) => layout
@@ -796,31 +801,21 @@ fn clear_selection_command() -> input::DisplayCommand {
     input::DisplayCommand::Mouse(input::MouseCommand::ClearSelection)
 }
 
-fn subagent_card_target(
-    mouse: crossterm::event::MouseEvent,
-    terminal_area: ratatui::layout::Rect,
+fn transcript_card_target(
     state: &state::MissionControlState,
+    row: u16,
+    column: u16,
+    wrap_width: u16,
+    visible_rows: u16,
 ) -> Option<crate::tui::transcript_cards::TranscriptHitTarget> {
-    let pane_area =
-        render::layout_for(terminal_area, state).pane_area(render::TuiPane::Transcript)?;
-    let area = render::content_text_area_for_pane(render::TuiPane::Transcript, pane_area);
-    let content_width = render::transcript_scroll_view_content_width(area).max(1);
-    if mouse.column < area.x
-        || mouse.column >= area.x.saturating_add(content_width)
-        || mouse.row < area.y
-        || mouse.row >= area.y.saturating_add(area.height)
-    {
-        return None;
-    }
     let visible = crate::tui::transcript_cards::visible_anchored_scrollback_visual_lines(
         state,
-        content_width,
-        area.height,
+        wrap_width,
+        visible_rows,
     );
-    let mut visual_row =
-        usize::from(mouse.row.saturating_sub(area.y)).saturating_add(visible.scroll_offset);
+    let mut visual_row = usize::from(row).saturating_add(visible.scroll_offset);
     let line = visible.lines.iter().find(|line| {
-        let rows = crate::tui::transcript_cards::visual_line_rows(line, content_width);
+        let rows = crate::tui::transcript_cards::visual_line_rows(line, wrap_width);
         if visual_row < rows {
             true
         } else {
@@ -831,7 +826,6 @@ fn subagent_card_target(
     if visual_row != 0 {
         return None;
     }
-    let column = mouse.column.saturating_sub(area.x);
     line.hit_regions
         .iter()
         .find(|region| region.columns.contains(&column))

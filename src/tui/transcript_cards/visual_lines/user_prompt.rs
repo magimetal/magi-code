@@ -41,7 +41,6 @@ pub(super) fn append_user_prompt_lines(
             }
         }
     }
-    push_body_blank(lines, card, width, theme);
 }
 
 struct UserPromptVisualSpan {

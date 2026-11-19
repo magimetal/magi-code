@@ -24,6 +24,22 @@ pub(in crate::tui::transcript_cards) fn visit_visual_lines<T>(
     )
 }
 
+pub(in crate::tui::transcript_cards) fn visit_card_visual_lines(
+    state: &MissionControlState,
+    entry_index: usize,
+    width: u16,
+    mut visit: impl FnMut(&TranscriptVisualLine),
+) -> Option<()> {
+    let first = state.transcript_local_index(entry_index)?;
+    let span = projection::project_card_span_at(state, first)?;
+    let block = cached_card_visual_block(state, &span, width);
+    block.visit_lines(0..block.rows, |line, _, _, _| {
+        visit(line);
+        None::<()>
+    });
+    Some(())
+}
+
 pub(crate) fn visual_lines(state: &MissionControlState, width: u16) -> Vec<TranscriptVisualLine> {
     visual_lines_with_rows(state, width).0
 }

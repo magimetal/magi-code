@@ -758,6 +758,7 @@ fn viewer_card_storage_bytes(lines: &Vec<TranscriptVisualLine>) -> usize {
             + line.status_indicators.capacity() * std::mem::size_of::<(u16, Option<ActivityId>)>();
         for region in &line.hit_regions {
             bytes += match &region.target {
+                TranscriptHitTarget::CopyCard { .. } => 0,
                 TranscriptHitTarget::SelectTask { batch_id, task_id }
                 | TranscriptHitTarget::OpenTranscript { batch_id, task_id } => {
                     batch_id.as_str().len() + task_id.as_str().len()

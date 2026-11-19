@@ -106,7 +106,7 @@ use unicode_width::UnicodeWidthStr;
 #[cfg(test)]
 pub(super) mod profiling_support;
 
-pub(super) use scrollback::visit_visual_lines;
+pub(super) use scrollback::{visit_card_visual_lines, visit_visual_lines};
 
 pub(crate) use scrollback::cached_visual_rows;
 
