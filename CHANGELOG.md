@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Update Codex client compatibility from `0.162.0` to `0.166.0` so model discovery can include GPT-6.2 Sol and Astra for eligible accounts. Invalidate older Codex catalog caches automatically.
+
 ## [0.109.0] - 2026-11-16
 
 ### Added
