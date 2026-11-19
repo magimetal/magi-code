@@ -16,7 +16,7 @@ use crate::{
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     ffi::OsString,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -324,14 +324,10 @@ impl Provider for ClaudeSubscriptionProvider {
                 "Claude captured response diverged from streamed events; deferred events were not delivered"
             );
         }
-        let names: HashSet<&str> = projection
-            .manifest
-            .iter()
-            .filter_map(|tool| tool.get("name").and_then(Value::as_str))
-            .collect();
+        let names = &projection.host_tool_names;
         for event in events.into_iter().skip(streamed_events.len()) {
             cancellation.check()?;
-            on_event(remap_claude_tool_event(event, &names))?;
+            on_event(remap_claude_tool_event(event, names))?;
         }
         Ok(())
     }
@@ -561,11 +557,15 @@ fn validate_native_completion(
     Ok(events)
 }
 
-/// Maps prefixed native tool names back to host names; unknown names become rejected
-/// calls. Function-call items keep the native name for Claude replay.
-fn remap_claude_tool_event(event: ProviderEvent, inventory: &HashSet<&str>) -> ProviderEvent {
+/// Maps prefixed native tool names (aliases for over-limit names) back to host names;
+/// unknown names become rejected calls. Function-call items keep the native name for
+/// Claude replay.
+fn remap_claude_tool_event(
+    event: ProviderEvent,
+    host_tool_names: &HashMap<String, String>,
+) -> ProviderEvent {
     match event {
-        ProviderEvent::ToolCall(mut call) => match host_tool_name(&call.name, inventory) {
+        ProviderEvent::ToolCall(mut call) => match host_tool_name(&call.name, host_tool_names) {
             Ok(name) => {
                 call.name = name.to_owned();
                 ProviderEvent::ToolCall(call)
@@ -580,7 +580,7 @@ fn remap_claude_tool_event(event: ProviderEvent, inventory: &HashSet<&str>) -> P
         {
             item["claude_tool_name"] = item["name"].clone();
             let name = item.get("name").and_then(Value::as_str).unwrap_or("");
-            if let Ok(name) = host_tool_name(name, inventory) {
+            if let Ok(name) = host_tool_name(name, host_tool_names) {
                 item["name"] = json!(name);
             }
             ProviderEvent::ResponseItem(item)
@@ -589,24 +589,23 @@ fn remap_claude_tool_event(event: ProviderEvent, inventory: &HashSet<&str>) -> P
     }
 }
 
-fn host_tool_name<'a>(name: &'a str, inventory: &HashSet<&str>) -> Result<&'a str> {
+fn host_tool_name<'a>(name: &str, host_tool_names: &'a HashMap<String, String>) -> Result<&'a str> {
     let printable =
         if is_valid_host_tool_name(name.strip_prefix(CLAUDE_TOOL_PREFIX).unwrap_or(name)) {
             name
         } else {
             "[invalid tool name]"
         };
-    let Some(host_name) = name.strip_prefix(CLAUDE_TOOL_PREFIX) else {
+    let Some(claude_name) = name.strip_prefix(CLAUDE_TOOL_PREFIX) else {
         bail!(
             "Claude CLI returned tool with unexpected name `{printable}` (expected {CLAUDE_TOOL_PREFIX} prefix)"
         );
     };
-    if !inventory.contains(host_name) {
-        bail!(
+    host_tool_names.get(claude_name).map(String::as_str).with_context(|| {
+        format!(
             "Claude CLI returned tool outside host inventory: `{printable}` (not provided for this request)"
-        );
-    }
-    Ok(host_name)
+        )
+    })
 }
 
 struct OwnedChild(Option<Child>);
