@@ -38,6 +38,8 @@ Text, reasoning and usage may stream before completion. Tools and the remaining 
 - Successful native exit.
 - A tool name in the request's host inventory.
 
+Claude sees host tools as `mcp__magi__<name>`, where `<name>` is at most 50 bytes. Names within 50 bytes are sent unchanged. Longer names (MCP allows 64 bytes) are sent as their first 39 bytes, `_`, and the first 10 hex digits of the full name's SHA-256. The alias depends only on the host name, so it stays stable across turns and replay. Returned aliases map back to the host name before inventory lookup and dispatch. A tool with an invalid name, a duplicate alias, or an unsupported schema is left out of the Claude request; the rest of the request proceeds.
+
 A completed tool-use response may end the one-turn CLI with `error_max_turns` and exit 1. Only that exact subtype with a validated upstream tool call permits exit 1. Other errors, missing terminal records and incomplete streams fail without releasing tools. Accepted partial text remains durable. A later host continuation is a new request, not a retry within the same admission.
 
 An upstream `refusal` fails the turn without releasing tools. The error identifies Anthropic as the source, includes its refusal category and explanation when supplied, and takes precedence over the CLI's subsequent retry errors. Missing explanations are reported explicitly. Category and explanation are redacted, stripped of terminal controls, normalized to one line, and capped at 128 and 1,024 characters respectively. Magi-code does not retry refusals or change models automatically; the relay still blocks every additional request.
