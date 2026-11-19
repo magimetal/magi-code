@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.109.2] - 2026-11-19
+
 ### Fixed
 
 - Claude subscription no longer fails every request when an MCP tool name exceeds 50 bytes. Longer names are sent to Claude as stable hashed aliases and mapped back for dispatch and replay. Names of 50 bytes or less are unchanged. A tool with an invalid name or unsupported schema is left out of the request instead of failing it (#955).
