@@ -171,7 +171,7 @@ impl CodexTurnContext {
         let diagnostic = CacheDiagnostics {
             turn_id: state.id.clone(),
             attempt_ordinal: state.attempts,
-            started_at: chrono::Utc::now().to_rfc3339(),
+            started_at: jiff::Timestamp::now().to_string(),
             elapsed_ms: 0,
             input_items: input.len(),
             previous_input_items: state.previous.as_ref().map(|last| last.input_count),

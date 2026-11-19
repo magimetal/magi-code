@@ -114,7 +114,7 @@ impl MissionControlApp {
                 .codex_quota
                 .usage
                 .as_ref()
-                .and_then(|usage| codex_quota_label(usage, chrono::Utc::now()));
+                .and_then(|usage| codex_quota_label(usage, jiff::Timestamp::now()));
             if label != state.codex_quota_label {
                 state.codex_quota_label = label;
                 changed = true;
@@ -167,7 +167,7 @@ impl MissionControlApp {
             .codex_quota
             .usage
             .as_ref()
-            .and_then(|usage| codex_quota_label(usage, chrono::Utc::now()))
+            .and_then(|usage| codex_quota_label(usage, jiff::Timestamp::now()))
             .or_else(|| {
                 self.codex_quota
                     .account
@@ -197,7 +197,7 @@ fn connected_account(paths: &McPaths) -> Option<CodexAccountIdentity> {
     let readiness = auth::classify_provider_auth_record(
         provider,
         store.auth().providers.get(provider),
-        chrono::Utc::now().timestamp(),
+        jiff::Timestamp::now().as_second(),
     );
     if !matches!(
         readiness,
@@ -275,7 +275,7 @@ fn check_codex_quota_with_loader(
     check
 }
 
-fn codex_quota_label(usage: &CodexUsage, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+fn codex_quota_label(usage: &CodexUsage, now: jiff::Timestamp) -> Option<String> {
     let weekly = usage
         .plan
         .as_deref()
@@ -294,8 +294,8 @@ fn codex_quota_label(usage: &CodexUsage, now: chrono::DateTime<chrono::Utc>) -> 
     };
     let reset = window
         .reset_at
-        .and_then(|timestamp| chrono::DateTime::from_timestamp(timestamp, 0))
-        .map(|reset| reset.signed_duration_since(now).num_seconds())
+        .and_then(|timestamp| jiff::Timestamp::from_second(timestamp).ok())
+        .map(|reset| reset.duration_since(now).as_secs())
         .filter(|&seconds| seconds > 0)
         .map(|seconds| {
             let minutes = seconds.saturating_add(59) / 60;

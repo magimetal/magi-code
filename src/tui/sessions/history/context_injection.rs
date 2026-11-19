@@ -306,7 +306,7 @@ pub(super) fn hydrate_subdir_instruction_load_event(
     );
     let id = ActivityId::new(format!(
         "history/subdir-instruction-load/{}",
-        event.timestamp.timestamp_micros()
+        event.timestamp.as_microsecond()
     ));
     let metadata = ActivityMetadata {
         label: format!("Loaded subdirectory instructions: {path}"),

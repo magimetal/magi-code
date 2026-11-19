@@ -392,7 +392,8 @@ fn resolve_openai_codex_view_image_credential_with_exchange(
     else {
         anyhow::bail!("view_image provider 'openai-codex' requires OAuth auth")
     };
-    let near_expiry = expires.is_none_or(|expires| expires <= chrono::Utc::now().timestamp() + 300);
+    let near_expiry =
+        expires.is_none_or(|expires| expires <= jiff::Timestamp::now().as_second() + 300);
     if !near_expiry && !access.is_empty() {
         return Ok(ProviderCredential::OAuth { access, account_id });
     }

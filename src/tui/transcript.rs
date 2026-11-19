@@ -68,7 +68,7 @@ impl std::borrow::Borrow<usize> for TranscriptRowId {
 pub(crate) struct TranscriptEntries {
     entries: VecDeque<TranscriptEntry>,
     index_base: TranscriptRowId,
-    timestamps: HashMap<TranscriptRowId, chrono::DateTime<chrono::Local>>,
+    timestamps: HashMap<TranscriptRowId, jiff::ZonedDateTime>,
     activity_links: HashMap<TranscriptRowId, crate::tui::transcript_cards::TranscriptActivityLink>,
     revisions: std::cell::RefCell<HashMap<TranscriptRowId, u64>>,
     revision: std::cell::Cell<u64>,
@@ -89,17 +89,13 @@ impl TranscriptEntries {
             .filter(|index| *index < self.len())
     }
 
-    pub(crate) fn timestamp(&self, local_index: usize) -> Option<chrono::DateTime<chrono::Local>> {
+    pub(crate) fn timestamp(&self, local_index: usize) -> Option<jiff::ZonedDateTime> {
         self.absolute_index(local_index)
             .and_then(|id| self.timestamps.get(&id))
-            .copied()
+            .cloned()
     }
 
-    pub(crate) fn set_timestamp(
-        &mut self,
-        absolute_index: usize,
-        timestamp: chrono::DateTime<chrono::Local>,
-    ) {
+    pub(crate) fn set_timestamp(&mut self, absolute_index: usize, timestamp: jiff::ZonedDateTime) {
         if self.local_index(absolute_index).is_some() {
             self.timestamps
                 .insert(TranscriptRowId(absolute_index), timestamp);

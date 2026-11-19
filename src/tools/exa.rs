@@ -3,7 +3,7 @@ use crate::{
     cancellation::AgentCancellation,
     output::{is_credential_like_key, redact_sensitive_text},
 };
-use chrono::{Duration as ChronoDuration, Utc};
+use jiff::{Timestamp, ToSpan};
 use reqwest::{Url, blocking::Client, redirect::Policy};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -35,7 +35,9 @@ impl RecencyFilter {
             Self::Month => 30,
             Self::Year => 365,
         };
-        (Utc::now().date_naive() - ChronoDuration::days(days)).to_string()
+        (Timestamp::now() - (days * 24).hours())
+            .strftime("%Y-%m-%d")
+            .to_string()
     }
 }
 

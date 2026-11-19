@@ -7,7 +7,7 @@ use crate::{
     persistence::{open_regular_file, read_regular_file_bounded},
     support::http_body::DEFAULT_BOUNDED_BODY_MAX_BYTES,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -37,7 +37,7 @@ pub(super) struct CachedCatalog {
     pub(super) provider: String,
     #[serde(default)]
     pub(super) cache_fingerprint: CatalogCacheFingerprint,
-    pub(super) fetched_at: DateTime<Utc>,
+    pub(super) fetched_at: Timestamp,
     pub(super) entries: Vec<ModelCatalogEntry>,
 }
 
@@ -255,7 +255,7 @@ pub(super) fn write_catalog_cache_with_fingerprint(
         schema_version: CACHE_SCHEMA_VERSION,
         provider: provider.to_string(),
         cache_fingerprint: cache_fingerprint.clone(),
-        fetched_at: Utc::now(),
+        fetched_at: Timestamp::now(),
         entries: entries.to_vec(),
     };
     crate::persistence::atomic_write(&path, serde_json::to_string_pretty(&cache)?.as_bytes())

@@ -157,7 +157,7 @@ impl PromptHistory {
         let _lock =
             CrossProcessFileLock::acquire_until(path, Instant::now() + Duration::from_millis(100))?;
         let mut history = Self::load(path)?;
-        history.record(text, chrono::Utc::now().timestamp_millis());
+        history.record(text, jiff::Timestamp::now().as_millisecond());
         atomic_write_with_permissions(path, &serde_json::to_vec(&history)?, Some(0o600))?;
         Ok(history)
     }

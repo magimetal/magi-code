@@ -21,7 +21,7 @@ impl MissionControlState {
         self.transcript.local_index(absolute_index)
     }
 
-    pub(crate) fn transcript_timestamp(&self, local_index: usize) -> Option<DateTime<Local>> {
+    pub(crate) fn transcript_timestamp(&self, local_index: usize) -> Option<ZonedDateTime> {
         self.transcript.timestamp(local_index)
     }
 

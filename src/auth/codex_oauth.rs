@@ -5,7 +5,7 @@ use crate::config::McPaths;
 use crate::provider_ids::OPENAI_CODEX_PROVIDER;
 use crate::support::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
 use anyhow::Context;
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -56,7 +56,7 @@ pub(crate) fn codex_credential_from_store_with_exchange(
     else {
         anyhow::bail!("provider 'openai-codex' requires OAuth auth; run /login openai-codex")
     };
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     match auth::classify_codex_oauth_record(
         access,
         refresh.as_deref(),
@@ -192,7 +192,7 @@ fn codex_credential_from_current_store(
         refresh.as_deref(),
         *expires,
         account_id.as_deref(),
-        Utc::now().timestamp(),
+        Timestamp::now().as_second(),
     );
     if readiness == CredentialReadiness::Ready {
         return Ok(ProviderCredential::OAuth {
@@ -309,8 +309,8 @@ fn normalize_token_response(response: TokenResponse) -> anyhow::Result<Normalize
     let expires = response
         .expires_in
         .map(|seconds| {
-            Utc::now()
-                .timestamp()
+            Timestamp::now()
+                .as_second()
                 .checked_add(seconds)
                 .ok_or_else(|| anyhow::anyhow!("OAuth token response expires_in is too large"))
         })

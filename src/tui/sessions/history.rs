@@ -598,7 +598,7 @@ fn flush_pending_assistant_history(
     ui_state: &mut state::MissionControlState,
     pending_assistant_text: &mut String,
     projected_assistant_chunk_text: &mut String,
-    pending_assistant_timestamp: &mut Option<chrono::DateTime<chrono::Utc>>,
+    pending_assistant_timestamp: &mut Option<jiff::Timestamp>,
 ) {
     if !pending_assistant_text.is_empty() {
         let text = std::mem::take(pending_assistant_text);

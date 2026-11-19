@@ -156,8 +156,8 @@ pub(crate) fn record_relayed_usage(headers: &reqwest::header::HeaderMap) {
             utilization: header("utilization")?.parse::<f64>().ok()? * 100.0,
             resets_at: header("reset")
                 .and_then(|reset| reset.parse::<i64>().ok())
-                .and_then(|reset| chrono::DateTime::from_timestamp(reset, 0))
-                .map(|reset| reset.to_rfc3339()),
+                .and_then(|reset| jiff::Timestamp::from_second(reset).ok())
+                .map(|reset| reset.to_string()),
         })
     };
     if let Ok(usage) = validate_usage(ClaudeUsage {
@@ -269,10 +269,7 @@ fn parse_token(text: &str) -> Result<String, String> {
     Ok(access)
 }
 
-pub(crate) fn quota_label(
-    usage: &ClaudeUsage,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Option<String> {
+pub(crate) fn quota_label(usage: &ClaudeUsage, now: jiff::Timestamp) -> Option<String> {
     let (window, suffix) = usage
         .five_hour
         .as_ref()
@@ -283,8 +280,8 @@ pub(crate) fn quota_label(
     } else {
         None
     }
-    .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
-    .map(|reset| reset.signed_duration_since(now).num_seconds())
+    .and_then(|timestamp| timestamp.parse::<jiff::Timestamp>().ok())
+    .map(|reset| reset.duration_since(now).as_secs())
     .filter(|&seconds| seconds > 0)
     .map(|seconds| {
         let minutes = (seconds + 59) / 60;

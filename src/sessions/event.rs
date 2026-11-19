@@ -1,5 +1,5 @@
 use super::resolve_session_scope_path;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::PathBuf;
@@ -249,7 +249,7 @@ pub(crate) struct SessionEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) event_id: Option<String>,
     pub(crate) event_type: String,
-    pub(crate) timestamp: DateTime<Utc>,
+    pub(crate) timestamp: Timestamp,
     pub(crate) session_id: String,
     #[serde(default)]
     pub(crate) cwd: PathBuf,
@@ -268,7 +268,7 @@ impl SessionEvent {
         Self {
             event_id: None,
             event_type: event_type.into(),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             session_id,
             cwd: cwd.clone(),
             session_path: Some(resolve_session_scope_path(&cwd)),

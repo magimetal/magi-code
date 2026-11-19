@@ -123,7 +123,7 @@ pub(crate) struct ActivityNode {
     pub(crate) parent_provenance: ActivityParentProvenance,
     pub(crate) kind: ActivityKind,
     pub(crate) status: ActivityStatus,
-    pub(crate) started_at: chrono::DateTime<chrono::Local>,
+    pub(crate) started_at: jiff::ZonedDateTime,
     pub(crate) update_sequence: u64,
     pub(crate) own_update_sequence: u64,
     pub(crate) preview: String,

@@ -517,8 +517,8 @@ impl MissionControlState {
                 let started_at = self
                     .nodes
                     .get(&id)
-                    .map(|node| node.started_at)
-                    .unwrap_or_else(chrono::Local::now);
+                    .map(|node| node.started_at.clone())
+                    .unwrap_or_else(jiff::ZonedDateTime::now);
                 let parent_for_transcript = attached_parent_id.clone();
                 let metadata_label = metadata.label.clone();
                 let root_activity = parent_for_transcript
@@ -601,7 +601,7 @@ impl MissionControlState {
                             kind: ActivityKind::Diagnostic,
                             status: ActivityStatus::Running,
                             metadata: ActivityMetadata::new(id.as_str()),
-                            started_at: chrono::Local::now(),
+                            started_at: jiff::ZonedDateTime::now(),
                             update_sequence: 0,
                             own_update_sequence: 0,
                             preview: String::new(),
@@ -702,7 +702,7 @@ impl MissionControlState {
                             kind: ActivityKind::Tool,
                             status: detail.status,
                             metadata: ActivityMetadata::new(detail.label.as_ref()),
-                            started_at: chrono::Local::now(),
+                            started_at: jiff::ZonedDateTime::now(),
                             update_sequence: 0,
                             own_update_sequence: 0,
                             preview: String::new(),
@@ -779,7 +779,7 @@ impl MissionControlState {
                             status,
                             metadata: metadata
                                 .unwrap_or_else(|| ActivityMetadata::new(id.as_str())),
-                            started_at: chrono::Local::now(),
+                            started_at: jiff::ZonedDateTime::now(),
                             update_sequence: 0,
                             own_update_sequence: 0,
                             preview: String::new(),

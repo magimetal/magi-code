@@ -6,11 +6,11 @@ impl MissionControlState {
     pub(crate) fn apply_output_event_at(
         &mut self,
         event: &OutputEvent,
-        timestamp: Option<chrono::DateTime<chrono::Utc>>,
+        timestamp: Option<jiff::Timestamp>,
     ) {
-        let previous_timestamp = self.transcript_timestamp_context;
+        let previous_timestamp = self.transcript_timestamp_context.take();
         self.transcript_timestamp_context =
-            timestamp.map(|timestamp| timestamp.with_timezone(&chrono::Local));
+            timestamp.map(|timestamp| timestamp.to_zoned_datetime(jiff::tz::TimeZone::system()));
         self.apply_output_event_inner(event);
         self.transcript_timestamp_context = previous_timestamp;
     }
@@ -248,11 +248,11 @@ impl MissionControlState {
     pub(crate) fn apply_compaction_history_summary_at(
         &mut self,
         summary: &str,
-        timestamp: Option<chrono::DateTime<chrono::Utc>>,
+        timestamp: Option<jiff::Timestamp>,
     ) {
-        let previous_timestamp = self.transcript_timestamp_context;
+        let previous_timestamp = self.transcript_timestamp_context.take();
         self.transcript_timestamp_context =
-            timestamp.map(|timestamp| timestamp.with_timezone(&chrono::Local));
+            timestamp.map(|timestamp| timestamp.to_zoned_datetime(jiff::tz::TimeZone::system()));
         self.record_compaction_complete_transcript(Some(summary));
         self.transcript_timestamp_context = previous_timestamp;
     }
@@ -390,16 +390,17 @@ impl MissionControlState {
         self.context_usage = Some(merge_context_usage(self.context_usage, incoming));
     }
 
-    fn next_transcript_timestamp(&self) -> chrono::DateTime<chrono::Local> {
+    fn next_transcript_timestamp(&self) -> jiff::ZonedDateTime {
         self.transcript_timestamp_context
-            .unwrap_or_else(chrono::Local::now)
+            .clone()
+            .unwrap_or_else(jiff::ZonedDateTime::now)
     }
 
     fn finish_transcript_append(
         &mut self,
         original_index: usize,
         drained: usize,
-        timestamp: chrono::DateTime<chrono::Local>,
+        timestamp: jiff::ZonedDateTime,
     ) -> Option<usize> {
         self.normalize_transcript_indices_after_drain(drained);
         let local_index = original_index
@@ -862,7 +863,7 @@ impl MissionControlState {
                     kind: ActivityKind::Diagnostic,
                     status,
                     metadata: metadata.clone(),
-                    started_at: chrono::Local::now(),
+                    started_at: jiff::ZonedDateTime::now(),
                     update_sequence: 0,
                     own_update_sequence: 0,
                     preview: String::new(),

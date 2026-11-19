@@ -41,8 +41,8 @@ pub(crate) fn usage_report(usage: crate::providers::codex_usage::CodexUsage) -> 
         .map(|window| {
             let resets_at = window
                 .reset_at
-                .and_then(|timestamp| chrono::DateTime::from_timestamp(timestamp, 0))
-                .map(|time| time.to_rfc3339());
+                .and_then(|timestamp| jiff::Timestamp::from_second(timestamp).ok())
+                .map(|time| time.to_string());
             UsageWindowRow {
                 label: window.label,
                 kind: "rolling".to_string(),
@@ -58,7 +58,7 @@ pub(crate) fn usage_report(usage: crate::providers::codex_usage::CodexUsage) -> 
         })
         .collect();
     UsageReport {
-        generated_at: Some(chrono::Utc::now().to_rfc3339()),
+        generated_at: Some(jiff::Timestamp::now().to_string()),
         providers: vec![UsageProviderRow {
             provider: "openai-codex".to_string(),
             label: "OpenAI Codex".to_string(),

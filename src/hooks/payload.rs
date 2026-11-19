@@ -583,7 +583,7 @@ fn context_envelope(cwd: &Path, context: Option<&ToolDispatchContext>) -> HookCo
         turn_id: metadata.and_then(|metadata| metadata.turn_id.clone()),
         message_id: metadata.and_then(|metadata| metadata.message_id.clone()),
         subagent: metadata.is_some_and(|metadata| metadata.subagent),
-        timestamp: chrono::Utc::now().to_rfc3339(),
+        timestamp: jiff::Timestamp::now().to_string(),
     }
 }
 

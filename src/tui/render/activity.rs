@@ -78,7 +78,7 @@ pub(super) fn draw_tree(frame: &mut Frame<'_>, area: Rect, state: &MissionContro
             let metadata = hash_edit_summary
                 .map(|summary| summary.metadata())
                 .unwrap_or_else(|| compact_activity_tree_metadata(node));
-            let timestamp = format!("{} ", node.started_at.format("%H:%M:%S"));
+            let timestamp = format!("{} ", node.started_at.strftime("%H:%M:%S"));
             let separator_width = UnicodeWidthStr::width(PADDED_INLINE_SEPARATOR);
             let fixed_width = UnicodeWidthStr::width(timestamp.as_str())
                 .saturating_add(UnicodeWidthStr::width(prefix.as_str()))

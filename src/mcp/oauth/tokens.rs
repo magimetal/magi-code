@@ -266,7 +266,7 @@ impl TokenProviderInner {
 pub(super) fn token_needs_refresh(token: &StoredToken) -> bool {
     token
         .expires_at
-        .is_some_and(|expires| expires <= Utc::now().timestamp() + REFRESH_SKEW_SECONDS)
+        .is_some_and(|expires| expires <= Timestamp::now().as_second() + REFRESH_SKEW_SECONDS)
 }
 
 pub(crate) fn auth_status(
@@ -398,7 +398,7 @@ pub(crate) fn stored_token_from_response(
     resource: Option<String>,
 ) -> McpResult<StoredToken> {
     validate_token_response(&response)?;
-    let now = Utc::now().timestamp();
+    let now = Timestamp::now().as_second();
     let scopes = response
         .scope
         .as_deref()

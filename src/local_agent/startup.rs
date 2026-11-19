@@ -76,7 +76,7 @@ impl StartupResult {
                 crate::auth::classify_provider_auth_record(
                     launch.config.provider_id(),
                     store.auth().providers.get(launch.config.provider_id()),
-                    chrono::Utc::now().timestamp(),
+                    jiff::Timestamp::now().as_second(),
                 )
                 .is_ready()
             } else {

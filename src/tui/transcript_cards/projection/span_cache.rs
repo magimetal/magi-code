@@ -165,8 +165,8 @@ fn transcript_card_content_marker(
         _ => {}
     }
     if let Some(timestamp) = state.transcript_timestamp(entry_index) {
-        hash = hash_combine(hash, timestamp.timestamp() as u64);
-        hash = hash_combine(hash, u64::from(timestamp.timestamp_subsec_nanos()));
+        hash = hash_combine(hash, timestamp.timestamp().as_second() as u64);
+        hash = hash_combine(hash, timestamp.timestamp().subsec_nanosecond() as u64);
     }
     if let Some(absolute_index) = state.transcript_absolute_index(entry_index)
         && let Some(link) = state.transcript.activity_links().get(&absolute_index)

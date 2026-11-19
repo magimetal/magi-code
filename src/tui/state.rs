@@ -22,7 +22,7 @@ use crate::tui::{
     PADDED_INLINE_SEPARATOR, layout::TuiPane, normalize_inline_separators,
     theme::MissionControlTheme,
 };
-use chrono::{DateTime, Local};
+use jiff::ZonedDateTime;
 use ratatui::layout::Position;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -199,7 +199,7 @@ pub(crate) struct MissionControlState {
     pub(crate) expanded: HashSet<ActivityId>,
     pub(crate) transcript: TranscriptEntries,
     pub(crate) images: RefCell<super::images::TranscriptImages>,
-    pub(crate) transcript_timestamp_context: Option<DateTime<Local>>,
+    pub(crate) transcript_timestamp_context: Option<ZonedDateTime>,
     pub(crate) subagent_card_selection: HashMap<ActivityId, SubagentCardSelection>,
     pub(crate) activity_update_sequence: u64,
     pub(crate) subagent_card_rows: usize,

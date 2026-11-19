@@ -392,7 +392,7 @@ pub(crate) fn export_destination(root: &Path, session_id: &str) -> anyhow::Resul
     {
         validate_session_id(session_id.to_string())?;
         let directory = prepare_export_directory(root)?;
-        let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+        let stamp = jiff::Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
         for suffix in 0..SESSION_EXPORT_TEMP_ATTEMPTS {
             let name = if suffix == 0 {
                 format!("{session_id}-{stamp}.zip")

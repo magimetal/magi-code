@@ -45,7 +45,7 @@ impl ListParams {
 struct Entry {
     session_id: String,
     title: Option<String>,
-    updated_at: Option<chrono::DateTime<chrono::Utc>>,
+    updated_at: Option<jiff::Timestamp>,
     eligibility: &'static str,
     notices: Vec<&'static str>,
 }

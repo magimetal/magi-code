@@ -119,7 +119,7 @@ pub(crate) fn refresh_provider_catalog(
         schema_version: cache::CACHE_SCHEMA_VERSION,
         provider: provider.to_owned(),
         cache_fingerprint: fingerprint.clone(),
-        fetched_at: chrono::Utc::now(),
+        fetched_at: jiff::Timestamp::now(),
         entries,
     };
     let cached =

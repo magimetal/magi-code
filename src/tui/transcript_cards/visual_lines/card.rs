@@ -179,7 +179,7 @@ fn subagent_card_header_text(card: &TranscriptCard) -> String {
 fn transcript_timestamp_text(state: &MissionControlState, entry_index: usize) -> Option<String> {
     state
         .transcript_timestamp(entry_index)
-        .map(|timestamp| timestamp.format("%H:%M:%S").to_string())
+        .map(|timestamp| timestamp.strftime("%H:%M:%S").to_string())
 }
 
 fn timestamp_header_style(

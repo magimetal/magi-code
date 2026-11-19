@@ -3,7 +3,7 @@ use crate::{
     mcp::{McpError, McpResult},
 };
 use base64::Engine;
-use chrono::Utc;
+use jiff::Timestamp;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -416,7 +416,7 @@ pub(crate) fn resolve_provider_credential_with_readiness(
         });
     };
     let readiness =
-        classify_provider_auth_record(provider, Some(record), chrono::Utc::now().timestamp());
+        classify_provider_auth_record(provider, Some(record), jiff::Timestamp::now().as_second());
     let credential = match (readiness, record) {
         (CredentialReadiness::Ready, AuthProviderRecord::ApiKey { key }) => {
             Some(ProviderCredential::ApiKey { key: key.clone() })

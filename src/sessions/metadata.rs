@@ -6,7 +6,7 @@ use super::write::{
     COMPACTION_SCHEMA_VERSION, sanitize_compaction_summary, sanitize_session_title,
 };
 use crate::{output::redact_sensitive_text, persistence::atomic_write_with_permissions};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -75,7 +75,7 @@ const SESSION_METADATA_EXTENSION: &str = "metadata.json";
 pub(in crate::sessions) struct SessionMetadataRecord {
     schema_version: u64,
     session_id: String,
-    latest_activity_timestamp: Option<DateTime<Utc>>,
+    latest_activity_timestamp: Option<Timestamp>,
     latest_title: Option<String>,
     session_path: Option<PathBuf>,
     #[serde(default)]
@@ -156,7 +156,7 @@ impl SessionMetadataRecord {
                     }
                     if let Some(timestamp) = aggregate.get("latest_activity_timestamp")
                         && let Ok(timestamp) =
-                            serde_json::from_value::<chrono::DateTime<Utc>>(timestamp.clone())
+                            serde_json::from_value::<Timestamp>(timestamp.clone())
                     {
                         self.latest_activity_timestamp = Some(
                             self.latest_activity_timestamp
@@ -181,7 +181,7 @@ impl SessionMetadataRecord {
 
     pub(crate) fn activity_time(&self, session: &Session) -> SystemTime {
         self.latest_activity_timestamp
-            .map(SystemTime::from)
+            .and_then(|timestamp| SystemTime::try_from(timestamp).ok())
             .unwrap_or_else(|| jsonl_modified_time(session).unwrap_or(SystemTime::UNIX_EPOCH))
     }
 }

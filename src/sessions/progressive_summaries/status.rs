@@ -5,7 +5,7 @@ use crate::{
     persistence::{atomic_write_with_permissions, read_regular_file_bounded},
     progressive_session_maintenance::Trigger,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Instant};
 
@@ -29,7 +29,7 @@ pub(crate) enum Stage {
 
 #[derive(Serialize, Deserialize)]
 struct Failure {
-    at: DateTime<Utc>,
+    at: Timestamp,
     stage: Stage,
     message: String,
 }
@@ -39,8 +39,8 @@ struct Snapshot {
     schema_version: u8,
     session_id: String,
     process_id: u32,
-    started_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    started_at: Timestamp,
+    updated_at: Timestamp,
     elapsed_ms: u64,
     stage: Stage,
     through_event_id: String,
@@ -53,7 +53,7 @@ struct Snapshot {
     batch_input_bytes: usize,
     saved_records: usize,
     saved_batches: usize,
-    last_success_at: Option<DateTime<Utc>>,
+    last_success_at: Option<Timestamp>,
     last_error: Option<Failure>,
 }
 
@@ -84,7 +84,7 @@ impl Status {
             (snapshot.schema_version == 1 && snapshot.session_id == session.id())
                 .then_some(snapshot)
         });
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self {
             path,
             started: Instant::now(),
@@ -156,7 +156,7 @@ impl Status {
     pub(crate) fn saved(&mut self, records: usize) {
         self.snapshot.saved_records += records;
         self.snapshot.saved_batches += 1;
-        self.snapshot.last_success_at = Some(Utc::now());
+        self.snapshot.last_success_at = Some(Timestamp::now());
         self.save();
     }
 
@@ -166,7 +166,7 @@ impl Status {
             Ok(false) => self.stage(Stage::Completed),
             Err(error) => {
                 self.snapshot.last_error = Some(Failure {
-                    at: Utc::now(),
+                    at: Timestamp::now(),
                     stage: self.snapshot.stage,
                     message: safe_text(&format!("{error:#}"), 2000),
                 });
@@ -176,7 +176,7 @@ impl Status {
     }
 
     fn save(&mut self) {
-        self.snapshot.updated_at = Utc::now();
+        self.snapshot.updated_at = Timestamp::now();
         self.snapshot.elapsed_ms = self.started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         // Diagnostics cannot fail a batch or mutate conversation revisions.
         let _ = (|| -> anyhow::Result<()> {

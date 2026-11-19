@@ -9,7 +9,7 @@ use crate::provider_ids::{
 };
 use anyhow::Context;
 use base64::Engine;
-use chrono::Utc;
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::io::{Read, Write};
@@ -132,7 +132,7 @@ pub(crate) fn provider_status(
         match auth::classify_provider_auth_record(
             provider_id,
             auth.providers.get(provider_id),
-            Utc::now().timestamp(),
+            Timestamp::now().as_second(),
         ) {
             CredentialReadiness::Missing => LoginProviderStatus::Missing,
             CredentialReadiness::Ready | CredentialReadiness::Refreshable => {

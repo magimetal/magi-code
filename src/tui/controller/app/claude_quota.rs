@@ -108,7 +108,7 @@ impl MissionControlApp {
             state.claude_quota_label = quota
                 .usage
                 .as_ref()
-                .and_then(|usage| quota_label(usage, chrono::Utc::now()))
+                .and_then(|usage| quota_label(usage, jiff::Timestamp::now()))
                 .or_else(|| match quota.account {
                     Some(ClaudeAccount::SetupToken) => {
                         Some(SETUP_TOKEN_USAGE_UNAVAILABLE.to_owned())
@@ -135,7 +135,7 @@ impl MissionControlApp {
                 .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1))
         {
             quota.last_label_update = Some(now);
-            let label = quota_label(usage, chrono::Utc::now());
+            let label = quota_label(usage, jiff::Timestamp::now());
             if label != state.claude_quota_label {
                 state.claude_quota_label = label;
                 changed = true;

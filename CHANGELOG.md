@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.109.1] - 2026-11-18
+
 ### Added
 
 - Add a **Copy** button to Mission Control transcript cards. It copies the card’s text, including lines outside the viewport.
@@ -13,6 +15,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Update Codex client compatibility from `0.162.0` to `0.166.0` so model discovery can include GPT-6.2 Sol and Astra for eligible accounts. Invalidate older Codex catalog caches automatically.
+- Replace unmaintained `chrono` with `jiff` for timestamps, expiry checks, and local-time display; retain RFC 3339 session/cache timestamps.
 
 ## [0.109.0] - 2026-11-16
 

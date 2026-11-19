@@ -1,6 +1,6 @@
 [package]
 name = "magi-code"
-version = "0.109.0"
+version = "0.109.1"
 edition = "2024"
 rust-version = "1.99.0"
 description = "Repository-aware CLI coding agent for terminal work"
@@ -32,7 +32,7 @@ ast-grep-core = "=0.51.0"
 ast-grep-language = "=0.51.0"
 ast-grep-outline = "=0.51.0"
 base64 = "0.23"
-chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+jiff = { version = "=1.0.1", features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }
 cap-fs-ext = { version = "=4.0.3", default-features = false, features = ["std"] }
 cap-std = { version = "=4.0.3", default-features = false }
