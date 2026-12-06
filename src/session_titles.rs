@@ -224,7 +224,7 @@ fn generate_title_cancellable_with_timeout(
             .with_default_reasoning_summary(true);
     }
     let (title_cancellation, timeout_handle) = cancellation.child_token();
-    let (done_sender, done_receiver) = mpsc::channel();
+    let (done_sender, done_receiver) = mpsc::sync_channel(1);
     let timeout_thread = thread::spawn(move || {
         if matches!(
             done_receiver.recv_timeout(overall_timeout),

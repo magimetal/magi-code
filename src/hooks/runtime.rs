@@ -639,7 +639,7 @@ impl HookRuntime {
         let stderr_truncated = Arc::new(AtomicBool::new(false));
         let stderr_flag = Arc::clone(&stderr_truncated);
         let stderr_receiver = spawn_bounded_pipe_reader(stderr_pipe, stderr_limit, stderr_flag);
-        let (stdin_tx, stdin_rx) = mpsc::channel::<io::Result<()>>();
+        let (stdin_tx, stdin_rx) = mpsc::sync_channel::<io::Result<()>>(1);
         let stdin_payload = stdin_json.as_bytes().to_vec();
         let stdin_handle = thread::spawn(move || {
             let mut stdin = stdin;

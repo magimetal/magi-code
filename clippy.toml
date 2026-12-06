@@ -1,0 +1,5 @@
+disallowed-methods = [
+    { path = "std::sync::mpsc::channel", reason = "unbounded; use std::sync::mpsc::sync_channel or crossbeam_channel::bounded" },
+    { path = "crossbeam_channel::unbounded", reason = "unbounded; use crossbeam_channel::bounded" },
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "unbounded; use tokio::sync::mpsc::channel" },
+]

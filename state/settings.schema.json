@@ -318,27 +318,72 @@
       "description": "QuickJS heap and bridge budgets. Zero never means unlimited.",
       "type": "object",
       "properties": {
-        "max_inner_calls": { "type": "integer", "format": "uint", "default": 200, "minimum": 0 },
-        "max_inner_result_bytes": { "type": "integer", "format": "uint", "default": 1048576, "minimum": 0 },
-        "max_memory_bytes": { "type": "integer", "format": "uint", "default": 33554432, "minimum": 0 },
-        "max_return_bytes": { "type": "integer", "format": "uint", "default": 262144, "minimum": 0 },
-        "max_runtime_ms": { "type": "integer", "format": "uint64", "default": 60000, "minimum": 0 },
-        "max_source_bytes": { "type": "integer", "format": "uint", "default": 65536, "minimum": 0 },
-        "max_total_result_bytes": { "type": "integer", "format": "uint", "default": 8388608, "minimum": 0 }
+        "max_inner_calls": {
+          "type": "integer",
+          "format": "uint",
+          "default": 200,
+          "minimum": 0
+        },
+        "max_inner_result_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 1048576,
+          "minimum": 0
+        },
+        "max_memory_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 33554432,
+          "minimum": 0
+        },
+        "max_return_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 262144,
+          "minimum": 0
+        },
+        "max_runtime_ms": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 60000,
+          "minimum": 0
+        },
+        "max_source_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 65536,
+          "minimum": 0
+        },
+        "max_total_result_bytes": {
+          "type": "integer",
+          "format": "uint",
+          "default": 8388608,
+          "minimum": 0
+        }
       },
       "additionalProperties": false
     },
     "CodeModeToolSettings": {
       "type": "object",
       "properties": {
-        "compact_direct_tools": { "type": "boolean", "default": false },
+        "compact_direct_tools": {
+          "type": "boolean",
+          "default": false
+        },
         "disabled": {
           "description": "Tools unavailable inside Code Mode, independent of direct-tool availability.",
           "type": "array",
-          "items": { "type": "string" },
-          "default": ["subagents"]
+          "default": [
+            "subagents"
+          ],
+          "items": {
+            "type": "string"
+          }
         },
-        "enabled": { "type": "boolean", "default": true },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
         "limits": {
           "$ref": "#/$defs/CodeModeLimits",
           "default": {
@@ -351,7 +396,10 @@
             "max_total_result_bytes": 8388608
           }
         },
-        "nudges_enabled": { "type": "boolean", "default": true }
+        "nudges_enabled": {
+          "type": "boolean",
+          "default": true
+        }
       },
       "additionalProperties": false
     },
@@ -1640,7 +1688,9 @@
           "$ref": "#/$defs/CodeModeToolSettings",
           "default": {
             "compact_direct_tools": false,
-            "disabled": ["subagents"],
+            "disabled": [
+              "subagents"
+            ],
             "enabled": true,
             "limits": {
               "max_inner_calls": 200,
@@ -1656,7 +1706,9 @@
         },
         "disabled": {
           "type": "array",
-          "default": ["subagents"],
+          "default": [
+            "subagents"
+          ],
           "items": {
             "type": "string"
           }

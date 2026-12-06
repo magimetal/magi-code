@@ -2,7 +2,7 @@
 
 ## Start here
 
-1. Read the [project guide](AGENTS.md) and the nearest `AGENTS.md` for the area you change.
+1. Read the [project guide](AGENTS.md); it lists the checks every change must pass.
 2. Follow [source setup](docs/features/installation-and-updates.md#build-or-install-from-source) to clone, build, and run the checkout.
 3. Use [verification](docs/features/verification.md#local-checks) for local checks and [profiling benchmarks](docs/features/profiling-benchmarks.md) for optional performance measurements. No CI workflows run; [release verification](docs/release.md#2-verify-once) owns release-profile, dependency and API checks.
 
@@ -10,12 +10,12 @@
 
 | Location | Contents |
 | --- | --- |
-| [src/](src/) | Runtime code and co-located profiling workloads; see [source guide](src/AGENTS.md) for ownership. |
+| [src/](src/) | Runtime code and co-located profiling workloads. |
 | [prompts/](prompts/) | Shipped agent instructions. |
 | [scripts/](scripts/) and [.github/workflows/](.github/workflows/) | Development helpers and automation. |
 | [docs/](docs/) | Feature guides, architecture decisions, requirements, and historical plans. |
 
-For a detailed folder map, see the [project guide](AGENTS.md#where-to-look).
+Each `src/<module>.rs` facade owns its `src/<module>/` directory.
 
 Only benchmark/profiling workloads and their required support belong in this repository. Do not add unit, integration or correctness tests, doctests or test CI.
 

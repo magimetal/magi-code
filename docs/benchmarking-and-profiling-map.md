@@ -25,8 +25,8 @@ Reading routes: [existing assets](#existing-measurement-assets) · [150-item cat
 | Broad, educational benchmark/profiling catalog requested | CONFIRMED | User request covers speed, reliability, stability, performance, and UX; include quality and failures, not CPU alone. |
 | Investigate response stalls, cold Unicode layout and longer-session memory | CONFIRMED | User requested deeper investigation after the baseline review. Continue bounded offline measurements and source attribution; no speculative runtime fix, paid provider or private capture. |
 | Reuse existing harnesses before introducing infrastructure | EVIDENCE-BACKED | Existing CPU/memory scripts, ignored Rust measurements, and render fixtures below. No dedicated `[[bench]]` target or Criterion dependency in inspected [Cargo.toml](../Cargo.toml). |
-| UI and execution have separate owners | EVIDENCE-BACKED | [TUI guide](../src/tui/AGENTS.md), [controller guide](../src/tui/controller/AGENTS.md), [agent guide](../src/agent/AGENTS.md). Measure queue wait, worker work, application drawing, and terminal display separately. |
-| Durable ordering constrains optimizations | EVIDENCE-BACKED | [Session guide](../src/sessions/AGENTS.md), [agent guide](../src/agent/AGENTS.md). Input/call/result persistence and partial outcomes are correctness requirements, not optional benchmark overhead. |
+| UI and execution have separate owners | EVIDENCE-BACKED | [TUI guide](../src/tui.rs), [controller guide](../src/tui/controller.rs), [agent guide](../src/agent.rs). Measure queue wait, worker work, application drawing, and terminal display separately. |
+| Durable ordering constrains optimizations | EVIDENCE-BACKED | [Session guide](../src/sessions.rs), [agent guide](../src/agent.rs). Input/call/result persistence and partial outcomes are correctness requirements, not optional benchmark overhead. |
 | Provider retry eligibility depends on semantic progress | EVIDENCE-BACKED | [openai_stream.rs](../src/providers/openai_stream.rs), especially retry branch around lines 199-230. Bytes received and useful progress are different measurements. |
 | Three different caches must not be conflated | EVIDENCE-BACKED | [Replay reuse](features/session-replay-reuse.md), [context.rs](../src/context.rs), [provider cache diagnostics](features/sessions-context-cache.md). In-memory replay, test-only conversation-cache material, and remote provider prompt caching serve different purposes. |
 | Existing measurements are partial evidence | EVIDENCE-BACKED | Harnesses cover selected paths, not every OS, physical terminal, integration, or realistic failure combination. Successful tests alone do not establish performance or model accuracy. |
@@ -117,7 +117,7 @@ Method tags below: `B` benchmark, `P` profile, `F` fault/stress/soak, `Q` qualit
 
 ### A. Whole user workflows
 
-Sources: [agent runtime](../src/agent/AGENTS.md), [Mission Control](features/mission-control-tui.md), [interaction profiler](../scripts/profile_interaction.py).
+Sources: [agent runtime](../src/agent.rs), [Mission Control](features/mission-control-tui.md), [interaction profiler](../scripts/profile_interaction.py).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ Sources: [agent runtime](../src/agent/AGENTS.md), [Mission Control](features/mis
 
 ### B. Startup, configuration, and discovery
 
-Sources: [repeated setup](features/repeated-setup-benchmarks.md), [startup harness](../src/profiling/profile_harness.rs), [configuration](../src/config/AGENTS.md), [instruction/skill rules](../src/AGENTS.md).
+Sources: [repeated setup](features/repeated-setup-benchmarks.md), [startup harness](../src/profiling/profile_harness.rs), [configuration](../src/config.rs), [instruction/skill rules](../src/lib.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -146,7 +146,7 @@ Sources: [repeated setup](features/repeated-setup-benchmarks.md), [startup harne
 
 ### C. Prompt assembly, context, and token efficiency
 
-Sources: [prompt construction](features/prompt-construction.md), [context](../src/context/AGENTS.md), [replay_cache.rs](../src/context/replay_cache.rs), [tool-output measurement](features/tool-output-measurement.md).
+Sources: [prompt construction](features/prompt-construction.md), [context](../src/context.rs), [replay_cache.rs](../src/context/replay_cache.rs), [tool-output measurement](features/tool-output-measurement.md).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -160,7 +160,7 @@ Sources: [prompt construction](features/prompt-construction.md), [context](../sr
 
 ### D. Provider transport, streaming, and authentication
 
-Sources: [provider guide](../src/providers/AGENTS.md), [openai_stream.rs](../src/providers/openai_stream.rs), [transport.rs](../src/providers/transport.rs), [SSE fixtures](../scripts/fixtures/cpu_profiling), [authentication](features/provider-authentication.md).
+Sources: [provider guide](../src/providers.rs), [openai_stream.rs](../src/providers/openai_stream.rs), [transport.rs](../src/providers/transport.rs), [SSE fixtures](../scripts/fixtures/cpu_profiling), [authentication](features/provider-authentication.md).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -176,7 +176,7 @@ Sources: [provider guide](../src/providers/AGENTS.md), [openai_stream.rs](../src
 
 ### E. Agent orchestration and continuation
 
-Sources: [agent guide](../src/agent/AGENTS.md), [provider_stream.rs](../src/agent/provider_stream.rs), [tool_lifecycle.rs](../src/agent/tool_lifecycle.rs), [steering.rs](../src/agent/steering.rs).
+Sources: [agent guide](../src/agent.rs), [provider_stream.rs](../src/agent/provider_stream.rs), [tool_lifecycle.rs](../src/agent/tool_lifecycle.rs), [steering.rs](../src/agent/steering.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -189,7 +189,7 @@ Sources: [agent guide](../src/agent/AGENTS.md), [provider_stream.rs](../src/agen
 
 ### F. Mission Control input and event delivery
 
-Sources: [controller guide](../src/tui/controller/AGENTS.md), [drain.rs](../src/tui/controller/drain.rs), [input_bridge.rs](../src/tui/controller/input_bridge.rs), [perf.rs](../src/tui/perf.rs).
+Sources: [controller guide](../src/tui/controller.rs), [drain.rs](../src/tui/controller/drain.rs), [input_bridge.rs](../src/tui/controller/input_bridge.rs), [perf.rs](../src/tui/perf.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -219,7 +219,7 @@ Sources: [render harness](../src/profiling/profile_harness.rs), [rendering](../s
 
 ### H. Repository discovery, reading, and search
 
-Sources: [tool guide](../src/tools/AGENTS.md), [workspace.rs](../src/tools/workspace.rs), [fs_cache.rs](../src/tools/fs_cache.rs), [grep](../src/tools/grep), [AST search](../src/tools/ast_grep).
+Sources: [tool guide](../src/tools.rs), [workspace.rs](../src/tools/workspace.rs), [fs_cache.rs](../src/tools/fs_cache.rs), [grep](../src/tools/grep), [AST search](../src/tools/ast_grep).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -274,7 +274,7 @@ Sources: [Code Mode contract](features/code-mode.md), [engine.rs](../src/code_mo
 
 ### L. Parallel subagents and side conversations
 
-Sources: [subagent guide](../src/subagents/AGENTS.md), [scheduler.rs](../src/subagents/scheduler.rs), [side conversation](features/side-agent.md).
+Sources: [subagent guide](../src/subagents.rs), [scheduler.rs](../src/subagents/scheduler.rs), [side conversation](features/side-agent.md).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -287,7 +287,7 @@ Sources: [subagent guide](../src/subagents/AGENTS.md), [scheduler.rs](../src/sub
 
 ### M. Session storage, replay, and maintenance
 
-Sources: [session guide](../src/sessions/AGENTS.md), [sessions/write.rs](../src/sessions/write.rs), [persistence.rs](../src/persistence.rs), [replay guide](features/session-replay-reuse.md).
+Sources: [session guide](../src/sessions.rs), [sessions/write.rs](../src/sessions/write.rs), [persistence.rs](../src/persistence.rs), [replay guide](features/session-replay-reuse.md).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -315,7 +315,7 @@ Sources: [compaction.rs](../src/compaction.rs), [auto compaction](../src/agent/r
 
 ### O. MCP connections and remote tools
 
-Sources: [MCP guide](../src/mcp/AGENTS.md), [client.rs](../src/mcp/client.rs), [http.rs](../src/mcp/http.rs), [stdio.rs](../src/mcp/stdio.rs).
+Sources: [MCP guide](../src/mcp.rs), [client.rs](../src/mcp/client.rs), [http.rs](../src/mcp/http.rs), [stdio.rs](../src/mcp/stdio.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -353,7 +353,7 @@ Sources: [Jev/internal tooling](features/jev-and-internal-tooling.md), [typesafe
 
 ### R. Web research and image understanding
 
-Sources: [web routing](../src/tools/AGENTS.md), [url_fetch.rs](../src/tools/url_fetch.rs), [Codex search](../src/providers/openai/codex/web_search.rs), [view_image.rs](../src/tools/view_image.rs).
+Sources: [web routing](../src/tools.rs), [url_fetch.rs](../src/tools/url_fetch.rs), [Codex search](../src/providers/openai/codex/web_search.rs), [view_image.rs](../src/tools/view_image.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -365,7 +365,7 @@ Sources: [web routing](../src/tools/AGENTS.md), [url_fetch.rs](../src/tools/url_
 
 ### S. Background features and repository UI
 
-Sources: [controller guide](../src/tui/controller/AGENTS.md), [diff review](features/diff-review.md), [appearance](../src/appearance), [updates](../src/updates), [Herdr transport](../src/herdr/transport.rs).
+Sources: [controller guide](../src/tui/controller.rs), [diff review](features/diff-review.md), [appearance](../src/appearance), [updates](../src/updates), [Herdr transport](../src/herdr/transport.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
@@ -377,7 +377,7 @@ Sources: [controller guide](../src/tui/controller/AGENTS.md), [diff review](feat
 
 ### T. Resource growth, contention, and stability
 
-Sources: [memory workflow](features/memory-usage-profiling.md), [runtime boundaries](../src/AGENTS.md), [thread_join.rs](../src/support/thread_join.rs), [persistence.rs](../src/persistence.rs).
+Sources: [memory workflow](features/memory-usage-profiling.md), [runtime boundaries](../src/lib.rs), [thread_join.rs](../src/support/thread_join.rs), [persistence.rs](../src/persistence.rs).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |

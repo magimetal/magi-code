@@ -11,6 +11,7 @@ import hashlib
 import html
 import re
 import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
@@ -417,30 +418,46 @@ def output_path(document: Document) -> Path:
     return OUTPUT / document.slug / "index.html"
 
 
-def write_sitemap(documents: list[Document]) -> None:
+def render_sitemap(documents: list[Document]) -> str:
     routes = ["/", "/features/", "/docs/"] + [document.route for document in documents]
     entries = "\n".join(f"  <url><loc>{SITE_ORIGIN}{route}</loc></url>" for route in routes)
-    (ROOT / "site" / "sitemap.xml").write_text(
-        f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{entries}\n</urlset>\n',
-        encoding="utf-8",
-    )
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{entries}\n</urlset>\n'
+
+
+def render_site(documents: list[Document]) -> tuple[list[Document], dict[Path, str]]:
+    references = [document for document in documents if document.slug]
+    groups = grouped_documents(references)
+    ordered = [document for _, category_documents in groups for document in category_documents]
+    pages = {OUTPUT / "index.html": render_index(groups)}
+    pages |= {output_path(document): render_document(document, groups, ordered) for document in ordered}
+    pages[ROOT / "site" / "sitemap.xml"] = render_sitemap(ordered)
+    return ordered, pages
+
+
+def stale_site_paths(pages: dict[Path, str]) -> list[Path]:
+    on_disk = {path for path in OUTPUT.rglob("*") if path.is_file()} if OUTPUT.exists() else set()
+    expected = set(pages)
+    changed = [path for path, text in pages.items() if not path.is_file() or path.read_text(encoding="utf-8") != text]
+    return sorted(changed + list(on_disk - expected))
 
 
 def main() -> None:
     documents = discover_documents()
     root_document = next(document for document in documents if not document.slug)
-    references = [document for document in documents if document.slug]
-    groups = grouped_documents(references)
-    ordered = [document for _, category_documents in groups for document in category_documents]
+    ordered, pages = render_site(documents)
+    if "--check" in sys.argv[1:]:
+        stale = stale_site_paths(pages)
+        for path in stale:
+            print(f"stale: {path.relative_to(ROOT)}")
+        if stale:
+            sys.exit("site docs out of date; run python3 scripts/build_site_docs.py")
+        print("site docs up to date")
+        return
     if OUTPUT.exists():
         shutil.rmtree(OUTPUT)
-    OUTPUT.mkdir(parents=True)
-    (OUTPUT / "index.html").write_text(render_index(groups), encoding="utf-8")
-    for document in ordered:
-        destination = output_path(document)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(render_document(document, groups, ordered), encoding="utf-8")
-    write_sitemap(ordered)
+    for path, text in pages.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
     digest = hashlib.sha256("".join(document.source.read_text(encoding="utf-8") for document in documents).encode()).hexdigest()[:12]
     print(f"Generated {len(ordered) + 1} documentation pages from {root_document.source.parent} ({digest})")
 

@@ -422,7 +422,7 @@ impl MissionControlApp {
 
         let worker_cancel = Arc::clone(&cancel);
         let worker_outcome = Arc::clone(&outcome);
-        let (manual_tx, manual_rx) = mpsc::channel();
+        let (manual_tx, manual_rx) = mpsc::sync_channel(1);
         let progress_sender = sender.clone();
         let handle = thread::spawn(move || {
             if worker_cancel.load(Ordering::SeqCst) {
@@ -735,11 +735,18 @@ impl MissionControlApp {
         else {
             return;
         };
-        if sender.send(input).is_ok() {
-            let _ = ui_state.take_connect_provider_fallback_input();
-            ui_state.status = "manual OAuth redirect submitted; exchanging token…".to_string();
-        } else {
-            ui_state.status = "OAuth worker is no longer accepting fallback input".to_string();
+        match sender.try_send(input) {
+            Ok(()) => {
+                let _ = ui_state.take_connect_provider_fallback_input();
+                ui_state.status = "manual OAuth redirect submitted; exchanging token…".to_string();
+            }
+            Err(mpsc::TrySendError::Full(_)) => {
+                ui_state.status =
+                    "manual OAuth redirect already submitted; exchanging token…".to_string();
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                ui_state.status = "OAuth worker is no longer accepting fallback input".to_string();
+            }
         }
     }
 

@@ -6,6 +6,19 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Replace the internal message channels behind session-title timeouts, hook stdin completion and manual OAuth paste with bounded channels. Clippy now rejects unbounded channel constructors.
+- Add repository checks: `scripts/check_boundaries.sh` (import boundaries, module layout, no tests, single short agent guide), `scripts/check_settings_schema.sh`, `scripts/check_changelog.sh` and `python3 scripts/build_site_docs.py --check`. The build fails if `prompts/skills.md` or `prompts/subagents.md` loses its required placeholder.
+
+### Fixed
+
+- Regenerate `state/settings.schema.json`; it was missing the Code Mode limit settings.
+
+### Documentation
+
+- Replace the 21 agent guides with one short root `AGENTS.md`. Rules that checks now enforce were removed from prose.
+
 ## [0.109.2] - 2026-11-19
 
 ### Fixed

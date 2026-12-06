@@ -16,7 +16,12 @@
 <pre tabindex="0"><code class="language-sh">cargo fmt --check
 cargo check --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
+scripts/check_boundaries.sh
+scripts/check_settings_schema.sh
+scripts/check_changelog.sh
+python3 scripts/build_site_docs.py --check
 git diff --check</code></pre>
+<ul><li><code>clippy.toml</code> rejects unbounded channel constructors.</li><li><code>build.rs</code> fails when <code>prompts/skills.md</code> or <code>prompts/subagents.md</code> loses its required placeholder.</li><li><code>scripts/check_boundaries.sh</code> checks import boundaries for <code>support</code>, <code>cancellation</code> and <code>config</code>. It rejects <code>#[path]</code> modules, <code>#[test]</code> functions that are not <code>#[ignore]</code>d, <code>tests/</code> and <code>benches/</code> directories, and agent guides other than a root <code>AGENTS.md</code> of at most 1536 bytes.</li><li><code>scripts/check_settings_schema.sh</code> compares <code>state/settings.schema.json</code> with the schema generated from current settings types in an empty temporary <code>MC_HOME</code>. <code>--write</code> regenerates it.</li><li><code>scripts/check_changelog.sh [base]</code> fails when <code>src/</code>, <code>prompts/</code>, <code>build.rs</code> or <code>Cargo.toml</code> changed without a <code>CHANGELOG.md</code> change.</li><li><code>build_site_docs.py --check</code> fails when <code>site/docs</code> is out of date with <code>docs/features</code>.</li></ul>
 <p>These checks establish formatting and compilation, not runtime correctness. Review changed behavior and perform relevant manual checks with isolated settings and synthetic data. Do not require live credentials for ordinary checks.</p>
 <h2 id="release-checks"><a href="#release-checks" aria-label="Link to this section">Release checks</a></h2>
 <p>No CI workflows. Release-profile compilation, dependency policy, build/proc-macro inventory and public Rust API compatibility run locally during <a href="https://github.com/magimetal/magi-code/blob/main/docs/release.md#2-verify-once">release verification</a>. No automated test jobs or test-health artifacts.</p>

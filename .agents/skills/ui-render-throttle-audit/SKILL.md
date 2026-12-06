@@ -104,9 +104,9 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
     - `MC_TUI_PERF=1` (or `MAGI_TUI_PERF=1`) enables `src/tui/perf.rs` counters only in
       test/debug-assertion builds (`cfg(any(test, debug_assertions))`), not normal release builds:
       drain us, draw us, projected cards, backlog before/after drain — cites real frame costs.
-    - Profile harness: `src/test_support/profile_harness.rs` has ignored `profile_tui_render_pipeline*`
+    - Profile harness: `src/profiling/profile_harness/render.rs` has ignored `profile_tui_render_pipeline*`
       scenarios (including idle, streaming, heavy_transcript, scroll). Run the aggregate with
-      `cargo test --quiet --lib test_support::profile_harness::profile_tui_render_pipeline -- --exact --ignored --nocapture`.
+      `cargo test --quiet --lib profiling::profile_harness::render::profile_tui_render_pipeline -- --exact --ignored --nocapture`.
       For one scenario, append its suffix (e.g. `_streaming`) to the test name; keep `--exact`
       to avoid also running every matching scenario. Use the same command for before/after numbers.
     - When a finding is fixed, re-run the same scenario and report the delta.
@@ -127,7 +127,7 @@ description: Use when asked to audit UI responsiveness, find fps/render/pixel th
     - Audit only; do not modify code unless the user explicitly asks for fixes.
     - Classify by thread before reporting: code inside a `thread::spawn` closure is not a UI-thread finding.
     - Respect existing architecture: fixes must route work through the worker + `Sender<TuiEvent>` seam,
-      never an async side-channel in the UI (see `src/tui/AGENTS.md` conventions).
+      never an async side-channel in the UI.
     - Test-only and `#[cfg(test)]` code is out of scope.
     - `TestBackend` timings prove projection cost only, not terminal write/flush cost — label them as such.
     - Never recommend removing event coalescing or the drain budget to "show more frames".

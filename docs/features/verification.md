@@ -8,8 +8,19 @@ Repository retains only co-located benchmark/profiling workloads and support the
 cargo fmt --check
 cargo check --locked
 cargo clippy --locked --all-targets --all-features -- -D warnings
+scripts/check_boundaries.sh
+scripts/check_settings_schema.sh
+scripts/check_changelog.sh
+python3 scripts/build_site_docs.py --check
 git diff --check
 ```
+
+- `clippy.toml` rejects unbounded channel constructors.
+- `build.rs` fails when `prompts/skills.md` or `prompts/subagents.md` loses its required placeholder.
+- `scripts/check_boundaries.sh` checks import boundaries for `support`, `cancellation` and `config`. It rejects `#[path]` modules, `#[test]` functions that are not `#[ignore]`d, `tests/` and `benches/` directories, and agent guides other than a root `AGENTS.md` of at most 1536 bytes.
+- `scripts/check_settings_schema.sh` compares `state/settings.schema.json` with the schema generated from current settings types in an empty temporary `MC_HOME`. `--write` regenerates it.
+- `scripts/check_changelog.sh [base]` fails when `src/`, `prompts/`, `build.rs` or `Cargo.toml` changed without a `CHANGELOG.md` change.
+- `build_site_docs.py --check` fails when `site/docs` is out of date with `docs/features`.
 
 These checks establish formatting and compilation, not runtime correctness. Review changed behavior and perform relevant manual checks with isolated settings and synthetic data. Do not require live credentials for ordinary checks.
 

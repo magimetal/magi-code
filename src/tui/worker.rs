@@ -249,7 +249,7 @@ impl WorkerOutcomeState {
 pub(super) struct WorkerState {
     pub(super) handle: JoinHandle<()>,
     pub(super) cancel: Arc<AtomicBool>,
-    pub(super) login_manual: Option<mpsc::Sender<String>>,
+    pub(super) login_manual: Option<mpsc::SyncSender<String>>,
     pub(super) outcome: Arc<WorkerOutcomeState>,
     pub(super) outcome_reconciled: bool,
     pub(super) shutdown_policy: WorkerShutdownPolicy,
