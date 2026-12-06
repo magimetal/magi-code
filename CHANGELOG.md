@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.109.3] - 2026-12-06
+
 ### Changed
 
 - Replace the internal message channels behind session-title timeouts, hook stdin completion and manual OAuth paste with bounded channels. Clippy now rejects unbounded channel constructors.
