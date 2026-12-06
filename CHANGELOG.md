@@ -16,6 +16,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Regenerate `state/settings.schema.json`; it was missing the Code Mode limit settings.
+- Update `url` to 2.5.9 to fix a stack overflow in URL origin parsing (RUSTSEC-2026-0592).
 
 ### Documentation
 
