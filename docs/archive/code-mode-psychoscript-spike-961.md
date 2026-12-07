@@ -32,7 +32,8 @@ the losses below:
 - Harness: `scripts/code_mode_runtime_spike/`. It is a standalone Cargo project with its own `[workspace]`. It is not
   in the published package.
 - Raw measurements: [`code-mode-psychoscript-spike-961.json`](code-mode-psychoscript-spike-961.json). This is the
-  complete output of the run in these tables.
+  complete output of the run in these tables. The earlier full run cited under run-to-run variation is in
+  [`code-mode-psychoscript-spike-961-earlier-run.json`](code-mode-psychoscript-spike-961-earlier-run.json).
 
 ## Pins and environment
 
@@ -234,7 +235,14 @@ need a design for durable tool calls. That is a larger change than a runtime swa
 
 - 36 of the 91 crates that Psychoscript adds are not in magi-code's current normal graph of 384 crates. They include
   `oxc_*` (15 crates), `regress`, `icu_segmenter`, `icu_locale_fallback`, `tz-rs`, `unicode-normalization`,
-  `textwrap`, `smawk` and `zmij_ecma`.
+  `textwrap`, `smawk` and `zmij_ecma`. Full list: `cow-utils`, `icu_locale_fallback`, `icu_locale_fallback_data`,
+  `icu_segmenter`, `icu_segmenter_data`, `idna_mapping`, `nonmax`, `oxc_allocator`, `oxc_ast`, `oxc_ast_macros`,
+  `oxc_ast_visit`, `oxc_data_structures`, `oxc_diagnostics`, `oxc_ecmascript`, `oxc_estree`, `oxc_index`,
+  `oxc_parser`, `oxc_regular_expression`, `oxc_semantic`, `oxc_span`, `oxc_str`, `oxc_syntax`, `psychoscript`,
+  `regress`, `self_cell`, `seq-macro`, `smawk`, `textwrap`, `tinyvec`, `tz-rs`, `unicode-bidi`, `unicode-id-start`,
+  `unicode-joining-type`, `unicode-normalization`, `utf_types`, `zmij_ecma`.
+- Method: crate names from `cargo tree -e normal` for the no-engine harness build (7), the Psychoscript-only build
+  (98) and magi-code (384). The 91 added crates are Psychoscript-only names that are not in the no-engine build.
 - `cargo deny check licenses bans sources`, run with the repository `deny.toml`, passes for the harness graph.
 - Cross-compilation: Psychoscript type-checks for `x86_64-unknown-linux-gnu`. Windows targets fail only in harness
   code that uses Unix `getrusage`; the Psychoscript crate type-checked there. Upstream does not test macOS or
