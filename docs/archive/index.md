@@ -14,6 +14,7 @@ These records preserve old ADRs, PRDs, plans, measurements, acceptance results, 
 - [Application performance baseline, 6 September 2026](performance-baseline-2026-09-06.md)
 - [Mixed-card and massive-session measurements, 6 September 2026](performance-mixed-sessions-2026-09-06.md)
 - [Tool-card projection observations for #863, 6 October 2026](tool-card-projection-863-observations.md)
+- [Psychoscript Code Mode runtime spike for #961, 6 December 2026](code-mode-psychoscript-spike-961.md)
 - [Claude subscription observations](claude-subscription-observations.md)
 - [Local-client handoff](local-agent-handoff.md), [discovery](local-agent-discovery-handoff.md), [selection](local-agent-selection-handoff.md), [tool cards](local-agent-tool-cards-handoff.md), and [extensions](local-agent-extension-observations.md)
 - [CPU observations](cpu-hotspot-observations.md), [repeated setup](repeated-setup-observations.md), [session replay](session-replay-observations.md), and [duplicate cleanup](duplicate-detection-observations.md)
