@@ -187,8 +187,8 @@ pub(crate) enum TuiEvent {
     WorkerOutcomeReady,
     Output(OutputEvent),
     Activity(ActivityEvent),
-    BashApprovalRequested {
-        request: crate::protection::bash::BashApprovalRequest,
+    UserApprovalRequested {
+        request: crate::protection::approval::UserApprovalRequest,
         response: crossbeam_channel::Sender<bool>,
     },
     Error(String),
@@ -310,8 +310,8 @@ impl std::fmt::Debug for TuiEvent {
                 .debug_tuple("TuiEvent::Activity")
                 .field(&"<redacted>")
                 .finish(),
-            Self::BashApprovalRequested { .. } => formatter
-                .debug_tuple("TuiEvent::BashApprovalRequested")
+            Self::UserApprovalRequested { .. } => formatter
+                .debug_tuple("TuiEvent::UserApprovalRequested")
                 .field(&"<redacted>")
                 .finish(),
             Self::Error(_) => formatter

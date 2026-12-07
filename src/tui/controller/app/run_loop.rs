@@ -242,7 +242,7 @@ impl MissionControlApp {
     fn write_pending_herdr_terminal_status(&self, state: &state::MissionControlState) {
         if let Some(reporter) = self.state.herdr_reporter.as_ref() {
             reporter.write_pending_terminal_status(
-                state.modals.bash_approval.is_some(),
+                state.modals.user_approval.is_some(),
                 &mut std::io::stdout(),
             );
         }

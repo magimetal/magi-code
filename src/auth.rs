@@ -1,8 +1,13 @@
 mod codex_oauth;
+mod credential_env;
 pub(crate) mod login;
 mod readiness;
 mod runtime;
 
+pub(crate) use credential_env::{
+    ANTHROPIC_API_KEY_ENV, ANTHROPIC_AUTH_TOKEN_ENV, ANTHROPIC_FOUNDRY_API_KEY_ENV,
+    EXA_API_KEY_ENV, MC_API_KEY_ENV, OPENAI_API_KEY_ENV, TYPESAFE_API_KEY_ENV, host_credential_env,
+};
 pub(crate) use runtime::{
     load_effective_provider_selection, load_effective_provider_selection_with_settings,
 };

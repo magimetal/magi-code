@@ -63,6 +63,10 @@ pub(crate) fn compact_session_observed(
     job: CompactSessionJob,
     observe: &mut dyn FnMut(&str, CompactionObservation<'_>) -> anyhow::Result<()>,
 ) -> anyhow::Result<Option<CompactionResult>> {
+    anyhow::ensure!(
+        !crate::sessions::session_engine_binding(&job.session)?.is_native(),
+        "this session is bound to a native agent that compacts its own context; host compaction does not apply"
+    );
     let (active_provider, active_model) = active_compaction_defaults(&job.active_config);
     let compaction_config = job
         .settings

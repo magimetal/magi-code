@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const TYPESAFE_API_KEY_ENV: &str = "TYPESAFE_API_KEY";
+use crate::auth::TYPESAFE_API_KEY_ENV;
 const SYSTEM_ONE_URL: &str = "https://api.typesafe.ai/v1/systemone";
 const CACHE_DIRECTORY: &str = "jev";
 pub(crate) const JEV_MODEL: &str = "jev-1.13.0";

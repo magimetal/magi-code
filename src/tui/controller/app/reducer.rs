@@ -243,8 +243,8 @@ impl MissionControlApp {
                     return AppControlFlow::Exit;
                 }
             }
-            input::InputAction::ResolveBashApproval(allowed) => {
-                if ui_state.resolve_bash_approval(allowed) {
+            input::InputAction::ResolveUserApproval(allowed) => {
+                if ui_state.resolve_user_approval(allowed) {
                     ui_state.status = if allowed {
                         "bash command approved"
                     } else {

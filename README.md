@@ -36,7 +36,7 @@ Connect a provider from Mission Control:
 /login
 ```
 
-Choose Codex browser login, a [Claude subscription](docs/features/provider-authentication.md#claude-subscription) through installed Claude Code, an Anthropic API key, or a configured OpenAI-compatible provider. Then ask a question or describe a change. To queue the first prompt at launch:
+Choose Codex browser login, a [Claude subscription](docs/features/provider-authentication.md#claude-subscription) through installed Claude Code, an [Antigravity subscription](docs/features/provider-authentication.md#antigravity-subscription) through the installed `agy` CLI, an Anthropic API key, or a configured OpenAI-compatible provider. Then ask a question or describe a change. To queue the first prompt at launch:
 
 ```sh
 magi-code --prompt "Summarize this repository."
@@ -58,7 +58,7 @@ magi-code keeps conversations, tool activity, and code changes together in one t
 - Resume saved conversations, compact long sessions, or rewind conversation history and captured file-tool changes.
 - Search and edit code with focused file, text, and AST-aware tools; run builds and checks through the shell; use [Code Mode](docs/features/code-mode.md), enabled by default, for JavaScript tool batches with the same approvals and records.
 - Connect MCP tools, public web research, and image inspection.
-- Use Codex, Claude subscription, Anthropic, or custom OpenAI-compatible providers, with separate model choices for primary agents and specialists.
+- Use Codex, Claude subscription, Antigravity subscription (native agent), Anthropic, or custom OpenAI-compatible providers, with separate model choices for primary agents and specialists.
 - Enable optional [Jev-native functionality](docs/features/jev-and-internal-tooling.md) for skill suggestions, command and prose checks, prompt-injection protection, completion verification, and inferred Bash file tracking.
 
 ## Documentation

@@ -157,7 +157,7 @@ fn auth_after_local_logout(provider_id: &str) -> Option<ProviderCredential> {
     if provider_id != crate::provider_ids::ANTHROPIC_PROVIDER {
         return None;
     }
-    std::env::var("ANTHROPIC_API_KEY")
+    std::env::var(crate::auth::ANTHROPIC_API_KEY_ENV)
         .ok()
         .filter(|key| !key.is_empty())
         .map(|key| ProviderCredential::ApiKey { key })

@@ -382,12 +382,20 @@ impl AgentOutputSink for Sink {
             }
         }))
     }
-    fn request_bash_approval(
+    fn request_user_approval(
         &mut self,
-        request: crate::protection::bash::BashApprovalRequest,
+        request: crate::protection::approval::UserApprovalRequest,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<bool> {
-        self.approvals.request(cancellation, |id| self.events.emit("approval.requested", json!({"approval_id":id,"summary":summary_text(&request.command),"expires_in_ms":super::approvals::APPROVAL_TIMEOUT.as_millis()}), true))
+        let summary = match &request.kind {
+            crate::protection::approval::ApprovalKind::NativeAgentPermission { title } => {
+                summary_text(&format!("{title}\n{}", request.details))
+            }
+            crate::protection::approval::ApprovalKind::BashRisk { .. } => {
+                summary_text(&request.details)
+            }
+        };
+        self.approvals.request(cancellation, |id| self.events.emit("approval.requested", json!({"approval_id":id,"summary":summary,"expires_in_ms":super::approvals::APPROVAL_TIMEOUT.as_millis()}), true))
     }
     fn output_event(&mut self, event: OutputEvent) -> anyhow::Result<()> {
         match event {

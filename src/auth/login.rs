@@ -62,7 +62,7 @@ pub(crate) fn anthropic_api_key_setup_guidance() -> &'static str {
 
 pub(crate) fn unsupported_login_provider_message(provider_id: &str) -> String {
     format!(
-        "unsupported login provider '{provider_id}'; supported providers: openai-codex, anthropic, claude-subscription, openai, custom-provider; for anthropic {}",
+        "unsupported login provider '{provider_id}'; supported providers: openai-codex, anthropic, claude-subscription, antigravity-subscription, openai, custom-provider; for anthropic {}",
         anthropic_api_key_setup_guidance()
     )
 }
@@ -85,6 +85,11 @@ pub(crate) fn providers() -> Vec<LoginProvider> {
             description: "Claude Code subscription; use `claude auth login` or `claude setup-token` with CLAUDE_CODE_OAUTH_TOKEN",
         },
         LoginProvider {
+            id: crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER,
+            label: "Antigravity Subscription",
+            description: "Google Antigravity CLI subscription; sign in by running `agy`",
+        },
+        LoginProvider {
             id: OPENAI_PRESET_LOGIN_ID,
             label: "OpenAI",
             description: "OpenAI API using OPENAI_API_KEY (custom provider preset)",
@@ -101,8 +106,8 @@ pub(crate) fn logout_providers() -> impl Iterator<Item = LoginProvider> {
     providers().into_iter().filter(|provider| {
         !matches!(
             provider.id,
-            CUSTOM_PROVIDER_LOGIN_ID | OPENAI_PRESET_LOGIN_ID | CLAUDE_SUBSCRIPTION_PROVIDER
-        )
+            CUSTOM_PROVIDER_LOGIN_ID | OPENAI_PRESET_LOGIN_ID
+        ) && !crate::provider_ids::is_cli_subscription_provider(provider.id)
     })
 }
 
@@ -110,17 +115,15 @@ pub(crate) fn provider_status(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LoginProviderStatus> {
-    if provider_id == CLAUDE_SUBSCRIPTION_PROVIDER {
-        return Ok(
-            if crate::providers::claude_subscription::cli_subscription_ready() {
-                LoginProviderStatus::Configured
-            } else {
-                LoginProviderStatus::Missing
-            },
-        );
+    if crate::provider_ids::is_cli_subscription_provider(provider_id) {
+        return Ok(if crate::providers::cli_subscription_ready(provider_id) {
+            LoginProviderStatus::Configured
+        } else {
+            LoginProviderStatus::Missing
+        });
     }
     if provider_id == ANTHROPIC_PROVIDER
-        && std::env::var("ANTHROPIC_API_KEY")
+        && std::env::var(auth::ANTHROPIC_API_KEY_ENV)
             .ok()
             .is_some_and(|value| !value.is_empty())
     {

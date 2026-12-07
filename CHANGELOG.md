@@ -6,12 +6,26 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add the `antigravity-subscription` provider. It runs the installed Google Antigravity CLI (`agy acp`) as a native agent over ACP. Antigravity owns sign-in, the model, its tools and compaction. Magi-code shows streamed text, native tool activity and reported usage, asks for approval of native permission requests (allow once or reject once), resumes the linked native session through `session/resume` and cancels with `session/cancel`. Magi-code stores no Google credentials, removes API-key and Vertex variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `GOOGLE_APPLICATION_CREDENTIALS`) and every credential magi-code owns for other providers and tools (including custom-provider key variables) from every `agy` environment, never uses `--dangerously-skip-permissions` and never falls back to another model or provider. A failed resume stops the turn instead of starting a new native session; a signed-out resume gives sign-in guidance. A cancel stays cancelled even when `agy` exits or answers with an error during the cancel wait. Usage totals are saved only when `agy` reports them. Turns warn when hooks, Jev bash protection, a primary agent, MCP servers or client tools are active, because they do not apply to native tools. The summarizer and progressive session maintenance ask for their own provider instead of inheriting Antigravity. Unix only; tested with `agy` 1.5.25 on macOS (#959).
+- Lock each session to the agent that owns its context. After an Antigravity turn, only Antigravity models can continue the session; a session with turns from another provider cannot switch to Antigravity. Refusals happen before the prompt is saved, and in `/model` and local-agent `selection.set`. `/rewind` (before the prompt picker opens) and host compaction refuse Antigravity sessions. Session metadata sidecars move to schema version 5, store the native session link and rebuild automatically.
+
 ### Changed
 
+- Rename the approval contract from bash-specific names to user-approval names (`UserApprovalRequest` with a `details` field, `ApprovalKind`, `request_user_approval`, `UserApprovalRequested` and the `user_approval` modal), because it now carries Jev bash risk prompts and native agent permission prompts. The types move to `protection::approval`. Prompts and behavior do not change.
+- Share one vendor CLI lookup (`PATH`, then `~/.local/bin`) between the Claude and Antigravity subscription providers.
+- Load the Claude and Antigravity subscription catalogs in parallel with the other provider catalogs. A canceled Antigravity catalog refresh stops `agy models` and is not cached.
+- Saving a custom provider while a CLI subscription provider is active reloads only the custom provider list, so the TUI no longer runs the vendor CLI readiness check on the UI thread.
+- Local-agent `selection.set` returns `session_invalid` when the attached session's engine binding cannot be read; the engine-lock refusal stays `selection_invalid`.
+- Local-agent catalog scans no longer count CLI subscription readiness checks against the 2-second scan budget, so a slow `agy` or `claude` probe does not cause `catalog_limit`.
+- Credential environment variable names live in one list (`src/auth/credential_env.rs`). `scripts/check_boundaries.sh` rejects credential-shaped string literals (ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD`) elsewhere, however they are read; the Claude subscription provider uses the shared names.
 - `hash_edit` no longer requires a prior `read` of the anchor lines or a tag recorded by `read`. Tags can come from `read`, a previous `hash_edit` result or rejection context. Anchors are interpreted against the content the tag identifies; a tag that matches current content applies directly. Stale tags with a retained snapshot are still recovered by merge with a warning; other stale tags are rejected with tagged context. Recovery warnings and the stale-tag tool card hint no longer assume the tag came from `read` (#963).
 
 ### Documentation
 
+- Document the Antigravity subscription setup, execution contract, permissions, failures and limits.
+- Document the session engine lock error codes in the local-agent protocol and the host controls that do not apply to native agent tools.
 - Add a research record for Psychoscript as an alternative Code Mode runtime, with a standalone benchmark and compatibility harness in `scripts/code_mode_runtime_spike/`. Decision: keep QuickJS. The Code Mode runtime does not change (#961).
 
 ## [0.109.3] - 2026-12-06

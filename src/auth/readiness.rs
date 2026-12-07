@@ -223,7 +223,9 @@ impl ProviderCredential {
             (crate::provider_ids::ANTHROPIC_PROVIDER, Self::ApiKey { key }) if !key.is_empty() => {
                 CredentialReadiness::Ready
             }
-            (crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER, Self::NoAuth) => {
+            (provider, Self::NoAuth)
+                if crate::provider_ids::is_cli_subscription_provider(provider) =>
+            {
                 CredentialReadiness::Ready
             }
             (provider, Self::ApiKey { key })
@@ -345,9 +347,8 @@ pub(crate) fn resolve_provider_credential_with_readiness(
     cli_api_key: Option<String>,
     custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<ResolvedAuth> {
-    if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
-        let ready = cli_api_key.is_none()
-            && crate::providers::claude_subscription::cli_subscription_ready();
+    if crate::provider_ids::is_cli_subscription_provider(provider) {
+        let ready = cli_api_key.is_none() && crate::providers::cli_subscription_ready(provider);
         return Ok(ResolvedAuth {
             readiness: if ready {
                 CredentialReadiness::Ready
@@ -377,7 +378,7 @@ pub(crate) fn resolve_provider_credential_with_readiness(
         });
     }
     if provider == crate::provider_ids::ANTHROPIC_PROVIDER
-        && let Ok(key) = env::var("ANTHROPIC_API_KEY")
+        && let Ok(key) = env::var(super::ANTHROPIC_API_KEY_ENV)
         && !key.is_empty()
     {
         return Ok(ResolvedAuth {
@@ -394,7 +395,7 @@ pub(crate) fn resolve_provider_credential_with_readiness(
                 credential: Some(ProviderCredential::ApiKey { key }),
             });
         }
-        if let Ok(key) = env::var("MC_API_KEY")
+        if let Ok(key) = env::var(super::MC_API_KEY_ENV)
             && !key.is_empty()
         {
             return Ok(ResolvedAuth {

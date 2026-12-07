@@ -82,25 +82,6 @@ impl BashProtectionDisplay {
     }
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct BashApprovalRequest {
-    pub(crate) command: String,
-    pub(crate) score: f64,
-    pub(crate) confidence: f64,
-    pub(crate) probabilities: std::collections::BTreeMap<String, f64>,
-}
-
-impl BashApprovalRequest {
-    pub(crate) fn from_assessment(command: String, assessment: BashRiskAssessment) -> Self {
-        Self {
-            command,
-            score: assessment.answer.score,
-            confidence: assessment.answer.confidence,
-            probabilities: assessment.answer.probabilities,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub(crate) struct BashProtectionDenied;
 

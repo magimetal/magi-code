@@ -18,6 +18,13 @@ report "config must not import auth or sessions" \
     "$(grep -rnE --include='*.rs' 'crate::(auth|sessions)\b' src/config src/config.rs)"
 report "use foo.rs + foo/ module layout, never #[path]" \
     "$(grep -rnE --include='*.rs' '#\[path[[:space:]]*=' src)"
+# Credential env names live in src/auth/credential_env.rs, so native agents can remove them all.
+# Any literal ending in KEY/TOKEN/SECRET/PASSWORD elsewhere is a violation, however it is read.
+# Allowlist: Google names that only the Antigravity provider removes from `agy`.
+report "credential env names belong in src/auth/credential_env.rs (use crate::auth constants)" \
+    "$(grep -rnE --include='*.rs' '"[A-Z][A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD)"' src |
+        grep -v '^src/auth/credential_env.rs:' |
+        grep -vE '^src/providers/antigravity_subscription.rs:[0-9]+:[[:space:]]*"(GEMINI|GOOGLE)_API_KEY",$')"
 # Only #[ignore]d profiling workloads may use the test runner; no tests/ or benches/ trees.
 report "#[test] must be followed by #[ignore] within 3 lines (profiling workloads only)" \
     "$(grep -rn --include='*.rs' -A3 '^[[:space:]]*#\[test\]' src |

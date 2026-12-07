@@ -1,9 +1,9 @@
 use crate::{
     config::{ConfigError, EffectiveConfig, TextVerbosity},
     providers::{
-        ANTHROPIC_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER, DEFAULT_ANTHROPIC_MODEL,
-        DEFAULT_CODEX_MODEL, OPENAI_CODEX_PROVIDER,
-        openai_stream::PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
+        ANTHROPIC_PROVIDER, ANTIGRAVITY_SUBSCRIPTION_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER,
+        DEFAULT_ANTHROPIC_MODEL, DEFAULT_ANTIGRAVITY_MODEL, DEFAULT_CODEX_MODEL,
+        OPENAI_CODEX_PROVIDER, openai_stream::PROVIDER_STREAM_NO_SEMANTIC_PROGRESS_TIMEOUT,
     },
     thinking::ThinkingLevel,
     tools::tool_definitions_json_with_dynamic,
@@ -47,6 +47,7 @@ impl ProviderSelection {
 pub(crate) fn default_model_for_provider(provider: &str) -> &'static str {
     match provider {
         ANTHROPIC_PROVIDER | CLAUDE_SUBSCRIPTION_PROVIDER => DEFAULT_ANTHROPIC_MODEL,
+        ANTIGRAVITY_SUBSCRIPTION_PROVIDER => DEFAULT_ANTIGRAVITY_MODEL,
         _ => DEFAULT_CODEX_MODEL,
     }
 }

@@ -243,6 +243,7 @@ Rules:
 - `grep` output is capped at 64 KiB; `web` output is capped at 48 KiB with explicit truncation metadata.
 - Mission Control has separate [transcript-card and Selected Activity Detail projections](mission-control-tui.md); `subagents` shows only safe summaries. Local/session raw results remain unchanged by these display projections. Do not ask tools to read or print secrets unless you accept them in terminal output and session artifacts.
 - File mutations are coordinated by per-file mutation locks.
+- Native agent providers (`antigravity-subscription`) run their own tools. Hooks, Jev bash protection, primary agents, MCP servers and client tools do not apply to those tools; the turn shows a warning when one of them is active. Native permission requests still need user approval. See [Antigravity subscription](antigravity-subscription.md).
 
 ## Related docs
 

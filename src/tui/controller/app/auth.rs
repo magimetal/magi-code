@@ -381,7 +381,9 @@ impl MissionControlApp {
                     connect.provider_id = Some(provider_id.to_string());
                     connect.label.set_value("OpenAI");
                     connect.base_url.set_value("https://api.openai.com/v1");
-                    connect.api_key_env_var.set_value("OPENAI_API_KEY");
+                    connect
+                        .api_key_env_var
+                        .set_value(crate::auth::OPENAI_API_KEY_ENV);
                     connect.models_dev_provider.set_value("openai");
                 }
                 ui_state.status = "OpenAI preset: review fields and press [Enter] to save; export OPENAI_API_KEY before launching magi-code".to_string();
@@ -393,6 +395,11 @@ impl MissionControlApp {
             }
             crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER => {
                 let message = "Claude subscription uses CLI sign-in, not magi-code login. Run `claude auth login`, or `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN`, refresh catalog in /settings → Models, then select claude-subscription/<model-name> in /model. Model access depends on your subscription.";
+                ui_state.start_connect_cli_guidance(provider_id, message);
+                ui_state.status = message.to_string();
+            }
+            crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER => {
+                let message = "Antigravity subscription uses Google Antigravity CLI sign-in, not magi-code login. Run `agy` once and sign in, refresh catalog in /settings → Models, then select antigravity-subscription/<model-name> in /model. Turns run natively inside `agy`; model access and quota depend on your Google plan.";
                 ui_state.start_connect_cli_guidance(provider_id, message);
                 ui_state.status = message.to_string();
             }
@@ -672,6 +679,25 @@ impl MissionControlApp {
             return;
         }
         let provider = self.config.provider_id().to_string();
+        if crate::provider_ids::is_cli_subscription_provider(&provider) {
+            // A full reload checks CLI subscription readiness by running the vendor CLI, which
+            // can take seconds and would block the UI thread. A saved custom provider does not
+            // change that readiness, so only the custom provider list is reloaded.
+            match crate::config::read_settings(&self.config.paths) {
+                Ok(settings) => {
+                    self.config.custom_providers = settings.custom_providers;
+                    if let Some(config) = self.state.config.as_mut() {
+                        config.custom_providers = self.config.custom_providers.clone();
+                    }
+                    self.summarizer.refresh_config(&self.config, &self.settings);
+                }
+                Err(error) => {
+                    ui_state.status =
+                        format!("provider metadata saved, but runtime refresh failed: {error}");
+                }
+            }
+            return;
+        }
         let model =
             self.config.model.clone().unwrap_or_else(|| {
                 crate::providers::default_model_for_provider(&provider).to_string()

@@ -214,9 +214,14 @@ pub(crate) fn apply_control_event_to_state(
 ) {
     match event {
         TuiEvent::WorkerOutcomeReady => {}
-        TuiEvent::BashApprovalRequested { request, response } => {
-            state.open_bash_approval(request, response);
-            state.status = "bash command waiting for approval".to_string();
+        TuiEvent::UserApprovalRequested { request, response } => {
+            state.status = if request.is_native_agent_permission() {
+                "agent permission waiting for approval"
+            } else {
+                "bash command waiting for approval"
+            }
+            .to_string();
+            state.open_user_approval(request, response);
         }
         TuiEvent::Error(error) => {
             apply_worker_final_event_to_state(state, TuiEvent::Error(error), result);
@@ -373,8 +378,8 @@ pub(crate) fn apply_control_event_to_state(
             if let Some(event) = final_event {
                 apply_worker_final_event_to_state(state, *event, result);
             }
-            if state.modals.bash_approval.is_some() {
-                state.resolve_bash_approval(false);
+            if state.modals.user_approval.is_some() {
+                state.resolve_user_approval(false);
             }
             state.finish_assistant_streaming();
             state.clear_running_prompt();

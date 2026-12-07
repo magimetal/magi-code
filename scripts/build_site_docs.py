@@ -25,6 +25,7 @@ SITE_ORIGIN = "https://magi-code.app"
 CATEGORIES: list[tuple[str, list[str]]] = [
     ("Getting started", [
         "installation-and-updates", "provider-authentication", "claude-subscription",
+        "antigravity-subscription",
         "configuration", "troubleshooting", "security",
     ]),
     ("Mission Control", [

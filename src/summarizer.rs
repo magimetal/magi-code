@@ -543,9 +543,15 @@ fn summary_selection(
         value.map(str::trim).filter(|value| !value.is_empty())
     }
     let active_provider = identifier(config.provider.as_deref());
-    let provider = identifier(settings.summarizer.provider.as_deref())
+    let configured_provider = identifier(settings.summarizer.provider.as_deref());
+    let provider = configured_provider
         .or(active_provider)
         .ok_or_else(|| anyhow::anyhow!("summary provider is not configured"))?;
+    anyhow::ensure!(
+        configured_provider.is_some()
+            || crate::provider_ids::native_engine_for_provider(provider).is_none(),
+        "the active provider '{provider}' runs as a native agent and cannot summarize; set agent.summarizer.provider and agent.summarizer.model"
+    );
     let inherited_model = (Some(provider) == active_provider)
         .then(|| identifier(config.model.as_deref()))
         .flatten();

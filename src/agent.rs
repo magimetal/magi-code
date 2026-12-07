@@ -36,6 +36,7 @@ use tool_advertising::tool_request_configuration;
 mod code_mode;
 mod compaction_timing;
 mod completion_verification;
+mod native_acp;
 mod prompt;
 pub(crate) mod prompt_injections;
 pub(crate) mod provider_stream;
