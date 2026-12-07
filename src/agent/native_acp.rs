@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     cancellation::{AgentCancellation, AgentRunCanceled, is_run_canceled},
-    config::EffectiveConfig,
+    config::{EffectiveConfig, Settings},
     output::{
         ActivityId, ContextUsageSource, NormalizedUsageSnapshot, OutputEvent, ToolResult,
         redact_sensitive_text, sanitize_display_text, tool_display_summary,
@@ -28,7 +28,7 @@ use crate::{
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path};
-use transport::{AcpConnection, WaitPolicy};
+use transport::{AcpConnection, RpcError, WaitPolicy};
 
 const NATIVE_ENGINE: &str = crate::provider_ids::ANTIGRAVITY_NATIVE_ENGINE;
 const ACP_PROTOCOL_VERSION: u64 = 1;
@@ -55,6 +55,16 @@ pub(super) fn run_antigravity_turn(
     let session = options.session;
     let cwd = options.cwd;
     let prompt = options.prompt;
+    let settings = match options.settings.take() {
+        Some(settings) => settings,
+        None => crate::config::read_settings(&config.paths)?,
+    };
+    let ignored_controls = ignored_host_controls(&settings, options);
+    let custom_provider_key_env: Vec<String> = config
+        .custom_providers
+        .values()
+        .filter_map(|custom| custom.api_key_env_var.clone())
+        .collect();
     let requested_model = config
         .model
         .as_deref()
@@ -87,6 +97,8 @@ pub(super) fn run_antigravity_turn(
         persistence: SessionPersistence::new(session, cwd),
         cancellation,
         assistant_text: String::new(),
+        assistant_output_finished: false,
+        reported_usage: None,
         open_tools: HashMap::new(),
         tool_count: 0,
     };
@@ -102,7 +114,25 @@ pub(super) fn run_antigravity_turn(
             text: prompt.to_string(),
         })?;
     }
-    match turn.run(prompt, cwd, link, has_prior_turns, requested_model) {
+    if !ignored_controls.is_empty() {
+        turn.diagnostic(
+            "warning",
+            format!(
+                "Antigravity runs its own native tools, so these magi-code controls do not apply to this turn: {}. Antigravity still asks for permission before its native tools run",
+                ignored_controls.join(", ")
+            ),
+        )?;
+    }
+    let custom_provider_key_env: Vec<&str> =
+        custom_provider_key_env.iter().map(String::as_str).collect();
+    match turn.run(
+        prompt,
+        cwd,
+        &custom_provider_key_env,
+        link,
+        has_prior_turns,
+        requested_model,
+    ) {
         Ok(output) => Ok(output),
         Err(error) => {
             turn.finish_unsuccessful(&error);
@@ -111,11 +141,53 @@ pub(super) fn run_antigravity_turn(
     }
 }
 
+/// Host controls that do not reach native Antigravity tools; listed so users do not think
+/// they still guard the turn.
+fn ignored_host_controls(
+    settings: &Settings,
+    options: &ProviderRunOptions<'_, '_>,
+) -> Vec<&'static str> {
+    let hooks = &settings.hooks;
+    let hook_lists = [
+        &hooks.before_tool,
+        &hooks.after_tool,
+        &hooks.after_assistant,
+        &hooks.after_reasoning,
+    ];
+    let mcp_configured = options.mcp.as_ref().is_some_and(|mcp| {
+        !mcp.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .statuses()
+            .is_empty()
+    });
+    [
+        (
+            hooks.enabled && hook_lists.iter().any(|list| !list.is_empty()),
+            "hooks",
+        ),
+        (settings.jev.bash_protection.enabled, "Jev bash protection"),
+        (
+            options.selected_primary_agent.is_some(),
+            "the selected primary agent",
+        ),
+        (mcp_configured, "MCP servers"),
+        (options.client_tools.is_some(), "client tools"),
+    ]
+    .into_iter()
+    .filter_map(|(active, name)| active.then_some(name))
+    .collect()
+}
+
 struct NativeTurn<'run, 'sink> {
     output_sink: &'run mut Option<&'sink mut dyn AgentOutputSink>,
     persistence: SessionPersistence<'run>,
     cancellation: AgentCancellation,
     assistant_text: String,
+    /// Set once the final assistant output is shown and saved, so failure cleanup does not
+    /// repeat it.
+    assistant_output_finished: bool,
+    /// Usage `agy` reported for the prompt; kept for cancellation and failure cleanup.
+    reported_usage: Option<Usage>,
     open_tools: HashMap<String, ToolCall>,
     tool_count: usize,
 }
@@ -125,6 +197,7 @@ impl NativeTurn<'_, '_> {
         &mut self,
         prompt: &str,
         cwd: &Path,
+        custom_provider_key_env: &[&str],
         link: Option<NativeSessionLink>,
         has_prior_turns: bool,
         requested_model: Option<String>,
@@ -132,9 +205,10 @@ impl NativeTurn<'_, '_> {
         let cwd_text = cwd
             .to_str()
             .context("Antigravity requires a UTF-8 workspace path")?;
-        let mut connection = AcpConnection::spawn(cwd)?;
-        let initialized = connection
+        let mut connection = AcpConnection::spawn(cwd, custom_provider_key_env)?;
+        let initialized = self
             .request(
+                &mut connection,
                 "initialize",
                 json!({
                     "protocolVersion": ACP_PROTOCOL_VERSION,
@@ -144,7 +218,6 @@ impl NativeTurn<'_, '_> {
                     },
                     "clientInfo": {"name": "magi-code", "version": env!("CARGO_PKG_VERSION")},
                 }),
-                self,
                 WaitPolicy::Setup,
             )?
             .map_err(|error| anyhow!("Antigravity ACP initialize failed: {error}"))?;
@@ -159,8 +232,8 @@ impl NativeTurn<'_, '_> {
             Some(link) => {
                 let mut params = session_params;
                 params["sessionId"] = link.native_session_id.clone().into();
-                let resumed = connection
-                    .request("session/resume", params, self, WaitPolicy::Setup)?
+                let resumed = self
+                    .request(&mut connection, "session/resume", params, WaitPolicy::Setup)?
                     .map_err(|error| {
                         anyhow!(
                             "could not resume Antigravity session {}: {error}. magi-code did not start a new native session, so earlier Antigravity context was not dropped silently; start a new magi-code session to continue with a fresh Antigravity session",
@@ -171,8 +244,13 @@ impl NativeTurn<'_, '_> {
                 (link.native_session_id, model, Some(link.model))
             }
             None => {
-                let created = connection
-                    .request("session/new", session_params, self, WaitPolicy::Setup)?
+                let created = self
+                    .request(
+                        &mut connection,
+                        "session/new",
+                        session_params,
+                        WaitPolicy::Setup,
+                    )?
                     .map_err(|error| {
                         if error.code == ACP_AUTH_REQUIRED {
                             anyhow!(
@@ -204,10 +282,10 @@ impl NativeTurn<'_, '_> {
         if let Some(requested) =
             requested_model.filter(|requested| model.as_ref() != Some(requested))
         {
-            match connection.request(
+            match self.request(
+                &mut connection,
                 "session/set_model",
                 json!({"sessionId": native_session_id, "modelId": requested}),
-                self,
                 WaitPolicy::Setup,
             )? {
                 Ok(_) => model = Some(requested),
@@ -220,11 +298,11 @@ impl NativeTurn<'_, '_> {
         if previous_model.as_ref() != Some(&model) {
             self.record_native_session_link(&native_session_id, &model)?;
         }
-        let response = connection
+        let response = self
             .request(
+                &mut connection,
                 "session/prompt",
                 json!({"sessionId": native_session_id, "prompt": [{"type": "text", "text": prompt}]}),
-                self,
                 WaitPolicy::Prompt {
                     session_id: &native_session_id,
                 },
@@ -241,6 +319,7 @@ impl NativeTurn<'_, '_> {
             })?;
         }
         let usage = usage.map(|(usage, _)| usage);
+        self.reported_usage = usage.clone();
         match response.get("stopReason").and_then(Value::as_str) {
             Some("cancelled") => return Err(AgentRunCanceled.into()),
             Some("end_turn") => {}
@@ -255,11 +334,14 @@ impl NativeTurn<'_, '_> {
         let text = self.assistant_text.clone();
         self.output_event(OutputEvent::AssistantComplete { text: text.clone() })?;
         if !text.trim().is_empty() {
-            self.persistence.try_record(
+            let recorded = self.persistence.try_record(
                 SessionEventKind::AssistantOutput,
                 json!({"text": text, "usage": usage}),
                 self.output_sink,
-            )?;
+            );
+            // Set after the save attempt, so failure cleanup neither repeats nor skips it.
+            self.assistant_output_finished = true;
+            recorded?;
         }
         self.persistence
             .record_terminal_status(TurnStatus::Complete, &text, self.output_sink)?;
@@ -275,11 +357,12 @@ impl NativeTurn<'_, '_> {
     fn finish_unsuccessful(&mut self, error: &anyhow::Error) {
         let _ = self.cancel_open_tools();
         let text = self.assistant_text.clone();
-        if !text.trim().is_empty() {
+        if !self.assistant_output_finished && !text.trim().is_empty() {
+            self.assistant_output_finished = true;
             let _ = self.output_event(OutputEvent::AssistantComplete { text: text.clone() });
             let _ = self.persistence.try_record(
                 SessionEventKind::AssistantOutput,
-                json!({"text": text, "usage": null}),
+                json!({"text": text, "usage": self.reported_usage}),
                 self.output_sink,
             );
         }
@@ -301,6 +384,24 @@ impl NativeTurn<'_, '_> {
             Some(sink) => sink.output_event(event),
             None => Ok(()),
         }
+    }
+
+    /// Sends one ACP request; agent messages that arrive meanwhile are handled by this turn.
+    fn request(
+        &mut self,
+        connection: &mut AcpConnection,
+        method: &str,
+        params: Value,
+        policy: WaitPolicy<'_>,
+    ) -> Result<std::result::Result<Value, RpcError>> {
+        let cancellation = self.cancellation.clone();
+        connection.request(
+            method,
+            params,
+            &cancellation,
+            &mut |connection, message| self.handle_agent_message(connection, message),
+            policy,
+        )
     }
 
     fn diagnostic(&mut self, level: &str, message: String) -> Result<()> {

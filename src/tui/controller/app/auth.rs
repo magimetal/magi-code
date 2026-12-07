@@ -677,6 +677,25 @@ impl MissionControlApp {
             return;
         }
         let provider = self.config.provider_id().to_string();
+        if crate::provider_ids::is_cli_subscription_provider(&provider) {
+            // A full reload checks CLI subscription readiness by running the vendor CLI, which
+            // can take seconds and would block the UI thread. A saved custom provider does not
+            // change that readiness, so only the custom provider list is reloaded.
+            match crate::config::read_settings(&self.config.paths) {
+                Ok(settings) => {
+                    self.config.custom_providers = settings.custom_providers;
+                    if let Some(config) = self.state.config.as_mut() {
+                        config.custom_providers = self.config.custom_providers.clone();
+                    }
+                    self.summarizer.refresh_config(&self.config, &self.settings);
+                }
+                Err(error) => {
+                    ui_state.status =
+                        format!("provider metadata saved, but runtime refresh failed: {error}");
+                }
+            }
+            return;
+        }
         let model =
             self.config.model.clone().unwrap_or_else(|| {
                 crate::providers::default_model_for_provider(&provider).to_string()

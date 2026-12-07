@@ -164,12 +164,10 @@ impl RuntimeContext {
     ) -> Result<Snapshot, &'static str> {
         let deadline = Instant::now() + Duration::from_secs(2);
         let settings = &self.launch.settings;
-        let mut providers = vec![
-            crate::provider_ids::OPENAI_CODEX_PROVIDER.to_owned(),
-            crate::provider_ids::ANTHROPIC_PROVIDER.to_owned(),
-            crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER.to_owned(),
-            crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER.to_owned(),
-        ];
+        let mut providers: Vec<String> = crate::provider_ids::BUILT_IN_PROVIDERS
+            .iter()
+            .map(|provider| (*provider).to_owned())
+            .collect();
         providers.extend(settings.custom_providers.keys().cloned());
         providers.sort();
         providers.dedup();

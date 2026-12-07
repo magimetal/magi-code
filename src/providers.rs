@@ -61,6 +61,38 @@ pub(crate) fn cli_subscription_ready(provider: &str) -> bool {
     }
 }
 
+fn is_executable_file(path: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.is_file()
+    }
+}
+
+/// Vendor CLI `name` from `PATH`, else installer default `~/.local/bin/<name>`
+/// (installers do not always put it on `PATH`, e.g. non-login shells or WSL).
+/// Non-executable entries are skipped, matching shell lookup.
+pub(crate) fn find_cli_program(name: &str) -> std::path::PathBuf {
+    std::env::var_os("PATH")
+        .and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(name))
+                .find(|path| is_executable_file(path))
+        })
+        .or_else(|| {
+            dirs::home_dir()
+                .map(|home| home.join(".local/bin").join(name))
+                .filter(|path| is_executable_file(path))
+        })
+        .and_then(|path| std::fs::canonicalize(path).ok())
+        .unwrap_or_else(|| name.into())
+}
+
 /// Conservative input ceiling for Claude CLI selections without extended context.
 pub(crate) const CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS: usize = 202_000;
 

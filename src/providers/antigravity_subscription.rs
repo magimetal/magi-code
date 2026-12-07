@@ -6,7 +6,7 @@ use crate::{
     tools::process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::{Command, Stdio},
     sync::Mutex,
     time::{Duration, Instant},
@@ -27,6 +27,17 @@ const NON_SUBSCRIPTION_CREDENTIAL_ENV: [&str; 6] = [
     "GOOGLE_CLOUD_LOCATION",
     "GOOGLE_APPLICATION_CREDENTIALS",
 ];
+/// Credentials magi-code reads for its other providers and tools; `agy` never needs them.
+const HOST_OWNED_CREDENTIAL_ENV: [&str; 8] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "MC_API_KEY",
+    crate::typesafe::TYPESAFE_API_KEY_ENV,
+    "EXA_API_KEY",
+];
 
 type CliStatus = Result<Vec<ModelCatalogEntry>, String>;
 
@@ -38,6 +49,13 @@ pub(crate) fn cli_subscription_ready() -> bool {
 
 /// Models available to the signed-in Antigravity account, cached briefly.
 pub(crate) fn probe_cli_subscription() -> CliStatus {
+    probe_cli_subscription_with_cancellation(&AgentCancellation::default())
+}
+
+/// Same as [`probe_cli_subscription`], but stops `agy models` when `cancellation` fires.
+pub(crate) fn probe_cli_subscription_with_cancellation(
+    cancellation: &AgentCancellation,
+) -> CliStatus {
     let cached = CLI_STATUS_CACHE
         .lock()
         .unwrap_or_else(|p| p.into_inner())
@@ -54,50 +72,33 @@ pub(crate) fn probe_cli_subscription() -> CliStatus {
     if let Some(status) = cached {
         return status;
     }
-    let status = list_cli_models();
-    *CLI_STATUS_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
-        Some((Instant::now(), status.clone()));
+    let status = list_cli_models(cancellation);
+    // A canceled probe says nothing about the account, so it is not cached.
+    if !cancellation.is_canceled() {
+        *CLI_STATUS_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
+            Some((Instant::now(), status.clone()));
+    }
     status
 }
 
-/// Keeps API-key and Vertex billing out of every `agy` child process.
-pub(crate) fn remove_non_subscription_credentials(command: &mut Command) {
-    for key in NON_SUBSCRIPTION_CREDENTIAL_ENV {
+/// Keeps API-key and Vertex billing, and every credential magi-code owns, out of `agy`
+/// child processes. `custom_provider_key_env` names the configured custom-provider keys.
+/// The rest of the environment stays, because native `agy` tools need it.
+pub(crate) fn remove_host_credentials(command: &mut Command, custom_provider_key_env: &[&str]) {
+    for key in NON_SUBSCRIPTION_CREDENTIAL_ENV
+        .iter()
+        .chain(&HOST_OWNED_CREDENTIAL_ENV)
+        .chain(custom_provider_key_env)
+    {
         command.env_remove(key);
     }
 }
 
-fn is_executable_file(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-/// `agy` from `PATH`, else installer default `~/.local/bin/agy`.
 pub(crate) fn agy_cli_program() -> PathBuf {
-    std::env::var_os("PATH")
-        .and_then(|path| {
-            std::env::split_paths(&path)
-                .map(|dir| dir.join("agy"))
-                .find(|path| is_executable_file(path))
-        })
-        .or_else(|| {
-            dirs::home_dir()
-                .map(|home| home.join(".local/bin/agy"))
-                .filter(|path| is_executable_file(path))
-        })
-        .and_then(|path| std::fs::canonicalize(path).ok())
-        .unwrap_or_else(|| "agy".into())
+    super::find_cli_program("agy")
 }
 
-fn list_cli_models() -> Result<Vec<ModelCatalogEntry>, String> {
+fn list_cli_models(cancellation: &AgentCancellation) -> Result<Vec<ModelCatalogEntry>, String> {
     if !cfg!(unix) {
         return Err("Antigravity subscription requires Unix (macOS, Linux, or WSL)".into());
     }
@@ -107,7 +108,8 @@ fn list_cli_models() -> Result<Vec<ModelCatalogEntry>, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    remove_non_subscription_credentials(&mut command);
+    // Catalog probes have no settings in scope, so custom-provider key names are not known here.
+    remove_host_credentials(&mut command, &[]);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -124,7 +126,7 @@ fn list_cli_models() -> Result<Vec<ModelCatalogEntry>, String> {
             timeout: Duration::from_secs(20),
             poll_interval: Duration::from_millis(20),
         },
-        &AgentCancellation::default(),
+        cancellation,
     )
     .map_err(|error| format!("`agy models` failed: {error}"))?;
     if output.timed_out {

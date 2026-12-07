@@ -1,8 +1,8 @@
 //! One `agy acp` child process speaking newline-delimited JSON-RPC on stdio.
 
-use super::{NativeTurn, truncate_chars};
+use super::truncate_chars;
 use crate::{
-    cancellation::AgentRunCanceled,
+    cancellation::{AgentCancellation, AgentRunCanceled},
     output::{redact_sensitive_text, sanitize_display_text},
     tools::process::terminate_child_tree_and_wait,
 };
@@ -125,7 +125,9 @@ fn spawn_stderr_reader(mut stderr: ChildStderr, captured: Arc<Mutex<Vec<u8>>>) {
 }
 
 impl AcpConnection {
-    pub(super) fn spawn(cwd: &Path) -> Result<Self> {
+    /// `custom_provider_key_env` names the configured custom-provider key variables, which
+    /// are removed with every other magi-code-owned credential.
+    pub(super) fn spawn(cwd: &Path, custom_provider_key_env: &[&str]) -> Result<Self> {
         let mut command =
             Command::new(crate::providers::antigravity_subscription::agy_cli_program());
         command
@@ -134,8 +136,9 @@ impl AcpConnection {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        crate::providers::antigravity_subscription::remove_non_subscription_credentials(
+        crate::providers::antigravity_subscription::remove_host_credentials(
             &mut command,
+            custom_provider_key_env,
         );
         #[cfg(unix)]
         {
@@ -200,12 +203,14 @@ impl AcpConnection {
         }
     }
 
-    /// Sends one request and handles agent messages until its response arrives.
+    /// Sends one request and passes agent messages to `on_agent_message` until its response
+    /// arrives.
     pub(super) fn request(
         &mut self,
         method: &str,
         params: Value,
-        turn: &mut NativeTurn<'_, '_>,
+        cancellation: &AgentCancellation,
+        on_agent_message: &mut dyn FnMut(&mut AcpConnection, Value) -> Result<()>,
         policy: WaitPolicy<'_>,
     ) -> Result<std::result::Result<Value, RpcError>> {
         let id = self.next_request_id;
@@ -216,7 +221,7 @@ impl AcpConnection {
         let mut cancel_deadline: Option<Instant> = None;
         loop {
             let now = Instant::now();
-            if turn.cancellation.is_canceled() {
+            if cancellation.is_canceled() {
                 match (policy, cancel_deadline) {
                     (WaitPolicy::Setup, _) => return Err(AgentRunCanceled.into()),
                     (WaitPolicy::Prompt { session_id }, None) => {
@@ -252,7 +257,7 @@ impl AcpConnection {
                 ),
             };
             if message.get("method").is_some() {
-                turn.handle_agent_message(self, message)?;
+                on_agent_message(self, message)?;
             } else if message.get("id").and_then(Value::as_u64) == Some(id) {
                 return Ok(match message.get("error") {
                     Some(error) => Err(RpcError::from_value(error)),

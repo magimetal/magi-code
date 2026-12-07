@@ -16,17 +16,17 @@ pub(crate) enum ApprovalKind {
     NativeAgentPermission { title: String },
 }
 
-/// User approval request; `command` holds the command or the permission details.
+/// User approval request; `details` holds the bash command or the native permission details.
 #[derive(Debug, Clone)]
 pub(crate) struct UserApprovalRequest {
-    pub(crate) command: String,
+    pub(crate) details: String,
     pub(crate) kind: ApprovalKind,
 }
 
 impl UserApprovalRequest {
     pub(crate) fn from_assessment(command: String, assessment: BashRiskAssessment) -> Self {
         Self {
-            command,
+            details: command,
             kind: ApprovalKind::BashRisk {
                 score: assessment.answer.score,
                 confidence: assessment.answer.confidence,
@@ -37,7 +37,7 @@ impl UserApprovalRequest {
 
     pub(crate) fn native_agent_permission(title: String, details: String) -> Self {
         Self {
-            command: details,
+            details,
             kind: ApprovalKind::NativeAgentPermission { title },
         }
     }

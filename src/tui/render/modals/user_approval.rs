@@ -27,7 +27,7 @@ pub(super) fn draw_user_approval(frame: &mut Frame<'_>, area: Rect, state: &Miss
     ) else {
         return;
     };
-    let command = crate::output::sanitize_display_text(&request.command);
+    let command = crate::output::sanitize_display_text(&request.details);
     let text = match &request.kind {
         ApprovalKind::NativeAgentPermission { title } => format!(
             "{}\n\nAllow applies to this request only.\n\n{command}",

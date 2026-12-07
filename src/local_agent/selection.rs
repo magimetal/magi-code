@@ -241,8 +241,9 @@ impl RuntimeContext {
             return Err("selection_invalid");
         }
         let attached = self.attachment.as_ref().ok_or("session_missing")?;
+        // An unreadable session is a session error; the engine-lock refusal is a selection error.
         crate::sessions::session_engine_binding(&attached.session)
-            .map_err(|_| "selection_invalid")?
+            .map_err(|_| "session_invalid")?
             .ensure_provider_can_continue(&provider)
             .map_err(|_| "selection_invalid")?;
         let mut config = crate::auth::load_effective_provider_selection_with_settings(

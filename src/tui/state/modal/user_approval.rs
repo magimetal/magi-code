@@ -17,7 +17,7 @@ impl std::fmt::Debug for UserApprovalState {
 
 impl PartialEq for UserApprovalState {
     fn eq(&self, other: &Self) -> bool {
-        self.request.command == other.request.command && self.request.kind == other.request.kind
+        self.request.details == other.request.details && self.request.kind == other.request.kind
     }
 }
 

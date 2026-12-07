@@ -389,10 +389,10 @@ impl AgentOutputSink for Sink {
     ) -> anyhow::Result<bool> {
         let summary = match &request.kind {
             crate::protection::approval::ApprovalKind::NativeAgentPermission { title } => {
-                summary_text(&format!("{title}\n{}", request.command))
+                summary_text(&format!("{title}\n{}", request.details))
             }
             crate::protection::approval::ApprovalKind::BashRisk { .. } => {
-                summary_text(&request.command)
+                summary_text(&request.details)
             }
         };
         self.approvals.request(cancellation, |id| self.events.emit("approval.requested", json!({"approval_id":id,"summary":summary,"expires_in_ms":super::approvals::APPROVAL_TIMEOUT.as_millis()}), true))

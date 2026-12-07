@@ -140,7 +140,16 @@ fn load_aggregated_catalog_with_models_dev(
         custom_jobs.push((provider, custom, credential));
     }
 
-    let provider_results = thread::scope(|scope| {
+    let (provider_results, cli_subscription_results) = thread::scope(|scope| {
+        // CLI subscription probes can take seconds each, so they run beside the HTTP loads.
+        let cli_subscription_handles = [
+            scope.spawn(|| {
+                load_claude_subscription_catalog(paths, preference, &shared_models_dev, || {
+                    crate::providers::claude_subscription::cli_subscription_ready()
+                })
+            }),
+            scope.spawn(|| load_antigravity_subscription_catalog(paths, preference)),
+        ];
         let mut base_handles = Vec::new();
         {
             let paths = paths.clone();
@@ -193,7 +202,14 @@ fn load_aggregated_catalog_with_models_dev(
             })
             .collect::<Vec<_>>();
         results.extend(custom_results);
-        results
+        let cli_subscription_results = cli_subscription_handles
+            .into_iter()
+            .map(|handle| match handle.join() {
+                Ok(result) => result,
+                Err(_) => Err("model catalog worker panicked".to_string()),
+            })
+            .collect::<Vec<_>>();
+        (results, cli_subscription_results)
     });
 
     for result in provider_results {
@@ -215,27 +231,17 @@ fn load_aggregated_catalog_with_models_dev(
             Err(error) => notices.push(error),
         }
     }
-    match load_claude_subscription_catalog(paths, preference, &shared_models_dev, || {
-        crate::providers::claude_subscription::cli_subscription_ready()
-    }) {
-        Ok(result) => {
-            entries.extend(result.entries);
-            if let CatalogSource::StaleCache { diagnostic } = result.source {
-                stale = true;
-                notices.push(diagnostic);
+    for result in cli_subscription_results {
+        match result {
+            Ok(result) => {
+                entries.extend(result.entries);
+                if let CatalogSource::StaleCache { diagnostic } = result.source {
+                    stale = true;
+                    notices.push(diagnostic);
+                }
             }
+            Err(error) => notices.push(error),
         }
-        Err(error) => notices.push(error),
-    }
-    match load_antigravity_subscription_catalog(paths, preference) {
-        Ok(result) => {
-            entries.extend(result.entries);
-            if let CatalogSource::StaleCache { diagnostic } = result.source {
-                stale = true;
-                notices.push(diagnostic);
-            }
-        }
-        Err(error) => notices.push(error),
     }
     AggregatedCatalogForUi {
         entries,

@@ -15,7 +15,9 @@ Each turn starts the unmodified official CLI as `agy acp` and talks to it with t
 
 Every `agy` child process (`agy acp` and `agy models`) runs without `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `GOOGLE_APPLICATION_CREDENTIALS`. Magi-code never selects the ACP API-key auth method. If Antigravity is signed out, the turn fails with sign-in guidance; magi-code never falls back to another provider, model or billing method.
 
-All other environment variables are inherited, because Antigravity runs its native tools (shell commands, builds) with the user's environment. Secrets in the shell environment are therefore visible to Antigravity's tools in the same way as to any program the user starts. Start magi-code from a shell without those secrets if Antigravity must not see them.
+Magi-code also removes the credentials it reads for its other providers and tools: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_FOUNDRY_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `MC_API_KEY`, `TYPESAFE_API_KEY` and `EXA_API_KEY`. `agy acp` also runs without the `api_key_env_var` of each configured custom provider. `agy models` has no settings in scope, so it removes only the fixed names.
+
+All other environment variables are inherited, because Antigravity runs its native tools (shell commands, builds) with the user's environment. Other secrets in the shell environment are therefore visible to Antigravity's tools in the same way as to any program the user starts. Start magi-code from a shell without those secrets if Antigravity must not see them.
 
 ## Turns
 
@@ -28,6 +30,8 @@ All other environment variables are inherited, because Antigravity runs its nati
 
 Only the current prompt text is sent. Magi-code does not send its system prompt, host tools, hooks, skills or local history, and does not replay local history as native history. Antigravity keeps its own history.
 
+Host safety controls do not apply to native tools: hooks, Jev bash protection, the selected primary agent, MCP servers and client tools. When one of these is active, the turn shows one warning that lists them. Antigravity's own permission requests still open an approval prompt; see [Permissions](#permissions).
+
 Only one turn runs at a time. Prompts typed during a turn are not sent mid-turn.
 
 ## Session engine lock
@@ -38,7 +42,7 @@ A session's context lives in one agent only, so context never needs a summary ha
 - A session that already has host-agent turns cannot switch to Antigravity: "this session already has turns from another provider … Use /new to start an Antigravity session".
 - A new or empty session accepts any provider.
 
-The check runs before the prompt is saved, so a refused turn leaves history unchanged. `/model` in Mission Control and local-agent `selection.set` (`selection_invalid`) refuse the switch earlier. `/rewind` and host compaction refuse Antigravity sessions, because the native context cannot be truncated or summarized by magi-code. The binding and the latest native session link (`native_session_id`, `native_model`) are read from the session metadata sidecar (schema version 5), rebuilt from the JSONL history when stale; turns do not scan the history. Antigravity user inputs carry `"native_engine": "antigravity"`; the `native_agent_session` event sets the binding and the link. A new native session is linked right after `session/new`, before model selection, so a failed model switch does not leave an unlinked native session. Native tool results save the tool arguments with the display result, so reopened sessions show the same tool details.
+The check runs before the prompt is saved, so a refused turn leaves history unchanged. `/model` in Mission Control and local-agent `selection.set` (`selection_invalid`; an unreadable session gives `session_invalid`) refuse the switch earlier. `/rewind` and host compaction refuse Antigravity sessions, because the native context cannot be truncated or summarized by magi-code. The binding and the latest native session link (`native_session_id`, `native_model`) are read from the session metadata sidecar (schema version 5), rebuilt from the JSONL history when stale; turns do not scan the history. Antigravity user inputs carry `"native_engine": "antigravity"`; the `native_agent_session` event sets the binding and the link. A new native session is linked right after `session/new`, before model selection, so a failed model switch does not leave an unlinked native session. Native tool results save the tool arguments with the display result, so reopened sessions show the same tool details.
 
 ## Display
 
@@ -63,7 +67,7 @@ Magi-code never selects an "always allow" option. Without an approval interface 
 
 ## Cancellation and failures
 
-Cancellation sends `session/cancel` and waits up to 5 seconds for `agy` to stop. Then magi-code stops the process group. Text already received stays visible and is saved; the turn is marked cancelled. Open tool cards are marked cancelled.
+Cancellation sends `session/cancel` and waits up to 5 seconds for `agy` to stop. Then magi-code stops the process group. Text already received stays visible and is saved once, with the usage `agy` reported for the prompt, if any; the turn is marked cancelled. Open tool cards are marked cancelled.
 
 | Failure | Result |
 | --- | --- |
@@ -79,7 +83,7 @@ Error text from `agy` is shortened, cleaned of control characters and redacted. 
 
 ## Model catalog
 
-Catalog refresh runs `agy models` with a 20-second limit and lists each returned model. Readiness uses the same command; a successful result is cached for 5 seconds and a failed result for 2 seconds, so a fresh sign-in is noticed within seconds. Magi-code stores no tokens and `/logout` does not apply. Sign out with the Antigravity CLI.
+Catalog refresh runs `agy models` with a 20-second limit and lists each returned model. A canceled refresh stops `agy models` and is not cached. The full catalog load runs the Antigravity and Claude subscription checks in parallel with the other providers. Readiness uses the same command; a successful result is cached for 5 seconds and a failed result for 2 seconds, so a fresh sign-in is noticed within seconds. Saving a custom provider while Antigravity is active does not run `agy models`. Magi-code stores no tokens and `/logout` does not apply. Sign out with the Antigravity CLI.
 
 Antigravity is not in the automatic provider fallback order. Select it explicitly with `/model antigravity-subscription/<model>` or `--provider antigravity-subscription`.
 

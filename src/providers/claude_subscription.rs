@@ -107,36 +107,8 @@ fn probe_and_cache_cli_subscription() -> Result<Value, String> {
     status
 }
 
-fn is_executable_file(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-/// `claude` from `PATH`, else native installer default `~/.local/bin/claude`
-/// (installer does not always put it on `PATH`, e.g. non-login shells or WSL).
-/// Non-executable entries are skipped, matching shell lookup.
 fn claude_cli_program() -> PathBuf {
-    std::env::var_os("PATH")
-        .and_then(|path| {
-            std::env::split_paths(&path)
-                .map(|dir| dir.join("claude"))
-                .find(|path| is_executable_file(path))
-        })
-        .or_else(|| {
-            dirs::home_dir()
-                .map(|home| home.join(".local/bin/claude"))
-                .filter(|path| is_executable_file(path))
-        })
-        .and_then(|path| std::fs::canonicalize(path).ok())
-        .unwrap_or_else(|| "claude".into())
+    super::find_cli_program("claude")
 }
 
 fn probe_cli_subscription_uncached() -> Result<Value, String> {
