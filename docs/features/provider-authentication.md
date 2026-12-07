@@ -127,7 +127,7 @@ This provider runs the installed Google Antigravity CLI (`agy`) as a native agen
 
 Readiness runs `agy models`. Magi-code removes `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `GOOGLE_GENAI_USE_VERTEXAI` from the `agy` environment and never selects API-key auth. `/logout` does not apply; sign out with the CLI. The provider is never chosen automatically and never falls back to another model or provider.
 
-Host tools, hooks, system prompts, local history, compaction, titles and subagents are not used with this provider. Native permission requests open an approval prompt. This requires Unix. See [Antigravity subscription](antigravity-subscription.md) for the execution contract, limits and tested versions.
+Host tools, hooks, system prompts, local history, compaction, titles and subagents are not used with this provider. Native permission requests open an approval prompt. A session that has used Antigravity stays on Antigravity, and a session with turns from another provider cannot switch to Antigravity; use `/new` to change provider. This requires Unix. See [Antigravity subscription](antigravity-subscription.md) for the execution contract, limits and tested versions.
 
 ### Custom OpenAI-compatible providers
 

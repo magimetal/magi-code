@@ -338,6 +338,11 @@ pub(crate) fn run_provider_once_streaming_with_steering(
             .map(AgentCancellation::new)
             .unwrap_or_default();
         cancellation.check()?;
+        // Context never moves between the host agent and a native agent; see SessionEngineBinding.
+        if let Some(session) = options.session {
+            crate::sessions::session_engine_binding(session)?
+                .ensure_provider_can_continue(config.provider_id())?;
+        }
         if config.provider_id() == crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER {
             return crate::agent::native_acp::run_antigravity_turn(
                 config,

@@ -39,7 +39,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const NATIVE_ENGINE: &str = "antigravity";
+const NATIVE_ENGINE: &str = crate::provider_ids::ANTIGRAVITY_NATIVE_ENGINE;
 const ACP_PROTOCOL_VERSION: u64 = 1;
 const MAX_ACP_LINE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_CAPTURED_STDERR: usize = 4096;
@@ -105,7 +105,7 @@ pub(super) fn run_antigravity_turn(
     turn.persistence
         .record_required(
             SessionEventKind::UserInput,
-            json!({"text": prompt, "origin": "user"}),
+            json!({"text": prompt, "origin": "user", "native_engine": NATIVE_ENGINE}),
         )
         .map_err(RequiredUserInputPersistenceError::new)?;
     if let Some(sink) = turn.output_sink.as_deref_mut() {

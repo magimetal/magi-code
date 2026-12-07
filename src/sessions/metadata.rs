@@ -68,7 +68,7 @@ pub(crate) fn report_session_diagnostic(
         operation.as_str()
     ));
 }
-const SESSION_METADATA_SCHEMA_VERSION: u64 = 3;
+const SESSION_METADATA_SCHEMA_VERSION: u64 = 4;
 const SESSION_METADATA_EXTENSION: &str = "metadata.json";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -81,6 +81,12 @@ pub(in crate::sessions) struct SessionMetadataRecord {
     #[serde(default)]
     first_user_input_text: Option<String>,
     user_input_count: usize,
+    /// Native agent engine that owns this session's context; set by the first native link.
+    #[serde(default)]
+    native_engine: Option<String>,
+    /// True once any user input ran through the host agent instead of a native engine.
+    #[serde(default)]
+    host_turns: bool,
     jsonl_len: u64,
     jsonl_modified_ns: Option<u128>,
     // `complete` means the indexed JSONL snapshot was stable; it does not mean the turn succeeded.
@@ -105,6 +111,8 @@ impl SessionMetadataRecord {
             session_path: None,
             first_user_input_text: None,
             user_input_count: 0,
+            native_engine: None,
+            host_turns: false,
             jsonl_len: marker.len,
             jsonl_modified_ns: marker.modified_ns,
             complete,
@@ -130,6 +138,9 @@ impl SessionMetadataRecord {
             }
             Some(SessionEventKind::UserInput) => {
                 self.user_input_count = self.user_input_count.saturating_add(1);
+                if event.payload.get("native_engine").is_none() {
+                    self.host_turns = true;
+                }
                 if self.first_user_input_text.is_none()
                     && let Some(text) = event.payload.get("text").and_then(Value::as_str)
                     && !text.trim().is_empty()
@@ -137,8 +148,25 @@ impl SessionMetadataRecord {
                     self.first_user_input_text = Some(text.to_string());
                 }
             }
+            Some(SessionEventKind::NativeAgentSession) => {
+                if let Some(engine) = event.payload.get("engine").and_then(Value::as_str)
+                    && is_valid_native_engine(engine)
+                {
+                    self.native_engine = Some(engine.to_owned());
+                }
+            }
             Some(SessionEventKind::Compaction) => {
                 if let Some(aggregate) = event.payload.get("aggregate") {
+                    // Compaction is host-only, so checkpoints without the flag imply host turns.
+                    self.host_turns |= aggregate
+                        .get("host_turns")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true);
+                    if let Some(engine) = aggregate.get("native_engine").and_then(Value::as_str)
+                        && is_valid_native_engine(engine)
+                    {
+                        self.native_engine = Some(engine.to_owned());
+                    }
                     if let Some(title) = aggregate.get("latest_title").and_then(Value::as_str) {
                         self.latest_title = sanitize_session_title(title);
                     }
@@ -176,6 +204,8 @@ impl SessionMetadataRecord {
             "first_user_input_text": self.first_user_input_text.as_deref().map(|text| redact_sensitive_text(text).chars().take(4_000).collect::<String>()),
             "session_path": self.session_path.as_ref().map(|path| path.to_string_lossy().to_string()),
             "latest_activity_timestamp": self.latest_activity_timestamp,
+            "native_engine": self.native_engine,
+            "host_turns": self.host_turns,
         })
     }
 
@@ -531,6 +561,7 @@ pub(crate) fn update_session_metadata_after_append_batch(
                         | SessionEventKind::UserInput
                         | SessionEventKind::AssistantOutput
                         | SessionEventKind::TurnStatus
+                        | SessionEventKind::NativeAgentSession
                 )
             )
         })
@@ -698,4 +729,73 @@ pub fn latest_session_title(session: &Session) -> anyhow::Result<Option<String>>
 
 pub fn session_user_input_count(session: &Session) -> anyhow::Result<usize> {
     Ok(session_title_metadata(session)?.user_input_count)
+}
+
+fn is_valid_native_engine(engine: &str) -> bool {
+    !engine.is_empty()
+        && engine.len() <= 32
+        && engine
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+}
+
+/// Which agent owns a session's context.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SessionEngineBinding {
+    native_engine: Option<String>,
+    host_turns: bool,
+}
+
+impl SessionEngineBinding {
+    pub(crate) fn is_native(&self) -> bool {
+        self.native_engine.is_some()
+    }
+
+    /// Refuses a provider that cannot continue this session's context, so context never
+    /// needs a summary handoff between the host agent and a native agent.
+    pub(crate) fn ensure_provider_can_continue(&self, provider: &str) -> anyhow::Result<()> {
+        let antigravity = provider == crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER;
+        match &self.native_engine {
+            Some(engine)
+                if !antigravity || engine != crate::provider_ids::ANTIGRAVITY_NATIVE_ENGINE =>
+            {
+                anyhow::bail!(
+                    "this session is bound to the native agent '{engine}'; its context lives in that agent and cannot move to provider '{provider}'. Use /new to change provider"
+                )
+            }
+            None if antigravity && self.host_turns => anyhow::bail!(
+                "this session already has turns from another provider; Antigravity cannot continue them. Use /new to start an Antigravity session"
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Reads the binding from cached or sidecar metadata; rebuilds from JSONL when stale.
+pub(crate) fn session_engine_binding(session: &Session) -> anyhow::Result<SessionEngineBinding> {
+    if !session.path.exists() {
+        return Ok(SessionEngineBinding::default());
+    }
+    let marker = jsonl_marker(session)?;
+    let cached = session
+        .metadata_cache()
+        .lock()
+        .map_err(|_| anyhow::anyhow!("session metadata cache was poisoned"))?
+        .clone()
+        .filter(|record| {
+            record.complete
+                && record.jsonl_len == marker.len
+                && record.jsonl_modified_ns == marker.modified_ns
+        });
+    let record = match cached {
+        Some(record) => record,
+        None => match read_session_metadata(session)? {
+            Some(record) => record,
+            None => rebuild_session_metadata_from_jsonl(session)?,
+        },
+    };
+    Ok(SessionEngineBinding {
+        native_engine: record.native_engine,
+        host_turns: record.host_turns,
+    })
 }

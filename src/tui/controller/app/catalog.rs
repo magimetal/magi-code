@@ -5,6 +5,7 @@ fn run_model_selection_job(
     paths: crate::config::McPaths,
     auth_state: crate::auth::AuthState,
     model_id: String,
+    session: Option<&Session>,
     cancel: &AtomicBool,
 ) -> Option<Result<TuiModelSelectionResult, String>> {
     if cancel.load(Ordering::SeqCst) {
@@ -19,6 +20,12 @@ fn run_model_selection_job(
             Ok(result) => result,
             Err(error) => return Some(Err(error.to_string())),
         };
+    if let Some(session) = session
+        && let Err(error) = crate::sessions::session_engine_binding(session)
+            .and_then(|binding| binding.ensure_provider_can_continue(&provider))
+    {
+        return Some(Err(error.to_string()));
+    }
     if cancel.load(Ordering::SeqCst) {
         return None;
     }
@@ -104,9 +111,13 @@ impl MissionControlApp {
         let handle = thread::Builder::new()
             .name("magi-model-selection".to_string())
             .spawn(move || {
-                let Some(result) =
-                    run_model_selection_job(paths, auth_state, model_id, &worker_cancel)
-                else {
+                let Some(result) = run_model_selection_job(
+                    paths,
+                    auth_state,
+                    model_id,
+                    session.as_ref(),
+                    &worker_cancel,
+                ) else {
                     return ModelSelectionWorkerOutcome { result: None };
                 };
                 if let Err(message) = &result {

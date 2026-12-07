@@ -94,6 +94,10 @@ impl Session {
         manager: &SessionManager,
         target: u64,
     ) -> anyhow::Result<Session> {
+        anyhow::ensure!(
+            !super::session_engine_binding(self)?.is_native(),
+            "cannot rewind a native agent session; its context lives in the native agent and cannot be truncated. Use /new instead"
+        );
         let mut events = self.rewind_events()?;
         let index = prompt_indices(&events)
             .into_iter()

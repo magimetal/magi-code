@@ -28,6 +28,16 @@ Only the current prompt text is sent. Magi-code does not send its system prompt,
 
 Only one turn runs at a time. Prompts typed during a turn are not sent mid-turn.
 
+## Session engine lock
+
+A session's context lives in one agent only, so context never needs a summary handoff between agents.
+
+- After the first Antigravity turn, the session is bound to Antigravity. You can switch between Antigravity models, because `session/set_model` changes the model of the same native session. Another provider is refused: "this session is bound to the native agent 'antigravity' … Use /new to change provider".
+- A session that already has host-agent turns cannot switch to Antigravity: "this session already has turns from another provider … Use /new to start an Antigravity session".
+- A new or empty session accepts any provider.
+
+The check runs before the prompt is saved, so a refused turn leaves history unchanged. `/model` in Mission Control and local-agent `selection.set` (`selection_invalid`) refuse the switch earlier. `/rewind` and host compaction refuse Antigravity sessions, because the native context cannot be truncated or summarized by magi-code. The binding is read from the session metadata sidecar (schema version 4), rebuilt from the JSONL history when stale. Antigravity user inputs carry `"native_engine": "antigravity"`; the `native_agent_session` event sets the binding.
+
 ## Display
 
 | ACP update | Magi-code display |
@@ -76,8 +86,8 @@ Antigravity is not in the automatic provider fallback order. Select it explicitl
 - Unix only (macOS, Linux, or WSL).
 - Text prompts only. Images and attachments are not sent.
 - No mid-turn steering. Queue the next prompt after the turn ends.
-- Host compaction, session titles and subagents do not use this provider; they fail closed instead of sending local history to Antigravity.
-- A native session cannot move to another engine with a summary. Switching provider in the same session does not carry Antigravity context.
+- Host compaction, session titles and subagents do not use this provider; they fail closed instead of sending local history to Antigravity. `/rewind` is refused for Antigravity sessions.
+- Context never moves between Antigravity and another provider. Use `/new` to change provider; see [Session engine lock](#session-engine-lock).
 - Antigravity quota (`agy usage`) is not shown.
 - Native session titles (`session_info_update`) are not shown.
 

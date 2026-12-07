@@ -240,6 +240,11 @@ impl RuntimeContext {
         if provider != params.provider || model != params.model {
             return Err("selection_invalid");
         }
+        let attached = self.attachment.as_ref().ok_or("session_missing")?;
+        crate::sessions::session_engine_binding(&attached.session)
+            .map_err(|_| "selection_invalid")?
+            .ensure_provider_can_continue(&provider)
+            .map_err(|_| "selection_invalid")?;
         let mut config = crate::auth::load_effective_provider_selection_with_settings(
             &self.launch.config.paths,
             &provider,
