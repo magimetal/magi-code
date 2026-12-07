@@ -41,6 +41,8 @@ pub(crate) enum SessionEventKind {
     SessionUsage,
     SessionActiveTime,
     SessionPreferences,
+    /// Local link to a native agent session (for example Antigravity ACP); never replayed.
+    NativeAgentSession,
 }
 
 impl SessionEventKind {
@@ -81,6 +83,7 @@ impl SessionEventKind {
             Self::SessionUsage => "session_usage",
             Self::SessionActiveTime => "session_active_time",
             Self::SessionPreferences => "session_preferences",
+            Self::NativeAgentSession => "native_agent_session",
         }
     }
 
@@ -121,6 +124,7 @@ impl SessionEventKind {
             "session_usage" => Some(Self::SessionUsage),
             "session_active_time" => Some(Self::SessionActiveTime),
             "session_preferences" => Some(Self::SessionPreferences),
+            "native_agent_session" => Some(Self::NativeAgentSession),
             _ => None,
         }
     }
@@ -129,6 +133,7 @@ impl SessionEventKind {
         matches!(
             self,
             Self::HookDiagnostic
+                | Self::NativeAgentSession
                 | Self::ToolDisplayResult
                 | Self::ToolAppliedPreview
                 | Self::CodeModeToolCall

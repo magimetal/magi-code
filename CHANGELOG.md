@@ -6,6 +6,14 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Add the `antigravity-subscription` provider. It runs the installed Google Antigravity CLI (`agy acp`) as a native agent over ACP. Antigravity owns sign-in, the model, its tools and compaction. Magi-code shows streamed text, native tool activity and reported usage, asks for approval of native permission requests (allow once or reject once), resumes the linked native session through `session/resume` and cancels with `session/cancel`. Magi-code stores no Google credentials, removes API-key variables from the `agy` environment, never uses `--dangerously-skip-permissions` and never falls back to another model or provider. A failed resume stops the turn instead of starting a new native session. Unix only; tested with `agy` 1.5.25 on macOS (#959).
+
+### Documentation
+
+- Document the Antigravity subscription setup, execution contract, permissions, failures and limits.
+
 ## [0.109.3] - 2026-12-06
 
 ### Changed

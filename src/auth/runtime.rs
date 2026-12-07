@@ -115,7 +115,9 @@ impl EffectiveConfig {
             .ok_or_else(|| self.missing_auth_error().into());
         }
 
-        if self.provider_id() == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
+        if self.provider_id() == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER
+            || self.provider_id() == crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER
+        {
             return resolve_provider_credential(
                 self.provider_id(),
                 &read_auth(&self.paths)?,

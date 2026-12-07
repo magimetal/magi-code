@@ -82,12 +82,15 @@ impl BashProtectionDisplay {
     }
 }
 
+/// User approval request. Jev bash protection fills the risk fields; native agent
+/// permission requests set `native_agent_title` and leave the risk fields empty.
 #[derive(Debug, Clone)]
 pub(crate) struct BashApprovalRequest {
     pub(crate) command: String,
     pub(crate) score: f64,
     pub(crate) confidence: f64,
     pub(crate) probabilities: std::collections::BTreeMap<String, f64>,
+    pub(crate) native_agent_title: Option<String>,
 }
 
 impl BashApprovalRequest {
@@ -97,6 +100,18 @@ impl BashApprovalRequest {
             score: assessment.answer.score,
             confidence: assessment.answer.confidence,
             probabilities: assessment.answer.probabilities,
+            native_agent_title: None,
+        }
+    }
+
+    /// Permission asked by a native agent (for example Antigravity) for its own tool.
+    pub(crate) fn native_agent_permission(title: String, details: String) -> Self {
+        Self {
+            command: details,
+            score: 0.0,
+            confidence: 0.0,
+            probabilities: std::collections::BTreeMap::new(),
+            native_agent_title: Some(title),
         }
     }
 }

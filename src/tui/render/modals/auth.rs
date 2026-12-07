@@ -38,8 +38,13 @@ fn connect_provider_tabs(
         ReplacementConfirmation => (&["Provider", "Details", "Replace", "Result"], 2),
         Saving => (&["Provider", "Details", "Save", "Result"], 2),
         AnthropicGuidance
-            if connect.provider_id.as_deref()
-                == Some(crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER) =>
+            if matches!(
+                connect.provider_id.as_deref(),
+                Some(
+                    crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER
+                        | crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER
+                )
+            ) =>
         {
             (&["Provider", "CLI sign-in"], 1)
         }

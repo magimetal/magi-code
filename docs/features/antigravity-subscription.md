@@ -1,0 +1,86 @@
+# Antigravity subscription
+
+Use the installed Google Antigravity CLI (`agy`) as a native agent. Antigravity runs the model, tools, sign-in and compaction. Magi-code shows the activity, asks you to approve native permissions and keeps a link to the native session.
+
+Setup: [Provider authentication](provider-authentication.md#antigravity-subscription).
+
+## Runtime ownership
+
+| Owner | Responsibility |
+| --- | --- |
+| Installed `agy` CLI | Google sign-in, model access, inference, native tools, native history and compaction |
+| Magi-code | Prompt input, display of observed activity, permission prompts, cancellation, local session link |
+
+Each turn starts the unmodified official CLI as `agy acp` and talks to it with the Agent Client Protocol (ACP, JSON-RPC on stdio, protocol version 1). Magi-code does not read, copy, proxy or store Google credentials. It does not send raw inference requests and never passes `--dangerously-skip-permissions`.
+
+The `agy` child process does not receive `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `GOOGLE_GENAI_USE_VERTEXAI`. Magi-code never selects the ACP API-key auth method. If Antigravity is signed out, the turn fails with sign-in guidance; magi-code never falls back to another provider, model or billing method.
+
+## Turns
+
+1. Magi-code saves your prompt to the session before it starts `agy`.
+2. It starts `agy acp` in its own process group in the workspace directory and sends `initialize`.
+3. The first turn sends `session/new`. Later turns send `session/resume` with the linked native session id.
+4. If you selected a model, magi-code sends `session/set_model`. An unknown model fails the turn; no other model is used. If no Antigravity model is selected, the Antigravity default (`currentModelId`) is used.
+5. Magi-code saves the link (`native_agent_session`: engine, native session id, model) before it sends `session/prompt`. The link is local-only and never goes to a provider.
+6. When the prompt ends, magi-code stops the process group.
+
+Only the current prompt text is sent. Magi-code does not send its system prompt, host tools, hooks, skills or local history, and does not replay local history as native history. Antigravity keeps its own history.
+
+Only one turn runs at a time. Prompts typed during a turn are not sent mid-turn.
+
+## Display
+
+| ACP update | Magi-code display |
+| --- | --- |
+| `agent_message_chunk` (text) | Streaming assistant text, saved when the turn ends |
+| `tool_call`, `tool_call_update` | Tool card named `antigravity_<tool>`. Antigravity already ran the tool; magi-code never runs it again |
+| `usage_update` (`used`, `size`) | Current context use, as reported |
+| `session/prompt` result `usage` | Turn token usage, as reported |
+
+Magi-code saves finished native tool results only as display records. They are not provider tool calls and are never replayed. Magi-code does not invent reasoning, usage or context values. When `agy` does not report a value, it is not shown.
+
+## Permissions
+
+`session/request_permission` opens an **Agent Permission** prompt with the action title, kind, paths, proposed edits and raw input.
+
+- Approve → `allow_once`.
+- Deny → `reject_once`.
+- Cancelled turn, or no matching option → `cancelled`.
+
+Magi-code never selects an "always allow" option. Without an approval interface (for example, a non-interactive run), every request is denied.
+
+## Cancellation and failures
+
+Cancellation sends `session/cancel` and waits up to 5 seconds for `agy` to stop. Then magi-code stops the process group. Text already received stays visible and is saved; the turn is marked cancelled. Open tool cards are marked cancelled.
+
+| Failure | Result |
+| --- | --- |
+| `agy` not installed | Turn fails with install guidance |
+| Signed out (ACP `-32000`) | Turn fails with sign-in guidance |
+| Resume fails | Turn fails. No new native session starts, so earlier Antigravity context is not silently dropped. Start a new magi-code session to continue |
+| Unknown model (ACP `-32602`) | Turn fails. Refresh the catalog and select a listed model |
+| No reply to setup for 90 seconds | Turn fails |
+| No prompt activity for 30 minutes | Turn fails |
+| ACP message larger than 4 MiB | Turn fails |
+
+Error text from `agy` is shortened, cleaned of control characters and redacted. Only the first 4 KiB of `agy` stderr is kept, and only for error messages.
+
+## Model catalog
+
+Catalog refresh runs `agy models` with a 20-second limit and lists each returned model. Readiness uses the same command; a successful result is cached for 5 seconds. Magi-code stores no tokens and `/logout` does not apply. Sign out with the Antigravity CLI.
+
+Antigravity is not in the automatic provider fallback order. Select it explicitly with `/model antigravity-subscription/<model>` or `--provider antigravity-subscription`.
+
+## Limits
+
+- Unix only (macOS, Linux, or WSL).
+- Text prompts only. Images and attachments are not sent.
+- No mid-turn steering. Queue the next prompt after the turn ends.
+- Host compaction, session titles and subagents do not use this provider; they fail closed instead of sending local history to Antigravity.
+- A native session cannot move to another engine with a summary. Switching provider in the same session does not carry Antigravity context.
+- Antigravity quota (`agy usage`) is not shown.
+- Native session titles (`session_info_update`) are not shown.
+
+## Verification limits
+
+Tested with `agy` 1.5.25 on macOS. Other versions and platforms are not validated. ACP fields may change between `agy` versions. Check Google's current Antigravity terms before you use a subscription through a third-party client; this support does not certify that use.

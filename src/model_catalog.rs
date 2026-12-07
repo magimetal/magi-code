@@ -227,6 +227,16 @@ fn load_aggregated_catalog_with_models_dev(
         }
         Err(error) => notices.push(error),
     }
+    match load_antigravity_subscription_catalog(paths, preference) {
+        Ok(result) => {
+            entries.extend(result.entries);
+            if let CatalogSource::StaleCache { diagnostic } = result.source {
+                stale = true;
+                notices.push(diagnostic);
+            }
+        }
+        Err(error) => notices.push(error),
+    }
     AggregatedCatalogForUi {
         entries,
         notices,
@@ -279,6 +289,50 @@ fn load_claude_subscription_catalog(
             }
             Err(format!(
                 "Claude subscription model candidates unavailable: {error}"
+            ))
+        }
+    }
+}
+
+/// Lists models from the signed-in `agy` CLI. Cache-only loads never start `agy`.
+fn load_antigravity_subscription_catalog(
+    paths: &McPaths,
+    preference: CachePreference,
+) -> Result<CatalogLoadResult, String> {
+    let provider = crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER;
+    if preference != CachePreference::RefreshAllowStale {
+        let cached = read_catalog_cache(paths, provider);
+        if preference == CachePreference::CacheOnly || cached.is_some() {
+            return Ok(load_cached_catalog(cached));
+        }
+    }
+    let live =
+        crate::providers::antigravity_subscription::probe_cli_subscription().and_then(|entries| {
+            write_catalog_cache(paths, provider, &entries).map_err(|error| {
+                format!("Antigravity subscription model cache could not be saved: {error}")
+            })?;
+            Ok(entries)
+        });
+    match live {
+        Ok(entries) => Ok(CatalogLoadResult {
+            entries,
+            source: CatalogSource::Live,
+        }),
+        Err(error) => {
+            if let Some(cached) = read_catalog_cache(paths, provider)
+                && !cached.entries.is_empty()
+            {
+                return Ok(CatalogLoadResult {
+                    entries: cached.entries,
+                    source: CatalogSource::StaleCache {
+                        diagnostic: format!(
+                            "using stale Antigravity subscription models; refresh failed: {error}"
+                        ),
+                    },
+                });
+            }
+            Err(format!(
+                "Antigravity subscription models unavailable: {error}"
             ))
         }
     }
@@ -798,11 +852,12 @@ fn switch_model_with_settings(
             "cannot select disabled model: {normalized_model_id}; enable it in /settings → Models"
         );
     }
-    let catalog = if model_id.provider() == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
-        load_cached_catalog(read_catalog_cache(
-            paths,
-            crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER,
-        ))
+    let catalog = if matches!(
+        model_id.provider(),
+        crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER
+            | crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER
+    ) {
+        load_cached_catalog(read_catalog_cache(paths, model_id.provider()))
     } else {
         let auth = crate::auth::read_auth(paths)?;
         let target_credential = crate::auth::resolve_provider_credential(
@@ -865,5 +920,5 @@ fn switch_model_with_settings(
 }
 
 pub fn model_usage() -> &'static str {
-    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model claude-subscription/<model-name>, /model custom-local/<model-name>)"
+    "usage: /model <provider>/<model-name> (examples: /model openai-codex/<model-name>, /model anthropic/<model-name>, /model claude-subscription/<model-name>, /model antigravity-subscription/<model-name>, /model custom-local/<model-name>)"
 }

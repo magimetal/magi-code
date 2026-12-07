@@ -4,7 +4,7 @@
 
 ## Connect a provider
 
-Run `/login` in Mission Control. Choose OpenAI Codex for ChatGPT OAuth, Claude Subscription for CLI-managed claude.ai access, Anthropic for Messages API access billed through Anthropic API credits, OpenAI for API-key access, or Custom Provider for an OpenAI-compatible service.
+Run `/login` in Mission Control. Choose OpenAI Codex for ChatGPT OAuth, Claude Subscription for CLI-managed claude.ai access, Antigravity Subscription for CLI-managed Google Antigravity access, Anthropic for Messages API access billed through Anthropic API credits, OpenAI for API-key access, or Custom Provider for an OpenAI-compatible service.
 
 Never commit credentials, copied tokens, account ids, terminal auth output, or transcripts containing secrets. Settings contain non-secret options only; credentials belong in the provider's environment variable or private `auth.json` under `~/.magi-code` (or `$MC_HOME`).
 
@@ -115,6 +115,19 @@ Text, reasoning, and partial usage stream as they arrive. Tools run only after t
 Non-default reasoning levels map to the CLI's `--effort` option. The CLI controls output limits. Magi-code applies shared streaming timeouts and context budgeting; see [Claude subscription](claude-subscription.md) for the execution contract.
 
 Subscription extra-usage credits may still be charged by Claude Code. Magi-code does not enable credits or change billing settings. Check your account before using extended context.
+
+### Antigravity subscription
+
+This provider runs the installed Google Antigravity CLI (`agy`) as a native agent over ACP. Antigravity owns sign-in, the model, its tools and compaction. Magi-code stores no Google credentials and needs no API key.
+
+1. Install the Antigravity CLI so `agy` is on `PATH` (magi-code also checks `~/.local/bin/agy`).
+2. Run `agy` once and complete Google sign-in.
+3. Check access with `agy models`.
+4. Refresh the catalog, enable a model, then select `/model antigravity-subscription/<model>`, or launch with `--provider antigravity-subscription`.
+
+Readiness runs `agy models`. Magi-code removes `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `GOOGLE_GENAI_USE_VERTEXAI` from the `agy` environment and never selects API-key auth. `/logout` does not apply; sign out with the CLI. The provider is never chosen automatically and never falls back to another model or provider.
+
+Host tools, hooks, system prompts, local history, compaction, titles and subagents are not used with this provider. Native permission requests open an approval prompt. This requires Unix. See [Antigravity subscription](antigravity-subscription.md) for the execution contract, limits and tested versions.
 
 ### Custom OpenAI-compatible providers
 

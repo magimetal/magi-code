@@ -338,6 +338,14 @@ pub(crate) fn run_provider_once_streaming_with_steering(
             .map(AgentCancellation::new)
             .unwrap_or_default();
         cancellation.check()?;
+        if config.provider_id() == crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER {
+            return crate::agent::native_acp::run_antigravity_turn(
+                config,
+                &mut options,
+                cancellation,
+                steering,
+            );
+        }
         let prepared =
             preparation::prepare(config, instructions, skills, &mut options, cancellation)?;
         auto_compaction::run(prepared, instructions, &mut options, Some(steering))

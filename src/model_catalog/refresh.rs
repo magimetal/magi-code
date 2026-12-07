@@ -59,6 +59,10 @@ pub(crate) fn refresh_provider_catalog(
             .get()
             .map_err(anyhow::Error::from)
             .and_then(|value| claude_subscription_candidates(value).map_err(anyhow::Error::msg)),
+        crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER => {
+            crate::providers::antigravity_subscription::probe_cli_subscription()
+                .map_err(anyhow::Error::msg)
+        }
         _ => {
             let custom = settings
                 .custom_providers

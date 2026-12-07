@@ -117,7 +117,7 @@ impl RuntimeContext {
         let provider = &params.provider;
         if !matches!(
             provider.as_str(),
-            "openai-codex" | "anthropic" | "claude-subscription"
+            "openai-codex" | "anthropic" | "claude-subscription" | "antigravity-subscription"
         ) && !self.launch.settings.custom_providers.contains_key(provider)
         {
             return Err("invalid_params");
@@ -170,6 +170,7 @@ impl RuntimeContext {
             crate::provider_ids::OPENAI_CODEX_PROVIDER.to_owned(),
             crate::provider_ids::ANTHROPIC_PROVIDER.to_owned(),
             crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER.to_owned(),
+            crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER.to_owned(),
         ];
         providers.extend(settings.custom_providers.keys().cloned());
         providers.sort();

@@ -215,8 +215,13 @@ pub(crate) fn apply_control_event_to_state(
     match event {
         TuiEvent::WorkerOutcomeReady => {}
         TuiEvent::BashApprovalRequested { request, response } => {
+            state.status = if request.native_agent_title.is_some() {
+                "agent permission waiting for approval"
+            } else {
+                "bash command waiting for approval"
+            }
+            .to_string();
             state.open_bash_approval(request, response);
-            state.status = "bash command waiting for approval".to_string();
         }
         TuiEvent::Error(error) => {
             apply_worker_final_event_to_state(state, TuiEvent::Error(error), result);

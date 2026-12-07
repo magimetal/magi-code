@@ -22,6 +22,7 @@ This reference defines exact settings, limits, storage behavior, integration con
 - [Installation and updates](installation-and-updates.md): install with Cargo, build from source, or update.
 - [Provider authentication](provider-authentication.md): connect Codex, Anthropic, or a custom provider.
 - [Claude subscription](claude-subscription.md): use installed Claude Code with claude.ai access.
+- [Antigravity subscription](antigravity-subscription.md): run the installed Google Antigravity CLI as a native agent.
 - [Configuration](configuration.md): choose settings, models, and where local data lives.
 - [Troubleshooting](troubleshooting.md): fix startup, login, session, and tool problems.
 - [Security notes](security.md): protect credentials and understand tool boundaries.

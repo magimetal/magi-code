@@ -223,9 +223,11 @@ impl ProviderCredential {
             (crate::provider_ids::ANTHROPIC_PROVIDER, Self::ApiKey { key }) if !key.is_empty() => {
                 CredentialReadiness::Ready
             }
-            (crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER, Self::NoAuth) => {
-                CredentialReadiness::Ready
-            }
+            (
+                crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER
+                | crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER,
+                Self::NoAuth,
+            ) => CredentialReadiness::Ready,
             (provider, Self::ApiKey { key })
                 if custom_providers.contains_key(provider) && !key.is_empty() =>
             {
@@ -345,9 +347,15 @@ pub(crate) fn resolve_provider_credential_with_readiness(
     cli_api_key: Option<String>,
     custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<ResolvedAuth> {
-    if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
+    if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER
+        || provider == crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER
+    {
         let ready = cli_api_key.is_none()
-            && crate::providers::claude_subscription::cli_subscription_ready();
+            && if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
+                crate::providers::claude_subscription::cli_subscription_ready()
+            } else {
+                crate::providers::antigravity_subscription::cli_subscription_ready()
+            };
         return Ok(ResolvedAuth {
             readiness: if ready {
                 CredentialReadiness::Ready

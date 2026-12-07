@@ -396,6 +396,11 @@ impl MissionControlApp {
                 ui_state.start_connect_cli_guidance(provider_id, message);
                 ui_state.status = message.to_string();
             }
+            crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER => {
+                let message = "Antigravity subscription uses Google Antigravity CLI sign-in, not magi-code login. Run `agy` once and sign in, refresh catalog in /settings → Models, then select antigravity-subscription/<model-name> in /model. Turns run natively inside `agy`; model access and quota depend on your Google plan.";
+                ui_state.start_connect_cli_guidance(provider_id, message);
+                ui_state.status = message.to_string();
+            }
             crate::provider_ids::OPENAI_CODEX_PROVIDER => {
                 self.codex_quota.invalidate();
                 ui_state.codex_quota_label = None;

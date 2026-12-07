@@ -6,6 +6,7 @@ use super::{
 use crate::{
     auth::ProviderCredential,
     config::{CustomProviderConfig, EffectiveConfig, Settings},
+    provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER,
     providers::FastWorkload,
 };
 use anyhow::Result;
@@ -20,14 +21,16 @@ pub(crate) fn supported_custom_provider<'a>(
     if selection.provider.as_str() != OPENAI_CODEX_PROVIDER
         && selection.provider.as_str() != ANTHROPIC_PROVIDER
         && selection.provider.as_str() != CLAUDE_SUBSCRIPTION_PROVIDER
+        && selection.provider.as_str() != ANTIGRAVITY_SUBSCRIPTION_PROVIDER
         && selected_custom_provider.is_none()
     {
         anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}', '{}', '{}' and configured custom providers",
+            "unsupported provider '{}'; supported providers: '{}', '{}', '{}', '{}' and configured custom providers",
             selection.provider,
             OPENAI_CODEX_PROVIDER,
             ANTHROPIC_PROVIDER,
-            CLAUDE_SUBSCRIPTION_PROVIDER
+            CLAUDE_SUBSCRIPTION_PROVIDER,
+            ANTIGRAVITY_SUBSCRIPTION_PROVIDER
         );
     }
     Ok(selected_custom_provider)
@@ -162,6 +165,11 @@ fn provider_from_selection_with_settings_for_workload_with_auth(
         }
         (CLAUDE_SUBSCRIPTION_PROVIDER, _) => anyhow::bail!(
             "Claude subscription requires CLI-managed claude.ai login; API keys and stored OAuth tokens are not used"
+        ),
+        // Native ACP turns never reach the host provider loop; host-side workloads
+        // (compaction, titles, subagents) must not silently switch engine or billing.
+        (ANTIGRAVITY_SUBSCRIPTION_PROVIDER, _) => anyhow::bail!(
+            "Antigravity subscription runs as a native ACP agent inside `agy`; host-side workloads such as compaction, titles and subagents are not supported for it"
         ),
         (ANTHROPIC_PROVIDER, ProviderCredential::ApiKey { key }) => {
             let max_output_tokens = crate::model_catalog::cached_model_max_output_tokens(

@@ -20,6 +20,7 @@ impl PartialEq for BashApprovalState {
         self.request.command == other.request.command
             && self.request.score == other.request.score
             && self.request.confidence == other.request.confidence
+            && self.request.native_agent_title == other.request.native_agent_title
     }
 }
 

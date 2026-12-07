@@ -191,6 +191,8 @@ fn missing_auth_error(
         }
     } else if provider == crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER {
         "Claude subscription unavailable: on Unix, install Claude Code and run `claude auth login`, or `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN`; API keys are not used".to_string()
+    } else if provider == crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER {
+        "Antigravity subscription unavailable: on Unix, install the Google Antigravity CLI and run `agy` once to sign in; `agy models` must list models; API keys are not used".to_string()
     } else if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         format!(
             "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in {auth_path}"

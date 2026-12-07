@@ -97,7 +97,7 @@ pub(super) fn read_catalog_cache_for_configured_provider(
     // transport implementations; provider-specific identity metadata is populated above.
     if matches!(
         provider,
-        "openai-codex" | "anthropic" | "claude-subscription"
+        "openai-codex" | "anthropic" | "claude-subscription" | "antigravity-subscription"
     ) {
         return read_catalog_cache(paths, provider);
     }
