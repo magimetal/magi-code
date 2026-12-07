@@ -20,11 +20,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Local-agent `selection.set` returns `session_invalid` when the attached session's engine binding cannot be read; the engine-lock refusal stays `selection_invalid`.
 - Local-agent catalog scans no longer count CLI subscription readiness checks against the 2-second scan budget, so a slow `agy` or `claude` probe does not cause `catalog_limit`.
 - Credential environment variable names live in one list (`src/auth/credential_env.rs`). `scripts/check_boundaries.sh` rejects credential-shaped string literals (ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD`) elsewhere, however they are read; the Claude subscription provider uses the shared names.
+- `hash_edit` no longer requires a prior `read` of the anchor lines or a tag recorded by `read`. Tags can come from `read`, a previous `hash_edit` result or rejection context. Anchors are interpreted against the content the tag identifies; a tag that matches current content applies directly. Stale tags with a retained snapshot are still recovered by merge with a warning; other stale tags are rejected with tagged context. Recovery warnings and the stale-tag tool card hint no longer assume the tag came from `read` (#963).
 
 ### Documentation
 
 - Document the Antigravity subscription setup, execution contract, permissions, failures and limits.
 - Document the session engine lock error codes in the local-agent protocol and the host controls that do not apply to native agent tools.
+- Add a research record for Psychoscript as an alternative Code Mode runtime, with a standalone benchmark and compatibility harness in `scripts/code_mode_runtime_spike/`. Decision: keep QuickJS. The Code Mode runtime does not change (#961).
 
 ## [0.109.3] - 2026-12-06
 

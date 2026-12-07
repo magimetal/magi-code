@@ -27,7 +27,6 @@ use read_format::{MultiReadAppend, append_multi_read_section, format_read_failur
 pub(super) struct ReadSnapshot {
     pub(super) path: PathBuf,
     pub(super) text: String,
-    pub(super) seen_lines: Vec<usize>,
 }
 
 pub(super) struct ReadContext<'a> {

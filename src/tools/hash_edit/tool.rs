@@ -813,7 +813,7 @@ impl HashEditContext<'_> {
                     )
                 })?;
                 store.relocate(&item.source, dest);
-                let tag = store.record(dest, &item.after, all_line_numbers(&item.after));
+                let tag = store.record(dest, &item.after);
                 store.invalidate(&item.source);
                 Ok(SectionCommitResult {
                     path: dest.to_string_lossy().into_owned(),
@@ -842,7 +842,7 @@ impl HashEditContext<'_> {
                             true,
                         )
                     })?
-                    .record(&item.source, &item.after, all_line_numbers(&item.after));
+                    .record(&item.source, &item.after);
                 Ok(SectionCommitResult {
                     path: item.source.to_string_lossy().into_owned(),
                     header: format_hashline_header(&item.source.to_string_lossy(), &tag),
@@ -941,13 +941,4 @@ fn restore_original_shape(raw: &str, normalized_after: &str) -> String {
         out.insert(0, '\u{FEFF}');
     }
     out
-}
-
-fn all_line_numbers(text: &str) -> Vec<usize> {
-    let count = if text.is_empty() {
-        0
-    } else {
-        text.split_inclusive('\n').count()
-    };
-    (1..=count).collect()
 }

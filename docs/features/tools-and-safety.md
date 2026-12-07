@@ -9,7 +9,7 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `read` | Read local files and skills. Local reads supply tags and line anchors for `hash_edit`. |
 | `bash` | Run non-interactive shell commands or bounded background jobs. Aliases: `shell`, `cmd`. |
 | `bash_job` | Read output, inspect, stop, or list this session's background jobs. |
-| `hash_edit` | Edit existing UTF-8 files using current read tags and visible line anchors. Supports block edits, moves, and deletion. |
+| `hash_edit` | Edit existing UTF-8 files using a current content tag and line anchors. Supports block edits, moves, and deletion. |
 | `write` | Create or replace a UTF-8 file, up to 1 MiB. Creates parent directories and rejects final symlink targets. |
 | `grep` | Search file contents with regex or literal patterns, ranked or raw results, and pagination. |
 | `find` | Find file and directory paths with fuzzy matching and ignore rules. |
@@ -145,9 +145,8 @@ Use `paths` for known local files or skills:
 - Local file reads default to hashline output: `<File path="<absolute-path>" tag="<TAG>">` plus 1-indexed `LINE:TEXT` rows, followed by `</File>`.
 - `:raw` bypasses hashline formatting inside the file wrapper (`path:raw`, `path:raw:20-40`); explicit line ranges allow bounded excerpts of larger files, without bypassing output caps or path/skill protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
-- For `hash_edit`, use only the latest non-raw read's tag and displayed line anchors. Re-read before another anchored edit, and after an error or unexpected result, unless the rejection supplies sufficient tagged context below. A successful edit response does not replace that read.
-- Aggregate-clipped reads authorize only fully returned anchor lines; omitted files and partially returned lines do not gain edit authorization.
-- Unseen-anchor and stale-tag rejections provide tagged context around requested anchors (up to two surrounding lines per side, 40 complete rows and 16 KiB total). Only displayed complete rows gain anchor authorization; oversized rows and omitted ranges require another read. Review the supplied snapshot and submit a new edit decision. Rejection never automatically reapplies the patch; existing exact stale-edit recovery remains unchanged.
+- For `hash_edit`, form `[PATH#TAG]` from a non-raw read, a previous `hash_edit` result header, or rejection context; no prior read of the anchor lines is required. Line anchors are interpreted against the content the tag identifies. A tag matching the file's current content applies directly. Anchors taken from current content (for example `grep` output) need the current tag.
+- If the file changed after the tag, a snapshot still retained in the session is recovered by exact 3-way merge, anchor remap, or session-chain replay, with a warning. Otherwise the edit is rejected with tagged context around requested anchors (up to two surrounding lines per side, 40 complete rows and 16 KiB total). Review the supplied snapshot and submit a new edit decision; re-read omitted ranges. Rejection never automatically reapplies the patch.
 
 
 Missing `read`, `list_files`, `grep`, and `find` paths remain failures but may suggest up to three existing permitted paths. Suggestions compare the next missing component case-insensitively, then by edit distance up to two, scanning at most 1,000 entries in the deepest existing ancestor (up to 32 ancestor steps and a cooperative 100 ms deadline). Symlink targets outside the allowed root are never suggested. Suggestions do not execute a different path.
@@ -189,7 +188,7 @@ Rules:
 
 ## Editing files
 
-Anchor patches to the latest read tags:
+Anchor patches to a tag and the line numbers of the content it identifies:
 
 ```json
 { "intent": "Update README instructions", "input": "[README.md#A1B2]\nSWAP 10.=10:\n+new line" }
@@ -197,11 +196,11 @@ Anchor patches to the latest read tags:
 
 Rules:
 
-- Each file section starts `[PATH#TAG]`. Form it from the latest current-session non-raw read's decoded `path` and `tag` attributes; only displayed line anchors authorize edits. Patch syntax remains `[PATH#TAG]`, not `<File>`.
+- Each file section starts `[PATH#TAG]`. Form it from a non-raw read's decoded `path` and `tag` attributes, a previous `hash_edit` result header, or rejection context. Patch syntax remains `[PATH#TAG]`, not `<File>`.
 - Supported ops: `SWAP`, `SWAP.BLK`, `DEL`, `DEL.BLK`, `INS.PRE`, `INS.POST`, `INS.BLK.POST`, `INS.HEAD`, `INS.TAIL`, `MV`, and `REM`.
 - Body-taking ops end with `:` and accept only `+TEXT` rows. Literal leading plus/minus content still needs the body prefix: `++value`, `+- item`.
 - A bodyless `DEL N:` or `DEL N.=M:` is accepted with a trailing-colon warning. A following body row remains an error; it is never interpreted as replacement text.
-- Stale tag or surprising result: re-read file, then reissue patch with fresh tag/line anchors.
+- Stale tag or surprising result: use the rejection's tagged context or re-read the file, then reissue the patch with that tag and its line anchors.
 - `hash_edit` does not create new files; use `write` for creation.
 
 ## Inspecting images
@@ -237,7 +236,7 @@ Rules:
 - Tool calls and effects are represented in the session transcript.
 - Relative paths resolve from the active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior.
 - `bash` / `shell` allows shell expansion by default. Set `capabilities.tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
-- `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored or unseen-line hunks, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
+- `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored hunks and stale tags, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `web` uses Codex OAuth for active Codex search and environment-only `EXA_API_KEY` for other search, with no backend/MCP fallback. URL open fetches directly without an API key. URL checks, timeouts, bounded snapshots, and output limits are described [above](#web-contract).

@@ -1,0 +1,24 @@
+[package]
+name = "code-mode-runtime-spike"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99.1"
+publish = false
+description = "Issue #961 research spike: compare QuickJS and Psychoscript for Code Mode. Not part of magi-code."
+
+# Standalone: never a member of the magi-code package or its published files.
+[workspace]
+
+[features]
+default = ["quickjs", "psychoscript"]
+quickjs = ["dep:rquickjs"]
+psychoscript = ["dep:psychoscript"]
+psychoscript-locale = ["psychoscript", "psychoscript/locale"]
+
+[dependencies]
+libc = "0.2"
+# crates.io 0.2.1 = upstream commit cd8bc92361c3baa3ad77349757d45553da1d41cc (path rust/crates/psychoscript).
+psychoscript = { version = "=0.2.1", default-features = false, optional = true }
+# Same pin and features as magi-code's Cargo.toml (vendors quickjs-ng 0.16.2).
+rquickjs = { version = "=0.14.0", default-features = false, features = ["std"], optional = true }
+serde_json = "1"
