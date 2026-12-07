@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.110.0] - 2026-12-07
+
 ### Added
 
 - Add the `antigravity-subscription` provider. It runs the installed Google Antigravity CLI (`agy acp`) as a native agent over ACP. Antigravity owns sign-in, the model, its tools and compaction. Magi-code shows streamed text, native tool activity and reported usage, asks for approval of native permission requests (allow once or reject once), resumes the linked native session through `session/resume` and cancels with `session/cancel`. Magi-code stores no Google credentials, removes API-key and Vertex variables (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `GOOGLE_APPLICATION_CREDENTIALS`) and every credential magi-code owns for other providers and tools (including custom-provider key variables) from every `agy` environment, never uses `--dangerously-skip-permissions` and never falls back to another model or provider. A failed resume stops the turn instead of starting a new native session; a signed-out resume gives sign-in guidance. A cancel stays cancelled even when `agy` exits or answers with an error during the cancel wait. Usage totals are saved only when `agy` reports them. Turns warn when hooks, Jev bash protection, a primary agent, MCP servers or client tools are active, because they do not apply to native tools. The summarizer and progressive session maintenance ask for their own provider instead of inheriting Antigravity. Unix only; tested with `agy` 1.5.25 on macOS (#959).
