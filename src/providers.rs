@@ -48,8 +48,18 @@ pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
 pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHttpTransport};
 
 pub(crate) use crate::provider_ids::{
-    ANTHROPIC_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER, OPENAI_CODEX_PROVIDER,
+    ANTHROPIC_PROVIDER, ANTIGRAVITY_SUBSCRIPTION_PROVIDER, CLAUDE_SUBSCRIPTION_PROVIDER,
+    OPENAI_CODEX_PROVIDER,
 };
+
+/// Whether the vendor CLI behind a CLI subscription provider is installed and signed in.
+pub(crate) fn cli_subscription_ready(provider: &str) -> bool {
+    match provider {
+        CLAUDE_SUBSCRIPTION_PROVIDER => claude_subscription::cli_subscription_ready(),
+        ANTIGRAVITY_SUBSCRIPTION_PROVIDER => antigravity_subscription::cli_subscription_ready(),
+        _ => false,
+    }
+}
 
 /// Conservative input ceiling for Claude CLI selections without extended context.
 pub(crate) const CLAUDE_SUBSCRIPTION_MAX_PROMPT_TOKENS: usize = 202_000;
@@ -100,6 +110,8 @@ pub(crate) fn claude_subscription_prompt_limit(model: &str) -> usize {
 
 pub const DEFAULT_CODEX_MODEL: &str = "gpt-6.1-sol";
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-opus-5-5";
+/// Placeholder meaning "keep the model Antigravity already selected"; never sent to `agy`.
+pub const DEFAULT_ANTIGRAVITY_MODEL: &str = "antigravity-default";
 pub const CODEX_RESPONSES_URL: &str = "https://chatgpt.com/backend-api/codex/responses";
 pub const CODEX_MODELS_URL: &str = "https://chatgpt.com/backend-api/codex/models";
 

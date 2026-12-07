@@ -44,9 +44,9 @@ pub(crate) use export::{
     SessionExportReport, export_destination, export_session, export_session_with_cancellation,
 };
 pub(crate) use metadata::{
-    SessionDiagnosticOperation, SessionTitleMetadata,
-    latest_valid_compaction_checkpoint_for_replay, report_session_diagnostic,
-    session_engine_binding, session_title_metadata,
+    NativeSessionLink, SessionDiagnosticOperation, SessionTitleMetadata,
+    is_valid_native_session_id, latest_valid_compaction_checkpoint_for_replay,
+    report_session_diagnostic, session_engine_binding, session_title_metadata,
 };
 pub(crate) use prune::parse_prune_sessions_days;
 pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, SessionReadStats};

@@ -12,34 +12,59 @@ use std::{
     time::{Duration, Instant},
 };
 
-// One successful probe serves provider checks, readiness and catalog loads in this window.
-const CLI_STATUS_CACHE_TTL: Duration = Duration::from_secs(5);
+// One probe result serves provider checks, readiness and catalog loads in this window.
+// Failures are cached for a shorter window so repeated checks do not each wait for `agy`,
+// while a fresh sign-in is still noticed within seconds.
+const CLI_STATUS_SUCCESS_CACHE_TTL: Duration = Duration::from_secs(5);
+const CLI_STATUS_FAILURE_CACHE_TTL: Duration = Duration::from_secs(2);
 const AGY_SIGN_IN_GUIDANCE: &str = "run `agy` once and complete Google sign-in";
+/// API-key and Vertex settings that would switch `agy` away from subscription billing.
+const NON_SUBSCRIPTION_CREDENTIAL_ENV: [&str; 6] = [
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "GOOGLE_GENAI_USE_VERTEXAI",
+    "GOOGLE_CLOUD_PROJECT",
+    "GOOGLE_CLOUD_LOCATION",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+];
 
-static CLI_STATUS_CACHE: Mutex<Option<(Instant, Vec<ModelCatalogEntry>)>> = Mutex::new(None);
+type CliStatus = Result<Vec<ModelCatalogEntry>, String>;
+
+static CLI_STATUS_CACHE: Mutex<Option<(Instant, CliStatus)>> = Mutex::new(None);
 
 pub(crate) fn cli_subscription_ready() -> bool {
     probe_cli_subscription().is_ok()
 }
 
-/// Models available to the signed-in Antigravity account. Only successes are cached,
-/// so a fresh sign-in is noticed immediately.
-pub(crate) fn probe_cli_subscription() -> Result<Vec<ModelCatalogEntry>, String> {
+/// Models available to the signed-in Antigravity account, cached briefly.
+pub(crate) fn probe_cli_subscription() -> CliStatus {
     let cached = CLI_STATUS_CACHE
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .as_ref()
-        .filter(|(probed_at, _)| probed_at.elapsed() < CLI_STATUS_CACHE_TTL)
-        .map(|(_, models)| models.clone());
-    if let Some(models) = cached {
-        return Ok(models);
+        .filter(|(probed_at, status)| {
+            let ttl = if status.is_ok() {
+                CLI_STATUS_SUCCESS_CACHE_TTL
+            } else {
+                CLI_STATUS_FAILURE_CACHE_TTL
+            };
+            probed_at.elapsed() < ttl
+        })
+        .map(|(_, status)| status.clone());
+    if let Some(status) = cached {
+        return status;
     }
-    let models = list_cli_models();
-    *CLI_STATUS_CACHE.lock().unwrap_or_else(|p| p.into_inner()) = models
-        .as_ref()
-        .ok()
-        .map(|models| (Instant::now(), models.clone()));
-    models
+    let status = list_cli_models();
+    *CLI_STATUS_CACHE.lock().unwrap_or_else(|p| p.into_inner()) =
+        Some((Instant::now(), status.clone()));
+    status
+}
+
+/// Keeps API-key and Vertex billing out of every `agy` child process.
+pub(crate) fn remove_non_subscription_credentials(command: &mut Command) {
+    for key in NON_SUBSCRIPTION_CREDENTIAL_ENV {
+        command.env_remove(key);
+    }
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -82,6 +107,7 @@ fn list_cli_models() -> Result<Vec<ModelCatalogEntry>, String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    remove_non_subscription_credentials(&mut command);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

@@ -17,10 +17,7 @@ impl std::fmt::Debug for BashApprovalState {
 
 impl PartialEq for BashApprovalState {
     fn eq(&self, other: &Self) -> bool {
-        self.request.command == other.request.command
-            && self.request.score == other.request.score
-            && self.request.confidence == other.request.confidence
-            && self.request.native_agent_title == other.request.native_agent_title
+        self.request.command == other.request.command && self.request.kind == other.request.kind
     }
 }
 

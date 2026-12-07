@@ -249,49 +249,23 @@ fn load_claude_subscription_catalog(
     models_dev: &SharedModelsDevLookup,
     cli_ready: impl FnOnce() -> bool,
 ) -> Result<CatalogLoadResult, String> {
-    let provider = crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER;
-    if preference != CachePreference::RefreshAllowStale {
-        let cached = read_catalog_cache(paths, provider);
-        if preference == CachePreference::CacheOnly || cached.is_some() {
-            return Ok(load_cached_catalog(cached));
-        }
-    }
-    if !cli_ready() {
-        return Err("Claude subscription CLI is not ready; run `claude auth login`, or `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN`".into());
-    }
-    let live = models_dev
-        .get()
-        .map_err(|error| error.to_string())
-        .and_then(claude_subscription_candidates)
-        .and_then(|entries| {
-            write_catalog_cache(paths, provider, &entries).map_err(|error| {
-                format!("Claude subscription model cache could not be saved: {error}")
-            })?;
-            Ok(entries)
-        });
-    match live {
-        Ok(entries) => Ok(CatalogLoadResult {
-            entries,
-            source: CatalogSource::Live,
-        }),
-        Err(error) => {
-            if let Some(cached) = read_catalog_cache(paths, provider)
-                && !cached.entries.is_empty()
-            {
-                return Ok(CatalogLoadResult {
-                    entries: cached.entries,
-                    source: CatalogSource::StaleCache {
-                        diagnostic: format!(
-                            "using stale Claude subscription model candidates; refresh failed: {error}"
-                        ),
-                    },
-                });
-            }
-            Err(format!(
-                "Claude subscription model candidates unavailable: {error}"
-            ))
-        }
-    }
+    load_cli_subscription_catalog(
+        paths,
+        preference,
+        crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER,
+        "Claude subscription model candidates",
+        || {
+            cli_ready().then_some(()).ok_or_else(|| {
+                "Claude subscription CLI is not ready; run `claude auth login`, or `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN`".to_string()
+            })
+        },
+        || {
+            models_dev
+                .get()
+                .map_err(|error| error.to_string())
+                .and_then(claude_subscription_candidates)
+        },
+    )
 }
 
 /// Lists models from the signed-in `agy` CLI. Cache-only loads never start `agy`.
@@ -299,42 +273,53 @@ fn load_antigravity_subscription_catalog(
     paths: &McPaths,
     preference: CachePreference,
 ) -> Result<CatalogLoadResult, String> {
-    let provider = crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER;
+    load_cli_subscription_catalog(
+        paths,
+        preference,
+        crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER,
+        "Antigravity subscription models",
+        || Ok(()),
+        crate::providers::antigravity_subscription::probe_cli_subscription,
+    )
+}
+
+/// Shared cache-first flow for CLI subscription catalogs: honor the cache preference,
+/// fail fast when the CLI is not ready, save live results, else fall back to a stale cache.
+fn load_cli_subscription_catalog(
+    paths: &McPaths,
+    preference: CachePreference,
+    provider: &str,
+    catalog_label: &str,
+    ensure_cli_ready: impl FnOnce() -> Result<(), String>,
+    load_live_entries: impl FnOnce() -> Result<Vec<ModelCatalogEntry>, String>,
+) -> Result<CatalogLoadResult, String> {
     if preference != CachePreference::RefreshAllowStale {
         let cached = read_catalog_cache(paths, provider);
         if preference == CachePreference::CacheOnly || cached.is_some() {
             return Ok(load_cached_catalog(cached));
         }
     }
-    let live =
-        crate::providers::antigravity_subscription::probe_cli_subscription().and_then(|entries| {
-            write_catalog_cache(paths, provider, &entries).map_err(|error| {
-                format!("Antigravity subscription model cache could not be saved: {error}")
-            })?;
-            Ok(entries)
-        });
+    ensure_cli_ready()?;
+    let live = load_live_entries().and_then(|entries| {
+        write_catalog_cache(paths, provider, &entries).map_err(|error| {
+            format!("{catalog_label} could not be saved to the model cache: {error}")
+        })?;
+        Ok(entries)
+    });
     match live {
         Ok(entries) => Ok(CatalogLoadResult {
             entries,
             source: CatalogSource::Live,
         }),
-        Err(error) => {
-            if let Some(cached) = read_catalog_cache(paths, provider)
-                && !cached.entries.is_empty()
-            {
-                return Ok(CatalogLoadResult {
-                    entries: cached.entries,
-                    source: CatalogSource::StaleCache {
-                        diagnostic: format!(
-                            "using stale Antigravity subscription models; refresh failed: {error}"
-                        ),
-                    },
-                });
-            }
-            Err(format!(
-                "Antigravity subscription models unavailable: {error}"
-            ))
-        }
+        Err(error) => match read_catalog_cache(paths, provider) {
+            Some(cached) if !cached.entries.is_empty() => Ok(CatalogLoadResult {
+                entries: cached.entries,
+                source: CatalogSource::StaleCache {
+                    diagnostic: format!("using stale {catalog_label}; refresh failed: {error}"),
+                },
+            }),
+            _ => Err(format!("{catalog_label} unavailable: {error}")),
+        },
     }
 }
 
@@ -852,11 +837,7 @@ fn switch_model_with_settings(
             "cannot select disabled model: {normalized_model_id}; enable it in /settings → Models"
         );
     }
-    let catalog = if matches!(
-        model_id.provider(),
-        crate::provider_ids::CLAUDE_SUBSCRIPTION_PROVIDER
-            | crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER
-    ) {
+    let catalog = if crate::provider_ids::is_cli_subscription_provider(model_id.provider()) {
         load_cached_catalog(read_catalog_cache(paths, model_id.provider()))
     } else {
         let auth = crate::auth::read_auth(paths)?;

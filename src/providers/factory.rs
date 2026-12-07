@@ -18,19 +18,13 @@ pub(crate) fn supported_custom_provider<'a>(
 ) -> Result<Option<&'a CustomProviderConfig>> {
     crate::config::reject_retired_provider_selection(&selection.provider, &selection.model)?;
     let selected_custom_provider = config.custom_providers.get(&selection.provider);
-    if selection.provider.as_str() != OPENAI_CODEX_PROVIDER
-        && selection.provider.as_str() != ANTHROPIC_PROVIDER
-        && selection.provider.as_str() != CLAUDE_SUBSCRIPTION_PROVIDER
-        && selection.provider.as_str() != ANTIGRAVITY_SUBSCRIPTION_PROVIDER
+    if !crate::provider_ids::is_built_in_provider(&selection.provider)
         && selected_custom_provider.is_none()
     {
         anyhow::bail!(
-            "unsupported provider '{}'; supported providers: '{}', '{}', '{}', '{}' and configured custom providers",
+            "unsupported provider '{}'; supported providers: '{}' and configured custom providers",
             selection.provider,
-            OPENAI_CODEX_PROVIDER,
-            ANTHROPIC_PROVIDER,
-            CLAUDE_SUBSCRIPTION_PROVIDER,
-            ANTIGRAVITY_SUBSCRIPTION_PROVIDER
+            crate::provider_ids::BUILT_IN_PROVIDERS.join("', '")
         );
     }
     Ok(selected_custom_provider)

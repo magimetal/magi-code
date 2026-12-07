@@ -79,7 +79,12 @@ pub(crate) fn tool_result(
         .unwrap_or_else(|| crate::providers::ToolCall {
             id: id.to_owned(),
             name: result.tool_name.clone(),
-            arguments: serde_json::json!({}),
+            arguments: event
+                .payload
+                .get("arguments")
+                .filter(|arguments| arguments.is_object())
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({})),
         });
     if call.name != result.tool_name
         && !(crate::tools::ToolCapability::from_dispatch_name(&call.name).is_some()

@@ -115,10 +115,8 @@ impl RuntimeContext {
         cancellation: &AgentCancellation,
     ) -> Result<Value, &'static str> {
         let provider = &params.provider;
-        if !matches!(
-            provider.as_str(),
-            "openai-codex" | "anthropic" | "claude-subscription" | "antigravity-subscription"
-        ) && !self.launch.settings.custom_providers.contains_key(provider)
+        if !crate::provider_ids::is_built_in_provider(provider)
+            && !self.launch.settings.custom_providers.contains_key(provider)
         {
             return Err("invalid_params");
         }

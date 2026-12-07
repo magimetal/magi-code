@@ -106,11 +106,8 @@ pub(crate) fn logout_providers() -> impl Iterator<Item = LoginProvider> {
     providers().into_iter().filter(|provider| {
         !matches!(
             provider.id,
-            CUSTOM_PROVIDER_LOGIN_ID
-                | OPENAI_PRESET_LOGIN_ID
-                | CLAUDE_SUBSCRIPTION_PROVIDER
-                | crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER
-        )
+            CUSTOM_PROVIDER_LOGIN_ID | OPENAI_PRESET_LOGIN_ID
+        ) && !crate::provider_ids::is_cli_subscription_provider(provider.id)
     })
 }
 
@@ -118,23 +115,12 @@ pub(crate) fn provider_status(
     paths: &McPaths,
     provider_id: &str,
 ) -> anyhow::Result<LoginProviderStatus> {
-    if provider_id == CLAUDE_SUBSCRIPTION_PROVIDER {
-        return Ok(
-            if crate::providers::claude_subscription::cli_subscription_ready() {
-                LoginProviderStatus::Configured
-            } else {
-                LoginProviderStatus::Missing
-            },
-        );
-    }
-    if provider_id == crate::provider_ids::ANTIGRAVITY_SUBSCRIPTION_PROVIDER {
-        return Ok(
-            if crate::providers::antigravity_subscription::cli_subscription_ready() {
-                LoginProviderStatus::Configured
-            } else {
-                LoginProviderStatus::Missing
-            },
-        );
+    if crate::provider_ids::is_cli_subscription_provider(provider_id) {
+        return Ok(if crate::providers::cli_subscription_ready(provider_id) {
+            LoginProviderStatus::Configured
+        } else {
+            LoginProviderStatus::Missing
+        });
     }
     if provider_id == ANTHROPIC_PROVIDER
         && std::env::var("ANTHROPIC_API_KEY")

@@ -13,7 +13,9 @@ Setup: [Provider authentication](provider-authentication.md#antigravity-subscrip
 
 Each turn starts the unmodified official CLI as `agy acp` and talks to it with the Agent Client Protocol (ACP, JSON-RPC on stdio, protocol version 1). Magi-code does not read, copy, proxy or store Google credentials. It does not send raw inference requests and never passes `--dangerously-skip-permissions`.
 
-The `agy` child process does not receive `GEMINI_API_KEY`, `GOOGLE_API_KEY` or `GOOGLE_GENAI_USE_VERTEXAI`. Magi-code never selects the ACP API-key auth method. If Antigravity is signed out, the turn fails with sign-in guidance; magi-code never falls back to another provider, model or billing method.
+Every `agy` child process (`agy acp` and `agy models`) runs without `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `GOOGLE_APPLICATION_CREDENTIALS`. Magi-code never selects the ACP API-key auth method. If Antigravity is signed out, the turn fails with sign-in guidance; magi-code never falls back to another provider, model or billing method.
+
+All other environment variables are inherited, because Antigravity runs its native tools (shell commands, builds) with the user's environment. Secrets in the shell environment are therefore visible to Antigravity's tools in the same way as to any program the user starts. Start magi-code from a shell without those secrets if Antigravity must not see them.
 
 ## Turns
 
@@ -36,7 +38,7 @@ A session's context lives in one agent only, so context never needs a summary ha
 - A session that already has host-agent turns cannot switch to Antigravity: "this session already has turns from another provider … Use /new to start an Antigravity session".
 - A new or empty session accepts any provider.
 
-The check runs before the prompt is saved, so a refused turn leaves history unchanged. `/model` in Mission Control and local-agent `selection.set` (`selection_invalid`) refuse the switch earlier. `/rewind` and host compaction refuse Antigravity sessions, because the native context cannot be truncated or summarized by magi-code. The binding is read from the session metadata sidecar (schema version 4), rebuilt from the JSONL history when stale. Antigravity user inputs carry `"native_engine": "antigravity"`; the `native_agent_session` event sets the binding.
+The check runs before the prompt is saved, so a refused turn leaves history unchanged. `/model` in Mission Control and local-agent `selection.set` (`selection_invalid`) refuse the switch earlier. `/rewind` and host compaction refuse Antigravity sessions, because the native context cannot be truncated or summarized by magi-code. The binding and the latest native session link (`native_session_id`, `native_model`) are read from the session metadata sidecar (schema version 5), rebuilt from the JSONL history when stale; turns do not scan the history. Antigravity user inputs carry `"native_engine": "antigravity"`; the `native_agent_session` event sets the binding and the link. A new native session is linked right after `session/new`, before model selection, so a failed model switch does not leave an unlinked native session. Native tool results save the tool arguments with the display result, so reopened sessions show the same tool details.
 
 ## Display
 
@@ -77,7 +79,7 @@ Error text from `agy` is shortened, cleaned of control characters and redacted. 
 
 ## Model catalog
 
-Catalog refresh runs `agy models` with a 20-second limit and lists each returned model. Readiness uses the same command; a successful result is cached for 5 seconds. Magi-code stores no tokens and `/logout` does not apply. Sign out with the Antigravity CLI.
+Catalog refresh runs `agy models` with a 20-second limit and lists each returned model. Readiness uses the same command; a successful result is cached for 5 seconds and a failed result for 2 seconds, so a fresh sign-in is noticed within seconds. Magi-code stores no tokens and `/logout` does not apply. Sign out with the Antigravity CLI.
 
 Antigravity is not in the automatic provider fallback order. Select it explicitly with `/model antigravity-subscription/<model>` or `--provider antigravity-subscription`.
 

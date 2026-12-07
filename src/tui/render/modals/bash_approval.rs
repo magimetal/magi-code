@@ -1,5 +1,5 @@
 use super::{PICKER_MODAL, draw_modal_panel_with_hotkeys};
-use crate::tui::state::MissionControlState;
+use crate::{protection::bash::ApprovalKind, tui::state::MissionControlState};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -11,7 +11,7 @@ pub(super) fn draw_bash_approval(frame: &mut Frame<'_>, area: Rect, state: &Miss
         return;
     };
     let request = &approval.request;
-    let title = if request.native_agent_title.is_some() {
+    let title = if request.is_native_agent_permission() {
         "Agent Permission"
     } else {
         "Bash Protection"
@@ -28,22 +28,25 @@ pub(super) fn draw_bash_approval(frame: &mut Frame<'_>, area: Rect, state: &Miss
         return;
     };
     let command = crate::output::sanitize_display_text(&request.command);
-    let text = if let Some(native_title) = &request.native_agent_title {
-        format!(
+    let text = match &request.kind {
+        ApprovalKind::NativeAgentPermission { title } => format!(
             "{}\n\nAllow applies to this request only.\n\n{command}",
-            crate::output::sanitize_display_text(native_title)
-        )
-    } else {
-        let probabilities = request
-            .probabilities
-            .iter()
-            .map(|(level, probability)| format!("{level}: {probability:.2}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!(
-            "Jev flagged this command.\n\nRisk: {:.2}  Confidence: {:.2}\nProbabilities: {probabilities}\n\n{command}",
-            request.score, request.confidence,
-        )
+            crate::output::sanitize_display_text(title)
+        ),
+        ApprovalKind::BashRisk {
+            score,
+            confidence,
+            probabilities,
+        } => {
+            let probabilities = probabilities
+                .iter()
+                .map(|(level, probability)| format!("{level}: {probability:.2}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Jev flagged this command.\n\nRisk: {score:.2}  Confidence: {confidence:.2}\nProbabilities: {probabilities}\n\n{command}"
+            )
+        }
     };
     frame.render_widget(
         Paragraph::new(text)

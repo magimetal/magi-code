@@ -82,37 +82,47 @@ impl BashProtectionDisplay {
     }
 }
 
-/// User approval request. Jev bash protection fills the risk fields; native agent
-/// permission requests set `native_agent_title` and leave the risk fields empty.
+/// What the user is asked to approve.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ApprovalKind {
+    /// Host bash command flagged by Jev bash protection.
+    BashRisk {
+        score: f64,
+        confidence: f64,
+        probabilities: std::collections::BTreeMap<String, f64>,
+    },
+    /// Permission a native agent (for example Antigravity) asks for its own tool.
+    NativeAgentPermission { title: String },
+}
+
+/// User approval request; `command` holds the command or the permission details.
 #[derive(Debug, Clone)]
 pub(crate) struct BashApprovalRequest {
     pub(crate) command: String,
-    pub(crate) score: f64,
-    pub(crate) confidence: f64,
-    pub(crate) probabilities: std::collections::BTreeMap<String, f64>,
-    pub(crate) native_agent_title: Option<String>,
+    pub(crate) kind: ApprovalKind,
 }
 
 impl BashApprovalRequest {
     pub(crate) fn from_assessment(command: String, assessment: BashRiskAssessment) -> Self {
         Self {
             command,
-            score: assessment.answer.score,
-            confidence: assessment.answer.confidence,
-            probabilities: assessment.answer.probabilities,
-            native_agent_title: None,
+            kind: ApprovalKind::BashRisk {
+                score: assessment.answer.score,
+                confidence: assessment.answer.confidence,
+                probabilities: assessment.answer.probabilities,
+            },
         }
     }
 
-    /// Permission asked by a native agent (for example Antigravity) for its own tool.
     pub(crate) fn native_agent_permission(title: String, details: String) -> Self {
         Self {
             command: details,
-            score: 0.0,
-            confidence: 0.0,
-            probabilities: std::collections::BTreeMap::new(),
-            native_agent_title: Some(title),
+            kind: ApprovalKind::NativeAgentPermission { title },
         }
+    }
+
+    pub(crate) fn is_native_agent_permission(&self) -> bool {
+        matches!(self.kind, ApprovalKind::NativeAgentPermission { .. })
     }
 }
 
