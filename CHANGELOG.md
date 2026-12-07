@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Documentation
+
+- Add a research record for Psychoscript as an alternative Code Mode runtime, with a standalone benchmark and compatibility harness in `scripts/code_mode_runtime_spike/`. Decision: keep QuickJS. The Code Mode runtime does not change (#961).
+
 ## [0.109.3] - 2026-12-06
 
 ### Changed
