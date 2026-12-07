@@ -63,7 +63,7 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
             vec![
                 path,
                 format!("Expected #{expected} · current #{current}"),
-                "Re-read file, then retry.".to_string(),
+                "Use rejection context or re-read, then retry.".to_string(),
             ],
         )
     } else if partial {

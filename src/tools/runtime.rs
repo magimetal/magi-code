@@ -683,7 +683,7 @@ impl ToolRuntime {
             .lock()
             .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?;
         for snapshot in pending.drain(..) {
-            store.record(snapshot.path, snapshot.text, snapshot.seen_lines);
+            store.record(snapshot.path, snapshot.text);
         }
         Ok(())
     }
