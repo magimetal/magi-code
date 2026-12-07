@@ -8,7 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
-- `hash_edit` no longer requires a prior `read` of the anchor lines or a tag recorded by `read`. Any tag that matches the file's current content is accepted, and anchors are validated against current content. Stale tags still reject with tagged recovery context (#963).
+- `hash_edit` no longer requires a prior `read` of the anchor lines or a tag recorded by `read`. Tags can come from `read`, a previous `hash_edit` result or rejection context. Anchors are interpreted against the content the tag identifies; a tag that matches current content applies directly. Stale tags with a retained snapshot are still recovered by merge with a warning; other stale tags are rejected with tagged context. Recovery warnings and the stale-tag tool card hint no longer assume the tag came from `read` (#963).
 
 ## [0.109.3] - 2026-12-06
 

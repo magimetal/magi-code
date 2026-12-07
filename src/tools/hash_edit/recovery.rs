@@ -12,13 +12,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const RECOVERY_EXTERNAL_WARNING: &str = "file changed since read; recovered edit by exact 3-way merge against retained hashline snapshot";
-pub(crate) const RECOVERY_LINE_REMAP_WARNING: &str =
-    "file changed since read; recovered edit by remapping anchors through unchanged lines";
+pub(crate) const RECOVERY_EXTERNAL_WARNING: &str = "file changed after the tagged snapshot; recovered edit by exact 3-way merge against retained hashline snapshot";
+pub(crate) const RECOVERY_LINE_REMAP_WARNING: &str = "file changed after the tagged snapshot; recovered edit by remapping anchors through unchanged lines";
 pub(crate) const RECOVERY_SESSION_CHAIN_WARNING: &str =
     "file changed after the tagged snapshot; recovered through retained in-session snapshot chain";
 pub(crate) const RECOVERY_SESSION_REPLAY_WARNING: &str = "file changed after the tagged snapshot; replayed stale anchors because line count and anchor content still match";
-pub(crate) const HEAD_TAIL_STALE_WARNING: &str = "file changed since read; applied INS.HEAD/INS.TAIL on current file because no line anchor is required";
+pub(crate) const HEAD_TAIL_STALE_WARNING: &str = "file changed after the tagged snapshot; applied INS.HEAD/INS.TAIL on current file because no line anchor is required";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StaleTagError {
@@ -517,7 +516,7 @@ fn mismatch_message(
 ) -> RecoveryError {
     let mut out = if hash_recognized {
         format!(
-            "Edit rejected for {}: file changed between read and edit. Section is bound to #{expected_hash}, but current file hashes to #{actual_hash}.",
+            "Edit rejected for {}: file changed after the tagged snapshot. Section is bound to #{expected_hash}, but current file hashes to #{actual_hash}.",
             path.display()
         )
     } else {
@@ -544,8 +543,7 @@ fn mismatch_message(
     }
 }
 
-/// Keep complete numbered rows well below the outer 64 KiB output cap. Never
-/// authorize a long line that was omitted to fit the diagnostic byte budget.
+/// Keep complete numbered rows well below the outer 64 KiB output cap.
 fn append_retry_context(
     store: &mut HashlineSnapshotStore,
     path: &Path,

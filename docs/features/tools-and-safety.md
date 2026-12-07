@@ -145,8 +145,8 @@ Use `paths` for known local files or skills:
 - Local file reads default to hashline output: `<File path="<absolute-path>" tag="<TAG>">` plus 1-indexed `LINE:TEXT` rows, followed by `</File>`.
 - `:raw` bypasses hashline formatting inside the file wrapper (`path:raw`, `path:raw:20-40`); explicit line ranges allow bounded excerpts of larger files, without bypassing output caps or path/skill protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
-- For `hash_edit`, form `[PATH#TAG]` from a non-raw read, a previous `hash_edit` result header, or rejection context. A tag that matches the file's current content hash is accepted, and anchors are validated against current content; no prior read of the anchor lines is required.
-- Stale-tag rejections provide tagged context around requested anchors (up to two surrounding lines per side, 40 complete rows and 16 KiB total). Review the supplied snapshot and submit a new edit decision; re-read omitted ranges. Rejection never automatically reapplies the patch; existing exact stale-edit recovery remains unchanged.
+- For `hash_edit`, form `[PATH#TAG]` from a non-raw read, a previous `hash_edit` result header, or rejection context; no prior read of the anchor lines is required. Line anchors are interpreted against the content the tag identifies. A tag matching the file's current content applies directly. Anchors taken from current content (for example `grep` output) need the current tag.
+- If the file changed after the tag, a snapshot still retained in the session is recovered by exact 3-way merge, anchor remap, or session-chain replay, with a warning. Otherwise the edit is rejected with tagged context around requested anchors (up to two surrounding lines per side, 40 complete rows and 16 KiB total). Review the supplied snapshot and submit a new edit decision; re-read omitted ranges. Rejection never automatically reapplies the patch.
 
 
 Missing `read`, `list_files`, `grep`, and `find` paths remain failures but may suggest up to three existing permitted paths. Suggestions compare the next missing component case-insensitively, then by edit distance up to two, scanning at most 1,000 entries in the deepest existing ancestor (up to 32 ancestor steps and a cooperative 100 ms deadline). Symlink targets outside the allowed root are never suggested. Suggestions do not execute a different path.
@@ -188,7 +188,7 @@ Rules:
 
 ## Editing files
 
-Anchor patches to the latest read tags:
+Anchor patches to a tag and the line numbers of the content it identifies:
 
 ```json
 { "intent": "Update README instructions", "input": "[README.md#A1B2]\nSWAP 10.=10:\n+new line" }
@@ -196,11 +196,11 @@ Anchor patches to the latest read tags:
 
 Rules:
 
-- Each file section starts `[PATH#TAG]`. Form it from the latest current-session non-raw read's decoded `path` and `tag` attributes; only displayed line anchors authorize edits. Patch syntax remains `[PATH#TAG]`, not `<File>`.
+- Each file section starts `[PATH#TAG]`. Form it from a non-raw read's decoded `path` and `tag` attributes, a previous `hash_edit` result header, or rejection context. Patch syntax remains `[PATH#TAG]`, not `<File>`.
 - Supported ops: `SWAP`, `SWAP.BLK`, `DEL`, `DEL.BLK`, `INS.PRE`, `INS.POST`, `INS.BLK.POST`, `INS.HEAD`, `INS.TAIL`, `MV`, and `REM`.
 - Body-taking ops end with `:` and accept only `+TEXT` rows. Literal leading plus/minus content still needs the body prefix: `++value`, `+- item`.
 - A bodyless `DEL N:` or `DEL N.=M:` is accepted with a trailing-colon warning. A following body row remains an error; it is never interpreted as replacement text.
-- Stale tag or surprising result: re-read file, then reissue patch with fresh tag/line anchors.
+- Stale tag or surprising result: use the rejection's tagged context or re-read the file, then reissue the patch with that tag and its line anchors.
 - `hash_edit` does not create new files; use `write` for creation.
 
 ## Inspecting images
