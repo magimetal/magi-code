@@ -23,7 +23,14 @@ pub(crate) fn summarize_records(
         (Some(provider), Some(model)) => {
             crate::auth::load_effective_provider_selection(&config.paths, provider, model)?
         }
-        _ => config.clone(),
+        _ => {
+            anyhow::ensure!(
+                crate::provider_ids::native_engine_for_provider(config.provider_id()).is_none(),
+                "the active provider '{}' runs as a native agent and cannot maintain summaries; set sessions.psm.provider and sessions.psm.model",
+                config.provider_id()
+            );
+            config.clone()
+        }
     };
     selected.thinking_level = settings.psm.reasoning.unwrap_or(config.thinking_level);
     let selection = ProviderSelection::from_config(&selected)?;

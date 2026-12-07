@@ -123,7 +123,7 @@ pub(crate) fn provider_status(
         });
     }
     if provider_id == ANTHROPIC_PROVIDER
-        && std::env::var("ANTHROPIC_API_KEY")
+        && std::env::var(auth::ANTHROPIC_API_KEY_ENV)
             .ok()
             .is_some_and(|value| !value.is_empty())
     {

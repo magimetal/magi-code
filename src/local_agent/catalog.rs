@@ -162,7 +162,7 @@ impl RuntimeContext {
         &self,
         cancellation: &AgentCancellation,
     ) -> Result<Snapshot, &'static str> {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut deadline = Instant::now() + Duration::from_secs(2);
         let settings = &self.launch.settings;
         let mut providers: Vec<String> = crate::provider_ids::BUILT_IN_PROVIDERS
             .iter()
@@ -208,6 +208,7 @@ impl RuntimeContext {
             let relevant = enabled.iter().any(|id| {
                 crate::model_catalog::ModelId::parse(id).is_ok_and(|id| id.provider() == provider)
             }) || self.effective_config().provider_id() == provider;
+            let readiness_started = Instant::now();
             let ready = relevant
                 && crate::auth::load_effective_provider_selection_with_settings(
                     &self.launch.config.paths,
@@ -217,6 +218,11 @@ impl RuntimeContext {
                 )
                 .as_ref()
                 .is_ok_and(provider_ready);
+            if crate::provider_ids::is_cli_subscription_provider(&provider) {
+                // Vendor CLI readiness probes have their own timeout; they do not use the
+                // cache scan budget, so a slow CLI cannot turn the scan into `catalog_limit`.
+                deadline += readiness_started.elapsed();
+            }
             digest.update([u8::from(relevant), u8::from(ready)]);
             provider_statuses.push(ProviderStatus {
                 provider: provider.clone(),

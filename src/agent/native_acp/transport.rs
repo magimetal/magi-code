@@ -3,12 +3,14 @@
 use super::truncate_chars;
 use crate::{
     cancellation::{AgentCancellation, AgentRunCanceled},
+    config::CustomProviderConfig,
     output::{redact_sensitive_text, sanitize_display_text},
     tools::process::terminate_child_tree_and_wait,
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
     path::Path,
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
@@ -125,9 +127,11 @@ fn spawn_stderr_reader(mut stderr: ChildStderr, captured: Arc<Mutex<Vec<u8>>>) {
 }
 
 impl AcpConnection {
-    /// `custom_provider_key_env` names the configured custom-provider key variables, which
-    /// are removed with every other magi-code-owned credential.
-    pub(super) fn spawn(cwd: &Path, custom_provider_key_env: &[&str]) -> Result<Self> {
+    /// Every magi-code credential, including `custom_providers` keys, is removed from `agy`.
+    pub(super) fn spawn(
+        cwd: &Path,
+        custom_providers: &BTreeMap<String, CustomProviderConfig>,
+    ) -> Result<Self> {
         let mut command =
             Command::new(crate::providers::antigravity_subscription::agy_cli_program());
         command
@@ -138,7 +142,7 @@ impl AcpConnection {
             .stderr(Stdio::piped());
         crate::providers::antigravity_subscription::remove_host_credentials(
             &mut command,
-            custom_provider_key_env,
+            custom_providers,
         );
         #[cfg(unix)]
         {
@@ -225,7 +229,14 @@ impl AcpConnection {
                 match (policy, cancel_deadline) {
                     (WaitPolicy::Setup, _) => return Err(AgentRunCanceled.into()),
                     (WaitPolicy::Prompt { session_id }, None) => {
-                        self.notify("session/cancel", json!({"sessionId": session_id}))?;
+                        // Closed `agy` input means the prompt already stopped; the user still
+                        // canceled, so the turn is recorded as canceled, not failed.
+                        if self
+                            .notify("session/cancel", json!({"sessionId": session_id}))
+                            .is_err()
+                        {
+                            return Err(AgentRunCanceled.into());
+                        }
                         cancel_deadline = Some(now + CANCEL_GRACE);
                     }
                     (WaitPolicy::Prompt { .. }, Some(deadline)) if now >= deadline => {
@@ -250,6 +261,9 @@ impl AcpConnection {
                 AcpLine::Message(message) => message,
                 AcpLine::TooLong => {
                     bail!("`agy acp` sent a message larger than {MAX_ACP_LINE_BYTES} bytes")
+                }
+                AcpLine::Closed if cancellation.is_canceled() => {
+                    return Err(AgentRunCanceled.into());
                 }
                 AcpLine::Closed => bail!(
                     "`agy acp` exited before answering `{method}`{}",

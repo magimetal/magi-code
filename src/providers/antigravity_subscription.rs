@@ -2,10 +2,12 @@
 //! Turns run natively in `agy acp`; see `crate::agent::native_acp`.
 use crate::{
     cancellation::AgentCancellation,
+    config::CustomProviderConfig,
     model_catalog::ModelCatalogEntry,
     tools::process::{BoundedChildProcessLimits, run_bounded_child_process},
 };
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     process::{Command, Stdio},
     sync::Mutex,
@@ -26,17 +28,6 @@ const NON_SUBSCRIPTION_CREDENTIAL_ENV: [&str; 6] = [
     "GOOGLE_CLOUD_PROJECT",
     "GOOGLE_CLOUD_LOCATION",
     "GOOGLE_APPLICATION_CREDENTIALS",
-];
-/// Credentials magi-code reads for its other providers and tools; `agy` never needs them.
-const HOST_OWNED_CREDENTIAL_ENV: [&str; 8] = [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_FOUNDRY_API_KEY",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-    "OPENAI_API_KEY",
-    "MC_API_KEY",
-    crate::typesafe::TYPESAFE_API_KEY_ENV,
-    "EXA_API_KEY",
 ];
 
 type CliStatus = Result<Vec<ModelCatalogEntry>, String>;
@@ -81,14 +72,16 @@ pub(crate) fn probe_cli_subscription_with_cancellation(
     status
 }
 
-/// Keeps API-key and Vertex billing, and every credential magi-code owns, out of `agy`
-/// child processes. `custom_provider_key_env` names the configured custom-provider keys.
-/// The rest of the environment stays, because native `agy` tools need it.
-pub(crate) fn remove_host_credentials(command: &mut Command, custom_provider_key_env: &[&str]) {
+/// Keeps API-key and Vertex billing, and every credential magi-code owns (including
+/// custom-provider keys), out of `agy` child processes. The rest of the environment stays,
+/// because native `agy` tools need it.
+pub(crate) fn remove_host_credentials(
+    command: &mut Command,
+    custom_providers: &BTreeMap<String, CustomProviderConfig>,
+) {
     for key in NON_SUBSCRIPTION_CREDENTIAL_ENV
-        .iter()
-        .chain(&HOST_OWNED_CREDENTIAL_ENV)
-        .chain(custom_provider_key_env)
+        .into_iter()
+        .chain(crate::auth::host_credential_env(custom_providers))
     {
         command.env_remove(key);
     }
@@ -108,8 +101,14 @@ fn list_cli_models(cancellation: &AgentCancellation) -> Result<Vec<ModelCatalogE
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // Catalog probes have no settings in scope, so custom-provider key names are not known here.
-    remove_host_credentials(&mut command, &[]);
+    // Probes have no settings in scope; read them so custom-provider keys are removed too.
+    // Unreadable settings fail the probe instead of passing unknown keys to `agy`.
+    let settings = crate::config::McPaths::resolve_read_only()
+        .and_then(|paths| crate::config::read_settings(&paths))
+        .map_err(|error| {
+            format!("cannot read settings to keep custom-provider keys out of `agy`: {error}")
+        })?;
+    remove_host_credentials(&mut command, &settings.custom_providers);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

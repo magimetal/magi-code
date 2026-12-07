@@ -329,12 +329,12 @@ impl ViewImageContext<'_> {
     }
 
     fn resolve_openai_responses_api_key(&self) -> anyhow::Result<String> {
-        if let Ok(key) = std::env::var("OPENAI_API_KEY")
+        if let Ok(key) = std::env::var(crate::auth::OPENAI_API_KEY_ENV)
             && !key.is_empty()
         {
             return Ok(key);
         }
-        if let Ok(key) = std::env::var("MC_API_KEY")
+        if let Ok(key) = std::env::var(crate::auth::MC_API_KEY_ENV)
             && !key.is_empty()
         {
             return Ok(key);

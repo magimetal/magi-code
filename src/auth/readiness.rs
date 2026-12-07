@@ -378,7 +378,7 @@ pub(crate) fn resolve_provider_credential_with_readiness(
         });
     }
     if provider == crate::provider_ids::ANTHROPIC_PROVIDER
-        && let Ok(key) = env::var("ANTHROPIC_API_KEY")
+        && let Ok(key) = env::var(super::ANTHROPIC_API_KEY_ENV)
         && !key.is_empty()
     {
         return Ok(ResolvedAuth {
@@ -395,7 +395,7 @@ pub(crate) fn resolve_provider_credential_with_readiness(
                 credential: Some(ProviderCredential::ApiKey { key }),
             });
         }
-        if let Ok(key) = env::var("MC_API_KEY")
+        if let Ok(key) = env::var(super::MC_API_KEY_ENV)
             && !key.is_empty()
         {
             return Ok(ResolvedAuth {

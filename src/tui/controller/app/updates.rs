@@ -71,7 +71,7 @@ impl MissionControlApp {
         if let Some(ProviderCredential::ApiKey { key }) = &self.config.auth {
             let provider = self.config.provider.as_deref().unwrap_or_default();
             let variable = if provider == crate::provider_ids::ANTHROPIC_PROVIDER {
-                Some("ANTHROPIC_API_KEY")
+                Some(crate::auth::ANTHROPIC_API_KEY_ENV)
             } else {
                 self.config
                     .custom_providers

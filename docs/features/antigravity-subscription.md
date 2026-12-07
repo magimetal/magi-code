@@ -15,7 +15,7 @@ Each turn starts the unmodified official CLI as `agy acp` and talks to it with t
 
 Every `agy` child process (`agy acp` and `agy models`) runs without `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `GOOGLE_APPLICATION_CREDENTIALS`. Magi-code never selects the ACP API-key auth method. If Antigravity is signed out, the turn fails with sign-in guidance; magi-code never falls back to another provider, model or billing method.
 
-Magi-code also removes the credentials it reads for its other providers and tools: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_FOUNDRY_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `MC_API_KEY`, `TYPESAFE_API_KEY` and `EXA_API_KEY`. `agy acp` also runs without the `api_key_env_var` of each configured custom provider. `agy models` has no settings in scope, so it removes only the fixed names.
+Magi-code also removes the credentials it reads for its other providers and tools: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_FOUNDRY_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `MC_API_KEY`, `TYPESAFE_API_KEY`, `EXA_API_KEY` and the `api_key_env_var` of each configured custom provider. These names come from one list in `src/auth/credential_env.rs`; a repository check rejects credential variables read anywhere else, so a new credential is removed too. If `agy models` cannot read the settings to find custom-provider keys, the probe fails instead of running.
 
 All other environment variables are inherited, because Antigravity runs its native tools (shell commands, builds) with the user's environment. Other secrets in the shell environment are therefore visible to Antigravity's tools in the same way as to any program the user starts. Start magi-code from a shell without those secrets if Antigravity must not see them.
 
@@ -42,7 +42,7 @@ A session's context lives in one agent only, so context never needs a summary ha
 - A session that already has host-agent turns cannot switch to Antigravity: "this session already has turns from another provider … Use /new to start an Antigravity session".
 - A new or empty session accepts any provider.
 
-The check runs before the prompt is saved, so a refused turn leaves history unchanged. `/model` in Mission Control and local-agent `selection.set` (`selection_invalid`; an unreadable session gives `session_invalid`) refuse the switch earlier. `/rewind` and host compaction refuse Antigravity sessions, because the native context cannot be truncated or summarized by magi-code. The binding and the latest native session link (`native_session_id`, `native_model`) are read from the session metadata sidecar (schema version 5), rebuilt from the JSONL history when stale; turns do not scan the history. Antigravity user inputs carry `"native_engine": "antigravity"`; the `native_agent_session` event sets the binding and the link. A new native session is linked right after `session/new`, before model selection, so a failed model switch does not leave an unlinked native session. Native tool results save the tool arguments with the display result, so reopened sessions show the same tool details.
+The check runs before the prompt is saved, so a refused turn leaves history unchanged. `/model` in Mission Control and local-agent `selection.set` (`selection_invalid`; an unreadable session gives `session_invalid`) refuse the switch earlier. `/rewind` and host compaction refuse Antigravity sessions, because the native context cannot be truncated or summarized by magi-code; `/rewind` refuses before it lists prompts. The binding and the latest native session link (`native_session_id`, `native_model`) are read from the session metadata sidecar (schema version 5), rebuilt from the JSONL history when stale; turns do not scan the history. Antigravity user inputs carry `"native_engine": "antigravity"`; the `native_agent_session` event sets the binding and the link. A new native session is linked right after `session/new`, before model selection, so a failed model switch does not leave an unlinked native session. Native tool results save the tool arguments with the display result, so reopened sessions show the same tool details.
 
 ## Display
 
@@ -67,12 +67,12 @@ Magi-code never selects an "always allow" option. Without an approval interface 
 
 ## Cancellation and failures
 
-Cancellation sends `session/cancel` and waits up to 5 seconds for `agy` to stop. Then magi-code stops the process group. Text already received stays visible and is saved once, with the usage `agy` reported for the prompt, if any; the turn is marked cancelled. Open tool cards are marked cancelled.
+Cancellation sends `session/cancel` and waits up to 5 seconds for `agy` to stop. Then magi-code stops the process group. If `agy` already closed its input or exits during the wait, the turn is still marked cancelled, not failed. Text already received stays visible and is saved once, with the usage `agy` reported for the prompt, if any; the turn is marked cancelled. Open tool cards are marked cancelled.
 
 | Failure | Result |
 | --- | --- |
 | `agy` not installed | Turn fails with install guidance |
-| Signed out (ACP `-32000`) | Turn fails with sign-in guidance |
+| Signed out (ACP `-32000` on `session/new` or `session/resume`) | Turn fails with sign-in guidance |
 | Resume fails | Turn fails. No new native session starts, so earlier Antigravity context is not silently dropped. Start a new magi-code session to continue |
 | Unknown model (ACP `-32602`) | Turn fails. Refresh the catalog and select a listed model |
 | No reply to setup for 90 seconds | Turn fails |
@@ -92,7 +92,7 @@ Antigravity is not in the automatic provider fallback order. Select it explicitl
 - Unix only (macOS, Linux, or WSL).
 - Text prompts only. Images and attachments are not sent.
 - No mid-turn steering. Queue the next prompt after the turn ends.
-- Host compaction, session titles and subagents do not use this provider; they fail closed instead of sending local history to Antigravity. `/rewind` is refused for Antigravity sessions.
+- Host compaction, session titles and subagents do not use this provider; they fail closed instead of sending local history to Antigravity. `/rewind` is refused for Antigravity sessions. The session summarizer and progressive session maintenance do not inherit Antigravity as their provider; set `agent.summarizer.provider`/`agent.summarizer.model` or `sessions.psm.provider`/`sessions.psm.model` to use them while Antigravity is active.
 - Context never moves between Antigravity and another provider. Use `/new` to change provider; see [Session engine lock](#session-engine-lock).
 - Antigravity quota (`agy usage`) is not shown.
 - Native session titles (`session_info_update`) are not shown.

@@ -48,6 +48,11 @@ fn prompt_text(event: &SessionEvent) -> anyhow::Result<&str> {
 
 impl Session {
     fn rewind_events(&self) -> anyhow::Result<Vec<SessionEvent>> {
+        // Checked before the prompt list is built, so the refusal comes before any picker.
+        anyhow::ensure!(
+            !super::session_engine_binding(self)?.is_native(),
+            "cannot rewind a native agent session; its context lives in the native agent and cannot be truncated. Use /new instead"
+        );
         let append_lock = super::write::session_append_lock(self.path())?;
         let _guard = append_lock
             .lock()
@@ -94,10 +99,6 @@ impl Session {
         manager: &SessionManager,
         target: u64,
     ) -> anyhow::Result<Session> {
-        anyhow::ensure!(
-            !super::session_engine_binding(self)?.is_native(),
-            "cannot rewind a native agent session; its context lives in the native agent and cannot be truncated. Use /new instead"
-        );
         let mut events = self.rewind_events()?;
         let index = prompt_indices(&events)
             .into_iter()

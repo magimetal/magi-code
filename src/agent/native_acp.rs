@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     cancellation::{AgentCancellation, AgentRunCanceled, is_run_canceled},
-    config::{EffectiveConfig, Settings},
+    config::{CustomProviderConfig, EffectiveConfig, Settings},
     output::{
         ActivityId, ContextUsageSource, NormalizedUsageSnapshot, OutputEvent, ToolResult,
         redact_sensitive_text, sanitize_display_text, tool_display_summary,
@@ -27,7 +27,10 @@ use crate::{
 };
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+};
 use transport::{AcpConnection, RpcError, WaitPolicy};
 
 const NATIVE_ENGINE: &str = crate::provider_ids::ANTIGRAVITY_NATIVE_ENGINE;
@@ -60,11 +63,6 @@ pub(super) fn run_antigravity_turn(
         None => crate::config::read_settings(&config.paths)?,
     };
     let ignored_controls = ignored_host_controls(&settings, options);
-    let custom_provider_key_env: Vec<String> = config
-        .custom_providers
-        .values()
-        .filter_map(|custom| custom.api_key_env_var.clone())
-        .collect();
     let requested_model = config
         .model
         .as_deref()
@@ -123,12 +121,10 @@ pub(super) fn run_antigravity_turn(
             ),
         )?;
     }
-    let custom_provider_key_env: Vec<&str> =
-        custom_provider_key_env.iter().map(String::as_str).collect();
     match turn.run(
         prompt,
         cwd,
-        &custom_provider_key_env,
+        &config.custom_providers,
         link,
         has_prior_turns,
         requested_model,
@@ -197,7 +193,7 @@ impl NativeTurn<'_, '_> {
         &mut self,
         prompt: &str,
         cwd: &Path,
-        custom_provider_key_env: &[&str],
+        custom_providers: &BTreeMap<String, CustomProviderConfig>,
         link: Option<NativeSessionLink>,
         has_prior_turns: bool,
         requested_model: Option<String>,
@@ -205,7 +201,7 @@ impl NativeTurn<'_, '_> {
         let cwd_text = cwd
             .to_str()
             .context("Antigravity requires a UTF-8 workspace path")?;
-        let mut connection = AcpConnection::spawn(cwd, custom_provider_key_env)?;
+        let mut connection = AcpConnection::spawn(cwd, custom_providers)?;
         let initialized = self
             .request(
                 &mut connection,
@@ -228,20 +224,21 @@ impl NativeTurn<'_, '_> {
             );
         }
         let session_params = json!({"cwd": cwd_text, "mcpServers": []});
-        let (native_session_id, mut model, previous_model) = match link {
+        // Model saved in the native session link, so the link is saved again only on change.
+        let (native_session_id, mut model, saved_link_model) = match link {
             Some(link) => {
                 let mut params = session_params;
                 params["sessionId"] = link.native_session_id.clone().into();
                 let resumed = self
                     .request(&mut connection, "session/resume", params, WaitPolicy::Setup)?
                     .map_err(|error| {
-                        anyhow!(
+                        auth_required_error(&error).unwrap_or_else(|| anyhow!(
                             "could not resume Antigravity session {}: {error}. magi-code did not start a new native session, so earlier Antigravity context was not dropped silently; start a new magi-code session to continue with a fresh Antigravity session",
                             link.native_session_id
-                        )
+                        ))
                     })?;
                 let model = current_model_id(&resumed).or_else(|| link.model.clone());
-                (link.native_session_id, model, Some(link.model))
+                (link.native_session_id, model, link.model)
             }
             None => {
                 let created = self
@@ -252,13 +249,9 @@ impl NativeTurn<'_, '_> {
                         WaitPolicy::Setup,
                     )?
                     .map_err(|error| {
-                        if error.code == ACP_AUTH_REQUIRED {
-                            anyhow!(
-                                "Antigravity is not signed in ({error}); run `agy` once and complete Google sign-in"
-                            )
-                        } else {
+                        auth_required_error(&error).unwrap_or_else(|| {
                             anyhow!("could not start an Antigravity session: {error}")
-                        }
+                        })
                     })?;
                 let id = created
                     .get("sessionId")
@@ -276,7 +269,7 @@ impl NativeTurn<'_, '_> {
                 // session is resumed next turn instead of orphaned.
                 let model = current_model_id(&created);
                 self.record_native_session_link(&id, &model)?;
-                (id, model.clone(), Some(model))
+                (id, model.clone(), model)
             }
         };
         if let Some(requested) =
@@ -295,7 +288,7 @@ impl NativeTurn<'_, '_> {
                 Err(error) => bail!("could not select Antigravity model '{requested}': {error}"),
             }
         }
-        if previous_model.as_ref() != Some(&model) {
+        if saved_link_model != model {
             self.record_native_session_link(&native_session_id, &model)?;
         }
         let response = self
@@ -623,6 +616,14 @@ fn current_model_id(result: &Value) -> Option<String> {
         .pointer("/models/currentModelId")
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+fn auth_required_error(error: &RpcError) -> Option<anyhow::Error> {
+    (error.code == ACP_AUTH_REQUIRED).then(|| {
+        anyhow!(
+            "Antigravity is not signed in ({error}); run `agy` once and complete Google sign-in"
+        )
+    })
 }
 
 fn native_tool_name(update: &Value) -> String {

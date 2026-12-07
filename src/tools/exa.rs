@@ -306,7 +306,7 @@ impl WebContext<'_> {
             cancellation.check()?;
             return self.cache_fetched_page(url.clone(), fetched);
         }
-        let key = std::env::var("EXA_API_KEY")
+        let key = std::env::var(crate::auth::EXA_API_KEY_ENV)
             .ok()
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| {

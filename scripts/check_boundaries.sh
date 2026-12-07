@@ -18,6 +18,10 @@ report "config must not import auth or sessions" \
     "$(grep -rnE --include='*.rs' 'crate::(auth|sessions)\b' src/config src/config.rs)"
 report "use foo.rs + foo/ module layout, never #[path]" \
     "$(grep -rnE --include='*.rs' '#\[path[[:space:]]*=' src)"
+# Credential env names live in src/auth/credential_env.rs, so native agents can remove them all.
+report "read credential env vars through crate::auth constants (src/auth/credential_env.rs)" \
+    "$(grep -rnE --include='*.rs' 'env::var(_os)?\(\"[A-Z0-9_]*(KEY|TOKEN|SECRET|PASSWORD)[A-Z0-9_]*\"\)' src |
+        grep -v '^src/auth/credential_env.rs:')"
 # Only #[ignore]d profiling workloads may use the test runner; no tests/ or benches/ trees.
 report "#[test] must be followed by #[ignore] within 3 lines (profiling workloads only)" \
     "$(grep -rn --include='*.rs' -A3 '^[[:space:]]*#\[test\]' src |
