@@ -381,7 +381,9 @@ impl MissionControlApp {
                     connect.provider_id = Some(provider_id.to_string());
                     connect.label.set_value("OpenAI");
                     connect.base_url.set_value("https://api.openai.com/v1");
-                    connect.api_key_env_var.set_value("OPENAI_API_KEY");
+                    connect
+                        .api_key_env_var
+                        .set_value(crate::auth::OPENAI_API_KEY_ENV);
                     connect.models_dev_provider.set_value("openai");
                 }
                 ui_state.status = "OpenAI preset: review fields and press [Enter] to save; export OPENAI_API_KEY before launching magi-code".to_string();

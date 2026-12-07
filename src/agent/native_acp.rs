@@ -300,7 +300,15 @@ impl NativeTurn<'_, '_> {
                     session_id: &native_session_id,
                 },
             )?
-            .map_err(|error| anyhow!("Antigravity prompt failed: {error}"))?;
+            .map_err(|error| {
+                // ACP answers a cancelled prompt with stopReason "cancelled"; an error reply
+                // after session/cancel still ends the turn as cancelled, not failed.
+                if self.cancellation.is_canceled() {
+                    AgentRunCanceled.into()
+                } else {
+                    anyhow!("Antigravity prompt failed: {error}")
+                }
+            })?;
         drop(connection);
         self.cancel_open_tools()?;
         let usage = prompt_usage(&response);
@@ -340,7 +348,10 @@ impl NativeTurn<'_, '_> {
             .record_terminal_status(TurnStatus::Complete, &text, self.output_sink)?;
         Ok(AgentRunOutput {
             text,
-            total_tokens: usage.as_ref().map(|usage| usage.total),
+            total_tokens: usage
+                .as_ref()
+                .map(|usage| usage.total)
+                .filter(|total| *total != 0),
             usage,
             ..Default::default()
         })
@@ -732,7 +743,8 @@ fn permission_details(tool: &Value) -> String {
     ))
 }
 
-/// Only fields `agy` reports; no estimate is added.
+/// Only fields `agy` reports; no estimate is added. A missing total stays 0, which means
+/// unknown, as for host providers.
 fn prompt_usage(response: &Value) -> Option<(Usage, NormalizedUsageSnapshot)> {
     let usage = response.get("usage")?;
     let field = |name| usage.get(name).and_then(Value::as_u64);
@@ -746,7 +758,7 @@ fn prompt_usage(response: &Value) -> Option<(Usage, NormalizedUsageSnapshot)> {
             output,
             cache_read: cache_read.unwrap_or(0),
             cache_write: cache_write.unwrap_or(0),
-            total: field("totalTokens").unwrap_or(input.saturating_add(output)),
+            total: field("totalTokens").unwrap_or(0),
             reasoning_tokens: field("thoughtTokens"),
         },
         NormalizedUsageSnapshot {

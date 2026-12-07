@@ -15,7 +15,7 @@ Each turn starts the unmodified official CLI as `agy acp` and talks to it with t
 
 Every `agy` child process (`agy acp` and `agy models`) runs without `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` and `GOOGLE_APPLICATION_CREDENTIALS`. Magi-code never selects the ACP API-key auth method. If Antigravity is signed out, the turn fails with sign-in guidance; magi-code never falls back to another provider, model or billing method.
 
-Magi-code also removes the credentials it reads for its other providers and tools: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_FOUNDRY_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `MC_API_KEY`, `TYPESAFE_API_KEY`, `EXA_API_KEY` and the `api_key_env_var` of each configured custom provider. These names come from one list in `src/auth/credential_env.rs`; a repository check rejects credential variables read anywhere else, so a new credential is removed too. If `agy models` cannot read the settings to find custom-provider keys, the probe fails instead of running.
+Magi-code also removes the credentials it reads for its other providers and tools: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_FOUNDRY_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `MC_API_KEY`, `TYPESAFE_API_KEY`, `EXA_API_KEY` and the `api_key_env_var` of each configured custom provider. These names come from one list in `src/auth/credential_env.rs`. A repository check rejects any string literal ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` outside that file (except the Google names above), so a new fixed credential name must be added to the list. The check is a name-pattern check: a credential variable whose name does not end in one of those words is not caught. If `agy models` cannot read the settings to find custom-provider keys, the probe fails instead of running.
 
 All other environment variables are inherited, because Antigravity runs its native tools (shell commands, builds) with the user's environment. Other secrets in the shell environment are therefore visible to Antigravity's tools in the same way as to any program the user starts. Start magi-code from a shell without those secrets if Antigravity must not see them.
 
@@ -67,7 +67,7 @@ Magi-code never selects an "always allow" option. Without an approval interface 
 
 ## Cancellation and failures
 
-Cancellation sends `session/cancel` and waits up to 5 seconds for `agy` to stop. Then magi-code stops the process group. If `agy` already closed its input or exits during the wait, the turn is still marked cancelled, not failed. Text already received stays visible and is saved once, with the usage `agy` reported for the prompt, if any; the turn is marked cancelled. Open tool cards are marked cancelled.
+Cancellation sends `session/cancel` and waits up to 5 seconds for `agy` to stop. Then magi-code stops the process group. If `agy` already closed its input, exits during the wait or answers the prompt with an error after the cancel, the turn is still marked cancelled, not failed. Text already received stays visible and is saved once, with the usage `agy` reported for the prompt, if any; the turn is marked cancelled. Open tool cards are marked cancelled. Usage values come only from what `agy` reports; when `agy` omits `totalTokens`, no total is saved.
 
 | Failure | Result |
 | --- | --- |

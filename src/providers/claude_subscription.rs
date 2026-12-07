@@ -45,9 +45,9 @@ pub(super) struct ClaudeSubscriptionProvider {
 // The parent environment remains available to the separate Anthropic API provider.
 fn configure_subscription_auth(command: &mut Command) {
     for key in [
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_FOUNDRY_API_KEY",
+        crate::auth::ANTHROPIC_API_KEY_ENV,
+        crate::auth::ANTHROPIC_AUTH_TOKEN_ENV,
+        crate::auth::ANTHROPIC_FOUNDRY_API_KEY_ENV,
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_VERTEX",
         "CLAUDE_CODE_USE_FOUNDRY",

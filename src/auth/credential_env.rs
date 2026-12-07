@@ -1,10 +1,13 @@
-//! Environment variables that hold credentials magi-code reads. Read sites use these
-//! names; `scripts/check_boundaries.sh` rejects credential names written elsewhere, so a
-//! new credential cannot be missed by native agent processes that must not see it.
+//! Environment variables that hold credentials magi-code reads or removes. Native agent
+//! processes must not see them. `scripts/check_boundaries.sh` rejects any string literal
+//! ending in `KEY`, `TOKEN`, `SECRET` or `PASSWORD` outside this file (vendor-only names are
+//! allowlisted there), so a new credential name must be added here.
 use crate::config::CustomProviderConfig;
 use std::collections::BTreeMap;
 
 pub(crate) const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
+pub(crate) const ANTHROPIC_AUTH_TOKEN_ENV: &str = "ANTHROPIC_AUTH_TOKEN";
+pub(crate) const ANTHROPIC_FOUNDRY_API_KEY_ENV: &str = "ANTHROPIC_FOUNDRY_API_KEY";
 pub(crate) const OPENAI_API_KEY_ENV: &str = "OPENAI_API_KEY";
 pub(crate) const MC_API_KEY_ENV: &str = "MC_API_KEY";
 pub(crate) const EXA_API_KEY_ENV: &str = "EXA_API_KEY";
@@ -14,8 +17,8 @@ pub(crate) const TYPESAFE_API_KEY_ENV: &str = "TYPESAFE_API_KEY";
 /// billing for the Claude CLI.
 const HOST_CREDENTIAL_ENV: [&str; 8] = [
     ANTHROPIC_API_KEY_ENV,
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_FOUNDRY_API_KEY",
+    ANTHROPIC_AUTH_TOKEN_ENV,
+    ANTHROPIC_FOUNDRY_API_KEY_ENV,
     "CLAUDE_CODE_OAUTH_TOKEN",
     OPENAI_API_KEY_ENV,
     MC_API_KEY_ENV,
