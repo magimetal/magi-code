@@ -260,8 +260,8 @@ fn request_bash_approval_if_needed(
         display.decision = "denied; approval unavailable";
         return Ok((false, Some(display)));
     };
-    let allowed = sink.request_bash_approval(
-        crate::protection::bash::BashApprovalRequest::from_assessment(
+    let allowed = sink.request_user_approval(
+        crate::protection::approval::UserApprovalRequest::from_assessment(
             command.to_string(),
             assessment,
         ),

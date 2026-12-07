@@ -1,6 +1,5 @@
 mod background_jobs;
 pub(crate) use background_jobs::BackgroundJobsModal;
-mod bash_approval;
 mod capability_picker;
 mod connect_provider;
 mod fields;
@@ -12,7 +11,7 @@ mod session_picker;
 mod system_prompt;
 mod theme_picker;
 mod usage;
-pub(crate) use bash_approval::BashApprovalState;
+mod user_approval;
 pub(crate) use connect_provider::ConnectProviderField;
 pub(crate) use connect_provider::ConnectProviderStage;
 pub(crate) use connect_provider::OAuthControl;
@@ -22,6 +21,7 @@ pub(crate) use login_logout::LogoutPickerState;
 use picker::clamp_picker_selection;
 use picker::keep_picker_selection_visible;
 use picker::picker_selection_after_move;
+pub(crate) use user_approval::UserApprovalState;
 
 pub(crate) use connect_provider::ConnectProviderState;
 pub(crate) use model_picker::ModelPickerState;
@@ -65,7 +65,7 @@ pub(crate) enum ModalKind {
     BackgroundJobs,
     Rewind,
     ConnectProvider,
-    BashApproval,
+    UserApproval,
     LogoutConfirmation,
     LogoutPicker,
     ModelPicker,
@@ -112,7 +112,7 @@ pub(crate) struct ModalState {
     pub(crate) connect_provider: Option<ConnectProviderState>,
     pub(crate) logout_picker: Option<LogoutPickerState>,
     pub(crate) logout_confirmation: Option<LogoutConfirmationState>,
-    pub(crate) bash_approval: Option<BashApprovalState>,
+    pub(crate) user_approval: Option<UserApprovalState>,
     pub(crate) system_prompt_modal: Option<SystemPromptModalState>,
     pub(crate) background_jobs: BackgroundJobsModal,
     pub(crate) usage_modal: Option<UsageModalState>,
@@ -164,8 +164,8 @@ impl MissionControlState {
             Some(ModalKind::SystemPrompt)
         } else if self.modals.rewind_modal.is_some() {
             Some(ModalKind::Rewind)
-        } else if self.modals.bash_approval.is_some() {
-            Some(ModalKind::BashApproval)
+        } else if self.modals.user_approval.is_some() {
+            Some(ModalKind::UserApproval)
         } else if self.modals.connect_provider.is_some() {
             Some(ModalKind::ConnectProvider)
         } else if self.modals.logout_confirmation.is_some() {

@@ -28,9 +28,9 @@ pub trait AgentOutputSink {
     fn current_parent_activity_id(&self) -> Option<ActivityId> {
         None
     }
-    fn request_bash_approval(
+    fn request_user_approval(
         &mut self,
-        _request: crate::protection::bash::BashApprovalRequest,
+        _request: crate::protection::approval::UserApprovalRequest,
         _cancellation: &crate::cancellation::AgentCancellation,
     ) -> anyhow::Result<bool> {
         Ok(false)

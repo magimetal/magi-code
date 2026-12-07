@@ -382,16 +382,16 @@ impl AgentOutputSink for Sink {
             }
         }))
     }
-    fn request_bash_approval(
+    fn request_user_approval(
         &mut self,
-        request: crate::protection::bash::BashApprovalRequest,
+        request: crate::protection::approval::UserApprovalRequest,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<bool> {
         let summary = match &request.kind {
-            crate::protection::bash::ApprovalKind::NativeAgentPermission { title } => {
+            crate::protection::approval::ApprovalKind::NativeAgentPermission { title } => {
                 summary_text(&format!("{title}\n{}", request.command))
             }
-            crate::protection::bash::ApprovalKind::BashRisk { .. } => {
+            crate::protection::approval::ApprovalKind::BashRisk { .. } => {
                 summary_text(&request.command)
             }
         };

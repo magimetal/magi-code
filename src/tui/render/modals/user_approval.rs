@@ -1,13 +1,13 @@
 use super::{PICKER_MODAL, draw_modal_panel_with_hotkeys};
-use crate::{protection::bash::ApprovalKind, tui::state::MissionControlState};
+use crate::{protection::approval::ApprovalKind, tui::state::MissionControlState};
 use ratatui::{
     Frame,
     layout::Rect,
     widgets::{Paragraph, Wrap},
 };
 
-pub(super) fn draw_bash_approval(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
-    let Some(approval) = &state.modals.bash_approval else {
+pub(super) fn draw_user_approval(frame: &mut Frame<'_>, area: Rect, state: &MissionControlState) {
+    let Some(approval) = &state.modals.user_approval else {
         return;
     };
     let request = &approval.request;

@@ -21,7 +21,7 @@ use crate::{
         ActivityId, ContextUsageSource, NormalizedUsageSnapshot, OutputEvent, ToolResult,
         redact_sensitive_text, sanitize_display_text, tool_display_summary,
     },
-    protection::bash::BashApprovalRequest,
+    protection::approval::UserApprovalRequest,
     providers::{ToolCall, Usage},
     sessions::{NativeSessionLink, SessionEventKind, TurnStatus, is_valid_native_session_id},
 };
@@ -492,12 +492,12 @@ impl NativeTurn<'_, '_> {
             .and_then(Value::as_str)
             .or_else(|| tool.get("kind").and_then(Value::as_str))
             .unwrap_or("run a native tool");
-        let request = BashApprovalRequest::native_agent_permission(
+        let request = UserApprovalRequest::native_agent_permission(
             format!("Antigravity asks permission to: {action}"),
             permission_details(tool),
         );
         let decision = match self.output_sink.as_deref_mut() {
-            Some(sink) => sink.request_bash_approval(request, &self.cancellation),
+            Some(sink) => sink.request_user_approval(request, &self.cancellation),
             None => Ok(false),
         };
         let selected = match decision {
