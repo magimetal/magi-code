@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- `hash_edit` no longer requires a prior `read` of the anchor lines or a tag recorded by `read`. Any tag that matches the file's current content is accepted, and anchors are validated against current content. Stale tags still reject with tagged recovery context (#963).
+
 ## [0.109.3] - 2026-12-06
 
 ### Changed

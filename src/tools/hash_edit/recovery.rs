@@ -99,7 +99,6 @@ pub(crate) fn apply_with_staleness_recovery(
 ) -> Result<RecoveryResult, RecoveryError> {
     let live_hash = compute_file_hash(current_text);
     if live_hash == expected_hash {
-        enforce_seen_line_guard(store, path, expected_hash, current_text, edits)?;
         let lowered = resolve_block_edits(edits, current_text, path)?;
         let mut applied = apply_edits(current_text, &lowered.edits)?;
         applied.warnings.extend(
@@ -137,27 +136,11 @@ pub(crate) fn apply_with_staleness_recovery(
                 edits,
             )
         })?;
-    enforce_seen_line_guard_for_snapshot(
-        store,
-        path,
-        expected_hash,
-        &snapshot.text,
-        &snapshot.seen_lines,
-        edits,
-    )?;
     let head = store.head(path).cloned();
     let is_head = head
         .as_ref()
         .is_some_and(|head| head.hash == snapshot.hash && head.text == snapshot.text);
     let lowered = resolve_block_edits(edits, &snapshot.text, path)?;
-    enforce_seen_line_guard_for_snapshot(
-        store,
-        path,
-        expected_hash,
-        &snapshot.text,
-        &snapshot.seen_lines,
-        &lowered.edits,
-    )?;
     let warning = if is_head {
         RECOVERY_EXTERNAL_WARNING
     } else {
@@ -237,68 +220,6 @@ fn with_block_resolution(
     );
     result.block_resolutions = lowered.block_resolutions.clone();
     result
-}
-
-fn enforce_seen_line_guard(
-    store: &mut HashlineSnapshotStore,
-    path: &Path,
-    hash: &str,
-    current_text: &str,
-    edits: &[Edit],
-) -> Result<(), String> {
-    let Some(snapshot) = store.by_content(path, current_text).cloned() else {
-        let mut message = format!(
-            "Edit rejected for {}: hash #{hash} is current but was not recorded by read in this session.",
-            path.display()
-        );
-        append_retry_context(
-            store,
-            path,
-            current_text,
-            &collect_anchor_lines(edits),
-            &mut message,
-        );
-        return Err(message);
-    };
-    enforce_seen_line_guard_for_snapshot(
-        store,
-        path,
-        hash,
-        current_text,
-        &snapshot.seen_lines,
-        edits,
-    )
-}
-
-fn enforce_seen_line_guard_for_snapshot(
-    store: &mut HashlineSnapshotStore,
-    path: &Path,
-    hash: &str,
-    snapshot_text: &str,
-    seen_lines: &HashSet<usize>,
-    edits: &[Edit],
-) -> Result<(), String> {
-    let anchors = collect_anchor_lines(edits);
-    if anchors.is_empty() {
-        return Ok(());
-    }
-    let missing = anchors
-        .into_iter()
-        .filter(|line| !seen_lines.contains(line))
-        .collect::<HashSet<_>>();
-    if missing.is_empty() {
-        return Ok(());
-    }
-
-    let mut missing = missing.into_iter().collect::<Vec<_>>();
-    missing.sort_unstable();
-    let mut message = format!(
-        "Edit rejected for {}: {} anchor line(s) were not displayed under #{hash}.",
-        path.display(),
-        missing.len(),
-    );
-    append_retry_context(store, path, snapshot_text, &missing, &mut message);
-    Err(message)
 }
 
 fn only_head_tail_inserts(edits: &[Edit]) -> bool {
@@ -665,16 +586,12 @@ fn append_retry_context(
         shown.push(*line);
     }
     if shown.len() < candidates.len() {
-        message.push_str(
-            "\n[context limited to 40 complete rows / 16 KiB; omitted lines are not authorized]",
-        );
+        message
+            .push_str("\n[context limited to 40 complete rows / 16 KiB; omitted lines not shown]");
     }
-    if !shown.is_empty() {
-        if store.by_content(path, text).is_some() {
-            store.record_seen_lines(path, &hash, shown);
-        } else {
-            store.record(path, text, shown);
-        }
+    // Retain the displayed snapshot so a later stale edit bound to this tag can recover.
+    if store.by_content(path, text).is_none() {
+        store.record(path, text);
     }
 }
 

@@ -48,17 +48,13 @@ impl ReadContext<'_> {
             pending
                 .lock()
                 .map_err(|_| anyhow::anyhow!("pending read snapshot mutex poisoned"))?
-                .push(super::ReadSnapshot {
-                    path,
-                    text,
-                    seen_lines: seen_lines.clone(),
-                });
+                .push(super::ReadSnapshot { path, text });
             tag
         } else {
             self.hashline_snapshots
                 .lock()
                 .map_err(|_| anyhow::anyhow!("hashline snapshot store mutex poisoned"))?
-                .record(path, text, seen_lines.clone())
+                .record(path, text)
         };
         resource
             .metadata

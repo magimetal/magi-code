@@ -38,7 +38,6 @@ pub struct HashlineSnapshot {
     pub path: PathBuf,
     pub hash: String,
     pub text: String,
-    pub seen_lines: HashSet<usize>,
     recorded_at: u64,
     last_accessed: u64,
 }
@@ -52,12 +51,10 @@ impl HashlineSnapshotStore {
         &mut self,
         path: impl Into<PathBuf>,
         normalized_text: impl Into<String>,
-        seen_lines: impl IntoIterator<Item = usize>,
     ) -> String {
         let path = path.into();
         let text = normalized_text.into();
         let hash = compute_file_hash(&text);
-        let seen_lines = seen_lines.into_iter().collect::<HashSet<_>>();
         self.tick = self.tick.saturating_add(1);
         let now = self.tick;
         self.remove_path_metadata(&path);
@@ -69,7 +66,6 @@ impl HashlineSnapshotStore {
             let mut snapshot = history.remove(index);
             snapshot.recorded_at = now;
             snapshot.last_accessed = now;
-            snapshot.seen_lines.extend(seen_lines);
             history.insert(0, snapshot);
             self.refresh_path_metadata(path);
             self.evict_to_limits();
@@ -81,7 +77,6 @@ impl HashlineSnapshotStore {
                 path: path.clone(),
                 hash: hash.clone(),
                 text,
-                seen_lines,
                 recorded_at: now,
                 last_accessed: now,
             },
@@ -116,34 +111,6 @@ impl HashlineSnapshotStore {
             .get(path)?
             .iter()
             .find(|snapshot| snapshot.text == normalized_text)
-    }
-
-    pub fn record_seen_lines(
-        &mut self,
-        path: &Path,
-        hash: &str,
-        lines: impl IntoIterator<Item = usize>,
-    ) {
-        let lines = lines.into_iter().collect::<HashSet<_>>();
-        if lines.is_empty() {
-            return;
-        }
-        let path = path.to_path_buf();
-        self.remove_path_metadata(&path);
-        let now = self.tick.saturating_add(1);
-        let found = self
-            .snapshots_by_path
-            .get_mut(&path)
-            .and_then(|history| history.iter_mut().find(|snapshot| snapshot.hash == hash))
-            .map(|snapshot| {
-                snapshot.seen_lines.extend(lines);
-                snapshot.last_accessed = now;
-            })
-            .is_some();
-        if found {
-            self.tick = now;
-        }
-        self.refresh_path_metadata(path);
     }
 
     pub fn invalidate(&mut self, path: &Path) {
