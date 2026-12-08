@@ -225,6 +225,10 @@ impl SettingsEditor {
         {
             names.extend(values.iter().filter_map(Value::as_str).map(str::to_string));
         }
+        if matches!(kind, Availability::Tools | Availability::CodeMode) {
+            // Keep accepting old settings without offering a toggle for the retired agent tool.
+            names.retain(|name| name != "jev");
+        }
         names.sort();
         names.dedup();
         names

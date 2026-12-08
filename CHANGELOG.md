@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
+
 ## [0.110.0] - 2026-12-07
 
 ### Added
