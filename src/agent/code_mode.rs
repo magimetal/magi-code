@@ -54,20 +54,12 @@ pub(super) fn protected_result(
     let limit = tools.map_or(1024 * 1024, |tools| {
         tools.code_mode_settings().limits.max_inner_result_bytes
     });
-    let size = crate::code_mode::engine::serialized_size(&structured, limit, cancellation)
-        .map_err(|error| {
-            if error
-                .downcast_ref::<crate::code_mode::engine::ResourceLimitExceeded>()
-                .is_some()
-            {
-                anyhow::Error::from(crate::code_mode::engine::ResourceLimitExceeded(
-                    "inner result bytes",
-                ))
-                .context(format!("Protected SDK result exceeded {limit} bytes"))
-            } else {
-                error
-            }
-        })?;
+    let size = crate::code_mode::engine::checked_result_size(
+        &structured,
+        limit,
+        usize::MAX,
+        cancellation,
+    )?;
     let _encoded = memory.reserve(size)?;
     let structured_assessment =
         match tools.filter(|_| assesses_structured_content(persistence, result)) {
@@ -155,74 +147,48 @@ pub(super) fn execute(
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("code_mode requires JavaScript code"))?;
         let internal_tools = tools.for_code_mode();
-        QuickJsEngine.execute(source, &tools.code_mode_settings().limits, cancellation, &mut |request| {
-            cancellation.check()?;
-            if request.operation == "budget" {
-                return nested.code_mode_budget();
-            }
-            if request.operation == "call_all" {
-                let result = batch::execute(
-                    &internal_tools, hooks, &mut nested, &mut nested_sink,
-                    instructions.as_deref_mut(), call, context, &catalog, request,
-                );
-                return guarded_host_result(result, &mut fatal);
-            }
-            if request.operation != "call" {
-                return Ok(catalog.discover(&request.operation, &request.name));
-            }
-            let canonical_name = catalog.canonical_name(&request.name);
-            nested.code_mode_sequence += 1;
-            let sequence = nested.code_mode_sequence;
-            let available = canonical_name.is_some();
-            let inner = ToolCall { id: format!("{}:inner:{sequence}", call.id), name: canonical_name.unwrap_or(request.name), arguments: request.arguments };
-            let run = (|| -> anyhow::Result<Value> {
-                nested.record_required(SessionEventKind::ToolCall, json!({"id":inner.id,"name":inner.name,"arguments":inner.arguments}))?;
-                nested.require_code_mode_history_headroom()?;
-                let mut inner_sink: Option<&mut dyn AgentOutputSink> = Some(&mut nested_sink);
-                let activity = tool_lifecycle::emit_tool_started(&mut inner_sink, 0, sequence as usize, &inner)?;
-                if !available {
-                    let result = ToolResult {
-                        tool_name: inner.name.clone(),
-                        success: false,
-                        content: "Capability unavailable in Code Mode".into(),
-                        metadata: json!({}),
-                        display: Default::default(),
-                    };
-                    nested.record_required(SessionEventKind::ToolResult, json!({"call_id":inner.id,"result":result}))?;
-                    if let Some(sink) = inner_sink.as_deref_mut() {
-                        sink.output_event(OutputEvent::ToolResult {
-                            call: Box::new(inner.clone()), result: Box::new(result.clone()),
-                            changed_paths: Vec::new(),
-                            summary: Box::new(crate::output::tool_display_summary(&inner, &result)),
-                        })?;
-                    }
-                    tool_lifecycle::emit_tool_finished(&mut inner_sink, activity.activity_id, &inner, &result)?;
-                    return Ok(json!({"success":false,"error":{"code":"unavailable_tool","message":result.content}}));
+        QuickJsEngine.execute(
+            source,
+            &tools.code_mode_settings().limits,
+            cancellation,
+            &mut |mut request| {
+                cancellation.check()?;
+                if request.operation == "budget" {
+                    return nested.code_mode_budget();
                 }
-                let mut inner_context = context.clone();
-                inner_context.parent_activity_id = Some(activity.activity_id.clone());
-                let result = tool_lifecycle::execute_tool_call(Some(&internal_tools), hooks, &mut nested, &mut inner_sink,
-                    instructions.as_deref_mut(), inner.clone(), inner_context);
-                let outcome = match result {
-                    Ok(outcome) => outcome,
-                    Err(error) => {
-                        if let Some(sink) = inner_sink.as_deref_mut() {
-                            sink.activity_event(ActivityEvent::Finished {
-                                id: activity.activity_id,
-                                status: if crate::cancellation::is_run_canceled(&error) {
-                                    crate::output::ActivityStatus::Canceled
-                                } else { crate::output::ActivityStatus::Failed },
-                                metadata: None,
-                            })?;
-                        }
-                        return Err(error);
+                if !matches!(request.operation.as_str(), "call" | "call_all") {
+                    return Ok(catalog.discover(&request.operation, &request.name));
+                }
+                // A single call is a one-entry batch: same persistence, recovery and limits.
+                let single = request.operation == "call";
+                if single {
+                    request.arguments =
+                        json!([{"name": request.name, "args": request.arguments.take()}]);
+                }
+                let result = batch::execute(
+                    &internal_tools,
+                    hooks,
+                    &mut nested,
+                    &mut nested_sink,
+                    instructions.as_deref_mut(),
+                    call,
+                    context,
+                    &catalog,
+                    request,
+                )
+                .map(|mut results| {
+                    if single {
+                        results
+                            .as_array_mut()
+                            .and_then(Vec::pop)
+                            .unwrap_or_default()
+                    } else {
+                        results
                     }
-                };
-                finish_inner_call(tools, &mut nested, &mut inner_sink, &inner,
-                    activity.activity_id, context, &request.memory, outcome)
-            })();
-            guarded_host_result(run, &mut fatal)
-        })
+                });
+                guarded_host_result(result, &mut fatal)
+            },
+        )
     })();
     let audit = nested.code_mode_audit.into_inner();
     let mut summary = audit.summary();

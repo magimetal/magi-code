@@ -43,6 +43,33 @@ pub(crate) fn serialized_size(
     Ok(counter.bytes)
 }
 
+/// Sizes one SDK result against the per-result and remaining total budgets,
+/// naming the budget that failed.
+pub(crate) fn checked_result_size(
+    value: &Value,
+    max_inner_result_bytes: usize,
+    remaining_total_bytes: usize,
+    cancellation: &AgentCancellation,
+) -> anyhow::Result<usize> {
+    let limit = max_inner_result_bytes.min(remaining_total_bytes);
+    serialized_size(value, limit, cancellation).map_err(|error| {
+        if error
+            .downcast_ref::<super::ResourceLimitExceeded>()
+            .is_none()
+        {
+            return error;
+        }
+        anyhow::Error::from(super::ResourceLimitExceeded(
+            if remaining_total_bytes < max_inner_result_bytes {
+                "total result bytes"
+            } else {
+                "inner result bytes"
+            },
+        ))
+        .context(format!("SDK result exceeded {limit} bytes"))
+    })
+}
+
 /// Conservative storage reservation for serde_json strings, vectors, map nodes,
 /// and parser scratch space. Punctuation inside strings is not a container node.
 pub(super) fn parse_reservation(

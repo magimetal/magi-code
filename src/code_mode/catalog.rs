@@ -88,9 +88,7 @@ pub(crate) struct Catalog(pub(crate) Vec<Value>);
 
 impl Catalog {
     pub(crate) fn discover(&self, operation: &str, query: &str) -> Value {
-        let canonical = ToolCapability::from_dispatch_name(query)
-            .map(ToolCapability::canonical_name)
-            .unwrap_or(query);
+        let canonical = ToolCapability::canonical_dispatch_name(query);
         match operation {
             "describe" => self
                 .0
@@ -116,9 +114,7 @@ impl Catalog {
     }
 
     pub(crate) fn canonical_name(&self, name: &str) -> Option<String> {
-        let canonical = ToolCapability::from_dispatch_name(name)
-            .map(ToolCapability::canonical_name)
-            .unwrap_or(name);
+        let canonical = ToolCapability::canonical_dispatch_name(name);
         self.0
             .iter()
             .any(|entry| entry["name"] == canonical)

@@ -18,10 +18,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - A malformed `read` selector after an existing path, such as `src/main.rs:L10-L20`, now returns a selector error with the valid forms instead of `No such file or directory` (#966).
 - The tools prompt names the `bash_job` actions (`output`, `status`, `stop`) instead of "read new output" (#966).
 - Saving a custom provider reloads the runtime provider selection on a worker thread. The TUI no longer runs the vendor CLI readiness check (`claude` or `agy models`) on the UI thread, and the CLI-subscription-only partial reload is removed, so every provider gets the same full reload (#965).
+- Code Mode `tools.callAll` now checks `intent` per entry, as `tools.call` does. A missing intent fails only that entry instead of ending the script, and client-registered tool entries keep their own schemas without `intent`.
+- Code Mode `tools.call` now runs as a one-entry batch. A host error during the call (for example, cancellation in a `before_tool` hook) now saves a `Code Mode guarded host execution stopped` result, so the saved session has no call without a result.
 
 ### Changed
 
 - The `code_mode` description now makes "save embedded scripts to a file, then run it" the main advice for embedded Python or shell scripts. (#969)
+- Remove duplicate Code Mode code: `tools.call` reuses the batch path, one helper checks SDK result sizes, and one helper maps tool aliases to canonical names.
 
 ## [0.110.0] - 2026-12-07
 

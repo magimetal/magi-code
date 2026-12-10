@@ -123,6 +123,14 @@ impl ToolCapability {
             .find(|tool| tool.canonical_name() == name || tool.aliases().contains(&name))
     }
 
+    /// Canonical built-in name for a dispatch alias; other names pass through unchanged.
+    pub(crate) fn canonical_dispatch_name(name: &str) -> &str {
+        match Self::from_dispatch_name(name) {
+            Some(tool) => tool.canonical_name(),
+            None => name,
+        }
+    }
+
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => {

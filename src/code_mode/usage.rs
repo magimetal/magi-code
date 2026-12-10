@@ -37,9 +37,7 @@ impl DirectToolUsage {
         if !settings.enabled || !settings.nudges_enabled || self.nudged || self.used_code_mode {
             return None;
         }
-        let name = ToolCapability::from_dispatch_name(&result.tool_name)
-            .map(ToolCapability::canonical_name)
-            .unwrap_or(&result.tool_name);
+        let name = ToolCapability::canonical_dispatch_name(&result.tool_name);
         self.bytes = self.bytes.saturating_add(result.output.len());
         let mut repeated = 0;
         if MECHANICAL_TOOLS.contains(&name) || name.starts_with("mcp__") {

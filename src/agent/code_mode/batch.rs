@@ -1,8 +1,6 @@
 use super::*;
 use crate::agent::tool_lifecycle::parallel;
-use crate::code_mode::engine::{
-    ResourceLimitExceeded, SdkRequest, serialized_size, value_reservation,
-};
+use crate::code_mode::engine::{SdkRequest, checked_result_size, value_reservation};
 
 struct PreparedCall {
     call: ToolCall,
@@ -218,20 +216,12 @@ fn collect_result(
         if first_error.is_some() {
             return Ok(());
         }
-        let limit = (*remaining_bytes).min(request.max_inner_result_bytes);
-        let size = serialized_size(&value, limit, &context.cancellation).map_err(|error| {
-            if error.downcast_ref::<ResourceLimitExceeded>().is_some() {
-                anyhow::Error::from(ResourceLimitExceeded(
-                    if *remaining_bytes < request.max_inner_result_bytes {
-                        "total result bytes"
-                    } else {
-                        "inner result bytes"
-                    },
-                ))
-            } else {
-                error
-            }
-        })?;
+        let size = checked_result_size(
+            &value,
+            request.max_inner_result_bytes,
+            *remaining_bytes,
+            &context.cancellation,
+        )?;
         let reservation = request
             .memory
             .reserve(value_reservation(&value, &context.cancellation)?)?;

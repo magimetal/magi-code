@@ -4,7 +4,7 @@ mod memory;
 
 use super::limits::{CodeModeLimits, budget_snapshot};
 use crate::cancellation::AgentCancellation;
-pub(crate) use conversion::{serialized_size, value_reservation};
+pub(crate) use conversion::{checked_result_size, value_reservation};
 use crossbeam_channel::{Receiver, Sender, bounded};
 pub(crate) use memory::MemoryBudget;
 pub(crate) use memory::Reservation as MemoryReservation;
@@ -218,9 +218,10 @@ fn run_javascript(
                                         "tools.callAll accepts at most {} calls; received {}",
                                         super::limits::MAX_CALL_ALL_ENTRIES, calls.len()
                                     );
+                                    // Intent is checked per call by dispatch, so a missing intent
+                                    // fails only that entry, as with tools.call.
                                     for call in calls {
                                         anyhow::ensure!(call["name"].as_str().is_some(), "tools.callAll entries require a string name");
-                                        crate::tools::contract::validate_intent(&call["args"])?;
                                     }
                                     calls.len()
                                 }
@@ -286,27 +287,15 @@ fn run_javascript(
                                 std::slice::from_ref(&value)
                             };
                             for entry in entries {
-                                let remaining_bytes = callback_limits.max_total_result_bytes.saturating_sub(total_bytes);
-                                let limit = if operation == "budget" {
-                                    4096
+                                if operation == "budget" {
+                                    conversion::checked_result_size(entry, 4096, usize::MAX, cancellation)?;
                                 } else {
-                                    callback_limits.max_inner_result_bytes.min(remaining_bytes)
-                                };
-                                let size = conversion::serialized_size(entry, limit, cancellation)
-                                    .map_err(|error| {
-                                        if error.downcast_ref::<ResourceLimitExceeded>().is_some() {
-                                            anyhow::Error::from(ResourceLimitExceeded(
-                                                if remaining_bytes < callback_limits.max_inner_result_bytes {
-                                                    "total result bytes"
-                                                } else {
-                                                    "inner result bytes"
-                                                },
-                                            )).context(format!("SDK result exceeded {limit} bytes"))
-                                        } else {
-                                            error
-                                        }
-                                    })?;
-                                if operation != "budget" {
+                                    let size = conversion::checked_result_size(
+                                        entry,
+                                        callback_limits.max_inner_result_bytes,
+                                        callback_limits.max_total_result_bytes.saturating_sub(total_bytes),
+                                        cancellation,
+                                    )?;
                                     total_bytes = total_bytes.saturating_add(size);
                                 }
                             }
