@@ -387,7 +387,7 @@ impl MissionControlApp {
         run_loop: &mut RunLoopState,
         skip_loop: bool,
     ) -> TimerTick {
-        if self.reap_preference_save(state) {
+        if self.reap_preference_save(state) | self.reap_custom_provider_runtime_refresh(state) {
             run_loop.redraw_intent.request_immediate();
         }
         if run_loop.diff_worker.poll(
@@ -561,6 +561,7 @@ impl MissionControlApp {
             || self.system_prompt.is_pending()
             || self.footer_git_branch_worker.is_some()
             || self.preference_save_worker.is_some()
+            || self.custom_provider_refresh_worker.is_some()
             || self.browser_open_worker.is_some()
             || self.side.is_pending()
             || state.images.borrow().is_pending()

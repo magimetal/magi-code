@@ -220,10 +220,29 @@ impl ReadContext<'_> {
             return Ok((requested, ReadSelector::default()));
         }
         let split = split_selector_suffix(requested)?;
-        if split.selector.is_empty() {
-            return Ok((requested, ReadSelector::default()));
+        let target = if split.selector.is_empty() {
+            requested
+        } else {
+            split.target
+        };
+        if self.resolve_existing_for_read(target).is_err()
+            && let Some(path_end) = self.existing_path_prefix_end(target)
+        {
+            let (path, suffix) = requested.split_at(path_end);
+            anyhow::bail!(
+                "invalid read selector '{suffix}' after existing path '{path}'. Valid selectors: :N, :N-M, :-M, :N+, :N+K, :raw; combine :raw with one line selector. Example: {path}:130-200"
+            );
         }
-        Ok((split.target, split.selector))
+        Ok((target, split.selector))
+    }
+
+    /// End of the longest colon-delimited prefix naming an existing path, used to report bad selectors.
+    fn existing_path_prefix_end(&self, target: &str) -> Option<usize> {
+        target
+            .match_indices(':')
+            .map(|(index, _)| index)
+            .rev()
+            .find(|&index| index > 0 && self.resolve_existing_for_read(&target[..index]).is_ok())
     }
 
     fn resolve_read_text(&self, target: &str) -> anyhow::Result<ReadText> {

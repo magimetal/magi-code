@@ -58,7 +58,7 @@ The SDK exposes:
 | `tools.readMany({paths, intent})` | Ordered per-file results for up to 256 known paths/selectors, grouped into reads of eight |
 | `tools.budget()` | Host-owned snapshot of remaining execution and history budgets |
 
-Built-in dispatch aliases also work with `describe`, `call` and `callAll`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. SDK calls are synchronous; promises and `await` are unsupported. `readMany` is the bounded read helper; there is no `tools.read` method.
+Built-in dispatch aliases also work with `describe`, `call` and `callAll`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. A built-in argument that fails to parse returns `invalid <tool> arguments: <reason>`, followed by the accepted fields (required first, enum values inline) and one valid call; aliases such as `output_mode` are not accepted. SDK calls are synchronous; promises and `await` are unsupported. `readMany` is the bounded read helper; there is no `tools.read` method.
 
 QuickJS has no host filesystem, process, environment, network, Node module, or timer APIs. Host access requires SDK calls. Each call retains hooks, bash approvals, cancellation, path policy, and session recording.
 
