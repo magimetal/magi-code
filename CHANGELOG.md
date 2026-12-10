@@ -9,6 +9,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
+- Code Mode errors now name common script mistakes. Parse errors in scripts with a backtick add a template-literal hint. Reading `content` from a failed result throws `tool '<name>' failed: <error>` instead of an `undefined` error. Reading `content.text` from `read`, `find` or `readMany` names `content.files`. (#969)
+
+### Changed
+
+- The `code_mode` description now makes "save embedded scripts to a file, then run it" the main advice for embedded Python or shell scripts. (#969)
 
 ## [0.110.0] - 2026-12-07
 

@@ -20,10 +20,10 @@ Use synchronous tools.callAll([{name, args}, ...]) for up to 32 independent call
 Use tools.readMany({paths, intent}) for up to 256 known paths/selectors. It splits reads into groups of eight through the same guarded callAll path and returns {success, content:{files, complete, request_complete, outcome}} in input order, with explicit failed/omitted entries. Check every file; complete measures whole-source coverage, request_complete measures selection delivery. Existing call, output, memory and history limits still apply.
 
 
-Write a JavaScript function body and use return for results; console is unavailable. The code argument is JSON-decoded before JavaScript parses it: JSON \n becomes a source newline, while JSON \\n becomes a JavaScript \n escape. Literal newlines are invalid inside single- or double-quoted JavaScript strings. Use template literals for multiline text and String.raw when embedded scripts need literal backslashes. A backtick or ${ inside any template literal, including String.raw, ends the literal or starts interpolation; escape them as \` and \${, or write embedded scripts containing them to a file first. Example JavaScript (before JSON encoding):
-return tools.call('bash', {command: String.raw`python3 - <<'PY'
-print('hello\nworld')
-PY`, intent: 'Print two lines', timeout: 30});
+Write a JavaScript function body and use return for results; console is unavailable. The code argument is JSON-decoded before JavaScript parses it: JSON \n becomes a source newline, while JSON \\n becomes a JavaScript \n escape. Literal newlines are invalid inside single- or double-quoted JavaScript strings.
+Embedded Python, shell, or other scripts: first save the script to a file with a direct write call (bash when write is not direct), then run that file from Code Mode. Direct tool arguments are not JavaScript, so backticks and ${ need no escaping there. Example JavaScript (before JSON encoding):
+return tools.call('bash', {command: 'python3 /tmp/check.py', intent: 'Run saved check script', timeout: 30});
+Inside code, a backtick or ${ in any template literal, including String.raw, ends the literal or starts interpolation. Use template literals for multiline text and String.raw for literal backslashes only when the text has neither.
 
 Keep intermediate data here; return only what further model reasoning needs. Prefer direct tools when results require semantic judgment before choosing the next step.
 
