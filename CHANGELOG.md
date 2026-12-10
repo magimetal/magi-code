@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
+- Bash and hook cwd-scope preflight rejections now quote the matched text (up to 120 characters), for example `parent-directory path component in '../sibling-lib'`. Unsafe `cd` and absolute-path rejections also name their text. What preflight rejects does not change; `docs/features/tools-and-safety.md` records why `..` paths that resolve inside the working directory stay rejected (#968).
 - Built-in tool argument errors now name the tool, list accepted fields (required first, enum values inline) and show one valid call, so a guessed argument such as `grep` `output_mode` or `bash_job` `action: 'read'` can be fixed without `tools.describe`. Common aliases stay rejected (#966).
 - A malformed `read` selector after an existing path, such as `src/main.rs:L10-L20`, now returns a selector error with the valid forms instead of `No such file or directory` (#966).
 - The tools prompt names the `bash_job` actions (`output`, `status`, `stop`) instead of "read new output" (#966).
