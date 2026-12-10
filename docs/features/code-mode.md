@@ -115,7 +115,7 @@ For editing workflows, checkpoint at a safe boundary and re-read affected files 
 
 ## Results and completeness
 
-Successful calls return `{success: true, content: ...}`. Recoverable errors return `{success: false, error: {code, message}}`, sometimes with partial `content`. Check success before using fields.
+Successful calls return `{success: true, content: ...}`. Recoverable errors return `{success: false, error: {code, message}}`, sometimes with partial `content`. Check success before using fields. Reading `content` from a failed result that has no `content` throws `tool '<name>' failed: <error message>; check result.success before reading content`. Reading `content.text` from a `read` or `find` result, or from `readMany`, throws `tool '<name>' returns content.files, not content.text`. These guards are non-enumerable: they do not change returned JSON, and assigning the property replaces the guard. `tools.describe` reports each built-in tool's result shape in `output_schema`.
 
 - `read`: `content.files` retains one entry per requested path, including failed/omitted entries. Each has `path`, `text`, `success`, `complete`, and `request_complete`; unavailable entries include `error`, and skipped entries include `omitted`. Text retains read anchors when applicable. `complete` means whole-source coverage; `request_complete` means delivery of the requested selection. A selected range can therefore have `complete: false` and `request_complete: true`.
   Aggregate `content.outcome` is `complete`, `partial`, or `failed` for request delivery. Check per-file success and the completeness needed by the task; outer success can coexist with a failed file. Never search source text for truncation markers. A large raw excerpt can fit the read-output cap yet exceed the separate encoded SDK-result cap; narrow the range in that case.
@@ -155,7 +155,7 @@ QuickJS checks computation, regular-expression matching, and JavaScript serializ
 
 Code Mode is not a transaction. Completed edits, shell commands, and external actions remain applied after a later error, cancellation, limit, or failed return conversion. JavaScript `try/catch` cannot clear exhausted limits, cancellation, fatal hooks, or required session-write failures.
 
-Syntax and runtime errors include a redacted message, limited to 2,048 characters. Error getters are not evaluated. Non-string throws and unavailable messages receive a generic diagnostic.
+Syntax and runtime errors include a redacted message, limited to 2,048 characters. Error getters are not evaluated. Non-string throws and unavailable messages receive a generic diagnostic. When the script fails to parse and contains a backtick, the error adds a hint: a backtick or `${` inside a template literal, including `String.raw`, ends the literal or starts interpolation. Save embedded Python or shell scripts to a file with a direct `write` call, then run that file from Code Mode.
 
 Terminated results include `error` and `recovery`. Call-limit errors report consumed calls and configured maximum; history-limit errors distinguish batch and session limits and report requested and remaining bytes. Recovery explains whether to split work, return less data, or compact. Inspect `execution` evidence and re-read affected files before continuing. Never replay the whole script automatically.
 

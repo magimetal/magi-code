@@ -8,7 +8,10 @@ pub(crate) use conversion::{serialized_size, value_reservation};
 use crossbeam_channel::{Receiver, Sender, bounded};
 pub(crate) use memory::MemoryBudget;
 pub(crate) use memory::Reservation as MemoryReservation;
-use rquickjs::{Context, Ctx, Exception, Function, Runtime, Value as JsValue, function::MutFn};
+use rquickjs::{
+    Context, Ctx, Exception, Function, Runtime, Value as JsValue, context::EvalOptions,
+    function::MutFn,
+};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
@@ -46,6 +49,9 @@ impl ResourceLimitExceeded {
         }
     }
 }
+
+/// Template literals end at the first backtick, a common cause of embedded-script parse errors.
+const TEMPLATE_LITERAL_PARSE_HINT: &str = ". Hint: a backtick or ${ inside a template literal, including String.raw, ends the literal or starts interpolation. Save embedded scripts to a file with a direct write call, then run that file from Code Mode";
 
 pub(crate) struct SdkRequest {
     pub(crate) operation: String,
@@ -157,6 +163,7 @@ fn run_javascript(
         // Capture before scripts can replace it. Reading data descriptors avoids
         // running exception getters (and further tool calls) while reporting errors.
         let own_property: Function = ctx.eval("Object.getOwnPropertyDescriptor")?;
+        let script_parse_failed = Cell::new(false);
         let result = (|| -> rquickjs::Result<Value> {
             let mut count = 0usize;
             let mut total_bytes = 0usize;
@@ -325,15 +332,24 @@ fn run_javascript(
                 ),
             )?;
             ctx.globals().set("__bridge", bridge)?;
-            // Capture native helpers before user code can replace globals.
-            ctx.eval::<(), _>(format!(
-                "({})({}, {})",
-                include_str!("engine/sdk.js"),
-                crate::tools::FILE_READ_MAX_FILES,
-                super::limits::MAX_CALL_ALL_ENTRIES,
-            ))?;
-            let value: JsValue =
-                ctx.eval(format!("(function() {{ 'use strict';\n{source}\n}})()"))?;
+            // Capture native helpers before user code can replace globals. A separate
+            // filename keeps SDK frames out of user error locations.
+            let mut sdk_options = EvalOptions::default();
+            sdk_options.filename = Some("code_mode_sdk".into());
+            ctx.eval_with_options::<(), _>(
+                format!(
+                    "({})({}, {})",
+                    include_str!("engine/sdk.js"),
+                    crate::tools::FILE_READ_MAX_FILES,
+                    super::limits::MAX_CALL_ALL_ENTRIES,
+                ),
+                sdk_options,
+            )?;
+            // Compile before calling so parse failures differ from runtime errors.
+            let script: Function = ctx
+                .eval(format!("(function() {{ 'use strict';\n{source}\n}})"))
+                .inspect_err(|error| script_parse_failed.set(error.is_exception()))?;
+            let value: JsValue = script.call(())?;
             if value.is_promise() {
                 return Err(Exception::throw_message(
                     &ctx,
@@ -383,8 +399,13 @@ fn run_javascript(
                 .then(|| javascript_exception_message(&ctx, &own_property, &memory))
                 .flatten()
                 .unwrap_or_else(|| error.to_string());
+            let hint = if script_parse_failed.get() && source.contains('\x60') {
+                TEMPLATE_LITERAL_PARSE_HINT
+            } else {
+                ""
+            };
             anyhow::anyhow!(
-                "Code Mode JavaScript failed: {detail}; completed effects remain applied"
+                "Code Mode JavaScript failed: {detail}{hint}; completed effects remain applied"
             )
         })
     });
