@@ -4,6 +4,7 @@ use super::{
     exa::WebArgs,
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -131,50 +132,54 @@ impl ToolRuntime {
             .remove(super::contract::arg_key::INTENT);
         let result = match tool {
             ToolCapability::Read => self.read_context().read(
-                serde_json::from_value::<ReadArgs>(arguments)?.validate()?,
+                parse_tool_arguments::<ReadArgs>(tool, arguments)?.validate()?,
                 &context.cancellation,
             ),
             ToolCapability::ViewImage => self.view_image_context().view_image(
-                serde_json::from_value::<ViewImageArgs>(arguments)?.validate()?,
+                parse_tool_arguments::<ViewImageArgs>(tool, arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::Bash => self
-                .bash_context()
-                .bash(serde_json::from_value(arguments)?, &context.cancellation),
-            ToolCapability::BashJob => {
-                self.bash_job(serde_json::from_value(arguments)?, &context.cancellation)
-            }
+            ToolCapability::Bash => self.bash_context().bash(
+                parse_tool_arguments(tool, arguments)?,
+                &context.cancellation,
+            ),
+            ToolCapability::BashJob => self.bash_job(
+                parse_tool_arguments(tool, arguments)?,
+                &context.cancellation,
+            ),
             ToolCapability::HashEdit => {
                 let outcome = self.hash_edit_context().hash_edit_outcome(
-                    serde_json::from_value::<HashEditArgs>(arguments)?.validate()?,
+                    parse_tool_arguments::<HashEditArgs>(tool, arguments)?.validate()?,
                     &context.cancellation,
                 );
                 return Ok(self.filesystem_dispatch_outcome(outcome, TouchedPathKind::HashEdit));
             }
             ToolCapability::Write => {
                 let outcome = self.write_context().write_file_outcome(
-                    serde_json::from_value(arguments)?,
+                    parse_tool_arguments(tool, arguments)?,
                     &context.cancellation,
                 )?;
                 return Ok(self.filesystem_dispatch_outcome(outcome, TouchedPathKind::Write));
             }
             ToolCapability::Grep => self.grep_context().grep(
-                serde_json::from_value::<GrepArgs>(arguments)?.validate()?,
+                parse_tool_arguments::<GrepArgs>(tool, arguments)?.validate()?,
                 &context.cancellation,
             ),
             ToolCapability::Find => self.find_context().find(
-                serde_json::from_value::<FindArgs>(arguments)?.validate()?,
+                parse_tool_arguments::<FindArgs>(tool, arguments)?.validate()?,
                 &context.cancellation,
             ),
             ToolCapability::ListFiles => self
                 .list_files_context()
-                .list_files(serde_json::from_value::<ListFilesArgs>(arguments)?.validate()?),
-            ToolCapability::Subagents => self.subagents_context().run(arguments, context),
+                .list_files(parse_tool_arguments::<ListFilesArgs>(tool, arguments)?.validate()?),
+            ToolCapability::Subagents => self
+                .subagents_context()
+                .run(parse_tool_arguments(tool, arguments)?, context),
             ToolCapability::Web => self
                 .exa_context()
-                .web_for_context(serde_json::from_value::<WebArgs>(arguments)?, &context),
+                .web_for_context(parse_tool_arguments::<WebArgs>(tool, arguments)?, &context),
             ToolCapability::AstGrep => self.ast_grep_context().ast_grep(
-                serde_json::from_value::<AstGrepArgs>(arguments)?.validate()?,
+                parse_tool_arguments::<AstGrepArgs>(tool, arguments)?.validate()?,
                 &context.cancellation,
             ),
             ToolCapability::MagiControl => self.magi_control_context().run(arguments, context),
@@ -187,6 +192,20 @@ impl ToolRuntime {
             changed_paths: Vec::new(),
         })
     }
+}
+
+/// Argument errors name accepted fields and one valid call, so a guessed call is fixable without a schema lookup.
+fn parse_tool_arguments<T: DeserializeOwned>(
+    tool: ToolCapability,
+    arguments: Value,
+) -> anyhow::Result<T> {
+    serde_json::from_value(arguments).map_err(|error| {
+        anyhow::anyhow!(
+            "invalid {} arguments: {error}. {}",
+            tool.canonical_name(),
+            tool.argument_hint()
+        )
+    })
 }
 
 impl ToolRuntime {
