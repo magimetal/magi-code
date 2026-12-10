@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
+- Code Mode results now state why a host call failed, for example `prompt canceled` or the redacted error text, instead of only `Code Mode guarded host execution failed`. The fixed `effects` notice is left out of the `execution` block when every call succeeded and no paths changed, so clean read-only scripts return a smaller status block (#970).
 - Count normal pipeline exits from foreground `bash` as successful calls with a note: exit 1 with no output (no match, such as `grep`) and exit 141 with stdout (early pipe close, such as `cmd | head`). The real exit code stays in metadata. Code Mode no longer counts these as recoverable failures (#967).
 - Give Code Mode scripts separate `stdout`, `stderr`, `exit_code`, `timed_out`, `stdout_truncated` and `stderr_truncated` fields on foreground `bash` results, so scripts need not parse the combined `content.text` (#967).
 - Code Mode errors now name common script mistakes. Parse errors in scripts with a backtick add a template-literal hint. Reading `content` from a failed result throws `tool '<name>' failed: <error>` instead of an `undefined` error. Reading `content.text` from `read`, `find` or `readMany` names `content.files`. (#969)

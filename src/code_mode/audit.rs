@@ -106,7 +106,7 @@ impl CodeModeAudit {
         actions.sort_by_key(|(sequence, (_, success))| (success == &Some(true), **sequence));
         actions.truncate(100);
         actions.sort_by_key(|(sequence, _)| **sequence);
-        json!({
+        let mut summary = json!({
             "inner_calls": self.actions.len(),
             "successful": self.actions.values().filter(|(_, success)| *success == Some(true)).count(),
             "recoverable_failures": self.actions.values().filter(|(_, success)| *success == Some(false)).count(),
@@ -121,8 +121,17 @@ impl CodeModeAudit {
             "warnings": self.warnings,
             "warning_count": self.warning_count,
             "warnings_omitted": self.warning_count.saturating_sub(self.warnings.len()),
-            "effects": "Completed actions remain applied. Missing results have unknown outcomes. No rollback or automatic retry. Shell and external effects may be untracked."
-        })
+        });
+        let clean = self
+            .actions
+            .values()
+            .all(|(_, success)| *success == Some(true))
+            && self.changed_paths.is_empty()
+            && !self.changed_paths_incomplete;
+        if !clean {
+            summary["effects"] = "Completed actions remain applied. Missing results have unknown outcomes. No rollback or automatic retry. Shell and external effects may be untracked.".into();
+        }
+        summary
     }
 }
 
