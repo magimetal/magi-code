@@ -9,6 +9,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
+- Count normal pipeline exits from foreground `bash` as successful calls with a note: exit 1 with no output (no match, such as `grep`) and exit 141 with stdout (early pipe close, such as `cmd | head`). The real exit code stays in metadata. Code Mode no longer counts these as recoverable failures (#967).
+- Give Code Mode scripts separate `stdout`, `stderr`, `exit_code`, `timed_out`, `stdout_truncated` and `stderr_truncated` fields on foreground `bash` results, so scripts need not parse the combined `content.text` (#967).
 - Code Mode errors now name common script mistakes. Parse errors in scripts with a backtick add a template-literal hint. Reading `content` from a failed result throws `tool '<name>' failed: <error>` instead of an `undefined` error. Reading `content.text` from `read`, `find` or `readMany` names `content.files`. (#969)
 - Bash and hook cwd-scope preflight rejections now quote the matched text (up to 120 characters), for example `parent-directory path component in '../sibling-lib'`. Unsafe `cd` and absolute-path rejections also name their text. What preflight rejects does not change; `docs/features/tools-and-safety.md` records why `..` paths that resolve inside the working directory stay rejected (#968).
 - Built-in tool argument errors now name the tool, list accepted fields (required first, enum values inline) and show one valid call, so a guessed argument such as `grep` `output_mode` or `bash_job` `action: 'read'` can be fixed without `tools.describe`. Common aliases stay rejected (#966).

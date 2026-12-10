@@ -74,6 +74,11 @@ impl ToolCapability {
                 "files":{"type":"array","items":{"type":"string"}},"complete":{"type":"boolean"},
                 "scan_complete":{"type":"boolean"},"next_offset":{"type":["integer","null"]},"has_more":{"type":["boolean","null"]}
             },"required":["files","complete","scan_complete","next_offset"]}),
+            Self::Bash => json!({"type":"object","properties":{
+                "text":{"type":"string"},"stdout":{"type":"string"},"stderr":{"type":"string"},
+                "exit_code":{"type":["integer","null"]},"timed_out":{"type":"boolean"},
+                "stdout_truncated":{"type":"boolean"},"stderr_truncated":{"type":"boolean"}
+            },"required":["text"]}),
             _ => {
                 json!({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]})
             }

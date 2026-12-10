@@ -39,6 +39,8 @@ All calls in a concurrent run are recorded and shown as started before dispatch.
 
 On Unix, agent shell calls start Bash with `pipefail`: a failed pipeline stage makes the pipeline fail even when its final filter succeeds. This does not enable `errexit` and does not change hook shell defaults. Commands can disable `pipefail` or mask status explicitly, so this is not a sandbox or proof that a build passed. Output truncation and timeouts remain separate from process exit status.
 
+Two normal pipeline exits count as successful calls with a note in the result text. Exit 1 with empty stdout and stderr is a no-match result (for example `grep` with no matches). Exit 141 with stdout is an early pipe close (for example `cmd | head`); the output is kept. Metadata keeps the real `exit_code`. Exit 1 with any output, or exit 141 with empty stdout, still fails.
+
 ### Background jobs
 
 Use `bash` with `background: true` for dev servers, watchers, and long builds. Do not add `&`, `nohup`, or `setsid`: the shell must stay in its managed process group. `timeout` is invalid with `background: true`; jobs have no lifetime timeout while their owner lives. The call observes up to 200 ms of startup, then returns JSON with `job_id`, `pid` (and Unix `pgid`), `status`, `exit_code`, uptime, stdout/stderr, and truncation metadata. Normal foreground commands keep their timeout and cleanup behavior.
