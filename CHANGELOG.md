@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
+- Code Mode results now state why a host call failed, for example `prompt canceled` or the redacted error text, instead of only `Code Mode guarded host execution failed`. The fixed `effects` notice is left out of the `execution` block when every call succeeded and no paths changed, so clean read-only scripts return a smaller status block (#970).
 
 ## [0.110.0] - 2026-12-07
 

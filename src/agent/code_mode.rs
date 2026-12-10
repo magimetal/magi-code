@@ -165,14 +165,7 @@ pub(super) fn execute(
                     &internal_tools, hooks, &mut nested, &mut nested_sink,
                     instructions.as_deref_mut(), call, context, &catalog, request,
                 );
-                return match result {
-                    Ok(value) => Ok(value),
-                    Err(error) if error.downcast_ref::<crate::code_mode::engine::ResourceLimitExceeded>().is_some() => Err(error),
-                    Err(error) => {
-                        fatal = Some(error);
-                        anyhow::bail!("Code Mode guarded host execution failed")
-                    }
-                };
+                return guarded_host_result(result, &mut fatal);
             }
             if request.operation != "call" {
                 return Ok(catalog.discover(&request.operation, &request.name));
@@ -228,14 +221,7 @@ pub(super) fn execute(
                 finish_inner_call(tools, &mut nested, &mut inner_sink, &inner,
                     activity.activity_id, context, &request.memory, outcome)
             })();
-            match run {
-                Ok(value) => Ok(value),
-                Err(error) if error.downcast_ref::<crate::code_mode::engine::ResourceLimitExceeded>().is_some() => Err(error),
-                Err(error) => {
-                    fatal = Some(error);
-                    anyhow::bail!("Code Mode guarded host execution failed")
-                }
-            }
+            guarded_host_result(run, &mut fatal)
         })
     })();
     let audit = nested.code_mode_audit.into_inner();
@@ -270,6 +256,24 @@ pub(super) fn execute(
     }
 }
 
+/// Keeps the real host error as `fatal` and gives the script a result that states its cause.
+fn guarded_host_result(
+    result: anyhow::Result<Value>,
+    fatal: &mut Option<anyhow::Error>,
+) -> anyhow::Result<Value> {
+    match result {
+        Err(error)
+            if error
+                .downcast_ref::<crate::code_mode::engine::ResourceLimitExceeded>()
+                .is_none() =>
+        {
+            let cause = format!("{error:#}");
+            *fatal = Some(error);
+            anyhow::bail!("Code Mode guarded host execution failed: {cause}")
+        }
+        result => result,
+    }
+}
 #[expect(clippy::too_many_arguments)]
 fn finish_inner_call(
     tools: &ToolRuntime,
