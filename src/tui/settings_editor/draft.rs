@@ -164,6 +164,24 @@ impl SettingsEditor {
         }
     }
 
+    pub fn set_launch_tool_enables(
+        &mut self,
+        launch_tool_enables: crate::tools::LaunchToolEnables,
+    ) {
+        self.launch_tool_enables = launch_tool_enables;
+    }
+
+    /// Tool that --enable-tool turns on for this launch. The app computes the set from effective
+    /// settings and capability ceilings; checkboxes stay tied to the draft.
+    pub(super) fn availability_launch_enabled(&self, kind: Availability, name: &str) -> bool {
+        let enabled = match kind {
+            Availability::Tools => &self.launch_tool_enables.direct,
+            Availability::CodeMode => &self.launch_tool_enables.code_mode,
+            Availability::Skills | Availability::Subagents => return false,
+        };
+        crate::tools::names::canonical_disabled_key(name).is_ok_and(|key| enabled.contains(&key))
+    }
+
     pub(super) fn field_dirty(&self, field: &SettingsField) -> bool {
         field.kind != FieldType::Action
             && (field.value != field.original

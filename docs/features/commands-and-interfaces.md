@@ -16,6 +16,7 @@ magi-code --model gpt-5.5         # override model
 magi-code --version               # print the installed magi-code version and exit
 magi-code --update                # update this Cargo installation without starting a session
 magi-code --theme <THEME>         # appearance theme for this run
+magi-code --enable-tool <TOOL>    # enable a disabled tool for this launch; codemode.<TOOL> for Code Mode
 magi-code --prompt "Prompt"       # Mission Control with an initial prompt
 magi-code serve --stdio           # local-agent sessions and streamed turns over pipes
 ```

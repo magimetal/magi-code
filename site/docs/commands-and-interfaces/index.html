@@ -23,6 +23,7 @@ magi-code --model gpt-5.5         # override model
 magi-code --version               # print the installed magi-code version and exit
 magi-code --update                # update this Cargo installation without starting a session
 magi-code --theme &lt;THEME&gt;         # appearance theme for this run
+magi-code --enable-tool &lt;TOOL&gt;    # enable a disabled tool for this launch; codemode.&lt;TOOL&gt; for Code Mode
 magi-code --prompt &quot;Prompt&quot;       # Mission Control with an initial prompt
 magi-code serve --stdio           # local-agent sessions and streamed turns over pipes</code></pre>
 <p>Mission Control requires TTY stdin/stdout. <code>--prompt</code> supplies an initial prompt and rejects whitespace-only text. magi-code has no non-interactive conversation mode or positional prompt.</p>

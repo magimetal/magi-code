@@ -83,6 +83,7 @@ fn load_startup_critical_data(
     settings: crate::config::Settings,
     discovered_skills: SkillDiscovery,
     paths: crate::config::McPaths,
+    launch_tool_enables: &crate::tools::LaunchToolEnables,
     cancellation: &crate::cancellation::AgentCancellation,
 ) -> anyhow::Result<TuiStartupCritical> {
     let policy = crate::runtime_context::StartupPolicy::load(
@@ -91,10 +92,12 @@ fn load_startup_critical_data(
         &paths,
         cancellation,
     )?;
+    let mut disabled_tools = policy.disabled_tools;
+    launch_tool_enables.apply_direct(&mut disabled_tools);
 
     Ok(TuiStartupCritical {
         update_restart_history: None,
-        disabled_tools: policy.disabled_tools,
+        disabled_tools,
         disabled_subagent_profiles: policy.disabled_subagent_profiles,
         skills: policy.skills,
         subagent_profile_discovery: policy.subagent_profile_discovery,
@@ -179,6 +182,7 @@ impl MissionControlApp {
         let critical_settings = self.settings.clone();
         let critical_skills = self.discovered_skills.clone();
         let critical_paths = self.config.paths.clone();
+        let critical_launch_tool_enables = self.launch_tool_enables.clone();
         let critical_cancel = Arc::clone(&self.startup_cancel);
         let critical_event_sent = Arc::clone(&self.startup_critical_event_sent);
         let restart_session = self.state.current_session.clone();
@@ -190,6 +194,7 @@ impl MissionControlApp {
                     critical_settings,
                     critical_skills,
                     critical_paths,
+                    &critical_launch_tool_enables,
                     &cancellation,
                 )?;
                 loaded.update_restart_history = restart_session

@@ -226,6 +226,14 @@ pub struct CliArgs {
     #[arg(long, value_name = "SESSION_ID", help = "Resume a specific session")]
     pub resume: Option<String>,
 
+    #[arg(
+        long = "enable-tool",
+        value_name = "TOOL",
+        action = clap::ArgAction::Append,
+        help = "Enable a normally disabled tool for this launch only; use codemode.<tool> for Code Mode. Repeatable. Not saved to settings"
+    )]
+    pub enable_tool: Vec<String>,
+
     #[command(subcommand)]
     pub command: Option<CliCommand>,
 }
@@ -312,6 +320,8 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         validate_subcommand_launch(command)?;
         return runtime(run_subcommand(command));
     }
+    let launch_tool_enables =
+        crate::tools::LaunchToolEnables::parse(&args.enable_tool).map_err(AppError::usage)?;
 
     validate_tui_launch()?;
     let cwd = env::current_dir().map_err(AppError::runtime)?;
@@ -361,6 +371,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         eprintln!("warning: {diagnostic}");
     }
     let appearance = appearance_resolution.appearance;
+    warn_ineffective_code_mode_tool_enables(&settings, &launch_tool_enables);
     let commands = CommandRegistry::mvp();
 
     let manager = SessionManager::new(paths.sessions.clone());
@@ -411,6 +422,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
             settings,
             appearance,
             theme_cli_override: args.theme.is_some(),
+            launch_tool_enables,
             instructions,
             initial_prompt: args.initial_prompt,
             discovered_skills,
@@ -428,6 +440,21 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         runtime(crate::updates::restart(restart))?;
     }
     Ok(())
+}
+
+fn warn_ineffective_code_mode_tool_enables(
+    settings: &crate::config::Settings,
+    launch_tool_enables: &crate::tools::LaunchToolEnables,
+) {
+    // Settings validation rejects code_mode in tools.disabled; the enabled flag is the only switch.
+    if settings.tools.code_mode.enabled {
+        return;
+    }
+    for name in &launch_tool_enables.code_mode {
+        eprintln!(
+            "warning: --enable-tool codemode.{name} has no effect because Code Mode is disabled"
+        );
+    }
 }
 
 fn run_subcommand(command: &CliCommand) -> Result<()> {

@@ -66,6 +66,9 @@ impl MissionControlApp {
         if self.theme_cli_override {
             command.arg("--theme").arg(&self.appearance.theme.id);
         }
+        for value in self.launch_tool_enables.restart_values() {
+            command.arg("--enable-tool").arg(value);
+        }
         // Credentials are never placed in argv or a restart file. OAuth remains
         // provider-keyed in its normal store; API keys use the provider's own env.
         if let Some(ProviderCredential::ApiKey { key }) = &self.config.auth {

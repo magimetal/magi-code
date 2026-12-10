@@ -105,7 +105,7 @@ Startup generates the schema used for editor help. Its sections include `agent`,
 
 Highest priority first:
 
-1. CLI flags such as `--provider`, `--model`, `--api-key`, and `--theme`.
+1. CLI flags such as `--provider`, `--model`, `--api-key`, `--theme`, and `--enable-tool`.
 2. Environment variables such as `MC_PROVIDER`, `MC_MODEL`, and applicable API-key variables.
 3. Cwd project settings.
 4. Global settings and provider-keyed credentials.
@@ -153,6 +153,24 @@ Project settings:
 The result uses `openai-codex/repo-model`, keeps global Fast and Bash absolute paths enabled, disables shell expansion, and clears the disabled-subagent list for this cwd.
 
 Startup does not create project settings. In Mission Control, `/settings` and `/skills` use `Ctrl-G` to select Global or Project scope; `/subagents` uses `Tab`. The first saved project change creates the project file. Most other settings and CLI writes remain global. Invalid project JSON stops startup and reports the local file path.
+
+## Enable a disabled tool for one launch
+
+`--enable-tool <TOOL>` turns on a tool that settings disable, for the current Mission Control launch only. The flag is repeatable:
+
+```sh
+magi-code --enable-tool subagents                              # direct calls only
+magi-code --enable-tool codemode.subagents                     # Code Mode only
+magi-code --enable-tool subagents --enable-tool codemode.subagents  # both surfaces
+```
+
+- `<TOOL>` removes the name from the effective `capabilities.tools.disabled` list. `codemode.<TOOL>` removes it from the effective `capabilities.tools.code_mode.disabled` list. Give both flags to enable both surfaces.
+- Accepted names: built-in tools and their aliases (`shell`, `ffgrep`, `fffind`), `jev`, and qualified `mcp__<server>__<tool>` names. Empty names, a bare `codemode.`, client-tool names, and unknown names are usage errors (exit 2) before any session is created. Duplicates have no extra effect.
+- The flag only removes names from those two lists. It never disables a tool. A name that is not disabled is a no-op.
+- The override is never saved. Launching with it does not write it to global or project `settings.json`, and a `/settings` Save writes only your edits, which save normally. The settings Tools pages mark a tool `(enabled for this launch by --enable-tool)` only when the flag changes its effective availability, after project settings, aliases and `MC_DISABLE_*` ceilings; checkboxes keep the saved value.
+- Protections still apply: MCP approvals, inspection mode, subagent profile `disabled_tools`, primary-agent restrictions, delegation ceilings, and `MC_DISABLE_*` capability ceilings.
+- `codemode.<TOOL>` has no effect when Code Mode is off. Startup prints a warning and does not turn on Code Mode.
+- The override lasts for the process, including `/new` and session switches. `/restart` and `/update` pass it to the new process. A later `--resume` or `--continue` without the flag does not keep it. `serve --stdio` does not accept the flag.
 
 ## Model and provider options
 
