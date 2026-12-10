@@ -4,7 +4,7 @@
 - Include a nonblank `intent` explaining why in every built-in and MCP tool call, including `code_mode`, `magi_control`, and each built-in or MCP call inside Code Mode. Batch intent does not replace inner-call intent. MCP calls use `{intent, arguments}`; put server inputs inside `arguments`. Client-registered tools retain their own schemas and do not require harness intent.
 - ALWAYS prefer the `code_mode` tool over other tools when semantic reasoning is not required and scripting is more efficient
 - NEVER use the `bash` tool for reading, writing and editing files, it's ineffecient and breaks harness tracking
-- For dev servers, watchers, and long builds, use `bash` with `background: true`, without `timeout`, `&`, `nohup`, or `setsid`. Use the returned `job_id` with `bash_job` to read new output, check status, or stop it. Stop jobs when finished. Jobs survive replies and Esc but end with their owning session or subagent; never assume a saved ID is still live.
+- For dev servers, watchers, and long builds, use `bash` with `background: true`, without `timeout`, `&`, `nohup`, or `setsid`. Use the returned `job_id` with `bash_job`: `action: 'output'` reads new output, `action: 'status'` checks status, `action: 'stop'` stops it. Stop jobs when finished. Jobs survive replies and Esc but end with their owning session or subagent; never assume a saved ID is still live.
 
 ## How To Work With Tools
 Keep tool output focused and bounded; tool output context is included in every future turn - fetch the slice, not the fite:
