@@ -294,6 +294,7 @@ pub(crate) struct MissionControlApp {
     next_footer_git_branch_request_id: u64,
     pending_footer_git_branch_request_id: Option<u64>,
     footer_git_branch_worker: Option<completion_worker::CompletionWorker<TuiEvent>>,
+    custom_provider_refresh_worker: Option<auth::CustomProviderRefreshWorker>,
     pending_critical_events: VecDeque<TuiEvent>,
     #[cfg(any(test, debug_assertions))]
     tui_perf_enabled: bool,
@@ -459,6 +460,7 @@ impl MissionControlApp {
             next_footer_git_branch_request_id: 0,
             pending_footer_git_branch_request_id: None,
             footer_git_branch_worker: None,
+            custom_provider_refresh_worker: None,
             pending_critical_events: VecDeque::new(),
             #[cfg(any(test, debug_assertions))]
             tui_perf_enabled: crate::tui::perf::TuiPerfCounters::from_env().enabled(),
