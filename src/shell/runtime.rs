@@ -156,35 +156,50 @@ pub(crate) fn preflight_bash_cwd_scope(
     }
 
     for token in shell_like_tokens(command) {
-        if !allow_absolute_paths {
-            if token == "cd" {
-                anyhow::bail!(
-                    "bash command rejected by cwd-scope preflight: unsafe cd target (tools.bash.absolute_paths is false)"
-                );
-            }
-            if let Some(target) = token.strip_prefix("cd ")
-                && target != "."
-            {
-                anyhow::bail!(
-                    "bash command rejected by cwd-scope preflight: unsafe cd target (tools.bash.absolute_paths is false)"
-                );
-            }
+        if !allow_absolute_paths
+            && (token == "cd"
+                || token
+                    .strip_prefix("cd ")
+                    .is_some_and(|target| target != "."))
+        {
+            anyhow::bail!(
+                "bash command rejected by cwd-scope preflight: unsafe cd target in '{}' (tools.bash.absolute_paths is false)",
+                preflight_rejected_text(token)
+            );
         }
 
         for word in token.split_whitespace() {
             if has_parent_directory_component(word) {
                 anyhow::bail!(
-                    "bash command rejected by cwd-scope preflight: parent-directory path component"
+                    "bash command rejected by cwd-scope preflight: parent-directory path component in '{}'. Remove '..' from this text; use a path inside the working directory{}",
+                    preflight_rejected_text(word),
+                    if allow_absolute_paths {
+                        " or an absolute path"
+                    } else {
+                        ""
+                    }
                 );
             }
             if is_absolute_or_drive_qualified_path(word) && !allow_absolute_paths {
                 anyhow::bail!(
-                    "bash command rejected by cwd-scope preflight: absolute path (tools.bash.absolute_paths is false)"
+                    "bash command rejected by cwd-scope preflight: absolute path '{}' (tools.bash.absolute_paths is false)",
+                    preflight_rejected_text(word)
                 );
             }
         }
     }
     Ok(())
+}
+
+const PREFLIGHT_REJECTED_TEXT_MAX_CHARS: usize = 120;
+
+/// Bounds the matched command text quoted in a preflight rejection.
+fn preflight_rejected_text(text: &str) -> String {
+    let text = trim_path_candidate(text);
+    match text.char_indices().nth(PREFLIGHT_REJECTED_TEXT_MAX_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 fn has_parent_directory_component(word: &str) -> bool {

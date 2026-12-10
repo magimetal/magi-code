@@ -6,6 +6,27 @@ pub(super) struct BrowserOpenWorker {
     completion: CompletionWorker<()>,
 }
 
+type CustomProviderRuntimeRefreshResult = (EffectiveConfig, Vec<crate::thinking::ThinkingLevel>);
+
+/// Selection loading checks provider readiness; for CLI subscription providers that runs the
+/// vendor CLI, which can take seconds, so the reload stays off the UI thread.
+pub(super) struct CustomProviderRefreshWorker {
+    provider: String,
+    model: String,
+    rerun_requested: bool,
+    completion: CompletionWorker<CustomProviderRuntimeRefreshResult>,
+}
+
+impl CustomProviderRefreshWorker {
+    pub(super) fn join_with_timeout(self, timeout: Duration) -> Option<String> {
+        match self.completion.join_with_timeout(timeout) {
+            Some(Ok(_)) => None,
+            Some(Err(error)) => Some(format!("custom provider refresh worker: {error}")),
+            None => Some("custom provider refresh worker did not finish before shutdown".into()),
+        }
+    }
+}
+
 type AuthUpdate = Box<dyn FnOnce(&mut MissionControlApp, &mut state::MissionControlState) + Send>;
 
 pub(super) struct AuthWorker {
@@ -678,61 +699,114 @@ impl MissionControlApp {
         if !ui_state.take_connect_provider_runtime_refresh(provider_id) {
             return;
         }
+        self.start_custom_provider_runtime_refresh(ui_state);
+    }
+
+    fn current_provider_selection(&self) -> (String, String) {
         let provider = self.config.provider_id().to_string();
-        if crate::provider_ids::is_cli_subscription_provider(&provider) {
-            // A full reload checks CLI subscription readiness by running the vendor CLI, which
-            // can take seconds and would block the UI thread. A saved custom provider does not
-            // change that readiness, so only the custom provider list is reloaded.
-            match crate::config::read_settings(&self.config.paths) {
-                Ok(settings) => {
-                    self.config.custom_providers = settings.custom_providers;
-                    if let Some(config) = self.state.config.as_mut() {
-                        config.custom_providers = self.config.custom_providers.clone();
-                    }
-                    self.summarizer.refresh_config(&self.config, &self.settings);
-                }
-                Err(error) => {
-                    ui_state.status =
-                        format!("provider metadata saved, but runtime refresh failed: {error}");
-                }
-            }
-            return;
-        }
         let model =
             self.config.model.clone().unwrap_or_else(|| {
                 crate::providers::default_model_for_provider(&provider).to_string()
             });
-        match crate::auth::load_effective_provider_selection(&self.config.paths, &provider, &model)
-        {
-            Ok(refreshed) => {
-                self.config = refreshed.clone();
-                self.summarizer.refresh_config(&self.config, &self.settings);
-                self.state.auth_state = refreshed.auth_state();
-                self.state.model = model.clone();
-                self.state.config = Some(refreshed.clone());
-                ui_state.provider = provider.clone();
-                ui_state.model = model.clone();
-                ui_state.provider_ready = self.state.auth_state.is_ready();
-                ui_state.thinking_levels = cached_thinking_levels_for_model(
-                    &self.config.paths,
-                    &provider,
-                    &model,
+        (provider, model)
+    }
+
+    fn start_custom_provider_runtime_refresh(&mut self, ui_state: &mut state::MissionControlState) {
+        if let Some(worker) = self.custom_provider_refresh_worker.as_mut() {
+            // Settings changed again during the load; reload after it finishes.
+            worker.rerun_requested = true;
+            return;
+        }
+        let (provider, model) = self.current_provider_selection();
+        let paths = self.config.paths.clone();
+        let (task_provider, task_model) = (provider.clone(), model.clone());
+        let spawned = CompletionWorker::spawn(
+            "magi-custom-provider-refresh",
+            self.events.clone(),
+            move || {
+                let config = crate::auth::load_effective_provider_selection(
+                    &paths,
+                    &task_provider,
+                    &task_model,
+                )
+                .map_err(|error| error.to_string())?;
+                let thinking_levels = cached_thinking_levels_for_model(
+                    &config.paths,
+                    &task_provider,
+                    &task_model,
                     crate::thinking::capability_scope_for_provider(
-                        &self.config.custom_providers,
-                        &provider,
+                        &config.custom_providers,
+                        &task_provider,
                     ),
                 );
-                ui_state.refresh_thinking_levels(
-                    self.config.thinking_level,
-                    ui_state.thinking_levels.clone(),
-                );
-                self.refresh_fast_mode_state(ui_state);
+                Ok((config, thinking_levels))
+            },
+        );
+        match spawned {
+            Ok(completion) => {
+                self.custom_provider_refresh_worker = Some(CustomProviderRefreshWorker {
+                    provider,
+                    model,
+                    rerun_requested: false,
+                    completion,
+                });
             }
             Err(error) => {
                 ui_state.status =
                     format!("provider metadata saved, but runtime refresh failed: {error}");
             }
         }
+    }
+
+    pub(super) fn reap_custom_provider_runtime_refresh(
+        &mut self,
+        ui_state: &mut state::MissionControlState,
+    ) -> bool {
+        if !self
+            .custom_provider_refresh_worker
+            .as_ref()
+            .is_some_and(|worker| worker.completion.is_finished())
+        {
+            return false;
+        }
+        let Some(worker) = self.custom_provider_refresh_worker.take() else {
+            return false;
+        };
+        let CustomProviderRefreshWorker {
+            provider,
+            model,
+            rerun_requested,
+            completion,
+        } = worker;
+        let result = completion.join();
+        if rerun_requested {
+            self.start_custom_provider_runtime_refresh(ui_state);
+            return false;
+        }
+        match result {
+            Ok(Some((refreshed, thinking_levels))) => {
+                if self.current_provider_selection() != (provider.clone(), model.clone()) {
+                    // A newer model selection owns the runtime config now.
+                    return false;
+                }
+                self.config = refreshed.clone();
+                self.summarizer.refresh_config(&self.config, &self.settings);
+                self.state.auth_state = refreshed.auth_state();
+                self.state.model = model.clone();
+                self.state.config = Some(refreshed);
+                ui_state.provider = provider;
+                ui_state.model = model;
+                ui_state.provider_ready = self.state.auth_state.is_ready();
+                ui_state.refresh_thinking_levels(self.config.thinking_level, thinking_levels);
+                self.refresh_fast_mode_state(ui_state);
+            }
+            Ok(None) => return false,
+            Err(error) => {
+                ui_state.status =
+                    format!("provider metadata saved, but runtime refresh failed: {error}");
+            }
+        }
+        true
     }
 
     pub(crate) fn submit_connect_provider_fallback(
