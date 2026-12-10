@@ -66,7 +66,6 @@ fn canonical_launch_tool_name(name: &str) -> Result<String, &'static str> {
 }
 
 fn names_enabled_tool(enabled: &BTreeSet<String>, disabled_name: &str) -> bool {
-    let name = disabled_name.trim();
-    super::names::canonical_disabled_key(name)
-        .map_or_else(|_| enabled.contains(name), |key| enabled.contains(&key))
+    super::names::canonical_disabled_key(disabled_name.trim())
+        .is_ok_and(|key| enabled.contains(&key))
 }

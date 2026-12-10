@@ -446,10 +446,8 @@ fn warn_ineffective_code_mode_tool_enables(
     settings: &crate::config::Settings,
     launch_tool_enables: &crate::tools::LaunchToolEnables,
 ) {
-    let code_mode_disabled = !settings.tools.code_mode.enabled
-        || crate::config::disabled_tool_names_from_settings(settings)
-            .contains(crate::code_mode::TOOL_NAME);
-    if !code_mode_disabled {
+    // Settings validation rejects code_mode in tools.disabled; the enabled flag is the only switch.
+    if settings.tools.code_mode.enabled {
         return;
     }
     for name in &launch_tool_enables.code_mode {
