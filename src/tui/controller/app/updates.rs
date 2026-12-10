@@ -114,6 +114,7 @@ impl MissionControlApp {
             || self.panel_layout_persistence.is_pending()
             || self.session_maintenance.is_pruning()
             || self.clipboard_paste.is_running()
+            || self.custom_provider_refresh_worker.is_some()
             || self
                 .theme_workers
                 .iter()

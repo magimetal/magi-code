@@ -306,6 +306,9 @@ impl MissionControlApp {
             }
         }
         self.pending_footer_git_branch_request_id = None;
+        if let Some(worker) = self.custom_provider_refresh_worker.take() {
+            errors.extend(worker.join_with_timeout(WORKER_EXIT_JOIN_TIMEOUT));
+        }
 
         if let Some(worker) = critical_worker
             && let Some(error) = join_critical_or_provider_worker(worker, "critical startup worker")

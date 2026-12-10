@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
+- Saving a custom provider reloads the runtime provider selection on a worker thread. The TUI no longer runs the vendor CLI readiness check (`claude` or `agy models`) on the UI thread, and the CLI-subscription-only partial reload is removed, so every provider gets the same full reload (#965).
 
 ## [0.110.0] - 2026-12-07
 
