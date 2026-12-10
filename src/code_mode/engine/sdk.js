@@ -6,6 +6,30 @@
     const ArgumentError = TypeError, floor = Math.floor;
     const fail = message => { throw new ArgumentError(message); };
     const bridge = (...args) => parse(nativeBridge(...args));
+    const defineProperty = Object.defineProperty;
+    const hasOwn = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+    const throwToolError = message => { throw new Error(message); };
+    const errorText = error => typeof error === 'string' ? error
+        : typeof error?.message === 'string' ? error.message : stringify(error) ?? 'unknown error';
+    // Accessor guards name common result mistakes. They are non-enumerable, so JSON
+    // output is unchanged, and assignment replaces them with plain data properties.
+    const guardProperty = (object, key, message) => defineProperty(object, key, {
+        configurable: true,
+        get: () => throwToolError(message),
+        set: value => defineProperty(object, key, {value, writable: true, enumerable: true, configurable: true})
+    });
+    const guardResult = (name, result) => {
+        if (result === null || typeof result !== 'object') return result;
+        if (result.success === false && !hasOwn(result, 'content')) {
+            guardProperty(result, 'content',
+                `tool '${name}' failed: ${errorText(result.error)}; check result.success before reading content`);
+            return result;
+        }
+        const content = result.content;
+        if (content !== null && typeof content === 'object' && isArray(content.files) && !hasOwn(content, 'text'))
+            guardProperty(content, 'text', `tool '${name}' returns content.files, not content.text`);
+        return result;
+    };
     delete globalThis.__bridge;
     const readMany = ({paths, intent}) => {
         if (!isArray(paths) || paths.length > readBatchSize * maxBatchCalls)
@@ -43,16 +67,20 @@
                 anySuccess = anySuccess || file.success === true;
             }
         }
-        return {success, content: {files, complete, request_complete: requestComplete,
-            outcome: requestComplete ? 'complete' : anySuccess ? 'partial' : 'failed'}};
+        return guardResult('read', {success, content: {files, complete, request_complete: requestComplete,
+            outcome: requestComplete ? 'complete' : anySuccess ? 'partial' : 'failed'}});
     };
     Object.defineProperty(globalThis, 'tools', {value: Object.freeze({
         list: () => bridge('list', '', '{}'),
         search: query => bridge('search', toString(query), '{}'),
         describe: name => bridge('describe', toString(name), '{}'),
         budget: () => bridge('budget', '', '{}'),
-        call: (name, args) => bridge('call', toString(name), stringify(args)),
-        callAll: calls => bridge('call_all', '', stringify(calls)),
+        call: (name, args) => guardResult(toString(name), bridge('call', toString(name), stringify(args))),
+        callAll: calls => {
+            const results = bridge('call_all', '', stringify(calls));
+            for (let i = 0; i < results.length; i++) guardResult(toString(calls[i]?.name), results[i]);
+            return results;
+        },
         readMany
     }), writable: false, configurable: false});
 }
