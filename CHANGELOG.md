@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.110.1] - 2026-12-10
+
 ### Fixed
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
@@ -25,6 +27,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - The `code_mode` description now makes "save embedded scripts to a file, then run it" the main advice for embedded Python or shell scripts. (#969)
 - Remove duplicate Code Mode code: `tools.call` reuses the batch path, one helper checks SDK result sizes, and one helper maps tool aliases to canonical names.
+- Update `serde_json` to 1.0.157 (fixes RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659) and `serde`, `serde_core` and `serde_derive` to 1.0.230, because 1.0.229 was yanked.
 
 ## [0.110.0] - 2026-12-07
 
