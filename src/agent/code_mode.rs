@@ -41,7 +41,7 @@ pub(super) fn protected_result(
 ) -> anyhow::Result<Value> {
     let content_charge = result
         .structured_content()
-        .map(|value| crate::code_mode::engine::value_reservation(value, cancellation))
+        .map(|value| crate::code_mode::engine::value_reservation(&value, cancellation))
         .transpose()?
         .unwrap_or_default();
     let _projection = memory.reserve(

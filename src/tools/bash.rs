@@ -70,7 +70,13 @@ impl BashContext<'_> {
         } else {
             output.status.as_ref().and_then(|status| status.code())
         };
+        let neutral_exit_note = neutral_pipeline_exit_note(exit_code, &stdout, &stderr);
         let mut content = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
+        if let Some(note) = neutral_exit_note {
+            content.push_str("\n[note: ");
+            content.push_str(note);
+            content.push(']');
+        }
         if stdout_truncated || stderr_truncated {
             content.push_str(&format!(
                 "\n[output truncated: stdout limit {BASH_STDOUT_MAX_BYTES} bytes, stderr limit {BASH_STDERR_MAX_BYTES} bytes]"
@@ -83,10 +89,11 @@ impl BashContext<'_> {
         }
         let mut result = ToolResult {
             tool_name: tool_name::BASH.to_string(),
-            success: output
+            success: (output
                 .status
                 .as_ref()
                 .is_some_and(|status| status.success())
+                || neutral_exit_note.is_some())
                 && !output.timed_out
                 && !stdout_truncated
                 && !stderr_truncated
@@ -110,5 +117,24 @@ impl BashContext<'_> {
             }
         }
         Ok(result)
+    }
+}
+
+/// Agent shells run with pipefail, so normal pipelines can exit non-zero:
+/// grep exits 1 when nothing matches, and writers exit 141 (SIGPIPE) when
+/// head closes the pipe early. Report these as successful calls with a note.
+fn neutral_pipeline_exit_note(
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> Option<&'static str> {
+    match exit_code {
+        Some(1) if stdout.trim().is_empty() && stderr.trim().is_empty() => {
+            Some("exit 1 with no output; treated as no match, not a failure")
+        }
+        Some(141) if !stdout.trim().is_empty() => Some(
+            "exit 141 (SIGPIPE): a reader such as head closed the pipe early; output kept, not a failure",
+        ),
+        _ => None,
     }
 }
