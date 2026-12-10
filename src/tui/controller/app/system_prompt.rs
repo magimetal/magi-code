@@ -77,9 +77,10 @@ impl MissionControlApp {
                     &discovery,
                     &disabled_profiles,
                 );
-                let section = if disabled_tools
-                    .contains(crate::tools::contract::tool_name::SUBAGENTS)
-                    && !code_mode_subagents_enabled
+                // MC_DISABLE_SUBAGENTS blocks both surfaces at runtime, whatever the launch flags say.
+                let section = if crate::config::subagents_disabled()
+                    || (disabled_tools.contains(crate::tools::contract::tool_name::SUBAGENTS)
+                        && !code_mode_subagents_enabled)
                 {
                     None
                 } else {

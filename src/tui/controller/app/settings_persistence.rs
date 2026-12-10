@@ -355,7 +355,7 @@ impl MissionControlApp {
             .collect();
         if let Some(editor) = &mut ui.modals.settings_editor {
             editor.set_availability_names(tools, skills, profiles);
-            editor.set_launch_tool_enables(self.launch_tool_enables.clone());
+            editor.set_launch_tool_enables(self.launch_tool_enables.effective(&self.settings));
         }
     }
 

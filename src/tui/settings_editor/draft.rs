@@ -171,21 +171,15 @@ impl SettingsEditor {
         self.launch_tool_enables = launch_tool_enables;
     }
 
-    /// Persisted-disabled tool that --enable-tool turns on for this launch only.
+    /// Tool that --enable-tool turns on for this launch. The app computes the set from effective
+    /// settings and capability ceilings; checkboxes stay tied to the draft.
     pub(super) fn availability_launch_enabled(&self, kind: Availability, name: &str) -> bool {
         let enabled = match kind {
             Availability::Tools => &self.launch_tool_enables.direct,
-            // Code Mode overrides have no effect while Code Mode itself is off.
-            Availability::CodeMode
-                if self.availability_enabled(Availability::Tools, crate::code_mode::TOOL_NAME) =>
-            {
-                &self.launch_tool_enables.code_mode
-            }
-            Availability::CodeMode | Availability::Skills | Availability::Subagents => {
-                return false;
-            }
+            Availability::CodeMode => &self.launch_tool_enables.code_mode,
+            Availability::Skills | Availability::Subagents => return false,
         };
-        enabled.contains(name) && !self.availability_enabled(kind, name)
+        crate::tools::names::canonical_disabled_key(name).is_ok_and(|key| enabled.contains(&key))
     }
 
     pub(super) fn field_dirty(&self, field: &SettingsField) -> bool {

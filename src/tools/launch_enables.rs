@@ -45,6 +45,33 @@ impl LaunchToolEnables {
         disabled.retain(|name| !names_enabled_tool(&self.code_mode, name));
     }
 
+    /// Names this override actually turns on under effective settings and launch capability ceilings.
+    pub(crate) fn effective(&self, settings: &crate::config::Settings) -> Self {
+        let turned_on = |enabled: &BTreeSet<String>, disabled: &[String]| -> BTreeSet<String> {
+            let disabled: BTreeSet<String> = disabled
+                .iter()
+                .filter_map(|name| super::names::canonical_disabled_key(name.trim()).ok())
+                .collect();
+            enabled
+                .iter()
+                .filter(|name| disabled.contains(*name))
+                .filter(|name| {
+                    name.as_str() != super::contract::tool_name::SUBAGENTS
+                        || !crate::config::subagents_disabled()
+                })
+                .cloned()
+                .collect()
+        };
+        Self {
+            direct: turned_on(&self.direct, &settings.tools.disabled),
+            code_mode: if settings.tools.code_mode.enabled {
+                turned_on(&self.code_mode, &settings.tools.code_mode.disabled)
+            } else {
+                BTreeSet::new()
+            },
+        }
+    }
+
     /// Canonical --enable-tool values that recreate this override in a restarted process.
     pub(crate) fn restart_values(&self) -> impl Iterator<Item = String> + '_ {
         self.direct.iter().cloned().chain(
