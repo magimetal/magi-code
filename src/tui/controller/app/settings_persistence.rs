@@ -355,6 +355,7 @@ impl MissionControlApp {
             .collect();
         if let Some(editor) = &mut ui.modals.settings_editor {
             editor.set_availability_names(tools, skills, profiles);
+            editor.set_launch_tool_enables(self.launch_tool_enables.clone());
         }
     }
 
@@ -545,6 +546,7 @@ impl MissionControlApp {
         let task = change.clone();
         let disabled_tools = Arc::clone(&self.disabled_tools);
         let disabled_subagents = Arc::clone(&self.disabled_subagent_profiles);
+        let launch_tool_enables = self.launch_tool_enables.clone();
         let cwd = self.state.cwd.clone();
         let previous_selection = self.settings.selected_model.clone();
         let default_config = self.default_config.clone();
@@ -594,6 +596,7 @@ impl MissionControlApp {
                             *tools = crate::config::disabled_tool_names_from_settings(&settings)
                                 .into_iter()
                                 .collect();
+                            launch_tool_enables.apply_direct(&mut tools);
                             *subagents =
                                 crate::config::disabled_subagent_profile_names_from_settings(
                                     &settings,
@@ -675,9 +678,10 @@ impl MissionControlApp {
             &discovered_skills,
             &crate::config::disabled_skill_names_from_settings(&settings),
         );
-        let disabled_tools = crate::config::disabled_tool_names_from_settings(&settings)
+        let mut disabled_tools = crate::config::disabled_tool_names_from_settings(&settings)
             .into_iter()
             .collect();
+        self.launch_tool_enables.apply_direct(&mut disabled_tools);
         let disabled_subagents =
             crate::config::disabled_subagent_profile_names_from_settings(&settings)
                 .into_iter()

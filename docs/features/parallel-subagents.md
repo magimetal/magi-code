@@ -8,6 +8,8 @@ Subagents are optional and disabled by default for both direct calls and Code Mo
 
 In `/settings` → **Control tools and access → Tool availability and MCP approvals → Direct tool availability**, enable `subagents` for direct calls; use **Code Mode → Manage Code Mode tools** for scripted calls. Both changes stay drafts until Save. Save and restart. These controls are independent. **Manage agents and skills → Subagent profiles and execution** controls profiles; standalone `/subagents` still saves profile availability immediately.
 
+To enable subagents for one launch without editing settings, run `magi-code --enable-tool subagents --enable-tool codemode.subagents` ([details](configuration.md#enable-a-disabled-tool-for-one-launch)).
+
 In global or project `settings.json`, both `capabilities.tools.disabled` and `capabilities.tools.code_mode.disabled` default to `["subagents"]`. Remove `subagents` from the relevant list to enable it while preserving other exclusions. To enable it on both surfaces with no exclusions:
 
 ```json

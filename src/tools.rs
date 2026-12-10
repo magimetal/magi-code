@@ -17,6 +17,7 @@ mod fs;
 mod fs_cache;
 mod grep;
 mod hash_edit;
+mod launch_enables;
 mod list_files;
 pub(crate) mod names;
 mod p4ignore;
@@ -40,6 +41,7 @@ pub(crate) use ceiling::ToolCeiling;
 pub(crate) use hash_edit::{
     HashEditOperationSummary, operation_summaries as hash_edit_operation_summaries,
 };
+pub(crate) use launch_enables::LaunchToolEnables;
 pub use result::{ToolResult, ToolResultDisplay};
 pub use runtime::ToolRuntime;
 pub(crate) use view_image::{is_local_image_reference, read_local_preview_image};

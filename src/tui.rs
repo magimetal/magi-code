@@ -85,6 +85,7 @@ pub(crate) struct TuiSessionConfig {
     pub(crate) settings: crate::config::Settings,
     pub(crate) appearance: crate::appearance::RuntimeAppearance,
     pub(crate) theme_cli_override: bool,
+    pub(crate) launch_tool_enables: crate::tools::LaunchToolEnables,
     pub(crate) instructions: Vec<InstructionFile>,
     pub(crate) discovered_skills: SkillDiscovery,
     pub(crate) skills: SkillDiscovery,

@@ -164,6 +164,23 @@ impl SettingsEditor {
         }
     }
 
+    pub fn set_launch_tool_enables(
+        &mut self,
+        launch_tool_enables: crate::tools::LaunchToolEnables,
+    ) {
+        self.launch_tool_enables = launch_tool_enables;
+    }
+
+    /// Persisted-disabled tool that --enable-tool turns on for this launch only.
+    pub(super) fn availability_launch_enabled(&self, kind: Availability, name: &str) -> bool {
+        let enabled = match kind {
+            Availability::Tools => &self.launch_tool_enables.direct,
+            Availability::CodeMode => &self.launch_tool_enables.code_mode,
+            Availability::Skills | Availability::Subagents => return false,
+        };
+        enabled.contains(name) && !self.availability_enabled(kind, name)
+    }
+
     pub(super) fn field_dirty(&self, field: &SettingsField) -> bool {
         field.kind != FieldType::Action
             && (field.value != field.original

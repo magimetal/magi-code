@@ -24,6 +24,7 @@ fn profiling_app(temp: &tempfile::TempDir, sender: Sender<TuiEvent>) -> MissionC
             settings: crate::config::Settings::default(),
             appearance: crate::appearance::RuntimeAppearance::default(),
             theme_cli_override: false,
+            launch_tool_enables: Default::default(),
             initial_prompt: None,
             instructions: Vec::new(),
             discovered_skills: SkillDiscovery::default(),

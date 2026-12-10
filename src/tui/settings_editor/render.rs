@@ -333,13 +333,18 @@ fn items(
             .iter()
             .map(|name| {
                 ListItem::new(format!(
-                    "[{}] {}",
+                    "[{}] {}{}",
                     if editor.availability_enabled(*kind, name) {
                         "x"
                     } else {
                         " "
                     },
-                    clean(name)
+                    clean(name),
+                    if editor.availability_launch_enabled(*kind, name) {
+                        " (enabled for this launch by --enable-tool)"
+                    } else {
+                        ""
+                    }
                 ))
             })
             .collect(),

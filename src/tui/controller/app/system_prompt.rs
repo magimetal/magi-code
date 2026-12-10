@@ -41,12 +41,11 @@ impl MissionControlApp {
         run_config.model = Some(self.state.model.clone());
         let disabled_tools = self.disabled_tools.clone();
         let code_mode_setting_enabled = self.settings.tools.code_mode.enabled;
+        let mut code_mode_disabled_tools = self.settings.tools.code_mode.disabled.clone();
+        self.launch_tool_enables
+            .apply_code_mode(&mut code_mode_disabled_tools);
         let code_mode_subagents_enabled = code_mode_setting_enabled
-            && !self
-                .settings
-                .tools
-                .code_mode
-                .disabled
+            && !code_mode_disabled_tools
                 .iter()
                 .any(|name| name == "subagents");
         let disabled_profiles = self.disabled_subagent_profiles.clone();

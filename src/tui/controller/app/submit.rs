@@ -536,6 +536,8 @@ impl MissionControlApp {
         let is_bash_mode = crate::support::bash_mode::parse_bash_mode_prompt(&prompt).is_some();
         let auth_snapshot = self.state.auth_state.clone();
         let mut settings = self.settings.clone();
+        self.launch_tool_enables
+            .apply_code_mode(&mut settings.tools.code_mode.disabled);
         if invocation_mode == crate::output::InvocationMode::Side {
             // Side reset must retire every writer with its run. Automatic
             // title jobs are detached; side sessions therefore keep UUID titles.

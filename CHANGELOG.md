@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- `--enable-tool <TOOL>` enables a settings-disabled tool for one Mission Control launch; `codemode.<TOOL>` targets Code Mode. The override is never saved, survives `/restart` and `/update`, and keeps MCP approvals, profile restrictions and ceilings in force (#977).
+
 ## [0.110.1] - 2026-12-10
 
 ### Fixed

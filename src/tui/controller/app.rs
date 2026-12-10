@@ -218,6 +218,7 @@ pub(crate) struct MissionControlApp {
     summarizer: crate::summarizer::SummarizerRuntime,
     pub(crate) appearance: crate::appearance::RuntimeAppearance,
     pub(crate) theme_cli_override: bool,
+    pub(crate) launch_tool_enables: crate::tools::LaunchToolEnables,
     pub(crate) instructions: Vec<InstructionFile>,
     pub(crate) discovered_skills: SkillDiscovery,
     pub(crate) subagent_profile_discovery: crate::subagents::profiles::SubagentProfileDiscovery,
@@ -381,6 +382,7 @@ impl MissionControlApp {
             settings: config.settings,
             appearance,
             theme_cli_override,
+            launch_tool_enables: config.launch_tool_enables,
             discovered_skills: config.discovered_skills,
             instructions: config.instructions,
             subagent_profile_discovery:
