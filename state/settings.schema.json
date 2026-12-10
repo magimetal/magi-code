@@ -366,7 +366,8 @@
     "CodeModeToolSettings": {
       "type": "object",
       "properties": {
-        "compact_direct_tools": {
+        "code_mode_only": {
+          "description": "Only `code_mode` and `magi_control` are direct tools; other tools run inside Code Mode.",
           "type": "boolean",
           "default": false
         },
@@ -1687,7 +1688,7 @@
         "code_mode": {
           "$ref": "#/$defs/CodeModeToolSettings",
           "default": {
-            "compact_direct_tools": false,
+            "code_mode_only": false,
             "disabled": [
               "subagents"
             ],

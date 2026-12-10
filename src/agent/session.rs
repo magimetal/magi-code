@@ -130,7 +130,7 @@ impl AgentSession {
         instructions: &[InstructionFile],
         skills: &SkillDiscovery,
         subagents_section: Option<&str>,
-        code_mode_enabled: bool,
+        tool_prompt_mode: ToolPromptMode,
         context: SessionPromptContext<'_>,
     ) -> anyhow::Result<Self> {
         let (system_prompt, bindings) = build_system_prompt_with_prompt_dir_and_subagents(
@@ -138,7 +138,7 @@ impl AgentSession {
             instructions,
             skills,
             subagents_section,
-            code_mode_enabled,
+            tool_prompt_mode,
             context,
         )?;
         let mut agent =

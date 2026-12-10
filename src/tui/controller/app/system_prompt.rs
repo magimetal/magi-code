@@ -41,6 +41,7 @@ impl MissionControlApp {
         run_config.model = Some(self.state.model.clone());
         let disabled_tools = self.disabled_tools.clone();
         let code_mode_setting_enabled = self.settings.tools.code_mode.enabled;
+        let code_mode_only = self.settings.tools.code_mode.code_mode_only;
         let mut code_mode_disabled_tools = self.settings.tools.code_mode.disabled.clone();
         self.launch_tool_enables
             .apply_code_mode(&mut code_mode_disabled_tools);
@@ -96,8 +97,11 @@ impl MissionControlApp {
                         &instructions,
                         &skills,
                         section.as_deref(),
-                        code_mode_setting_enabled
-                            && !disabled_tools.contains(crate::code_mode::TOOL_NAME),
+                        crate::agent::ToolPromptMode::new(
+                            code_mode_setting_enabled
+                                && !disabled_tools.contains(crate::code_mode::TOOL_NAME),
+                            code_mode_only,
+                        ),
                         crate::agent::SessionPromptContext {
                             session_id: session_id.as_deref(),
                             cwd: &cwd,

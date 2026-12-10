@@ -9,7 +9,7 @@ Magi-code assembles provider instructions from prompt templates, runtime facts, 
 `AgentSession::new_with_prompt_dir_and_subagents` builds one assistant system prompt before each agent session starts. `src/agent/prompt.rs` renders sections in this order:
 
 1. `prompts/system.md`
-2. `prompts/tools.md`
+2. `prompts/tools.md`, or `prompts/codemode_only.md` instead when Code-mode Only (`capabilities.tools.code_mode.code_mode_only`) is on and `code_mode` is available
 3. `prompts/codemode.md`, only when `code_mode` is enabled (`capabilities.tools.code_mode.enabled`) and not disabled
 4. optional generated subagent identity section
 5. `prompts/skills.md`
@@ -59,7 +59,8 @@ Bundled defaults live in `prompts/`. User overrides live in `$MC_HOME/prompts/` 
 | Fragment | Role | Variables |
 | --- | --- | --- |
 | `system.md` | Core assistant identity, global behavior, bounded runtime facts and session context. | `{{operating_system}}`, `{{terminal_environment}}`, `{{session_id}}`, `{{cwd}}` |
-| `tools.md` | General built-in tool-use guidance; it does not enumerate tool definitions. | runtime fact and session variables, `{{SKILLS_LIST}}` |
+| `tools.md` | General built-in tool-use guidance; it does not enumerate tool definitions. Omitted with Code-mode Only. | runtime fact and session variables, `{{SKILLS_LIST}}` |
+| `codemode_only.md` | Replaces `tools.md` with Code-mode Only: tool guidance where `code_mode` and `magi_control` are the only direct tools. | runtime fact and session variables, `{{SKILLS_LIST}}` |
 | `codemode.md` | `code_mode` tool guidance; included only when `code_mode` is enabled. | runtime fact and session variables, `{{SKILLS_LIST}}` |
 | `subagents.md` | Template for generated subagent identity metadata. | `{{LIST_SUBAGENTS}}` at generation site |
 | `skills.md` | Human-readable enabled skill list and skill-use rule. | runtime fact and session variables, `{{SKILLS_LIST}}` |
@@ -185,7 +186,7 @@ Only later occurrences change, keeping retained request prefixes stable. Shared 
 | Prompt section order, template loading, variable rendering, dynamic context delimiters | `src/agent/prompt.rs` |
 | Agent session prompt creation and primary-agent append hook | `src/agent.rs` |
 | `AGENTS.md` discovery order | `src/instructions.rs` |
-| Bundled prompt text | `prompts/system.md`, `prompts/tools.md`, `prompts/codemode.md`, `prompts/skills.md`, `prompts/subagents.md`, `prompts/compact.md` |
+| Bundled prompt text | `prompts/system.md`, `prompts/tools.md`, `prompts/codemode_only.md`, `prompts/codemode.md`, `prompts/skills.md`, `prompts/subagents.md`, `prompts/compact.md` |
 | Tool names, descriptions, provider schemas | `src/tools/capability.rs` |
 | Skill discovery, frontmatter parsing, priority | `src/skills.rs` |
 | Chat/Responses/Codex request bodies | `src/providers/openai.rs` |

@@ -7,12 +7,35 @@ const TOOLS_FRAGMENT: &str = "tools.md";
 const CODE_MODE_FRAGMENT: &str = "codemode.md";
 const SKILLS_FRAGMENT: &str = "skills.md";
 const COMPACT_FRAGMENT: &str = "compact.md";
+const CODE_MODE_ONLY_TOOLS_FRAGMENT: &str = "codemode_only.md";
 
 const DEFAULT_SYSTEM_TEMPLATE: &str = include_str!("../../prompts/system.md");
 const DEFAULT_TOOLS_TEMPLATE: &str = include_str!("../../prompts/tools.md");
 const DEFAULT_CODE_MODE_TEMPLATE: &str = include_str!("../../prompts/codemode.md");
 const DEFAULT_SKILLS_TEMPLATE: &str = include_str!("../../prompts/skills.md");
 const DEFAULT_COMPACT_TEMPLATE: &str = include_str!("../../prompts/compact.md");
+const DEFAULT_CODE_MODE_ONLY_TOOLS_TEMPLATE: &str = include_str!("../../prompts/codemode_only.md");
+
+/// Tool guidance carried by the system prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolPromptMode {
+    /// `tools.md` only; Code Mode is unavailable.
+    DirectTools,
+    /// `tools.md` plus `codemode.md`.
+    CodeMode,
+    /// `codemode_only.md` replaces `tools.md`; `codemode.md` stays.
+    CodeModeOnly,
+}
+
+impl ToolPromptMode {
+    pub(crate) fn new(code_mode_available: bool, code_mode_only: bool) -> Self {
+        match (code_mode_available, code_mode_only) {
+            (false, _) => Self::DirectTools,
+            (true, false) => Self::CodeMode,
+            (true, true) => Self::CodeModeOnly,
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct SessionPromptContext<'a> {
@@ -70,7 +93,7 @@ pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
     instructions: &[InstructionFile],
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
-    code_mode_enabled: bool,
+    tool_prompt_mode: ToolPromptMode,
     context: SessionPromptContext<'_>,
 ) -> anyhow::Result<(String, Vec<SessionPromptBinding>)> {
     let sections = build_system_prompt_sections_with_prompt_dir_and_subagents(
@@ -78,7 +101,7 @@ pub(super) fn build_system_prompt_with_prompt_dir_and_subagents(
         instructions,
         skills,
         subagents_section,
-        code_mode_enabled,
+        tool_prompt_mode,
         context,
     )?;
     let mut prompt = String::new();
@@ -107,7 +130,7 @@ pub(crate) fn build_system_prompt_sections_with_prompt_dir_and_subagents(
     instructions: &[InstructionFile],
     skills: &SkillDiscovery,
     subagents_section: Option<&str>,
-    code_mode_enabled: bool,
+    tool_prompt_mode: ToolPromptMode,
     context: SessionPromptContext<'_>,
 ) -> anyhow::Result<Vec<SystemPromptSection>> {
     let defaults = PromptTemplateDefaults::bundled();
@@ -117,7 +140,7 @@ pub(crate) fn build_system_prompt_sections_with_prompt_dir_and_subagents(
         &defaults,
         instructions,
         subagents_section,
-        code_mode_enabled,
+        tool_prompt_mode,
         &values,
     )
 }
@@ -143,7 +166,7 @@ fn build_system_prompt_sections_from_templates_with_values(
     defaults: &PromptTemplateDefaults<'_>,
     instructions: &[InstructionFile],
     subagents_section: Option<&str>,
-    code_mode_enabled: bool,
+    tool_prompt_mode: ToolPromptMode,
     values: &TemplateValues,
 ) -> anyhow::Result<Vec<SystemPromptSection>> {
     let mut sections = Vec::new();
@@ -155,15 +178,20 @@ fn build_system_prompt_sections_from_templates_with_values(
             values,
         )?,
     );
+    let (tools_fragment, tools_default) = if tool_prompt_mode == ToolPromptMode::CodeModeOnly {
+        (CODE_MODE_ONLY_TOOLS_FRAGMENT, defaults.code_mode_only_tools)
+    } else {
+        (TOOLS_FRAGMENT, defaults.tools)
+    };
     push_prompt_section(
         &mut sections,
         "Tools",
         render_fragment(
-            &load_fragment(prompt_dir, TOOLS_FRAGMENT, defaults.tools)?,
+            &load_fragment(prompt_dir, tools_fragment, tools_default)?,
             values,
         )?,
     );
-    if code_mode_enabled {
+    if tool_prompt_mode != ToolPromptMode::DirectTools {
         push_prompt_section(
             &mut sections,
             "Code mode",
@@ -474,6 +502,7 @@ struct PromptTemplateDefaults<'a> {
     system: &'a str,
     tools: &'a str,
     code_mode: &'a str,
+    code_mode_only_tools: &'a str,
     skills: &'a str,
 }
 
@@ -483,6 +512,7 @@ impl PromptTemplateDefaults<'static> {
             system: DEFAULT_SYSTEM_TEMPLATE,
             tools: DEFAULT_TOOLS_TEMPLATE,
             code_mode: DEFAULT_CODE_MODE_TEMPLATE,
+            code_mode_only_tools: DEFAULT_CODE_MODE_ONLY_TOOLS_TEMPLATE,
             skills: DEFAULT_SKILLS_TEMPLATE,
         }
     }

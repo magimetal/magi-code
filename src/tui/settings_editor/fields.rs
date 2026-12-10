@@ -596,11 +596,11 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         3,
-        "capabilities.tools.code_mode.compact_direct_tools",
-        "Compact direct tools",
+        "capabilities.tools.code_mode.code_mode_only",
+        "Code-mode Only",
         Boolean,
-        s.tools.code_mode.compact_direct_tools,
-        "Hide inventory and MCP tools from direct calls; requires Code Mode.",
+        s.tools.code_mode.code_mode_only,
+        "Only code_mode and magi_control are direct tools; requires Code Mode.",
         "Code Mode"
     );
     field!(

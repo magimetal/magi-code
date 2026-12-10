@@ -748,6 +748,17 @@ fn herdr_tool_name(provider_name: &str) -> &'static str {
 }
 
 pub(super) fn run_tool_lifecycle(mut run: ToolLifecycleRun<'_, '_, '_, '_>) -> anyhow::Result<()> {
+    if let Some(runtime) = run.tools {
+        for pending in run.tool_calls.iter_mut().filter(|pending| {
+            pending.rejection.is_none()
+                && crate::code_mode::catalog::hidden_by_code_mode_only(runtime, &pending.call.name)
+        }) {
+            pending.rejection = Some(format!(
+                "{} is only available inside code_mode while Code-mode Only is on; call it with tools.call in code_mode",
+                pending.call.name
+            ));
+        }
+    }
     let reject_control_batch = run.tool_calls.len() > 1
         && run.tool_calls.iter().any(|pending| {
             pending.rejection.is_none() && pending.call.name == tool_name::MAGI_CONTROL

@@ -322,7 +322,7 @@ impl SettingsEditor {
         if path == "capabilities.tools.code_mode.enabled"
             && self.fields[index].value == json!(false)
             && let Some(dependent) = self.fields.iter().position(|field| {
-                field.path == "capabilities.tools.code_mode.compact_direct_tools"
+                field.path == "capabilities.tools.code_mode.code_mode_only"
                     && field.value == json!(true)
             })
         {

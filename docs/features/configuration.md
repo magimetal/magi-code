@@ -166,7 +166,7 @@ magi-code --enable-tool subagents --enable-tool codemode.subagents  # both surfa
 
 - `<TOOL>` removes the name from the effective `capabilities.tools.disabled` list. `codemode.<TOOL>` removes it from the effective `capabilities.tools.code_mode.disabled` list. Give both flags to enable both surfaces.
 - Accepted names: built-in tools and their aliases (`shell`, `ffgrep`, `fffind`), `jev`, and qualified `mcp__<server>__<tool>` names. Empty names, a bare `codemode.`, client-tool names, and unknown names are usage errors (exit 2) before any session is created. Duplicates have no extra effect.
-- The flag only removes names from those two lists. It never disables a tool. A name that is not disabled is a no-op.
+- The flag only removes names from those two lists. It never disables a tool. A name that is not disabled is a no-op, except with Code-mode Only: a direct `<TOOL>` is then also shown as a direct tool. `codemode.<TOOL>` never adds a direct tool.
 - The override is never saved. Launching with it does not write it to global or project `settings.json`, and a `/settings` Save writes only your edits, which save normally. The settings Tools pages mark a tool `(enabled for this launch by --enable-tool)` only when the flag changes its effective availability, after project settings, aliases and `MC_DISABLE_*` ceilings; checkboxes keep the saved value.
 - Protections still apply: MCP approvals, inspection mode, subagent profile `disabled_tools`, primary-agent restrictions, delegation ceilings, and `MC_DISABLE_*` capability ceilings.
 - `codemode.<TOOL>` has no effect when Code Mode is off. Startup prints a warning and does not turn on Code Mode.
@@ -344,7 +344,7 @@ See [Instructions, prompts, skills, and primary agents](instructions-prompts-ski
 
 ### Code Mode
 
-Code Mode is enabled by default. Set `capabilities.tools.code_mode.enabled` to `false` to disable it. `compact_direct_tools` defaults to `false`; `nudges_enabled` defaults to `true`. Compact mode requires Code Mode enabled. Save and restart after changes. See [Code Mode](code-mode.md) for the SDK, resource limits, and recovery rules.
+Code Mode is enabled by default. Set `capabilities.tools.code_mode.enabled` to `false` to disable it. `code_mode_only` (**Code-mode Only**) defaults to `false`; when `true`, only `code_mode` and `magi_control` are direct tools. `nudges_enabled` defaults to `true`. Code-mode Only requires Code Mode enabled. Save and restart after changes. See [Code Mode](code-mode.md) for the SDK, resource limits, and recovery rules.
 
 **Manage Code Mode tools** edits `capabilities.tools.code_mode.disabled` (default `[]`). Code Mode permissions are independent of direct-tool exclusions in `capabilities.tools.disabled`; tools can be enabled on either surface separately. Inspection, profile restrictions, saved delegation limits, and MCP approvals still apply.
 

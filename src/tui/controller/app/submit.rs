@@ -538,6 +538,8 @@ impl MissionControlApp {
         let mut settings = self.settings.clone();
         self.launch_tool_enables
             .apply_code_mode(&mut settings.tools.code_mode.disabled);
+        settings.tools.code_mode.launch_enabled_direct_tools =
+            self.launch_tool_enables.direct.clone();
         if invocation_mode == crate::output::InvocationMode::Side {
             // Side reset must retire every writer with its run. Automatic
             // title jobs are detached; side sessions therefore keep UUID titles.

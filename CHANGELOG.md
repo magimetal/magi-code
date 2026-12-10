@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - `--enable-tool <TOOL>` enables a settings-disabled tool for one Mission Control launch; `codemode.<TOOL>` targets Code Mode. The override is never saved, survives `/restart` and `/update`, and keeps MCP approvals, profile restrictions and ceilings in force (#977).
 
+### Changed
+
+- Rename the Code Mode setting **Compact direct tools** to **Code-mode Only** (`capabilities.tools.code_mode.code_mode_only`). When on, only `code_mode` and `magi_control` are direct tools; all other built-in, MCP and client tools run inside Code Mode, subject to `code_mode.disabled`. Direct calls to hidden tools fail before dispatch. A direct `--enable-tool <TOOL>` still shows that tool directly; `codemode.<TOOL>` affects only Code Mode. The system prompt uses the new `prompts/codemode_only.md` in place of `prompts/tools.md`. **Breaking:** settings that still contain `compact_direct_tools` fail to load; rename the key to `code_mode_only`.
+
 ## [0.110.1] - 2026-12-10
 
 ### Fixed

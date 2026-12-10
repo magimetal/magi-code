@@ -108,7 +108,7 @@ use std::{
 };
 
 pub(crate) use self::prompt::{
-    SessionPromptContext, SystemPromptSection,
+    SessionPromptContext, SystemPromptSection, ToolPromptMode,
     build_system_prompt_sections_with_prompt_dir_and_subagents, load_compact_prompt,
 };
 

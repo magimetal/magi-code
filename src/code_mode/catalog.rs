@@ -1,27 +1,38 @@
 use crate::tools::{MVP_TOOL_CAPABILITIES, ToolCapability, ToolRuntime};
 use serde_json::{Value, json};
 
-pub(crate) const COMPACT_DIRECT_TOOLS: &[&str] = &[
-    "read",
-    "hash_edit",
-    "bash",
-    "grep",
-    "view_image",
-    "subagents",
-    "web",
-    "magi_control",
-];
-
 #[derive(Clone, Copy)]
 pub(crate) enum ToolCatalogSurface {
     DirectProviderFull,
-    DirectProviderCompact,
+    DirectProviderCodeModeOnly,
     CodeModeInternal,
+}
+
+/// Code-mode Only keeps `magi_control` direct, plus tools this launch enabled with --enable-tool.
+fn shown_in_code_mode_only(runtime: &ToolRuntime, name: &str) -> bool {
+    use crate::tools::contract::tool_name::{BASH, BASH_JOB};
+    // bash_job only manages jobs that bash starts, so it follows bash.
+    let key = if name == BASH_JOB { BASH } else { name };
+    name == "magi_control"
+        || ToolRuntime::canonical_disabled_key(key).is_ok_and(|key| {
+            runtime
+                .code_mode_settings()
+                .launch_enabled_direct_tools
+                .contains(&key)
+        })
 }
 
 /// Enabled and permitted for this runtime; inspection-only agents cannot batch tools.
 pub(crate) fn code_mode_available(runtime: &ToolRuntime) -> bool {
     runtime.code_mode_settings().enabled && !runtime.is_tool_disabled(super::TOOL_NAME)
+}
+
+/// Code-mode Only hides this tool from direct provider calls; it still runs inside code_mode.
+pub(crate) fn hidden_by_code_mode_only(runtime: &ToolRuntime, name: &str) -> bool {
+    code_mode_available(runtime)
+        && runtime.code_mode_settings().code_mode_only
+        && name != super::TOOL_NAME
+        && !shown_in_code_mode_only(runtime, name)
 }
 
 pub(crate) fn effective_catalog(runtime: &ToolRuntime, surface: ToolCatalogSurface) -> Vec<Value> {
@@ -52,12 +63,9 @@ pub(crate) fn effective_catalog(runtime: &ToolRuntime, surface: ToolCatalogSurfa
         )
         .filter(|definition| match surface {
             ToolCatalogSurface::DirectProviderFull => true,
-            ToolCatalogSurface::DirectProviderCompact => {
-                definition["name"].as_str().is_some_and(|name| {
-                    COMPACT_DIRECT_TOOLS.contains(&name)
-                        || name.starts_with(crate::tools::client::PREFIX)
-                })
-            }
+            ToolCatalogSurface::DirectProviderCodeModeOnly => definition["name"]
+                .as_str()
+                .is_some_and(|name| shown_in_code_mode_only(runtime, name)),
             ToolCatalogSurface::CodeModeInternal => definition["name"] != "magi_control",
         })
         .collect();

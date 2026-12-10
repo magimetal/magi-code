@@ -82,7 +82,7 @@ impl SettingsChange {
                 )];
                 if !enabled {
                     changes.push((
-                        "capabilities.tools.code_mode.compact_direct_tools",
+                        "capabilities.tools.code_mode.code_mode_only",
                         serde_json::json!(false),
                     ));
                 }

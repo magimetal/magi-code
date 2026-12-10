@@ -55,7 +55,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "capabilities.tools.view_image.vision_model.model",
     "capabilities.tools.magi_control.compact",
     "capabilities.tools.code_mode.enabled",
-    "capabilities.tools.code_mode.compact_direct_tools",
+    "capabilities.tools.code_mode.code_mode_only",
     "capabilities.tools.code_mode.nudges_enabled",
     "capabilities.tools.code_mode.disabled",
     "capabilities.tools.code_mode.limits.max_source_bytes",

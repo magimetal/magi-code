@@ -138,10 +138,14 @@ impl From<&ToolSettings> for ToolSettingsWire {
 #[serde(default, deny_unknown_fields)]
 pub struct CodeModeToolSettings {
     pub enabled: bool,
-    pub compact_direct_tools: bool,
+    /// Only `code_mode` and `magi_control` are direct tools; other tools run inside Code Mode.
+    pub code_mode_only: bool,
     pub nudges_enabled: bool,
     /// Tools unavailable inside Code Mode, independent of direct-tool availability.
     pub disabled: Vec<String>,
+    /// Direct tools named by --enable-tool for this launch; Code-mode Only still shows them directly.
+    #[serde(skip)]
+    pub launch_enabled_direct_tools: std::collections::BTreeSet<String>,
     pub limits: crate::code_mode::limits::CodeModeLimits,
 }
 
@@ -149,9 +153,10 @@ impl Default for CodeModeToolSettings {
     fn default() -> Self {
         Self {
             enabled: true,
-            compact_direct_tools: false,
+            code_mode_only: false,
             nudges_enabled: true,
             disabled: default_disabled_tools(),
+            launch_enabled_direct_tools: Default::default(),
             limits: Default::default(),
         }
     }
@@ -164,8 +169,8 @@ impl CodeModeToolSettings {
 
     pub(crate) fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.enabled || !self.compact_direct_tools,
-            "capabilities.tools.code_mode.compact_direct_tools requires code_mode.enabled"
+            self.enabled || !self.code_mode_only,
+            "capabilities.tools.code_mode.code_mode_only requires code_mode.enabled"
         );
         for name in &self.disabled {
             let canonical = crate::tools::names::canonical_disabled_key(name)?;

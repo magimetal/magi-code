@@ -217,7 +217,7 @@ impl SettingsEditor {
             && let Some(dependent) = self
                 .fields
                 .iter()
-                .position(|field| field.path == "capabilities.tools.code_mode.compact_direct_tools")
+                .position(|field| field.path == "capabilities.tools.code_mode.code_mode_only")
         {
             self.fields[dependent].value = json!(false);
             self.track_field_edit(dependent);

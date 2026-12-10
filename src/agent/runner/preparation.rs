@@ -188,8 +188,11 @@ fn prepare_with_codex_auth<'config>(
             &enabled_subagent_profile_discovery,
         )?
     };
-    let code_mode_enabled = settings.tools.code_mode.enabled
-        && !disabled_tool_names.contains(crate::code_mode::TOOL_NAME);
+    let tool_prompt_mode = crate::agent::ToolPromptMode::new(
+        settings.tools.code_mode.enabled
+            && !disabled_tool_names.contains(crate::code_mode::TOOL_NAME),
+        settings.tools.code_mode.code_mode_only,
+    );
     let agent_config = AgentSessionConfig::new(selection.provider.clone(), model.clone())
         .with_thinking_level(thinking_level)
         .with_text_verbosity(settings.text_verbosity_for(&selection.provider))
@@ -211,7 +214,7 @@ fn prepare_with_codex_auth<'config>(
         instructions,
         skills,
         None,
-        code_mode_enabled,
+        tool_prompt_mode,
         prompt_context,
     )?
     .with_config(agent_config.clone())
@@ -229,7 +232,7 @@ fn prepare_with_codex_auth<'config>(
         instructions,
         skills,
         subagent_profiles_prompt.as_deref(),
-        code_mode_enabled,
+        tool_prompt_mode,
         prompt_context,
     )?
     .with_config(agent_config)
