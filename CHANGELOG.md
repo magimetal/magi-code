@@ -11,6 +11,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
 - Count normal pipeline exits from foreground `bash` as successful calls with a note: exit 1 with no output (no match, such as `grep`) and exit 141 with stdout (early pipe close, such as `cmd | head`). The real exit code stays in metadata. Code Mode no longer counts these as recoverable failures (#967).
 - Give Code Mode scripts separate `stdout`, `stderr`, `exit_code`, `timed_out`, `stdout_truncated` and `stderr_truncated` fields on foreground `bash` results, so scripts need not parse the combined `content.text` (#967).
+- Built-in tool argument errors now name the tool, list accepted fields (required first, enum values inline) and show one valid call, so a guessed argument such as `grep` `output_mode` or `bash_job` `action: 'read'` can be fixed without `tools.describe`. Common aliases stay rejected (#966).
+- A malformed `read` selector after an existing path, such as `src/main.rs:L10-L20`, now returns a selector error with the valid forms instead of `No such file or directory` (#966).
+- The tools prompt names the `bash_job` actions (`output`, `status`, `stop`) instead of "read new output" (#966).
 - Saving a custom provider reloads the runtime provider selection on a worker thread. The TUI no longer runs the vendor CLI readiness check (`claude` or `agy models`) on the UI thread, and the CLI-subscription-only partial reload is removed, so every provider gets the same full reload (#965).
 
 ## [0.110.0] - 2026-12-07
