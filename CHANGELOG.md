@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
+- Bash and hook cwd-scope preflight rejections now quote the matched text (up to 120 characters), for example `parent-directory path component in '../sibling-lib'`. Unsafe `cd` and absolute-path rejections also name their text. What preflight rejects does not change; `docs/features/tools-and-safety.md` records why `..` paths that resolve inside the working directory stay rejected (#968).
 
 ## [0.110.0] - 2026-12-07
 
