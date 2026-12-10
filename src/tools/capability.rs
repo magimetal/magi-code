@@ -401,6 +401,81 @@ impl ToolCapability {
             "parameters": self.parameters_json()
         })
     }
+
+    /// Compact field list (required first, enum values inline) plus one valid call, for argument errors.
+    pub(crate) fn argument_hint(self) -> String {
+        let parameters = self.parameters_json();
+        let required = parameters["required"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let mut fields = parameters["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, schema)| {
+                let is_required = required.iter().any(|field| field == name);
+                let mut field = name.clone();
+                if let Some(values) = schema["enum"].as_array() {
+                    let values = values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|value| format!("'{value}'"))
+                        .collect::<Vec<_>>();
+                    field = format!("{field}: {}", values.join("|"));
+                }
+                if is_required {
+                    field.push_str(" (required)");
+                }
+                (!is_required, field)
+            })
+            .collect::<Vec<_>>();
+        fields.sort_by_key(|(optional, _)| *optional);
+        let fields = fields
+            .into_iter()
+            .map(|(_, field)| field)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let name = self.canonical_name();
+        format!(
+            "{name} accepts {{{fields}}}. Example: {}. In Code Mode, tools.describe('{name}') returns the full schema.",
+            self.argument_example()
+        )
+    }
+
+    fn argument_example(self) -> &'static str {
+        match self {
+            Self::Read => r#"{"intent":"Read the parser","paths":["src/main.rs:1-80"]}"#,
+            Self::ViewImage => {
+                r#"{"intent":"Inspect screenshot","path":"/tmp/screen.png","prompt":"Describe the error dialog"}"#
+            }
+            Self::Bash => r#"{"intent":"List sources","command":"ls src","timeout":30}"#,
+            Self::BashJob => {
+                r#"{"intent":"Read new job output","action":"output","job_id":"<job_id>","wait_seconds":5}"#
+            }
+            Self::HashEdit => {
+                r#"{"intent":"Fix a typo","input":"[src/app.rs#A1B2]\nSWAP 10.=10:\n+let total = 1;"}"#
+            }
+            Self::Write => r#"{"intent":"Create notes","path":"notes.md","content":"text"}"#,
+            Self::Grep => {
+                r#"{"intent":"Find callers","patterns":["parse_args"],"path":"src","mode":"raw","context":2}"#
+            }
+            Self::Find => r#"{"intent":"Locate config","query":"config rs","kind":"files"}"#,
+            Self::ListFiles => {
+                r#"{"intent":"List sources","path":"src","include_directories":true}"#
+            }
+            Self::Subagents => {
+                r#"{"intent":"Delegate review","tasks":[{"intent":"Review src/tools for bugs","mode":"inspect"}]}"#
+            }
+            Self::Web => {
+                r#"{"intent":"Search docs","operation":"search","query":"serde deny_unknown_fields"}"#
+            }
+            Self::AstGrep => {
+                r#"{"intent":"Find functions","operation":"search","pattern":"fn $NAME($$$ARGS)","path":"src"}"#
+            }
+            Self::MagiControl => r#"{"intent":"Check context use","action":"context_usage"}"#,
+        }
+    }
 }
 
 static MVP_TOOL_DEFINITIONS_JSON: OnceLock<Value> = OnceLock::new();

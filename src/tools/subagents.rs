@@ -11,10 +11,9 @@ pub(super) struct SubagentsContext<'a> {
 impl SubagentsContext<'_> {
     pub(super) fn run(
         &self,
-        arguments: Value,
+        tool_args: SubagentsArgs,
         context: ToolDispatchContext,
     ) -> anyhow::Result<ToolResult> {
-        let tool_args: SubagentsArgs = serde_json::from_value(arguments)?;
         let runtime_args = crate::subagents::SubagentsArgs::try_from(tool_args)?;
         let arguments = serde_json::to_value(runtime_args)?;
         self.runner

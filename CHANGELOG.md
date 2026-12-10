@@ -10,6 +10,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Hide obsolete `jev` entries in tool availability settings. Internal Jev features are unchanged.
 - Code Mode errors now name common script mistakes. Parse errors in scripts with a backtick add a template-literal hint. Reading `content` from a failed result throws `tool '<name>' failed: <error>` instead of an `undefined` error. Reading `content.text` from `read`, `find` or `readMany` names `content.files`. (#969)
+- Built-in tool argument errors now name the tool, list accepted fields (required first, enum values inline) and show one valid call, so a guessed argument such as `grep` `output_mode` or `bash_job` `action: 'read'` can be fixed without `tools.describe`. Common aliases stay rejected (#966).
+- A malformed `read` selector after an existing path, such as `src/main.rs:L10-L20`, now returns a selector error with the valid forms instead of `No such file or directory` (#966).
+- The tools prompt names the `bash_job` actions (`output`, `status`, `stop`) instead of "read new output" (#966).
+- Saving a custom provider reloads the runtime provider selection on a worker thread. The TUI no longer runs the vendor CLI readiness check (`claude` or `agy models`) on the UI thread, and the CLI-subscription-only partial reload is removed, so every provider gets the same full reload (#965).
 
 ### Changed
 
