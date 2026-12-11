@@ -1,5 +1,5 @@
 <Available-Skills>
-Skills give you additional context, knowledge, rules, workflows, and superpowers. ALWAYS proactively load skills when relevant to the task. Skills NEVER change during a session, do NOT re-read skills if they are already in your context
+Skills give you additional context, knowledge, rules, workflows, and superpowers. ALWAYS proactively load skills when relevant to the task.
 
 If the user mentions a skill prefixed with `$` - ALWAYS load that skill immediately.
 

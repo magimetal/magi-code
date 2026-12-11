@@ -4,14 +4,12 @@ use std::{env, path::Path};
 
 const SYSTEM_FRAGMENT: &str = "system.md";
 const TOOLS_FRAGMENT: &str = "tools.md";
-const CODE_MODE_FRAGMENT: &str = "codemode.md";
 const SKILLS_FRAGMENT: &str = "skills.md";
 const COMPACT_FRAGMENT: &str = "compact.md";
 const CODE_MODE_ONLY_TOOLS_FRAGMENT: &str = "codemode_only.md";
 
 const DEFAULT_SYSTEM_TEMPLATE: &str = include_str!("../../prompts/system.md");
 const DEFAULT_TOOLS_TEMPLATE: &str = include_str!("../../prompts/tools.md");
-const DEFAULT_CODE_MODE_TEMPLATE: &str = include_str!("../../prompts/codemode.md");
 const DEFAULT_SKILLS_TEMPLATE: &str = include_str!("../../prompts/skills.md");
 const DEFAULT_COMPACT_TEMPLATE: &str = include_str!("../../prompts/compact.md");
 const DEFAULT_CODE_MODE_ONLY_TOOLS_TEMPLATE: &str = include_str!("../../prompts/codemode_only.md");
@@ -19,20 +17,18 @@ const DEFAULT_CODE_MODE_ONLY_TOOLS_TEMPLATE: &str = include_str!("../../prompts/
 /// Tool guidance carried by the system prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ToolPromptMode {
-    /// `tools.md` only; Code Mode is unavailable.
+    /// `tools.md`.
     DirectTools,
-    /// `tools.md` plus `codemode.md`.
-    CodeMode,
-    /// `codemode_only.md` replaces `tools.md`; `codemode.md` stays.
+    /// `codemode_only.md` replaces `tools.md`.
     CodeModeOnly,
 }
 
 impl ToolPromptMode {
     pub(crate) fn new(code_mode_available: bool, code_mode_only: bool) -> Self {
-        match (code_mode_available, code_mode_only) {
-            (false, _) => Self::DirectTools,
-            (true, false) => Self::CodeMode,
-            (true, true) => Self::CodeModeOnly,
+        if code_mode_available && code_mode_only {
+            Self::CodeModeOnly
+        } else {
+            Self::DirectTools
         }
     }
 }
@@ -191,16 +187,6 @@ fn build_system_prompt_sections_from_templates_with_values(
             values,
         )?,
     );
-    if tool_prompt_mode != ToolPromptMode::DirectTools {
-        push_prompt_section(
-            &mut sections,
-            "Code mode",
-            render_fragment(
-                &load_fragment(prompt_dir, CODE_MODE_FRAGMENT, defaults.code_mode)?,
-                values,
-            )?,
-        );
-    }
     push_prompt_section(
         &mut sections,
         "Subagents",
@@ -501,7 +487,6 @@ struct PromptFragment {
 struct PromptTemplateDefaults<'a> {
     system: &'a str,
     tools: &'a str,
-    code_mode: &'a str,
     code_mode_only_tools: &'a str,
     skills: &'a str,
 }
@@ -511,7 +496,6 @@ impl PromptTemplateDefaults<'static> {
         Self {
             system: DEFAULT_SYSTEM_TEMPLATE,
             tools: DEFAULT_TOOLS_TEMPLATE,
-            code_mode: DEFAULT_CODE_MODE_TEMPLATE,
             code_mode_only_tools: DEFAULT_CODE_MODE_ONLY_TOOLS_TEMPLATE,
             skills: DEFAULT_SKILLS_TEMPLATE,
         }
