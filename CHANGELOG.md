@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Shorten the bundled system prompt. Remove `prompts/codemode.md`: the `code_mode` tool description already carries its guidance, and a leftover `codemode.md` override is ignored. Remove guidance from `tools.md` and `codemode_only.md` that repeats tool schemas or result notices (call intent, `bash_job` actions, `grep` and `web` limits) or that local session logs showed had no effect (`tools.describe` reminders, proactive compaction, context-count checks, skill rereads, background-job and output-size examples). Remove the generic persona line. Point the documentation link at 0.111.0.
+
 ## [0.111.0] - 2026-12-10
 
 ### Added

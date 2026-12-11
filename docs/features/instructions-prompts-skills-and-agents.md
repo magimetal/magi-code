@@ -32,17 +32,17 @@ Reads reject oversize or invalid UTF-8 without loading unbounded bodies. Profile
 
 ## Override prompt fragments
 
-Assistant templates are assembled before dynamic `AGENTS.md` content. Bundled defaults are `prompts/system.md`, `prompts/tools.md` (replaced by `prompts/codemode_only.md` when Code-mode Only is on), `prompts/codemode.md` (only when `code_mode` is enabled), `prompts/skills.md`, and `prompts/subagents.md`. Override them at `~/.magi-code/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`.
+Assistant templates are assembled before dynamic `AGENTS.md` content. Bundled defaults are `prompts/system.md`, `prompts/tools.md` (replaced by `prompts/codemode_only.md` when Code-mode Only is on), `prompts/skills.md`, and `prompts/subagents.md`. Code Mode usage guidance lives in the `code_mode` tool description. Override them at `~/.magi-code/prompts/<fragment>.md` or `$MC_HOME/prompts/<fragment>.md`. A leftover `codemode.md` override is ignored.
 
 Variables are exact and case-sensitive: use `{{operating_system}}`, not `{{ operating_system }}`. Unknown or malformed variables fail immediately with the fragment and offending token.
 
 | Variable | Valid fragments | Value |
 | --- | --- | --- |
-| `{{operating_system}}` | `system.md`, `tools.md`, `codemode_only.md`, `codemode.md`, `skills.md`, `compact.md` | `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>`. |
-| `{{terminal_environment}}` | Same six fragments | Bounded, comma-separated `NAME=value` summary of `TERM_PROGRAM`, `TERM`, and `COLORTERM`, without a label, or `unspecified`. |
-| `{{session_id}}` | Same six fragments | Current durable session ID, or `unspecified` when no session exists. Child sessions use their own IDs. |
-| `{{cwd}}` | Same six fragments | Working directory supplied to the current run, without a label. Child sessions use their own working directories. |
-| `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `codemode_only.md`, `codemode.md`, `skills.md` | Enabled names as `- skill-name`, optionally followed by `: description` from trimmed non-empty frontmatter; `- none` if empty. |
+| `{{operating_system}}` | `system.md`, `tools.md`, `codemode_only.md`, `skills.md`, `compact.md` | `macOS`, `Linux`, `Windows`, or `the operating system is <target_os>`. |
+| `{{terminal_environment}}` | Same five fragments | Bounded, comma-separated `NAME=value` summary of `TERM_PROGRAM`, `TERM`, and `COLORTERM`, without a label, or `unspecified`. |
+| `{{session_id}}` | Same five fragments | Current durable session ID, or `unspecified` when no session exists. Child sessions use their own IDs. |
+| `{{cwd}}` | Same five fragments | Working directory supplied to the current run, without a label. Child sessions use their own working directories. |
+| `{{SKILLS_LIST}}` | `system.md`, `tools.md`, `codemode_only.md`, `skills.md` | Enabled names as `- skill-name`, optionally followed by `: description` from trimmed non-empty frontmatter; `- none` if empty. |
 | `{{LIST_SUBAGENTS}}` | `subagents.md` only | Identity metadata, without profile prompt bodies. |
 
 `{{TOOLS_LIST}}` is unsupported and fails immediately. Runtime facts use bounded local checks, without provider/network calls, credential-file reads, or arbitrary environment variables.
