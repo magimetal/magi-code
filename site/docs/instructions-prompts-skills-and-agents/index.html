@@ -38,6 +38,7 @@ description: Deadpan tactical engineering assistant.
 ---
 You are TARS. Prioritize concise execution, risk control, and evidence-backed verification.</code></pre>
 <p>Mission Control restores a valid <code>agent.primary_agent</code> from settings. Otherwise it starts with <code>Agent: None</code> and reports an invalid or unavailable saved ID. <code>Alt-P</code> cycles through None and valid profiles, saving only the ID or <code>null</code>.</p>
+<p>Set <code>agent.primary_agents.enabled</code> to <code>false</code> (Settings → Manage agents and skills → Primary agent) to turn primary agents off. The saved selection stays in settings but is not applied, and <code>Alt-P</code> does nothing until you turn the setting back on.</p>
 <p>The selected body affects only the main assistant, not subagents. It is appended in this exact form, using the profile name and trimmed body:</p>
 <pre tabindex="0"><code class="language-text">&lt;Your-Role Persona=TARS&gt;
 You must always follow the instructions of your assigned persona:

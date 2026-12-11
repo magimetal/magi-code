@@ -127,6 +127,7 @@ impl RuntimeContext {
                 .policy
                 .selected_primary_agent
                 .as_ref()
+                .filter(|_| self.launch.settings.primary_agents_enabled)
                 .and_then(|id| self.policy.primary_agent_discovery.profiles.get(id))
                 .cloned(),
             cancellation: Some(cancel),

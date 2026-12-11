@@ -68,6 +68,8 @@ You are TARS. Prioritize concise execution, risk control, and evidence-backed ve
 
 Mission Control restores a valid `agent.primary_agent` from settings. Otherwise it starts with `Agent: None` and reports an invalid or unavailable saved ID. `Alt-P` cycles through None and valid profiles, saving only the ID or `null`.
 
+Set `agent.primary_agents.enabled` to `false` (Settings → Manage agents and skills → Primary agent) to turn primary agents off. The saved selection stays in settings but is not applied, and `Alt-P` does nothing until you turn the setting back on.
+
 The selected body affects only the main assistant, not subagents. It is appended in this exact form, using the profile name and trimmed body:
 
 ```text

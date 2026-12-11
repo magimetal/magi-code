@@ -185,6 +185,7 @@ magi-code --enable-tool subagents --enable-tool codemode.subagents  # both surfa
 | `providers.anthropic.cache_ttl` | `"5m"` or `"1h"`, default `"1h"`; explicit `null` disables cache control. Cache writes may increase cost; savings depend on eligibility, minimum cacheable length, and repeated prompt shape. |
 | `providers.catalog.enabled` | Canonical `provider/model` IDs, default empty (all models disabled), saved by Settings → Choose models → Available models. Model pickers show only these models; `/model` blocks other IDs without switching the active one or changing startup selection. Project lists replace global lists, including empty lists. CLI `--model` bypasses the list. |
 | `agent.primary_agent` | Profile id selected in Mission Control, or `null` for `None`; never the prompt body. |
+| `agent.primary_agents.enabled` | Boolean, default `true`. Settings → Manage agents and skills → Primary agent. When `false`, main turns get no primary agent prompt, `Alt-P` does nothing, the prompt hides the `Agent:` label, and a saved `agent.primary_agent` is kept but not checked or applied. |
 
 Thinking controls effort. It does not expose hidden reasoning, encrypted reasoning, chain-of-thought, or raw provider payloads. Known model profiles prevent generic catalog booleans from changing supported levels:
 

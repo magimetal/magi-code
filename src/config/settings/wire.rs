@@ -16,7 +16,7 @@ use super::{
         AnthropicCacheTtl, AppearanceSettings, FastSettings, JevSettings, OpenAiCodexSettings,
         OpenAiResponsesSettings, Settings, default_anthropic_cache_ttl,
     },
-    helpers::default_file_autocomplete_respects_gitignore,
+    helpers::{default_file_autocomplete_respects_gitignore, default_true},
     providers::{ProviderStreamSettings, SelectedModelSettings},
     tools::{SubagentsToolSettings, ToolSettings},
 };
@@ -63,6 +63,9 @@ struct AgentSettingsSchema {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(!skip_serializing_if)]
     primary_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(!skip_serializing_if)]
+    primary_agents: PrimaryAgentsSettingsSchema,
     #[serde(default, skip_serializing_if = "SelectedModelSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     model: SelectedModelSettings,
@@ -92,6 +95,20 @@ struct AgentSettingsSchema {
         skip_serializing_if = "AgentSubagentsSettingsSchema::is_default"
     )]
     subagents: AgentSubagentsSettingsSchema,
+}
+
+#[derive(PartialEq, Serialize, Deserialize, JsonSchema)]
+struct PrimaryAgentsSettingsSchema {
+    /// Applies the selected primary agent profile to main turns and allows Alt-P cycling.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    #[schemars(!skip_serializing_if)]
+    enabled: bool,
+}
+
+impl Default for PrimaryAgentsSettingsSchema {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
@@ -352,6 +369,9 @@ pub(super) fn canonical_settings_value(settings: &Settings) -> anyhow::Result<Va
         "agent",
         &AgentSettingsSchema {
             primary_agent: settings.selected_primary_agent.clone(),
+            primary_agents: PrimaryAgentsSettingsSchema {
+                enabled: settings.primary_agents_enabled,
+            },
             model: settings.selected_model.clone(),
             fast: settings.fast.clone(),
             context: settings.context.clone(),
@@ -553,6 +573,7 @@ fn settings_from_value(value: &Value) -> anyhow::Result<Settings> {
         )?,
         provider_stream: providers.streaming,
         selected_primary_agent: agent.primary_agent,
+        primary_agents_enabled: agent.primary_agents.enabled,
         jev: internal_tooling.jev,
     };
     Ok(settings)

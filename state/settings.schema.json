@@ -77,6 +77,10 @@
           ],
           "default": null
         },
+        "primary_agents": {
+          "$ref": "#/$defs/PrimaryAgentsSettingsSchema",
+          "default": {}
+        },
         "side": {
           "$ref": "#/$defs/SideAgentSettings",
           "default": {}
@@ -1276,6 +1280,16 @@
         }
       },
       "additionalProperties": true
+    },
+    "PrimaryAgentsSettingsSchema": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Applies the selected primary agent profile to main turns and allows Alt-P cycling.",
+          "type": "boolean",
+          "default": true
+        }
+      }
     },
     "ProgressiveSessionMaintenanceSettings": {
       "description": "Opt-in, passive session maintenance. It does not change conversation context.",

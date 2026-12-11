@@ -250,6 +250,15 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         ""
     );
     field!(
+        1,
+        "agent.primary_agents.enabled",
+        "Enable primary agents",
+        Boolean,
+        s.primary_agents_enabled,
+        "Apply the selected primary agent profile to the main assistant and allow Alt-P cycling. Disabling keeps the saved selection.",
+        "Primary agent"
+    );
+    field!(
         4,
         "agent.summarizer.auto_start",
         "Start summarizer automatically",

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- `agent.primary_agents.enabled` setting (default `true`) turns primary agents on or off. Find it in Settings → Manage agents and skills → Primary agent. When off, the main assistant gets no primary agent prompt, `Alt-P` does nothing, the prompt hides the `Agent:` label, and the saved selection is kept.
+
 ### Changed
 
 - `grep` now searches files on up to 8 worker threads. The walk stays in sorted path order and results are applied in that order, so output, limits, pagination and metadata do not change. Searches of this repository and the Cargo registry ran about 3× faster at the median.

@@ -702,6 +702,7 @@ impl MissionControlApp {
             modal.state.prompt_visibility = self.settings.tui.prompt_visibility.clone();
         }
         ui.changes_disabled = !self.settings.tui.changes_enabled;
+        ui.primary_agents_disabled = !self.settings.primary_agents_enabled;
         ui.prompt_visibility = self.settings.tui.prompt_visibility.clone();
         self.steering
             .set_changes_enabled(self.settings.tui.changes_enabled);

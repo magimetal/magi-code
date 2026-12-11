@@ -24,7 +24,7 @@ pub(super) fn draw_prompt(frame: &mut Frame<'_>, area: Rect, state: &MissionCont
     let theme = state.theme;
     let is_bash_mode = state.prompt_starts_with_bang();
     let mut controls = prompt_metadata_title_with_theme(state, theme);
-    if state.prompt_visibility.agent {
+    if state.prompt_visibility.agent && !state.primary_agents_disabled {
         let agent = prompt_agent_title(state, theme);
         if !controls.spans.is_empty() {
             controls.spans.pop();

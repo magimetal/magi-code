@@ -62,6 +62,9 @@ impl MissionControlState {
     pub(crate) fn selected_primary_agent_profile(
         &self,
     ) -> Option<crate::primary_agents::PrimaryAgentProfile> {
+        if self.primary_agents_disabled {
+            return None;
+        }
         self.selected_primary_agent
             .and_then(|index| self.primary_agents.get(index).cloned())
             .map(Into::into)

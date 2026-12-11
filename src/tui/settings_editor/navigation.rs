@@ -100,6 +100,9 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
     if path.starts_with("agent.side.") {
         return (1, "Side agent");
     }
+    if path.starts_with("agent.primary_agents.") {
+        return (1, "Primary agent");
+    }
     if path.starts_with("agent.subagents.") {
         return (1, "Subagent profiles and execution");
     }

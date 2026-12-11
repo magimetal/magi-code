@@ -493,6 +493,7 @@ pub struct Settings {
     pub tui: TuiSettings,
     pub provider_stream: ProviderStreamSettings,
     pub selected_primary_agent: Option<String>,
+    pub primary_agents_enabled: bool,
     pub jev: JevSettings,
 }
 
@@ -528,6 +529,7 @@ impl Default for Settings {
             tui: TuiSettings::default(),
             provider_stream: ProviderStreamSettings::default(),
             selected_primary_agent: None,
+            primary_agents_enabled: true,
             jev: JevSettings::default(),
         }
     }

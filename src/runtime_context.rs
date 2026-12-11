@@ -156,7 +156,10 @@ impl StartupPolicy {
             settings.selected_primary_agent.as_deref(),
             &primary_agent_discovery.profiles,
         );
-        if settings.selected_primary_agent.is_some() && selection.selected_id.is_none() {
+        if settings.primary_agents_enabled
+            && settings.selected_primary_agent.is_some()
+            && selection.selected_id.is_none()
+        {
             return Err(failure(
                 "profile_invalid",
                 format!(

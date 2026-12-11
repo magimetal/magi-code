@@ -189,6 +189,7 @@ pub(crate) struct MissionControlState {
     // layout/activity tree
     pub(crate) transcript_only_layout: bool,
     pub(crate) changes_disabled: bool,
+    pub(crate) primary_agents_disabled: bool,
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) summary: summary::SummaryDisplay,
     pub(crate) session_files: session_files::SessionFiles,

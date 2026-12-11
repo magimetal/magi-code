@@ -395,6 +395,9 @@ pub(super) fn classify_key_inner_at(
 }
 
 pub(super) fn next_primary_agent_id(state: &MissionControlState) -> Option<String> {
+    if state.primary_agents_disabled {
+        return state.selected_primary_agent_id().map(str::to_owned);
+    }
     let next = match (
         state.selected_primary_agent,
         state.primary_agents.is_empty(),
