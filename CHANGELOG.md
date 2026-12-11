@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.112.0] - 2026-12-11
+
 ### Added
 
 - `agent.primary_agents.enabled` setting (default `true`) turns primary agents on or off. Find it in Settings → Manage agents and skills → Primary agent. When off, the main assistant gets no primary agent prompt, `Alt-P` does nothing, the prompt hides the `Agent:` label, and the saved selection is kept.
