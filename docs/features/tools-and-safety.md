@@ -180,7 +180,7 @@ Rules:
 { "intent": "Locate the run function", "patterns": ["fn run"], "path": "src", "limit": 20, "context": 2 }
 ```
 
-- `grep` is fully in-process Rust search; it does not require search credentials.
+- `grep` is fully in-process Rust search; it does not require search credentials. One thread walks files in sorted path order while up to 8 worker threads read and search them (at most 4 files in flight per worker). Results that finish early wait until every earlier path is applied, so output, limits, pagination and metadata match a single-threaded scan.
 - `patterns` is required, accepts 1 to 8 exact strings, and uses OR semantics.
 - Each pattern is matched as a case-sensitive regex after common brace/parenthesis repairs; failed compilation falls back to literal matching. The original pattern bytes are preserved for matching diagnostics and display.
 - Ranked mode is the default: it emits `grouped_v1` path headers, `[def-like]`, `[match]`, and `[import]` primary labels, and deduplicated context rows. Raw mode emits flat deterministic `path:line:content` rows and uses one extra match as a pagination lookahead.

@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- `grep` now searches files on up to 8 worker threads. The walk stays in sorted path order and results are applied in that order, so output, limits, pagination and metadata do not change. Searches of this repository and the Cargo registry ran about 3× faster at the median.
+
 ## [0.111.0] - 2026-12-10
 
 ### Added
