@@ -1,13 +1,16 @@
 use super::{matcher::build_matchers, reader};
 use crate::{
     cancellation::AgentCancellation,
-    tools::workspace::{WorkspaceWalkOptions, WorkspaceWalker},
+    tools::workspace::{WorkspaceVisitStatus, WorkspaceWalkOptions, WorkspaceWalker},
 };
+use crossbeam_channel::{Receiver, RecvTimeoutError};
 use grep_matcher::Matcher;
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering as AtomicOrdering},
     time::{Duration, Instant},
 };
 
@@ -20,6 +23,10 @@ const RANKED_PRIMARY_MAX_BYTES: usize = 240;
 const RAW_PRIMARY_MAX_BYTES: usize = 4096;
 const CONTEXT_MAX_BYTES: usize = 160;
 const CANCEL_CHECK_INTERVAL: usize = 128;
+const MAX_SEARCH_WORKERS: usize = 8;
+/// Files dispatched but not yet applied, per worker. Bounds the reorder frontier's memory.
+const OUTSTANDING_FILES_PER_WORKER: usize = 4;
+const RESULT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct GrepScan {
@@ -276,187 +283,46 @@ impl OutputBuilder {
 
 pub(super) fn run(r: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
     let matcher_result = build_matchers(r.patterns)?;
-    let start = Instant::now();
-    let mut scan = GrepScan {
-        patterns_adjusted: matcher_result.patterns_adjusted,
-        literal_fallbacks: matcher_result.literal_fallbacks,
-        ..GrepScan::default()
+    let search_abandoned = AtomicBool::new(false);
+    let ctx = FileScanContext {
+        matchers: &matcher_result.matchers,
+        raw: r.raw,
+        target: r.offset.saturating_add(r.limit).saturating_add(1),
+        cancellation: r.cancellation,
+        start: Instant::now(),
+        search_abandoned: &search_abandoned,
     };
-    let target = r.offset.saturating_add(r.limit).saturating_add(1);
-    let mut stopped = false;
-    let mut raw_hits = Vec::with_capacity(r.limit.saturating_add(1));
-    let mut ranked_hits = BinaryHeap::<RankedHeapHit>::new();
-    let mut ranked_candidate_count = 0usize;
-
-    let mut visit = |path: PathBuf| -> anyhow::Result<bool> {
-        if stopped {
-            return Ok(false);
-        }
-        r.cancellation.check()?;
-        if start.elapsed() >= DEADLINE {
-            scan.timed_out = true;
-            stopped = true;
-            return Ok(false);
-        }
-        if scan.files_scanned >= MAX_FILES {
-            scan.file_limit_reached = true;
-            stopped = true;
-            return Ok(false);
-        }
-        if scan.bytes_scanned >= MAX_BYTES {
-            scan.scan_byte_limit_reached = true;
-            stopped = true;
-            return Ok(false);
-        }
-
-        let remaining_bytes = MAX_BYTES.saturating_sub(scan.bytes_scanned);
-        let outcome = match reader::read_file_bytes(&path, remaining_bytes) {
-            Ok(outcome) => outcome,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
-                ) =>
-            {
-                scan.read_errors_skipped += 1;
-                return Ok(true);
-            }
-            Err(error) => return Err(error.into()),
-        };
-
-        let reader::ReadOutcome::Bytes {
-            bytes,
-            bytes_scanned,
-            truncated,
-            scan_byte_limit_reached,
-            ..
-        } = outcome
-        else {
-            match outcome {
-                reader::ReadOutcome::ReadErrorSkipped => scan.read_errors_skipped += 1,
-                reader::ReadOutcome::ScanByteLimitReached => {
-                    scan.scan_byte_limit_reached = true;
-                    stopped = true;
-                }
-                reader::ReadOutcome::Skipped => {}
-                reader::ReadOutcome::Bytes { .. } => unreachable!(),
-            }
-            return Ok(!stopped);
-        };
-
-        scan.files_scanned += 1;
-        scan.bytes_scanned = scan.bytes_scanned.saturating_add(bytes_scanned);
-        scan.byte_limit_reached |= truncated;
-        scan.scan_byte_limit_reached |= scan_byte_limit_reached;
-
-        if bytes.contains(&0) {
-            scan.binary_files_skipped += 1;
-            if scan_byte_limit_reached {
-                stopped = true;
-            }
-            return Ok(!stopped);
-        }
-
-        let spans = line_spans(&bytes);
-        let incomplete_trailing_line =
-            (truncated || scan_byte_limit_reached) && !bytes.ends_with(b"\n");
-        let malformed_lines = count_invalid_utf8_lines(&bytes, &spans, incomplete_trailing_line);
-        if malformed_lines > 0 {
-            scan.invalid_utf8_files += 1;
-            scan.invalid_utf8_lines += malformed_lines;
-        }
-
-        let mut file_candidates = Vec::with_capacity(PER_FILE_RANKED);
-        let mut file_matches = 0usize;
-        for (index, span) in spans.iter().copied().enumerate() {
-            if index % CANCEL_CHECK_INTERVAL == 0 {
-                r.cancellation.check()?;
-                if start.elapsed() >= DEADLINE {
-                    scan.timed_out = true;
-                    stopped = true;
-                    break;
-                }
-            }
-            let line = span.text(&bytes);
-            let Some(match_start) = first_match_start(&matcher_result.matchers, line)? else {
-                continue;
-            };
-            file_matches += 1;
-            scan.matches_seen = scan.matches_seen.saturating_add(1);
-            let candidate = Candidate {
-                line: index + 1,
-                match_start,
-                kind: classify_hit(&path, line),
-            };
-            if r.raw {
-                if scan.matches_seen > r.offset && raw_hits.len() < r.limit.saturating_add(1) {
-                    file_candidates.push(candidate);
-                }
-                if scan.matches_seen >= target {
-                    scan.match_limit_reached = true;
-                    scan.raw_lookahead_reached = true;
-                    stopped = true;
-                    break;
-                }
-            } else {
-                retain_best_per_file(&mut file_candidates, candidate);
-            }
-        }
-
-        if file_matches > 0 {
-            scan.files_with_matches += 1;
-        }
-        if !r.raw && file_matches > file_candidates.len() {
-            scan.per_file_limit_reached = true;
-        }
-        if r.raw {
-            for candidate in file_candidates {
-                raw_hits.push(make_hit(
-                    &path,
-                    &bytes,
-                    &spans,
-                    candidate,
-                    RAW_PRIMARY_MAX_BYTES,
-                    r.context,
-                ));
-            }
-        } else {
-            file_candidates.sort_by(cmp_candidate_same_file);
-            ranked_candidate_count = ranked_candidate_count.saturating_add(file_candidates.len());
-            for candidate in file_candidates {
-                let hit = make_hit(
-                    &path,
-                    &bytes,
-                    &spans,
-                    candidate,
-                    RANKED_PRIMARY_MAX_BYTES,
-                    r.context,
-                );
-                retain_ranked(&mut ranked_hits, hit, target);
-            }
-        }
-        if scan_byte_limit_reached {
-            stopped = true;
-        }
-        Ok(!stopped)
+    let mut state = OrderedScanState {
+        scan: GrepScan {
+            patterns_adjusted: matcher_result.patterns_adjusted,
+            literal_fallbacks: matcher_result.literal_fallbacks,
+            ..GrepScan::default()
+        },
+        raw_hits: Vec::with_capacity(r.limit.saturating_add(1)),
+        ranked_hits: BinaryHeap::new(),
+        ranked_candidate_count: 0,
+        stopped: false,
+        offset: r.offset,
+        limit: r.limit,
+        context: r.context,
     };
 
     let traversal_completed = if r.root.symlink_metadata()?.file_type().is_file() {
-        visit(r.root.to_path_buf())?
+        state.apply(r.root, scan_file(r.root, u64::MAX, &ctx), &ctx)?;
+        !state.stopped
     } else {
-        let status = r.walker.visit_sorted_files_with_diagnostics(
-            WorkspaceWalkOptions {
-                root: r.root,
-                skip_dirs: &[".git", "target"],
-                cancel_interval: 32,
-            },
-            Some(r.cancellation),
-            &mut visit,
-        )?;
-        scan.walk_errors = status.walk_errors;
-        scan.walk_entries_omitted = status.entries_omitted;
-        status.completed
+        let status = search_files_in_parallel(&r, &ctx, &mut state)?;
+        state.scan.walk_errors = status.walk_errors;
+        state.scan.walk_entries_omitted = status.entries_omitted;
+        status.completed && !state.stopped
     };
+    let OrderedScanState {
+        mut scan,
+        mut raw_hits,
+        ranked_hits,
+        ranked_candidate_count,
+        ..
+    } = state;
 
     let intentional_raw_stop = scan.raw_lookahead_reached;
     scan.scan_complete = !scan.timed_out
@@ -536,6 +402,397 @@ pub(super) fn run(r: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
     }
 
     Ok(scan)
+}
+
+struct FileScanContext<'a> {
+    matchers: &'a [grep_regex::RegexMatcher],
+    raw: bool,
+    /// Raw mode: offset + limit + one pagination lookahead match. Ranked mode: heap capacity.
+    target: usize,
+    cancellation: &'a AgentCancellation,
+    start: Instant,
+    /// Set once results can no longer be applied, so workers skip queued files.
+    search_abandoned: &'a AtomicBool,
+}
+
+enum FileScan {
+    Searched(SearchedFile),
+    Skipped,
+    ReadErrorSkipped,
+    ScanByteLimitReached,
+}
+
+struct SearchedFile {
+    /// Kept only when the file has candidates, for building hits.
+    bytes: Vec<u8>,
+    spans: Vec<LineSpan>,
+    bytes_scanned: u64,
+    truncated: bool,
+    scan_byte_limit_reached: bool,
+    binary: bool,
+    invalid_utf8_lines: usize,
+    /// Raw mode: every match in line order, at most target. Ranked mode: best per file.
+    candidates: Vec<Candidate>,
+    file_matches: usize,
+    timed_out: bool,
+}
+
+/// Reads and searches one file without touching shared scan state, so it can run on any thread.
+fn scan_file(
+    path: &Path,
+    remaining_bytes: u64,
+    ctx: &FileScanContext<'_>,
+) -> anyhow::Result<FileScan> {
+    let outcome = match reader::read_file_bytes(path, remaining_bytes) {
+        Ok(outcome) => outcome,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
+            ) =>
+        {
+            return Ok(FileScan::ReadErrorSkipped);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let (bytes, bytes_scanned, truncated, scan_byte_limit_reached) = match outcome {
+        reader::ReadOutcome::Bytes {
+            bytes,
+            bytes_scanned,
+            truncated,
+            scan_byte_limit_reached,
+        } => (bytes, bytes_scanned, truncated, scan_byte_limit_reached),
+        reader::ReadOutcome::Skipped => return Ok(FileScan::Skipped),
+        reader::ReadOutcome::ReadErrorSkipped => return Ok(FileScan::ReadErrorSkipped),
+        reader::ReadOutcome::ScanByteLimitReached => return Ok(FileScan::ScanByteLimitReached),
+    };
+    let mut file = SearchedFile {
+        bytes: Vec::new(),
+        spans: Vec::new(),
+        bytes_scanned,
+        truncated,
+        scan_byte_limit_reached,
+        binary: bytes.contains(&0),
+        invalid_utf8_lines: 0,
+        candidates: Vec::new(),
+        file_matches: 0,
+        timed_out: false,
+    };
+    if file.binary {
+        return Ok(FileScan::Searched(file));
+    }
+
+    let spans = line_spans(&bytes);
+    let incomplete_trailing_line =
+        (truncated || scan_byte_limit_reached) && !bytes.ends_with(b"\n");
+    file.invalid_utf8_lines = count_invalid_utf8_lines(&bytes, &spans, incomplete_trailing_line);
+    for (index, span) in spans.iter().copied().enumerate() {
+        if index % CANCEL_CHECK_INTERVAL == 0 {
+            ctx.cancellation.check()?;
+            if ctx.search_abandoned.load(AtomicOrdering::Relaxed) {
+                return Ok(FileScan::Skipped);
+            }
+            if ctx.start.elapsed() >= DEADLINE {
+                file.timed_out = true;
+                break;
+            }
+        }
+        let line = span.text(&bytes);
+        let Some(match_start) = first_match_start(ctx.matchers, line)? else {
+            continue;
+        };
+        file.file_matches += 1;
+        let candidate = Candidate {
+            line: index + 1,
+            match_start,
+            kind: classify_hit(path, line),
+        };
+        if ctx.raw {
+            file.candidates.push(candidate);
+            // The ordered apply stops raw mode at target matches, so later ones are unused.
+            if file.candidates.len() >= ctx.target {
+                break;
+            }
+        } else {
+            retain_best_per_file(&mut file.candidates, candidate);
+        }
+    }
+    if !file.candidates.is_empty() {
+        file.bytes = bytes;
+        file.spans = spans;
+    }
+    Ok(FileScan::Searched(file))
+}
+
+struct OrderedScanState {
+    scan: GrepScan,
+    raw_hits: Vec<Hit>,
+    ranked_hits: BinaryHeap<RankedHeapHit>,
+    ranked_candidate_count: usize,
+    stopped: bool,
+    offset: usize,
+    limit: usize,
+    context: usize,
+}
+
+impl OrderedScanState {
+    fn stop_for_deadline(&mut self) {
+        self.scan.timed_out = true;
+        self.stopped = true;
+    }
+
+    /// Applies one file's search in walk order, with the same budgets and stops as a
+    /// single-threaded scan.
+    fn apply(
+        &mut self,
+        path: &Path,
+        searched: anyhow::Result<FileScan>,
+        ctx: &FileScanContext<'_>,
+    ) -> anyhow::Result<()> {
+        if self.stopped {
+            return Ok(());
+        }
+        ctx.cancellation.check()?;
+        if ctx.start.elapsed() >= DEADLINE {
+            self.stop_for_deadline();
+            return Ok(());
+        }
+        if self.scan.files_scanned >= MAX_FILES {
+            self.scan.file_limit_reached = true;
+            self.stopped = true;
+            return Ok(());
+        }
+        if self.scan.bytes_scanned >= MAX_BYTES {
+            self.scan.scan_byte_limit_reached = true;
+            self.stopped = true;
+            return Ok(());
+        }
+        // Workers read without the invocation byte budget. That gives the same result while
+        // more than one file prefix remains; near the end, re-read with the exact remainder.
+        let remaining_bytes = MAX_BYTES - self.scan.bytes_scanned;
+        let searched = if remaining_bytes <= reader::MAX_FILE_BYTES {
+            scan_file(path, remaining_bytes, ctx)
+        } else {
+            searched
+        };
+        let file = match searched? {
+            FileScan::Searched(file) => file,
+            FileScan::Skipped => return Ok(()),
+            FileScan::ReadErrorSkipped => {
+                self.scan.read_errors_skipped += 1;
+                return Ok(());
+            }
+            FileScan::ScanByteLimitReached => {
+                self.scan.scan_byte_limit_reached = true;
+                self.stopped = true;
+                return Ok(());
+            }
+        };
+
+        self.scan.files_scanned += 1;
+        self.scan.bytes_scanned = self.scan.bytes_scanned.saturating_add(file.bytes_scanned);
+        self.scan.byte_limit_reached |= file.truncated;
+        self.scan.scan_byte_limit_reached |= file.scan_byte_limit_reached;
+        self.stopped |= file.scan_byte_limit_reached;
+        if file.binary {
+            self.scan.binary_files_skipped += 1;
+            return Ok(());
+        }
+        if file.invalid_utf8_lines > 0 {
+            self.scan.invalid_utf8_files += 1;
+            self.scan.invalid_utf8_lines += file.invalid_utf8_lines;
+        }
+        if file.file_matches > 0 {
+            self.scan.files_with_matches += 1;
+        }
+
+        if ctx.raw {
+            for candidate in file.candidates {
+                self.scan.matches_seen = self.scan.matches_seen.saturating_add(1);
+                if self.scan.matches_seen > self.offset
+                    && self.raw_hits.len() < self.limit.saturating_add(1)
+                {
+                    self.raw_hits.push(make_hit(
+                        path,
+                        &file.bytes,
+                        &file.spans,
+                        candidate,
+                        RAW_PRIMARY_MAX_BYTES,
+                        self.context,
+                    ));
+                }
+                if self.scan.matches_seen >= ctx.target {
+                    self.scan.match_limit_reached = true;
+                    self.scan.raw_lookahead_reached = true;
+                    self.stopped = true;
+                    break;
+                }
+            }
+        } else {
+            self.scan.matches_seen = self.scan.matches_seen.saturating_add(file.file_matches);
+            if file.file_matches > file.candidates.len() {
+                self.scan.per_file_limit_reached = true;
+            }
+            let mut candidates = file.candidates;
+            candidates.sort_by(cmp_candidate_same_file);
+            self.ranked_candidate_count =
+                self.ranked_candidate_count.saturating_add(candidates.len());
+            for candidate in candidates {
+                let hit = make_hit(
+                    path,
+                    &file.bytes,
+                    &file.spans,
+                    candidate,
+                    RANKED_PRIMARY_MAX_BYTES,
+                    self.context,
+                );
+                retain_ranked(&mut self.ranked_hits, hit, ctx.target);
+            }
+        }
+        if file.timed_out {
+            self.stop_for_deadline();
+        }
+        Ok(())
+    }
+}
+
+struct SearchedPath {
+    index: usize,
+    path: PathBuf,
+    searched: anyhow::Result<FileScan>,
+}
+
+/// Holds results that finished before their turn until every earlier file is applied.
+#[derive(Default)]
+struct ReorderFrontier {
+    pending: BTreeMap<usize, SearchedPath>,
+    dispatched: usize,
+    next_index: usize,
+}
+
+impl ReorderFrontier {
+    fn outstanding(&self) -> usize {
+        self.dispatched - self.next_index
+    }
+
+    fn accept(
+        &mut self,
+        result: SearchedPath,
+        state: &mut OrderedScanState,
+        ctx: &FileScanContext<'_>,
+    ) -> anyhow::Result<()> {
+        self.pending.insert(result.index, result);
+        while let Some(next) = self.pending.remove(&self.next_index) {
+            self.next_index += 1;
+            state.apply(&next.path, next.searched, ctx)?;
+        }
+        Ok(())
+    }
+}
+
+/// Walks in sorted order on this thread, searches files on worker threads, and applies
+/// results in walk order, so output and limits match a single-threaded scan.
+fn search_files_in_parallel(
+    r: &GrepRequest<'_>,
+    ctx: &FileScanContext<'_>,
+    state: &mut OrderedScanState,
+) -> anyhow::Result<WorkspaceVisitStatus> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, NonZeroUsize::get)
+        .min(MAX_SEARCH_WORKERS);
+    let max_outstanding = workers * OUTSTANDING_FILES_PER_WORKER;
+    std::thread::scope(|scope| {
+        // The frontier never has more than max_outstanding files in flight, so neither
+        // channel can fill and block a sender.
+        let (job_tx, job_rx) = crossbeam_channel::bounded::<(usize, PathBuf)>(max_outstanding);
+        let (result_tx, result_rx) = crossbeam_channel::bounded::<SearchedPath>(max_outstanding);
+        for _ in 0..workers {
+            let job_rx = job_rx.clone();
+            let result_tx = result_tx.clone();
+            scope.spawn(move || {
+                for (index, path) in job_rx {
+                    if ctx.search_abandoned.load(AtomicOrdering::Relaxed) {
+                        break;
+                    }
+                    let searched = scan_file(&path, u64::MAX, ctx);
+                    let result = SearchedPath {
+                        index,
+                        path,
+                        searched,
+                    };
+                    if result_tx.send(result).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop((job_rx, result_tx));
+
+        let mut frontier = ReorderFrontier::default();
+        let walk = r.walker.visit_sorted_files_with_diagnostics(
+            WorkspaceWalkOptions {
+                root: r.root,
+                skip_dirs: &[".git", "target"],
+                cancel_interval: 32,
+            },
+            Some(r.cancellation),
+            |path| {
+                if state.stopped {
+                    return Ok(false);
+                }
+                job_tx
+                    .send((frontier.dispatched, path))
+                    .map_err(|_| anyhow::anyhow!("grep search workers stopped unexpectedly"))?;
+                frontier.dispatched += 1;
+                while let Ok(result) = result_rx.try_recv() {
+                    frontier.accept(result, state, ctx)?;
+                }
+                while frontier.outstanding() >= max_outstanding && !state.stopped {
+                    let Some(result) = wait_for_search_result(&result_rx, state, ctx)? else {
+                        break;
+                    };
+                    frontier.accept(result, state, ctx)?;
+                }
+                Ok(!state.stopped)
+            },
+        );
+        drop(job_tx);
+        let finished = walk.and_then(|status| {
+            while frontier.outstanding() > 0 && !state.stopped {
+                let Some(result) = wait_for_search_result(&result_rx, state, ctx)? else {
+                    break;
+                };
+                frontier.accept(result, state, ctx)?;
+            }
+            Ok(status)
+        });
+        ctx.search_abandoned.store(true, AtomicOrdering::Relaxed);
+        drop(result_rx);
+        finished
+    })
+}
+
+/// Waits for the next worker result while still honoring cancellation and the deadline.
+fn wait_for_search_result(
+    result_rx: &Receiver<SearchedPath>,
+    state: &mut OrderedScanState,
+    ctx: &FileScanContext<'_>,
+) -> anyhow::Result<Option<SearchedPath>> {
+    loop {
+        match result_rx.recv_timeout(RESULT_POLL_INTERVAL) {
+            Ok(result) => return Ok(Some(result)),
+            Err(RecvTimeoutError::Timeout) => {
+                ctx.cancellation.check()?;
+                if ctx.start.elapsed() >= DEADLINE {
+                    state.stop_for_deadline();
+                    return Ok(None);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                anyhow::bail!("grep search workers stopped unexpectedly")
+            }
+        }
+    }
 }
 
 fn retain_best_per_file(candidates: &mut Vec<Candidate>, candidate: Candidate) {
