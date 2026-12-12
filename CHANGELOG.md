@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Settings lists only current tools for direct calls and Code Mode. Saved exclusions for unavailable tools stay intact. Aliases such as `shell` set the checkbox for `bash` instead of adding a second row.
+
 ## [0.114.0] - 2026-12-11
 
 ### Changed

@@ -144,6 +144,17 @@ pub(super) fn draft_fields(settings: &Settings) -> Vec<SettingsField> {
     fields
 }
 
+impl Availability {
+    fn matches_entry(self, value: &Value, name: &str) -> bool {
+        value.as_str().is_some_and(|entry| match self {
+            Self::Tools | Self::CodeMode => {
+                crate::tools::ToolCapability::canonical_dispatch_name(entry) == name
+            }
+            Self::Skills | Self::Subagents => entry == name,
+        })
+    }
+}
+
 impl SettingsEditor {
     pub fn set_availability_names(
         &mut self,
@@ -235,17 +246,15 @@ impl SettingsEditor {
         } else if kind == Availability::CodeMode {
             names.retain(|name| !matches!(name.as_str(), "code_mode" | "magi_control"));
         }
-        if let Some(values) = self
-            .fields
-            .iter()
-            .find(|field| field.path == kind.path())
-            .and_then(|field| field.value.as_array())
+        // Saved exclusions set tool state, not the inventory of available tools.
+        if matches!(kind, Availability::Skills | Availability::Subagents)
+            && let Some(values) = self
+                .fields
+                .iter()
+                .find(|field| field.path == kind.path())
+                .and_then(|field| field.value.as_array())
         {
             names.extend(values.iter().filter_map(Value::as_str).map(str::to_string));
-        }
-        if matches!(kind, Availability::Tools | Availability::CodeMode) {
-            // Keep accepting old settings without offering a toggle for the retired agent tool.
-            names.retain(|name| name != "jev");
         }
         names.sort();
         names.dedup();
@@ -265,19 +274,23 @@ impl SettingsEditor {
             .iter()
             .find(|field| field.path == kind.path())
             .and_then(|field| field.value.as_array())
-            .is_some_and(|values| values.iter().any(|value| value.as_str() == Some(name)))
+            .is_some_and(|values| values.iter().any(|value| kind.matches_entry(value, name)))
     }
 
-    fn toggle_list_entry(&mut self, path: &str, entry: &str) {
-        let Some(index) = self.fields.iter().position(|field| field.path == path) else {
+    fn toggle_list_entry(&mut self, kind: Availability, entry: &str) {
+        let Some(index) = self
+            .fields
+            .iter()
+            .position(|field| field.path == kind.path())
+        else {
             return;
         };
         let Some(values) = self.fields[index].value.as_array_mut() else {
             return;
         };
-        if values.iter().any(|value| value.as_str() == Some(entry)) {
-            values.retain(|value| value.as_str() != Some(entry));
-        } else {
+        let previous_len = values.len();
+        values.retain(|value| !kind.matches_entry(value, entry));
+        if values.len() == previous_len {
             values.push(json!(entry));
             values.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
         }
@@ -298,7 +311,7 @@ impl SettingsEditor {
                 self.track_field_edit(index);
             }
         } else {
-            self.toggle_list_entry(kind.path(), &name);
+            self.toggle_list_entry(kind, &name);
         }
         self.notice =
             "Availability draft updated. Ctrl-S saves; Esc returns without discarding.".into();
