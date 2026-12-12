@@ -26,11 +26,23 @@ impl GrepContext<'_> {
             super::fs::ExistingPathPolicy::grep(self.settings.absolute_paths),
         )?;
         cancellation.check()?;
-        let mode = args.mode.unwrap_or(GrepMode::Ranked);
-        let raw = mode == GrepMode::Raw || args.pattern.is_some();
+        let mode = match (args.mode, args.pattern.is_some()) {
+            (Some(GrepMode::FilesWithMatches), _) => GrepMode::FilesWithMatches,
+            (Some(GrepMode::Raw), _) | (_, true) => GrepMode::Raw,
+            _ => GrepMode::Ranked,
+        };
+        let (mode_name, output_format, order) = match mode {
+            GrepMode::Ranked => ("ranked", "grouped_v1", "ranked_v1"),
+            GrepMode::Raw => ("raw", "raw_v1", "path_line_v1"),
+            GrepMode::FilesWithMatches => ("files_with_matches", "paths_v1", "path_v1"),
+        };
         let limit = args.limit.unwrap_or(crate::tools::args::GREP_DEFAULT_LIMIT);
         let offset = args.offset.unwrap_or(0);
-        let requested_context = args.context.unwrap_or(0);
+        let requested_context = if mode == GrepMode::FilesWithMatches {
+            0
+        } else {
+            args.context.unwrap_or(0)
+        };
         let context = requested_context.min(super::args::GREP_MAX_CONTEXT);
         let notice = (requested_context != context)
             .then(|| format!("context clamped from {requested_context} to {context}"));
@@ -46,18 +58,18 @@ impl GrepContext<'_> {
             offset,
             context,
             notice: notice.as_deref(),
-            raw,
+            mode,
             cancellation,
         })?;
         let pattern_count = args.patterns.as_ref().map_or(0, Vec::len);
         let mut metadata = json!({
             "engine": "native",
             "patterns_count": pattern_count,
-            "mode": if raw { "raw" } else { "ranked" },
+            "mode": mode_name,
             "offset": offset,
             "limit": limit,
-            "output_format": if raw { "raw_v1" } else { "grouped_v1" },
-            "order": if raw { "path_line_v1" } else { "ranked_v1" },
+            "output_format": output_format,
+            "order": order,
             "matches_returned": scan.matches_returned,
             "output_lines_returned": scan.output_lines_returned,
             "truncated": scan.truncated,
@@ -100,7 +112,12 @@ impl GrepContext<'_> {
                 content.push('\n');
             }
             content.push_str(&format!(
-                "SEARCH INCOMPLETE: no matching lines returned; search coverage incomplete ({})",
+                "SEARCH INCOMPLETE: no matching {} returned; search coverage incomplete ({})",
+                if mode == GrepMode::FilesWithMatches {
+                    "files"
+                } else {
+                    "lines"
+                },
                 scan.truncation_reasons.join(", ")
             ));
         }

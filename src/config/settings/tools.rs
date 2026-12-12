@@ -12,9 +12,6 @@ pub struct ToolSettings {
     pub edit: EditToolSettings,
     pub write: WriteToolSettings,
     pub grep: GrepToolSettings,
-    pub find: FindToolSettings,
-    pub list_files: ListFilesToolSettings,
-    pub ast_grep: AstGrepToolSettings,
     pub bash: BashToolSettings,
     pub subagents: SubagentsToolSettings,
     pub magi_control: MagiControlToolSettings,
@@ -30,9 +27,6 @@ impl Default for ToolSettings {
             edit: Default::default(),
             write: Default::default(),
             grep: Default::default(),
-            find: Default::default(),
-            list_files: Default::default(),
-            ast_grep: Default::default(),
             bash: Default::default(),
             subagents: Default::default(),
             magi_control: Default::default(),
@@ -71,15 +65,6 @@ struct ToolSettingsWire {
     #[serde(default, skip_serializing_if = "GrepToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     grep: GrepToolSettings,
-    #[serde(default, skip_serializing_if = "FindToolSettings::is_default")]
-    #[schemars(!skip_serializing_if)]
-    find: FindToolSettings,
-    #[serde(default, skip_serializing_if = "ListFilesToolSettings::is_default")]
-    #[schemars(!skip_serializing_if)]
-    list_files: ListFilesToolSettings,
-    #[serde(default, skip_serializing_if = "AstGrepToolSettings::is_default")]
-    #[schemars(!skip_serializing_if)]
-    ast_grep: AstGrepToolSettings,
     #[serde(default, skip_serializing_if = "BashToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     bash: BashToolSettings,
@@ -111,9 +96,6 @@ impl From<ToolSettingsWire> for ToolSettings {
             edit: wire.edit,
             write: wire.write,
             grep: wire.grep,
-            find: wire.find,
-            list_files: wire.list_files,
-            ast_grep: wire.ast_grep,
             bash: wire.bash,
             subagents: wire.subagents,
             magi_control: wire.magi_control,
@@ -131,9 +113,6 @@ impl From<&ToolSettings> for ToolSettingsWire {
             edit: settings.edit.clone(),
             write: settings.write.clone(),
             grep: settings.grep.clone(),
-            find: settings.find.clone(),
-            list_files: settings.list_files.clone(),
-            ast_grep: settings.ast_grep.clone(),
             bash: settings.bash.clone(),
             subagents: settings.subagents.clone(),
             magi_control: settings.magi_control.clone(),
@@ -268,9 +247,6 @@ absolute_path_tool_settings!(
     EditToolSettings,
     WriteToolSettings,
     GrepToolSettings,
-    FindToolSettings,
-    ListFilesToolSettings,
-    AstGrepToolSettings,
 );
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]

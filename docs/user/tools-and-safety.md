@@ -7,8 +7,7 @@ Magi-code uses tools to inspect repositories, edit files, run commands, research
 | Tool | Use |
 | --- | --- |
 | `read` | Read files and skills. |
-| `find`, `list_files` | Find paths or list a directory. |
-| `grep`, `ast_grep` | Search text or source structure. |
+| `grep` | Search file contents. |
 | `write`, `edit` | Create, replace, or edit files. |
 | `bash` | Run shell commands. |
 | `bash_job` | Read, inspect, stop, or list background shell jobs. |

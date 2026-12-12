@@ -153,9 +153,6 @@ pub(super) fn role_label_style(
         | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
-        | TranscriptCardRole::AstGrep
-        | TranscriptCardRole::Find
-        | TranscriptCardRole::ListFiles
         | TranscriptCardRole::Web
         | TranscriptCardRole::SubagentBatch => theme.transcript_tool_heading(),
     }
@@ -176,9 +173,6 @@ pub(super) fn role_body_style(
         | TranscriptCardRole::ViewImage
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
-        | TranscriptCardRole::AstGrep
-        | TranscriptCardRole::Find
-        | TranscriptCardRole::ListFiles
         | TranscriptCardRole::Web
         | TranscriptCardRole::SubagentBatch => theme.transcript_tool_body(),
         TranscriptCardRole::Error => theme.transcript_error_body(),

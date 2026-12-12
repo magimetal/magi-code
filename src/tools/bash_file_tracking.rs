@@ -4,8 +4,6 @@ use crate::{
     output::redact_sensitive_text,
     typesafe::{JevAnswer, JevQuestion, TypeSafeClient},
 };
-use ast_grep_core::tree_sitter::LanguageExt;
-use ast_grep_language::SupportLang;
 use crossbeam_channel::{Receiver, bounded};
 use serde_json::{Value, json};
 use std::{
@@ -217,7 +215,7 @@ fn candidate_paths(command: &str, cancellation: &AgentCancellation) -> Option<(V
     let started = Instant::now();
     let mut parser = Parser::new();
     parser
-        .set_language(&SupportLang::Bash.get_ts_language())
+        .set_language(&tree_sitter_bash::LANGUAGE.into())
         .ok()?;
     let mut progress = |_: &tree_sitter::ParseState| {
         if cancellation.is_canceled() || started.elapsed() > Duration::from_millis(50) {

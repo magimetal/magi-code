@@ -12,9 +12,6 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `edit` | Edit existing UTF-8 files using a current content tag and line anchors. Supports block edits, moves, and deletion. |
 | `write` | Create or replace a UTF-8 file, up to 1 MiB. Creates parent directories and rejects final symlink targets. |
 | `grep` | Search file contents with regex or literal patterns, ranked or raw results, and pagination. |
-| `find` | Find file and directory paths with fuzzy matching and ignore rules. |
-| `list_files` | List direct children of a directory, including hidden and ignored entries. |
-| `ast_grep` | Search source structure, preview rewrites, or list symbols. Does not modify files or require an external CLI. |
 | `view_image` | Send one local PNG, JPEG, GIF, or WebP image to the configured vision model. |
 | `subagents` | Delegate independent tasks to bounded parallel child sessions. See [Parallel subagents](parallel-subagents.md). |
 | `web` | Search public sources or open a public URL. Does not control a browser. |
@@ -27,7 +24,7 @@ Every built-in and MCP tool requires a top-level `intent`: a nonblank string bri
 
 ## Concurrent calls
 
-Consecutive direct calls to `read`, `find`, `list_files`, `grep`, `ast_grep`, `web`, and `view_image` from one provider response run with at most four scoped workers. Code Mode's synchronous `tools.callAll([{name, args}, ...])` uses the same worker path and returns results in input order (at most 32 entries). Calls outside this list, unavailable or rejected calls, and mutation tools form barriers: earlier calls finish before the barrier runs, and later reads observe its changes. Individual `tools.call` calls remain sequential. MCP and client tools do not run in this parallel path.
+Consecutive direct calls to `read`, `grep`, `web`, and `view_image` from one provider response run with at most four scoped workers. Code Mode's synchronous `tools.callAll([{name, args}, ...])` uses the same worker path and returns results in input order (at most 32 entries). Calls outside this list, unavailable or rejected calls, and mutation tools form barriers: earlier calls finish before the barrier runs, and later reads observe its changes. Individual `tools.call` calls remain sequential. MCP and client tools do not run in this parallel path.
 
 Any configured hook keeps the response sequential, including hooks for other phases and disabled hook configurations. Tool permissions, inspection ceilings, per-surface exclusions, and argument validation still apply through normal dispatch.
 
@@ -35,7 +32,7 @@ All calls in a concurrent run are recorded and shown as started before dispatch.
 
 ## Shell commands
 
-`bash` requires `command` and a nonblank `intent` that briefly explains why the command is needed. The transcript card shows intent above command, then result summary. `timeout` is optional (1–600 seconds, default 600). Omit it for the full ten-minute allowance; set a shorter timeout only when needed. Runtime aliases `shell` and `cmd` also require intent.
+`bash` requires `command` and a nonblank `intent` that briefly explains why the command is needed. The transcript card shows intent above command, then result summary. `timeout` accepts 1–1,800 seconds and defaults to 600 seconds. Runtime aliases `shell` and `cmd` also require intent.
 
 On Unix, agent shell calls start Bash with `pipefail`: a failed pipeline stage makes the pipeline fail even when its final filter succeeds. This does not enable `errexit` and does not change hook shell defaults. Commands can disable `pipefail` or mask status explicitly, so this is not a sandbox or proof that a build passed. Output truncation and timeouts remain separate from process exit status.
 
@@ -59,31 +56,6 @@ Each owner permits four running jobs and retains at most sixteen jobs, evicting 
 Jobs survive turn completion and Esc. Stop them when finished. Session switch, `/new`, application exit, and local-agent connection close stop owned jobs; subagent completion stops its own jobs, inaccessible to its parent. Unix cleanup targets the whole process group. Processes that deliberately escape it are not managed. Non-Unix cleanup kills only the direct child. SIGKILL of magi-code can orphan jobs; startup does not reap them.
 
 Both tools use normal hooks, approvals, redaction, and permissions. Disabling `bash` also denies `bash_job` on that surface, including Code Mode, profiles, and task ceilings; inspection mode denies both. Code Mode jobs belong to the session, not the script. Background file activity is not inferred and never counts as confirmed changed paths. Calls/results are ordinary durable tool records, but live jobs are runtime-only: old, evicted, and foreign IDs return a not-found error rather than being replayed.
-
-## AST search and outlines
-
-`ast_grep` defaults to `operation: "search"`. Search requires `pattern` and accepts optional `rewrite` for a read-only diff preview. Use `operation: "outline"` to inspect symbols before reading source.
-
-Neither operation needs an installed CLI. Embedded AST libraries infer language from file extension unless you supply one. Project configs and custom grammars are not loaded.
-
-- Search returns `path:line:text` with 1-based lines. Rewrite previews identify each match by path, line, and exact end-exclusive byte range, then show removed `-` lines and replacement `+` lines. Surrounding text remains unchanged, and files are never written. Overlapping matches produce independent previews, not one combined patch.
-- `limit` bounds returned lines (default 100, maximum 500); output is capped at 64 KiB. A boundary can cut a preview short, so check `truncated` before using it.
-- Pattern and rewrite each accept up to 4 KiB. Search accepts complete UTF-8 files up to 256 KiB, visits at most 10,000 files, and reads at most 128 MiB per call. Syntax trees are limited to 16,384 nodes and depth 64; patterns to 256 nodes. Replacement allocation estimates are capped at 1 MiB before expansion. `files_skipped`, `partial`, and `truncated` report oversized, unreadable, non-UTF-8, or overly complex files.
-- Parsing, including pattern parsing, checks cancellation and a shared 30-second deadline. Traversal checks each AST node before matching. A single bounded library match/replacement or filesystem operation cannot be interrupted mid-call. No detached workers are created. Unknown file types are skipped. In mixed-language searches, a pattern that cannot compile for one language makes results partial. Supply a language for strict pattern validation.
-- Outline shares search's complete-file, file-count, scan-byte, and syntax-tree limits. Bundled rules cover Rust, TypeScript/TSX, JavaScript, Python, Go, Kotlin, Java, and Swift. Other languages are ignored.
-
-```json
-{"intent":"Inspect Rust symbols before reading implementations","operation":"outline","path":"src","language":"rust","limit":30}
-```
-
-- For outline, omit `pattern` and `rewrite` or set them to JSON `null`. Other values, including empty strings and placeholders, are rejected. Outline-only fields are `items` (`structure` by default, or `exports`, `imports`, `all`), `view` (`digest` by default, or `names`, `signatures`, `expanded`), `name` (Rust regex over top-level name/signature/first source line), `symbol_type` (comma-separated lower camel case types), and `pub_members` (default false). For search, omit these fields or set them to `null`; `pub_members: false` does not count as absent. Filters do not select members directly. Name/type filters are capped at 512 bytes.
-- All fields except `intent` and `operation` treat `null` as omission. Search still requires a nonempty `pattern`. If supplied, `operation` must be `search` or `outline`. Providers that require every key can use `"pattern":null,"rewrite":null` for outline and null outline-only fields for search. Invalid mode-specific arguments report offending fields with an omit-or-null example.
-- Explicit `structure`/`digest` defaults retain internal symbols for directory and file requests. `names` omits members and computes only names, though name filtering still computes signatures. `signatures` includes top-level signatures; `digest` adds member names; `expanded` adds member signatures.
-- Each output line is a complete JSON object with `path`, `language`, and `item`. Items contain names, types, signatures, export/import flags, ranges, and direct members selected by the view. Lines and columns are 1-based; range ends are exclusive. Byte offsets are omitted.
-- `limit` counts top-level entries, not members or source lines (default 100, maximum 500). A parent and its selected members are kept or omitted together. Returned entry text is capped at 64 KiB.
-- Outline checks cancellation and the shared 30-second deadline before and after each extraction iterator step and before accepting output. One step may traverse the remaining bounded file tree and collect direct members. Individual library calls, including compilation of fixed bundled rules, and filesystem operations cannot stop mid-call. The deadline is cooperative, not a strict timeout. No child processes or detached workers are created.
-- Check `symbols_returned`, `files_skipped`, `partial`, and `truncated`. Byte and entry limits retain only complete earlier entries; deadlines return partial failure. Empty outlines succeed. Project or ancestor `sgconfig.yml`, custom language libraries, and custom outline rules are never loaded. Only approved regular files are read under the same path and read checks as search.
-
 
 ## URL routing
 
@@ -143,7 +115,7 @@ Use `paths` for known local files or skills:
 - Complete multi-file `ToolResult.content` is capped at 1 MiB measured as UTF-8 bytes, including all wrappers, separators, notices, and error text. Space is reserved for a closed omission wrapper for every remaining resource. If requested identifiers alone cannot fit, the read fails before loading resources.
 - Structured results retain an entry for every requested path, including failed and omitted paths. `outcome` is `complete`, `partial`, or `failed` for delivery of the request; `request_complete` reports whether the requested selections were delivered. `complete` still reports whole-source coverage: a successful selected range can have `request_complete: true` and `complete: false`. Partial success retains usable content and does not imply that every file succeeded.
 - Output-clipped resources retain their complete opening and closing wrappers and include a `READ INCOMPLETE` notice inside. Aggregate clipping can cut a body mid-line or between UTF-8 characters; only a valid UTF-8 prefix is emitted. Every remaining resource receives a closed `status="omitted"` wrapper in both text output and structured results. Incomplete large raw excerpts also include a `READ INCOMPLETE` notice within the output cap. An empty partial search reports `SEARCH INCOMPLETE`, not a confirmed absence.
-- `read` does not search, expand globs, or discover files. Use `find` for fuzzy path discovery or `grep` for content search, then `read` known paths/resources.
+- `read` does not search, expand globs, or discover files. Use `grep` for content search, then `read` known paths/resources.
 - Local file reads default to hashline output: `<File path="<absolute-path>" tag="<TAG>">` plus 1-indexed `LINE:TEXT` rows, followed by `</File>`.
 - `:raw` bypasses hashline formatting inside the file wrapper (`path:raw`, `path:raw:20-40`); explicit line ranges allow bounded excerpts of larger files, without bypassing output caps or path/skill protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
@@ -151,30 +123,12 @@ Use `paths` for known local files or skills:
 - If the file changed after the tag, a snapshot still retained in the session is recovered by exact 3-way merge, anchor remap, or session-chain replay, with a warning. Otherwise the edit is rejected with tagged context around requested anchors (up to two surrounding lines per side, 40 complete rows and 16 KiB total). Review the supplied snapshot and submit a new edit decision; re-read omitted ranges. Rejection never automatically reapplies the patch.
 
 
-Missing `read`, `list_files`, `grep`, and `find` paths remain failures but may suggest up to three existing permitted paths. Suggestions compare the next missing component case-insensitively, then by edit distance up to two, scanning at most 1,000 entries in the deepest existing ancestor (up to 32 ancestor steps and a cooperative 100 ms deadline). Symlink targets outside the allowed root are never suggested. Suggestions do not execute a different path.
-
-## Finding paths
-
-Discover paths without reading contents:
-
-```json
-{ "intent": "Locate library source paths", "query": "lib", "kind": "mixed", "path": "src", "limit": 20, "offset": 0 }
-```
-
-Rules:
-
-- `query` is required, trimmed, and limited to 512 characters.
-- `kind` defaults to `files`; `directories` results end with `/` in output, and `mixed` can return both files and directories.
-- `limit` defaults to 50 and is capped at 200; `offset` supports pagination.
-- `path` is optional and must resolve to an existing directory. Relative paths stay within cwd; absolute paths outside cwd require `capabilities.tools.find.absolute_paths` (default `true`). Output is slash-normalized, cwd-relative for paths within cwd and absolute for outside paths.
-- `find` is read-only, uses the shared workspace walker, and does not replace `grep` content search.
-- Each scan cooperatively checks cancellation, visits at most 100,000 entries (including the root), and has a 10-second deadline. Filesystem calls can exceed a cooperative deadline. Narrow `path` when a scan is partial.
-- `scan_complete` and `total_matched_exact` identify exhaustive scans. Partial scans rank only observed matches, set `truncated: true` and `index_ready: false`, and report `has_more: null`; `total_matched` is then a lower bound. `entries_scanned`, `entry_limit_reached`, `timed_out`, `walk_errors`, and `walk_entries_omitted` explain incomplete traversal. Paging does not resume a partial scan.
-- Workspace walking honors standard hidden/`.ignore`/Git filters plus Perforce defaults and configuration. It prunes ignored directories before scanning and feeds `find`, `grep`, and directory-mode `ast_grep`; `list_files` intentionally remains a raw shallow listing.
-- Perforce resolution follows `P4CONFIG` → `P4ENVIRO` → process environment → Windows user/system registry. `P4IGNORE` accepts ordered semicolon-separated relative or absolute rule files; unset values use `.p4ignore` followed by `p4ignore.txt`. Non-macOS POSIX systems default `P4ENVIRO` to `$HOME/.p4enviro`; Windows and macOS require it explicitly. `.p4root` is always excluded; `.p4config` and configured `P4CONFIG` filename are excluded when configuration discovery is active. P4 rule/config reads are bounded. macOS `p4 set` preferences are not read directly; expose those values through `P4CONFIG`, `P4ENVIRO`, or process environment.
-- `fs_cache` stores directory listings only, keyed by path plus directory mtime with TTL expiry. It does not cache file bytes or provider-visible tool output.
+Missing `read` and `grep` paths remain failures but may suggest up to three existing permitted paths. Suggestions compare the next missing component case-insensitively, then by edit distance up to two, scanning at most 1,000 entries in the deepest existing ancestor (up to 32 ancestor steps and a cooperative 100 ms deadline). Symlink targets outside the allowed root are never suggested. Suggestions do not execute a different path.
 
 ## Searching contents
+
+- Workspace walking honors standard hidden/`.ignore`/Git filters plus Perforce defaults and configuration. It prunes ignored directories before scanning.
+- Perforce resolution follows `P4CONFIG` → `P4ENVIRO` → process environment → Windows user/system registry. `P4IGNORE` accepts ordered semicolon-separated relative or absolute rule files; unset values use `.p4ignore` followed by `p4ignore.txt`. Non-macOS POSIX systems default `P4ENVIRO` to `$HOME/.p4enviro`; Windows and macOS require it explicitly. `.p4root` is always excluded; `.p4config` and configured `P4CONFIG` filename are excluded when configuration discovery is active. P4 rule/config reads are bounded. macOS `p4 set` preferences are not read directly; expose those values through `P4CONFIG`, `P4ENVIRO`, or process environment.
 
 ```json
 { "intent": "Locate the run function", "patterns": ["fn run"], "path": "src", "limit": 20, "context": 2 }
@@ -184,7 +138,9 @@ Rules:
 - `patterns` is required, accepts 1 to 8 exact strings, and uses OR semantics.
 - Each pattern is matched as a case-sensitive regex after common brace/parenthesis repairs; failed compilation falls back to literal matching. The original pattern bytes are preserved for matching diagnostics and display.
 - Ranked mode is the default: it emits `grouped_v1` path headers, `[def-like]`, `[match]`, and `[import]` primary labels, and deduplicated context rows. Raw mode emits flat deterministic `path:line:content` rows and uses one extra match as a pagination lookahead.
-- `limit` and `offset` apply to primary matching lines; `context` adds at most 20 lines on either side and does not consume the primary limit. Larger `context` values are clamped to 20 with a visible `context clamped from N to 20` notice; the schema still advertises a maximum of 20. Ranked mode keeps at most five primary hits per file and reports omitted hits with `truncated` and `per_file` metadata.
+- Use either `mode` or its alias `output_mode`, not both. `content` is an alias for `raw`.
+- `files_with_matches` emits each matching path once, one per line in path order. It ignores `context`. Match counts, `limit`, `offset` and pagination count files, not lines. One extra matching file supplies pagination lookahead.
+- In ranked and raw modes, `limit` and `offset` apply to primary matching lines; `context` adds at most 20 lines on either side and does not consume the primary limit. Larger `context` values are clamped to 20 with a visible `context clamped from N to 20` notice; the schema still advertises a maximum of 20. Ranked mode keeps at most five primary hits per file and reports omitted hits with `truncated` and `per_file` metadata.
 - Reads are capped at 4 MiB per file and 128 MiB per invocation; traversal is capped at 10,000 files and 10 seconds. The provider-visible output is capped at 65,536 UTF-8 bytes and records are added atomically.
 - Hidden, ignored, `.git`, `target`, binary, special, and unreadable files are skipped as applicable. Metadata reports scan byte/file limits, per-file limits, recovery skips, binary/invalid-UTF-8 counts, matcher adjustments/fallbacks, exact-match status, and truncation reasons.
 

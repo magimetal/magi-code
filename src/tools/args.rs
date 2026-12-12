@@ -5,19 +5,13 @@ use std::path::PathBuf;
 pub(crate) const BASH_STDOUT_MAX_BYTES: usize = 64 * 1024;
 pub(crate) const BASH_STDERR_MAX_BYTES: usize = 16 * 1024;
 pub(crate) const BASH_DEFAULT_TIMEOUT_SECS: u64 = 600;
-pub(crate) const BASH_MAX_TIMEOUT_SECS: u64 = 600;
+pub(crate) const BASH_MAX_TIMEOUT_SECS: u64 = 1_800;
 pub(crate) const FILE_READ_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_READ_DEFAULT_LINES: usize = 400;
 pub(crate) const FILE_READ_MAX_FILES: usize = 8;
 pub(crate) const FILE_WRITE_MAX_BYTES: usize = 1024 * 1024;
 pub(crate) const FILE_EDIT_TARGET_MAX_BYTES: u64 = 1024 * 1024;
 pub(crate) const FILE_EDIT_TEXT_MAX_BYTES: usize = 256 * 1024;
-pub(crate) const FIND_DEFAULT_LIMIT: usize = 50;
-pub(crate) const FIND_MAX_LIMIT: usize = 200;
-pub(crate) const AST_GREP_STDOUT_MAX_BYTES: usize = 64 * 1024;
-pub(crate) const AST_GREP_TIMEOUT_SECS: u64 = 30;
-pub(crate) const AST_GREP_DEFAULT_LIMIT: usize = 100;
-pub(crate) const AST_GREP_MAX_LIMIT: usize = 500;
 
 pub(crate) const VIEW_IMAGE_RESPONSE_MAX_BYTES: usize = 64 * 1024;
 
@@ -86,24 +80,6 @@ impl ReadArgs {
             return paths;
         }
         self.path.as_slice()
-    }
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ListFilesArgs {
-    pub(crate) path: String,
-    #[serde(default)]
-    pub(crate) include_directories: bool,
-}
-
-impl ListFilesArgs {
-    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        self.path = self.path.trim().to_string();
-        if self.path.is_empty() {
-            anyhow::bail!("path must not be empty");
-        }
-        Ok(self)
     }
 }
 
@@ -222,10 +198,12 @@ pub(crate) const GREP_RANKED_PER_FILE: usize = 5;
 pub(crate) const GREP_OUTPUT_MAX_BYTES: usize = 65_536;
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum GrepMode {
     Ranked,
+    #[serde(alias = "content")]
     Raw,
+    FilesWithMatches,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -237,6 +215,7 @@ pub(crate) struct GrepArgs {
     pub(crate) limit: Option<usize>,
     pub(crate) offset: Option<usize>,
     pub(crate) context: Option<usize>,
+    #[serde(alias = "output_mode")]
     pub(crate) mode: Option<GrepMode>,
 }
 
@@ -281,156 +260,6 @@ impl GrepArgs {
         }
         Ok(self)
     }
-}
-
-#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum AstGrepOperation {
-    #[default]
-    Search,
-    Outline,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AstGrepArgs {
-    #[serde(default)]
-    pub(crate) operation: AstGrepOperation,
-    pub(crate) pattern: Option<String>,
-    pub(crate) language: Option<String>,
-    pub(crate) path: Option<String>,
-    pub(crate) rewrite: Option<String>,
-    pub(crate) limit: Option<usize>,
-    pub(crate) items: Option<String>,
-    pub(crate) view: Option<String>,
-    pub(crate) name: Option<String>,
-    pub(crate) symbol_type: Option<String>,
-    pub(crate) pub_members: Option<bool>,
-}
-
-impl AstGrepArgs {
-    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        match self.operation {
-            AstGrepOperation::Search => {
-                let pattern = self
-                    .pattern
-                    .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("pattern is required for search"))?;
-                *pattern = pattern.trim().to_string();
-                if pattern.is_empty() {
-                    anyhow::bail!("pattern must not be empty");
-                }
-                let invalid_fields = [
-                    ("items", self.items.is_some()),
-                    ("view", self.view.is_some()),
-                    ("name", self.name.is_some()),
-                    ("symbol_type", self.symbol_type.is_some()),
-                    ("pub_members", self.pub_members.is_some()),
-                ]
-                .into_iter()
-                .filter_map(|(name, present)| present.then_some(name))
-                .collect::<Vec<_>>();
-                if !invalid_fields.is_empty() {
-                    anyhow::bail!(
-                        "invalid search arguments: {}; these fields require operation outline. For search, omit them or set them to null (not empty strings or false). Example: {{\"intent\":\"Locate function declarations\",\"operation\":\"search\",\"pattern\":\"fn $NAME() {{}}\",\"items\":null,\"view\":null,\"name\":null,\"symbol_type\":null,\"pub_members\":null}}",
-                        invalid_fields.join(", ")
-                    );
-                }
-            }
-            AstGrepOperation::Outline => {
-                let invalid_fields = [
-                    ("pattern", self.pattern.is_some()),
-                    ("rewrite", self.rewrite.is_some()),
-                ]
-                .into_iter()
-                .filter_map(|(name, present)| present.then_some(name))
-                .collect::<Vec<_>>();
-                if !invalid_fields.is_empty() {
-                    anyhow::bail!(
-                        "invalid outline arguments: {}; omit these fields or set them to null (not empty strings or placeholder patterns). Example: {{\"intent\":\"Inspect source symbols\",\"operation\":\"outline\",\"pattern\":null,\"rewrite\":null}}",
-                        invalid_fields.join(", ")
-                    );
-                }
-                if !matches!(
-                    self.items.as_deref(),
-                    None | Some("structure" | "exports" | "imports" | "all")
-                ) {
-                    anyhow::bail!("items must be structure, exports, imports or all");
-                }
-                if !matches!(
-                    self.view.as_deref(),
-                    None | Some("names" | "signatures" | "digest" | "expanded")
-                ) {
-                    anyhow::bail!("view must be names, signatures, digest or expanded");
-                }
-                for (label, value) in [("name", &self.name), ("symbol_type", &self.symbol_type)] {
-                    if let Some(value) = value
-                        && (value.trim().is_empty() || value.len() > 512)
-                    {
-                        anyhow::bail!("{label} must contain 1–512 bytes");
-                    }
-                }
-                if let Some(name) = &self.name {
-                    regex::Regex::new(name)
-                        .map_err(|error| anyhow::anyhow!("invalid name regex: {error}"))?;
-                }
-            }
-        }
-        if let Some(limit) = self.limit {
-            if limit == 0 {
-                anyhow::bail!("limit must be at least 1");
-            }
-            if limit > AST_GREP_MAX_LIMIT {
-                anyhow::bail!("limit must be at most {AST_GREP_MAX_LIMIT}");
-            }
-        }
-        if let Some(language) = &self.language
-            && language.trim().is_empty()
-        {
-            anyhow::bail!("language must not be empty when provided");
-        }
-        self.rewrite = self
-            .rewrite
-            .take()
-            .filter(|rewrite| !rewrite.trim().is_empty());
-        Ok(self)
-    }
-}
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct FindArgs {
-    pub(crate) query: String,
-    pub(crate) path: Option<String>,
-    pub(crate) kind: Option<FindKindArg>,
-    pub(crate) limit: Option<usize>,
-    pub(crate) offset: Option<usize>,
-}
-
-impl FindArgs {
-    pub(crate) fn validate(mut self) -> anyhow::Result<Self> {
-        self.query = self.query.trim().to_string();
-        if self.query.is_empty() {
-            anyhow::bail!("query must not be empty");
-        }
-        if self.query.chars().count() > 512 {
-            anyhow::bail!("query must be at most 512 characters");
-        }
-        if self.limit == Some(0) {
-            anyhow::bail!("limit must be at least 1");
-        }
-        if self.limit.is_some_and(|limit| limit > FIND_MAX_LIMIT) {
-            anyhow::bail!("limit must be at most {FIND_MAX_LIMIT}");
-        }
-        Ok(self)
-    }
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum FindKindArg {
-    Files,
-    Directories,
-    Mixed,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -3,9 +3,7 @@ mod profiling_support;
 use crate::{
     output::ToolDispatchContext,
     skills::SkillDiscovery,
-    tools::{
-        ToolResult, exa::WebCache, find, fs_cache, hash_edit::HashlineSnapshotStore, workspace,
-    },
+    tools::{ToolResult, exa::WebCache, hash_edit::HashlineSnapshotStore, workspace},
 };
 use serde_json::Value;
 use std::{
@@ -34,8 +32,6 @@ pub struct ToolRuntime {
     changes_enabled: Arc<AtomicBool>,
     subagent_depth: usize,
     mutation_locks: Arc<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>>,
-    path_search: Arc<find::FindSearchService>,
-    fs_cache: Arc<fs_cache::FsCache>,
     hashline_snapshots: Arc<Mutex<HashlineSnapshotStore>>,
     pending_read_snapshots: Option<Arc<Mutex<Vec<super::fs::ReadSnapshot>>>>,
     workspace_walker: Arc<workspace::WorkspaceWalker>,
@@ -89,15 +85,6 @@ impl std::fmt::Debug for ToolRuntime {
             )
             .field("write_absolute_paths", &self.settings.write.absolute_paths)
             .field("grep_absolute_paths", &self.settings.grep.absolute_paths)
-            .field("find_absolute_paths", &self.settings.find.absolute_paths)
-            .field(
-                "list_files_absolute_paths",
-                &self.settings.list_files.absolute_paths,
-            )
-            .field(
-                "ast_grep_absolute_paths",
-                &self.settings.ast_grep.absolute_paths,
-            )
             .field("bash_absolute_paths", &self.settings.bash.absolute_paths)
             .field("bash_shell_expansion", &self.settings.bash.shell_expansion)
             .field(
@@ -107,8 +94,6 @@ impl std::fmt::Debug for ToolRuntime {
             .field("subagents_max_depth", &self.settings.subagents.max_depth)
             .field("subdir_discovery", &self.subdir_discovery)
             .field("subagent_depth", &self.subagent_depth)
-            .field("path_index_count", &self.path_search.index_count())
-            .field("fs_cache_entries", &self.fs_cache.len().ok())
             .field(
                 "hashline_snapshot_count",
                 &self.hashline_snapshots.lock().map(|store| store.len()).ok(),
@@ -153,8 +138,6 @@ impl ToolRuntime {
             changes_enabled: Arc::new(AtomicBool::new(true)),
             subagent_depth: 0,
             mutation_locks: Arc::new(Mutex::new(HashMap::new())),
-            path_search: Arc::new(find::FindSearchService),
-            fs_cache: Arc::new(fs_cache::FsCache::default()),
             hashline_snapshots: Arc::new(Mutex::new(HashlineSnapshotStore::default())),
             pending_read_snapshots: None,
             workspace_walker: Arc::new(workspace::WorkspaceWalker::default()),
@@ -445,8 +428,6 @@ impl ToolRuntime {
             changes_enabled: Arc::clone(&self.changes_enabled),
             subagent_depth: depth,
             mutation_locks: Arc::clone(&self.mutation_locks),
-            path_search: Arc::clone(&self.path_search),
-            fs_cache: Arc::clone(&self.fs_cache),
             hashline_snapshots: Arc::clone(&self.hashline_snapshots),
             pending_read_snapshots: None,
             workspace_walker: Arc::clone(&self.workspace_walker),
@@ -553,35 +534,10 @@ impl ToolRuntime {
 }
 
 impl ToolRuntime {
-    pub(super) fn list_files_context(&self) -> super::list_files::ListFilesContext<'_> {
-        super::list_files::ListFilesContext {
-            paths: self.path_context(),
-            settings: &self.settings.list_files,
-            fs_cache: &self.fs_cache,
-        }
-    }
-
     pub(super) fn grep_context(&self) -> super::grep::GrepContext<'_> {
         super::grep::GrepContext {
             paths: self.path_context(),
             settings: &self.settings.grep,
-            workspace_walker: &self.workspace_walker,
-        }
-    }
-
-    pub(super) fn find_context(&self) -> super::find::FindContext<'_> {
-        super::find::FindContext {
-            paths: self.path_context(),
-            settings: &self.settings.find,
-            path_search: &self.path_search,
-            workspace_walker: &self.workspace_walker,
-        }
-    }
-
-    pub(super) fn ast_grep_context(&self) -> super::ast_grep::AstGrepContext<'_> {
-        super::ast_grep::AstGrepContext {
-            paths: self.path_context(),
-            settings: &self.settings.ast_grep,
             workspace_walker: &self.workspace_walker,
         }
     }
@@ -745,9 +701,6 @@ impl ToolRuntime {
             hashline_absolute_paths: self.settings.edit.absolute_paths,
             write_absolute_paths: self.settings.write.absolute_paths,
             grep_absolute_paths: self.settings.grep.absolute_paths,
-            find_absolute_paths: self.settings.find.absolute_paths,
-            list_files_absolute_paths: self.settings.list_files.absolute_paths,
-            ast_grep_absolute_paths: self.settings.ast_grep.absolute_paths,
             bash_absolute_paths: self.settings.bash.absolute_paths,
             bash_shell_expansion: self.settings.bash.shell_expansion,
             subagents_absolute_paths: self.settings.subagents.absolute_paths,
@@ -795,9 +748,6 @@ impl ToolRuntime {
         self.settings.edit.absolute_paths &= ceiling.hashline_absolute_paths;
         self.settings.write.absolute_paths &= ceiling.write_absolute_paths;
         self.settings.grep.absolute_paths &= ceiling.grep_absolute_paths;
-        self.settings.find.absolute_paths &= ceiling.find_absolute_paths;
-        self.settings.list_files.absolute_paths &= ceiling.list_files_absolute_paths;
-        self.settings.ast_grep.absolute_paths &= ceiling.ast_grep_absolute_paths;
         self.settings.bash.absolute_paths &= ceiling.bash_absolute_paths;
         self.settings.bash.shell_expansion &= ceiling.bash_shell_expansion;
         self.settings.subagents.absolute_paths &= ceiling.subagents_absolute_paths;

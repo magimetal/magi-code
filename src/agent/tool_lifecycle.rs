@@ -520,13 +520,7 @@ pub(super) fn record_tool_dispatch(
         .map(|_| uuid::Uuid::new_v4().to_string());
     let resource_display = matches!(
         ToolCapability::from_dispatch_name(&call.name),
-        Some(
-            ToolCapability::Read
-                | ToolCapability::Grep
-                | ToolCapability::AstGrep
-                | ToolCapability::Find
-                | ToolCapability::ListFiles
-        )
+        Some(ToolCapability::Read | ToolCapability::Grep)
     )
     .then(|| {
         crate::output::tool_display::tool_activity_detail(

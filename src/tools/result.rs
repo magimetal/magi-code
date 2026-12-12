@@ -6,7 +6,7 @@ use std::borrow::Cow;
 impl ToolResult {
     pub(crate) fn structured_content(&self) -> Option<Cow<'_, Value>> {
         match self.tool_name.as_str() {
-            "read" | "find" => self.metadata.get("structured_result").map(Cow::Borrowed),
+            "read" => self.metadata.get("structured_result").map(Cow::Borrowed),
             name if name.starts_with("mcp__") || name.starts_with(super::client::PREFIX) => {
                 self.metadata.get("structured_result").map(Cow::Borrowed)
             }

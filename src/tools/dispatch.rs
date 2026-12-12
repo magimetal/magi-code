@@ -1,6 +1,6 @@
 use super::{
     ToolCapability, ToolResult, ToolResultDisplay, ToolRuntime,
-    args::{AstGrepArgs, FindArgs, GrepArgs, HashEditArgs, ListFilesArgs, ReadArgs, ViewImageArgs},
+    args::{GrepArgs, HashEditArgs, ReadArgs, ViewImageArgs},
     exa::WebArgs,
 };
 use crate::{mcp::ContentBlock, output::ToolDispatchContext, output::redact_sensitive_text};
@@ -19,9 +19,6 @@ pub(crate) enum TouchedPathKind {
     HashEdit,
     Write,
     Grep,
-    Find,
-    ListFiles,
-    AstGrep,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,23 +162,12 @@ impl ToolRuntime {
                 parse_tool_arguments::<GrepArgs>(tool, arguments)?.validate()?,
                 &context.cancellation,
             ),
-            ToolCapability::Find => self.find_context().find(
-                parse_tool_arguments::<FindArgs>(tool, arguments)?.validate()?,
-                &context.cancellation,
-            ),
-            ToolCapability::ListFiles => self
-                .list_files_context()
-                .list_files(parse_tool_arguments::<ListFilesArgs>(tool, arguments)?.validate()?),
             ToolCapability::Subagents => self
                 .subagents_context()
                 .run(parse_tool_arguments(tool, arguments)?, context),
             ToolCapability::Web => self
                 .exa_context()
                 .web_for_context(parse_tool_arguments::<WebArgs>(tool, arguments)?, &context),
-            ToolCapability::AstGrep => self.ast_grep_context().ast_grep(
-                parse_tool_arguments::<AstGrepArgs>(tool, arguments)?.validate()?,
-                &context.cancellation,
-            ),
             ToolCapability::MagiControl => self.magi_control_context().run(arguments, context),
         }?;
         let touched_paths =
@@ -231,20 +217,6 @@ impl ToolRuntime {
                 .collect(),
             ToolCapability::Grep if result.success => explicit_path
                 .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Grep, false))
-                .into_iter()
-                .collect(),
-            ToolCapability::Find if result.success => explicit_path
-                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Find, false))
-                .into_iter()
-                .collect(),
-            ToolCapability::ListFiles if result.success => explicit_path
-                .and_then(|path| {
-                    self.touched_existing_path(path, TouchedPathKind::ListFiles, false)
-                })
-                .into_iter()
-                .collect(),
-            ToolCapability::AstGrep if result.success => explicit_path
-                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::AstGrep, false))
                 .into_iter()
                 .collect(),
             _ => Vec::new(),
@@ -363,10 +335,7 @@ impl ToolRuntime {
 fn explicit_path_for_dispatch(name: &str, arguments: &Value) -> Option<String> {
     let tool = ToolCapability::from_dispatch_name(name)?;
     match tool {
-        ToolCapability::Grep
-        | ToolCapability::Find
-        | ToolCapability::ListFiles
-        | ToolCapability::AstGrep => explicit_argument_path(arguments).map(str::to_owned),
+        ToolCapability::Grep => explicit_argument_path(arguments).map(str::to_owned),
         _ => None,
     }
 }

@@ -85,7 +85,7 @@ Diff line exactly `{ "kind": "file_header"|"hunk_header"|"context"|"added"|"remo
 
 ### Resource-operation facts
 
-Read, Grep, AST Grep, Find and List Files prepend supported Results/Resources with [exact labels, nullable values and count meanings](resource-operation-card-facts.md). Consumers preserve zero versus unknown and distinguish scan completeness from display completeness. Shared bounded selection and display-only persistence supply live/Mission Control/exact saved facts; no raw metadata endpoint or tool replay.
+Read and Grep prepend supported Results/Resources with [exact labels, nullable values and count meanings](resource-operation-card-facts.md). Consumers preserve zero versus unknown and distinguish scan completeness from display completeness. Shared bounded selection and display-only persistence supply live/Mission Control/exact saved facts; no raw metadata endpoint or tool replay.
 
 ### Web, Image and Control facts
 

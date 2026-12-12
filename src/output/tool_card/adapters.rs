@@ -1,10 +1,7 @@
-mod ast_grep;
 mod bash;
 pub(super) mod common;
-mod find;
 mod grep;
 mod hash_edit;
-mod list_files;
 mod magi_control;
 mod read;
 mod view_image;
@@ -12,7 +9,6 @@ mod web;
 mod write;
 use super::*;
 use common::*;
-use grep::{grep_bool, grep_usize};
 
 pub(super) fn project_tool_card(input: &ToolCardInput<'_>) -> CardDraft {
     let capability = ToolCapability::from_dispatch_name(input.tool_name);
@@ -23,10 +19,7 @@ pub(super) fn project_tool_card(input: &ToolCardInput<'_>) -> CardDraft {
         Some(ToolCapability::Read) => read::read_card(input),
         Some(ToolCapability::Bash) if !input.bash_mode_response => bash::bash_card(input),
         Some(ToolCapability::BashJob) => bash::job_card(input),
-        Some(ToolCapability::AstGrep) => ast_grep::ast_grep_card(input),
         Some(ToolCapability::Grep) => grep::grep_card(input),
-        Some(ToolCapability::ListFiles) => list_files::list_files_card(input),
-        Some(ToolCapability::Find) => find::find_card(input),
         Some(ToolCapability::Web) => web::web_card(input),
         Some(ToolCapability::MagiControl) => magi_control::magi_control_card(input),
         None if input.tool_name == crate::code_mode::TOOL_NAME => {

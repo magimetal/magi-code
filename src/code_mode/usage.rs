@@ -1,15 +1,7 @@
 use crate::{config::CodeModeToolSettings, providers::ProviderToolResult, tools::ToolCapability};
 use std::collections::HashMap;
 
-const MECHANICAL_TOOLS: &[&str] = &[
-    "read",
-    "grep",
-    "find",
-    "list_files",
-    "ast_grep",
-    "write",
-    "edit",
-];
+const MECHANICAL_TOOLS: &[&str] = &["read", "grep", "write", "edit"];
 const CALL_THRESHOLD: usize = 6;
 const REPEATED_TOOL_THRESHOLD: usize = 4;
 const RESULT_BYTES_THRESHOLD: usize = 64 * 1024;

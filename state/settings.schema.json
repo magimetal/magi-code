@@ -158,15 +158,6 @@
         }
       }
     },
-    "AstGrepToolSettings": {
-      "type": "object",
-      "properties": {
-        "absolute_paths": {
-          "type": "boolean",
-          "default": true
-        }
-      }
-    },
     "AutoCompactionSettings": {
       "type": "object",
       "properties": {
@@ -692,15 +683,6 @@
         }
       }
     },
-    "FindToolSettings": {
-      "type": "object",
-      "properties": {
-        "absolute_paths": {
-          "type": "boolean",
-          "default": true
-        }
-      }
-    },
     "GrepToolSettings": {
       "type": "object",
       "properties": {
@@ -1169,15 +1151,6 @@
         "skills": {
           "$ref": "#/$defs/SkillsSettings",
           "default": {}
-        }
-      }
-    },
-    "ListFilesToolSettings": {
-      "type": "object",
-      "properties": {
-        "absolute_paths": {
-          "type": "boolean",
-          "default": true
         }
       }
     },
@@ -1686,12 +1659,6 @@
     "ToolCapabilitiesSettingsSchema": {
       "type": "object",
       "properties": {
-        "ast_grep": {
-          "$ref": "#/$defs/AstGrepToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
-        },
         "bash": {
           "$ref": "#/$defs/BashToolSettings",
           "default": {
@@ -1734,20 +1701,8 @@
             "absolute_paths": true
           }
         },
-        "find": {
-          "$ref": "#/$defs/FindToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
-        },
         "grep": {
           "$ref": "#/$defs/GrepToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
-        },
-        "list_files": {
-          "$ref": "#/$defs/ListFilesToolSettings",
           "default": {
             "absolute_paths": true
           }

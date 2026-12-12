@@ -1,7 +1,6 @@
 pub(crate) use crate::config::ToolSettings;
 
 mod args;
-mod ast_grep;
 mod bash;
 mod bash_file_tracking;
 pub(crate) mod bash_jobs;
@@ -12,13 +11,10 @@ mod control;
 pub(crate) use crate::tool_contract as contract;
 pub(crate) mod dispatch;
 mod exa;
-mod find;
 mod fs;
-mod fs_cache;
 mod grep;
 mod hash_edit;
 mod launch_enables;
-mod list_files;
 pub(crate) mod names;
 mod p4ignore;
 pub(crate) mod process;

@@ -165,7 +165,7 @@ magi-code --enable-tool subagents --enable-tool codemode.subagents  # both surfa
 ```
 
 - `<TOOL>` removes the name from the effective `capabilities.tools.disabled` list. `codemode.<TOOL>` removes it from the effective `capabilities.tools.code_mode.disabled` list. Give both flags to enable both surfaces.
-- Accepted names: built-in tools and their aliases (`shell`, `ffgrep`, `fffind`), `jev`, and qualified `mcp__<server>__<tool>` names. Empty names, a bare `codemode.`, client-tool names, and unknown names are usage errors (exit 2) before any session is created. Duplicates have no extra effect.
+- Accepted names: built-in tools and their aliases (`shell`, `ffgrep`), `jev`, and qualified `mcp__<server>__<tool>` names. Empty names, a bare `codemode.`, client-tool names, and unknown names are usage errors (exit 2) before any session is created. Duplicates have no extra effect.
 - The flag only removes names from those two lists. It never disables a tool. A name that is not disabled is a no-op, except with Code-mode Only: a direct `<TOOL>` is then also shown as a direct tool. `codemode.<TOOL>` never adds a direct tool.
 - The override is never saved. Launching with it does not write it to global or project `settings.json`, and a `/settings` Save writes only your edits, which save normally. The settings Tools pages mark a tool `(enabled for this launch by --enable-tool)` only when the flag changes its effective availability, after project settings, aliases and `MC_DISABLE_*` ceilings; checkboxes keep the saved value.
 - Protections still apply: MCP approvals, inspection mode, subagent profile `disabled_tools`, primary-agent restrictions, delegation ceilings, and `MC_DISABLE_*` capability ceilings.
@@ -337,7 +337,7 @@ Enabled title generation starts best-effort in the background after the first du
 
 Skill roots load in this order: `~/.magi-code/skills`, configured `knowledge.skills.additional_paths`, then active-repository `.agents/skills`. Later configured roots override earlier ones for the same name; grouping does not change skill names.
 
-Subdirectory discovery supports `read`, `view_image`, `edit`, `write`, `list_files`, and explicit-path `grep`, `find`, `ast_grep`. It walks upward nearest-first inside the active project root, stopping before root `AGENTS.md`; it is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Startup instruction paths and replayed `SubdirInstructionLoad` audit events seed deduplication. It excludes Bash, browser, web/code search, MCP, skills, and subagents.
+Subdirectory discovery supports `read`, `view_image`, `edit`, `write`, and explicit-path `grep`. It walks upward nearest-first inside the active project root, stopping before root `AGENTS.md`; it is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Startup instruction paths and replayed `SubdirInstructionLoad` audit events seed deduplication. It excludes Bash, browser, web/code search, MCP, skills, and subagents.
 
 See [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md).
 
@@ -351,7 +351,7 @@ Code Mode is enabled by default. Set `capabilities.tools.code_mode.enabled` to `
 
 ### File paths and shell commands
 
-`capabilities.tools.<tool>.absolute_paths` defaults to `true` for `read`, `view_image`, `edit`, `write`, `grep`, `find`, `list_files`, `ast_grep`, `bash`, and `subagents`. Relative paths cannot escape the working directory. Set the flag to `false` to keep absolute paths within it too. Skills, MCP arguments, and other resource schemes use separate checks.
+`capabilities.tools.<tool>.absolute_paths` defaults to `true` for `read`, `view_image`, `edit`, `write`, `grep`, `bash`, and `subagents`. Relative paths cannot escape the working directory. Set the flag to `false` to keep absolute paths within it too. Skills, MCP arguments, and other resource schemes use separate checks.
 
 `capabilities.tools.bash.shell_expansion` defaults true, allowing `$VAR`, `~`, command substitution, and brace expansion. False rejects `$`, `~`, backticks, `{`, and `}` during preflight. Bash still runs through the host shell: neither this setting nor `absolute_paths` provides an OS sandbox.
 

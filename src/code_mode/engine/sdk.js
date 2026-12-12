@@ -11,13 +11,13 @@
     const throwToolError = message => { throw new Error(message); };
     const errorText = error => typeof error === 'string' ? error
         : typeof error?.message === 'string' ? error.message : stringify(error) ?? 'unknown error';
-    // Accessor guards name common result mistakes. They are non-enumerable, so JSON
-    // output is unchanged, and assignment replaces them with plain data properties.
-    const guardProperty = (object, key, message) => defineProperty(object, key, {
+    // Keep convenience accessors out of JSON. Assignment replaces them with plain data.
+    const accessor = (object, key, get) => defineProperty(object, key, {
         configurable: true,
-        get: () => throwToolError(message),
+        get,
         set: value => defineProperty(object, key, {value, writable: true, enumerable: true, configurable: true})
     });
+    const guardProperty = (object, key, message) => accessor(object, key, () => throwToolError(message));
     const guardResult = (name, result) => {
         if (result === null || typeof result !== 'object') return result;
         if (result.success === false && !hasOwn(result, 'content')) {
@@ -26,8 +26,13 @@
             return result;
         }
         const content = result.content;
-        if (content !== null && typeof content === 'object' && isArray(content.files) && !hasOwn(content, 'text'))
-            guardProperty(content, 'text', `tool '${name}' returns content.files, not content.text`);
+        if (content === null || typeof content !== 'object' || !isArray(content.files) || hasOwn(content, 'text'))
+            return result;
+        const file = content.files[0];
+        if (name === 'read' && result.success === true && content.files.length === 1 && file?.success === true)
+            accessor(content, 'text', () => file.text);
+        else
+            guardProperty(content, 'text', "tool '" + name + "' returns content.files, not content.text");
         return result;
     };
     delete globalThis.__bridge;

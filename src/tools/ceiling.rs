@@ -19,9 +19,6 @@ pub(crate) struct ToolCeiling {
     pub(super) hashline_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
     pub(super) grep_absolute_paths: bool,
-    pub(super) find_absolute_paths: bool,
-    pub(super) list_files_absolute_paths: bool,
-    pub(super) ast_grep_absolute_paths: bool,
     pub(super) bash_absolute_paths: bool,
     pub(super) bash_shell_expansion: bool,
     pub(super) subagents_absolute_paths: bool,
@@ -31,13 +28,7 @@ pub(crate) struct ToolCeiling {
 pub(super) fn inspection_allows(name: &str) -> bool {
     matches!(
         ToolCapability::from_dispatch_name(name),
-        Some(
-            ToolCapability::Read
-                | ToolCapability::Find
-                | ToolCapability::ListFiles
-                | ToolCapability::Grep
-                | ToolCapability::AstGrep
-        )
+        Some(ToolCapability::Read | ToolCapability::Grep)
     )
 }
 

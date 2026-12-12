@@ -36,14 +36,9 @@ Tools hidden by Code-mode Only remain available inside Code Mode unless disabled
 Call `code_mode` with `code`, containing a synchronous function body, and required `intent`, a short nonblank explanation of the batch's purpose. Each built-in or MCP `tools.call` also requires its own nonblank `intent` in its arguments; the outer intent does not supply it. MCP calls use `{intent, arguments}`, with server inputs inside `arguments`; client-registered tools retain their own schemas. Discovery and budget SDK methods do not take intent. Use an explicit `return`:
 
 ```javascript
-const description = tools.describe("find");
-const result = tools.call("find", {intent: "Locate the Cargo manifest", query: "Cargo.toml", limit: 20});
+const result = tools.call("grep", {intent: "Locate Rust entry points", patterns: ["fn main"], path: "src"});
 if (!result.success) return result;
-return {
-  files: result.content.files,
-  complete: result.content.complete,
-  next_offset: result.content.next_offset
-};
+return result.content.text;
 ```
 
 The SDK exposes:
@@ -73,7 +68,7 @@ return tools.callAll([
 ]);
 ```
 
-Consecutive eligible `read`, `find`, `list_files`, `grep`, `ast_grep`, `web` and `view_image` calls share the same four-worker path as direct calls. Other tools (including MCP and client tools) and unavailable entries form barriers. Earlier work finishes before each barrier; later reads see its changes. Any configured hook keeps the batch sequential. Use separate `tools.call` calls when later arguments depend on earlier results.
+Consecutive eligible `read`, `grep`, `web` and `view_image` calls share the same four-worker path as direct calls. Other tools (including MCP and client tools) and unavailable entries form barriers. Earlier work finishes before each barrier; later reads see its changes. Any configured hook keeps the batch sequential. Use separate `tools.call` calls when later arguments depend on earlier results.
 
 Every built-in or MCP entry requires its own nonblank `args.intent`; client-registered tools retain their own schemas, as in direct calls. An entry without a required intent returns its own failed result, as with `tools.call`; other entries still run. More than 32 entries, entries without a string `name`, or a batch exceeding the remaining inner-call allowance are rejected before any dispatch. Each entry counts as one call; memory, individual/aggregate result bytes, history headroom, permissions and protected-result assessment retain their normal limits. An empty batch returns `[]` and consumes no calls. Check every result, not just the array. `tools.call` runs as a one-entry batch, so it has the same persistence, recovery and limits.
 
@@ -115,11 +110,12 @@ For editing workflows, checkpoint at a safe boundary and re-read affected files 
 
 ## Results and completeness
 
-Successful calls return `{success: true, content: ...}`. Recoverable errors return `{success: false, error: {code, message}}`, sometimes with partial `content`. Check success before using fields. Reading `content` from a failed result that has no `content` throws `tool '<name>' failed: <error message>; check result.success before reading content`. Reading `content.text` from a `read` or `find` result, or from `readMany`, throws `tool '<name>' returns content.files, not content.text`. These guards are non-enumerable: they do not change returned JSON, and assigning the property replaces the guard. `tools.describe` reports each built-in tool's result shape in `output_schema`.
+Successful calls return `{success: true, content: ...}`. Recoverable errors return `{success: false, error: {code, message}}`, sometimes with partial `content`. Check success before using fields. Reading `content` from a failed result that has no `content` throws `tool '<name>' failed: <error message>; check result.success before reading content`. `tools.describe` reports each built-in tool's result shape in `output_schema`.
+
+For one successful file, `read` and `readMany` expose `content.text` as a shortcut for `content.files[0].text`. This also works with `read` inside `callAll`. The shortcut does not change serialized JSON or indicate completeness. For multiple files, use `content.files`. If the shortcut is unavailable, reading it throws `tool '<name>' returns content.files, not content.text`. Assigning a value replaces the accessor.
 
 - `read`: `content.files` retains one entry per requested path, including failed/omitted entries. Each has `path`, `text`, `success`, `complete`, and `request_complete`; unavailable entries include `error`, and skipped entries include `omitted`. Text retains read anchors when applicable. `complete` means whole-source coverage; `request_complete` means delivery of the requested selection. A selected range can therefore have `complete: false` and `request_complete: true`.
   Aggregate `content.outcome` is `complete`, `partial`, or `failed` for request delivery. Check per-file success and the completeness needed by the task; outer success can coexist with a failed file. Never search source text for truncation markers. A large raw excerpt can fit the read-output cap yet exceed the separate encoded SDK-result cap; narrow the range in that case.
-- `find`: `content.files`, `complete`, `next_offset`, and `has_more`. Incomplete scans can have no next page; no next offset does not prove completeness.
 - Foreground `bash`: `content.stdout`, `content.stderr`, `content.exit_code`, `content.timed_out`, `content.stdout_truncated` and `content.stderr_truncated` hold the separate streams and status. Use these fields in scripts. `content.text` is the combined `stdout:` / `stderr:` display text; do not pass it to later commands. Background `bash` results keep `content.text` only.
 - Other built-ins: `content.text` contains their provider-safe text.
 - MCP: `content.content` holds protected blocks, `structuredContent` holds available protected JSON, and `complete` reports omissions. Image, audio, and resource bodies withheld by direct projection stay withheld; only block type and MIME information survive.
@@ -148,7 +144,7 @@ Persisted nested records have a separate, fixed 8 MiB budget per batch. Nested a
 
 When an inner result is definitely not written, the outer summary carries bounded `unpersisted_execution_effects` for compaction counters and samples. Persisted inner results remain counted only once. An uncertain append marks this evidence incomplete rather than risking duplicate counts. This fallback requires the outer result to persist; it does not reconstruct missing result bodies.
 
-`max_runtime_ms` limits cumulative JavaScript execution and bridge conversion time, excluding time waiting for host tools. Its default is 60 seconds of computation, not a deadline for the whole batch. Each host tool keeps its own timeout; `bash` defaults to 600 seconds per command, also its maximum. Exhausting the JavaScript budget terminates the batch with a failed tool result so the agent can continue. User cancellation stops both the batch and the turn.
+`max_runtime_ms` limits cumulative JavaScript execution and bridge conversion time, excluding time waiting for host tools. Its default is 60 seconds of computation, not a deadline for the whole batch. Each host tool keeps its own timeout; `bash` defaults to 600 seconds per command and accepts up to 1,800 seconds. Exhausting the JavaScript budget terminates the batch with a failed tool result so the agent can continue. User cancellation stops both the batch and the turn.
 
 QuickJS checks computation, regular-expression matching, and JavaScript serialization for interruption. Host cancellation is cooperative: approval waits poll every 50 ms, but blocking filesystem operations, locks, and provider/protection requests can delay return. There is no verified finite maximum delay across all host operations. The host waits for active work and joins the JavaScript worker; it does not report a stopped batch while detached work continues.
 
@@ -176,4 +172,4 @@ The response token estimate measures the outer response text prepared for the mo
 
 ## Advisory hints
 
-When Code Mode is enabled and permitted for the current agent, direct-tool results may suggest batching after six mechanical calls, four calls to one mechanical tool, or 65,536 accumulated output bytes in a turn. Mechanical tools: `read`, `grep`, `find`, `list_files`, `ast_grep`, `write`, `edit`, and dynamic MCP tools. At most one hint per turn; Code Mode use suppresses later hints. The hint is a separate user context message recorded in session history, so replay reproduces it; tool results stay unchanged. `nudges_enabled: false` disables hints without disabling Code Mode.
+When Code Mode is enabled and permitted for the current agent, direct-tool results may suggest batching after six mechanical calls, four calls to one mechanical tool, or 65,536 accumulated output bytes in a turn. Mechanical tools: `read`, `grep`, `write`, `edit`, and dynamic MCP tools. At most one hint per turn; Code Mode use suppresses later hints. The hint is a separate user context message recorded in session history, so replay reproduces it; tool results stay unchanged. `nudges_enabled: false` disables hints without disabling Code Mode.

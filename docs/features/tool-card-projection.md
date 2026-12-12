@@ -28,8 +28,7 @@ Displayed counts come from source metadata or an explicitly complete child inven
 | --- | --- |
 | Bash | Explicit command/intent, exit code, independent timeout/truncation/cleanup notices, retained sanitized stream line count and bounded failure explanation; public protection and inferred file-count summaries. |
 | Read | Requested resources, observed per-resource success/error, known line counts; no file contents in compact cards. |
-| Grep / AST Grep | Explicit search/outline/rewrite-preview operation, patterns/symbol filters, scope/language, returned/seen/exact counts with output-line versus outline-entry units, scan-limit facts and bounded literal previews. |
-| Find / List Files | Scope/query/kind, known counts, selected paths and fixed traversal/output limits. |
+| Grep | Patterns, scope, matching lines, scan limits and bounded previews. |
 | Write / Edit | Resource/operation, known bytes/change counts, rejected input preview, stale-tag details, partial commit rows, selected applied diff. Rejected input is not an applied diff. |
 | Web / View Image | Selected query/URL/path, operation/provider/model, known result/image counts and bounded response/error text. |
 | Magi Control | Allowlisted operation, recorded numeric usage and compaction request status; no private context or raw output. |

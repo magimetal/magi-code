@@ -12,8 +12,7 @@ mod subagents;
 mod task_telemetry;
 
 use crate::output::{
-    ActivityStatus, ToolActivityDetail, redact_sensitive_text, sanitize_display_controls,
-    sanitize_display_text,
+    ActivityStatus, ToolActivityDetail, sanitize_display_controls, sanitize_display_text,
 };
 use crate::tools::ToolCapability;
 pub(crate) use bash_notices::bash_notices;
@@ -271,9 +270,6 @@ fn record_source_limits(input: &ToolCardInput<'_>, card: &mut ToolCard) {
     }
     let preview_lines = match card.role {
         ToolCardRole::Grep => Some(10),
-        ToolCardRole::AstGrep | ToolCardRole::Find | ToolCardRole::ListFiles => {
-            Some(TOOL_PREVIEW_LINES)
-        }
         _ => None,
     };
     let limited = if matches!(card.role, ToolCardRole::Web | ToolCardRole::ViewImage) {
@@ -342,9 +338,6 @@ fn change_state(input: &ToolCardInput<'_>) -> ChangeState {
         Some(
             ToolCapability::Read
                 | ToolCapability::Grep
-                | ToolCapability::AstGrep
-                | ToolCapability::Find
-                | ToolCapability::ListFiles
                 | ToolCapability::Web
                 | ToolCapability::ViewImage
                 | ToolCapability::MagiControl

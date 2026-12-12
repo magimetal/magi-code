@@ -89,7 +89,7 @@ Per-hook fields apply to all four phase arrays:
 | `stderr_max_bytes` | integer | global `automation.hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
 | `provider_context_injection` | boolean | global `automation.hooks.provider_context_injection` | Per-hook context-injection override for after phases. No runtime effect for `before_tool`. |
 | `provider_context_max_bytes` | integer | global `automation.hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
-| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical names such as `read`, `bash`, `edit`, `write`, `grep`, `find`, `subagents`, `web`. Has no effect for `after_assistant` / `after_reasoning`. |
+| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical names such as `read`, `bash`, `edit`, `write`, `grep`, `subagents`, `web`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
 Hook stdin JSON has a hard 1 MiB cap. Redacted payloads are summarized before spawn. When possible, trusted `payload: "full"` bodies above this cap move to an ephemeral local `payload_ref` file. Otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded summaries.
@@ -200,7 +200,7 @@ Context metadata availability:
 | `subagent` | `true` only for child subagent runs. |
 | `timestamp` | Hook payload construction time in UTC. |
 
-`affected_paths` is a bounded allowlisted array, not a comprehensive inventory of effects. `read.paths` uses `kind: "read_target"` and `source: "request.paths"`. `grep`/`ffgrep`, `find`/`fffind`, and `list_files` use their `path` field with `kind: "read_target"` and `source: "request.path"`; `write.path` uses `kind: "write_target"` and `source: "request.path"`. Each tool's `capabilities.tools.<tool>.absolute_paths` policy controls absolute paths outside cwd (aliases use the canonical tool's policy). Relative and symlink-resolved escapes forbidden by that policy, overlong paths, and paths that cannot be safely resolved are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
+`affected_paths` is a bounded allowlisted array, not a comprehensive inventory of effects. `read.paths` uses `kind: "read_target"` and `source: "request.paths"`. `grep`/`ffgrep` uses its `path` field with `kind: "read_target"` and `source: "request.path"`; `write.path` uses `kind: "write_target"` and `source: "request.path"`. Each tool's `capabilities.tools.<tool>.absolute_paths` policy controls absolute paths outside cwd (aliases use the canonical tool's policy). Relative and symlink-resolved escapes forbidden by that policy, overlong paths, and paths that cannot be safely resolved are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
 
 `payload: "redacted"` summarizes or removes sensitive material before the hook sees it:
 

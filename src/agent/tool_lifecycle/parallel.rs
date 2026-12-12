@@ -20,10 +20,7 @@ pub(in crate::agent) fn eligible_call(
             ToolCapability::from_dispatch_name(&call.name),
             Some(
                 ToolCapability::Read
-                    | ToolCapability::Find
-                    | ToolCapability::ListFiles
                     | ToolCapability::Grep
-                    | ToolCapability::AstGrep
                     | ToolCapability::Web
                     | ToolCapability::ViewImage
             )

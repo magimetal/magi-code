@@ -241,15 +241,6 @@ fn tool_label(call: &ToolCall) -> String {
                 .unwrap_or_else(|| call.name.clone())
         }
         Some(ToolCapability::Grep) => grep_pattern_label(call),
-        Some(ToolCapability::AstGrep) => string_arg(&call.arguments, arg_key::PATTERN)
-            .map(|pattern| format!("{} {pattern}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::Find) => string_arg(&call.arguments, arg_key::QUERY)
-            .map(|query| format!("{} {query}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
-        Some(ToolCapability::ListFiles) => string_arg(&call.arguments, arg_key::PATH)
-            .map(|path| format!("{} {path}", call.name))
-            .unwrap_or_else(|| call.name.clone()),
         Some(ToolCapability::Subagents) => call
             .arguments
             .get(arg_key::TASKS)
@@ -273,7 +264,6 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
             ToolCapability::Write
                 | ToolCapability::HashEdit
                 | ToolCapability::ViewImage
-                | ToolCapability::Find
                 | ToolCapability::Web,
         )
     )

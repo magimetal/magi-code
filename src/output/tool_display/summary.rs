@@ -13,15 +13,6 @@ pub(crate) fn pending_tool_summary_metadata(call: &ToolCall) -> Vec<(String, Str
                 metadata.push((summary_label::BYTES.to_string(), input.len().to_string()));
             }
         }
-        Some(ToolCapability::Web | ToolCapability::ViewImage) => {}
-        Some(ToolCapability::Find) => {
-            if let Some(path) = string_arg(&call.arguments, arg_key::PATH) {
-                metadata.push((summary_label::PATH.to_string(), path));
-            }
-            if let Some(limit) = scalar_value(call.arguments.get(arg_key::LIMIT)) {
-                metadata.push((summary_label::LIMIT.to_string(), limit));
-            }
-        }
         _ => {}
     }
     metadata
@@ -349,7 +340,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 meta::TRUNCATED,
             );
         }
-        Some(ToolCapability::Grep | ToolCapability::AstGrep) => {
+        Some(ToolCapability::Grep) => {
             push_summary_arg_or_meta(
                 &mut metadata,
                 summary_label::PATH,
@@ -364,18 +355,6 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 &result.metadata,
                 meta::LIMIT,
             );
-            if matches!(
-                ToolCapability::from_dispatch_name(&call.name),
-                Some(ToolCapability::AstGrep)
-            ) {
-                push_summary_arg_or_meta(
-                    &mut metadata,
-                    summary_label::LANGUAGE,
-                    &call.arguments,
-                    &result.metadata,
-                    meta::LANGUAGE,
-                );
-            }
             push_summary_meta(
                 &mut metadata,
                 summary_label::MATCHES_RETURNED,
@@ -392,53 +371,6 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 summary_label::OUTPUT_LINES.to_string(),
                 line_count(&result.content).to_string(),
             ));
-        }
-        Some(ToolCapability::Find) => {
-            push_summary_arg_or_meta(
-                &mut metadata,
-                summary_label::PATH,
-                &call.arguments,
-                &result.metadata,
-                meta::PATH,
-            );
-            push_summary_arg_or_meta(
-                &mut metadata,
-                summary_label::LIMIT,
-                &call.arguments,
-                &result.metadata,
-                meta::LIMIT,
-            );
-            push_summary_meta(
-                &mut metadata,
-                summary_label::MATCHES_RETURNED,
-                &result.metadata,
-                meta::MATCHES_RETURNED,
-            );
-            metadata.push((
-                summary_label::OUTPUT_LINES.to_string(),
-                line_count(&result.content).to_string(),
-            ));
-        }
-        Some(ToolCapability::ListFiles) => {
-            push_summary_arg_or_meta(
-                &mut metadata,
-                summary_label::PATH,
-                &call.arguments,
-                &result.metadata,
-                meta::PATH,
-            );
-            push_summary_meta(
-                &mut metadata,
-                summary_label::FILES,
-                &result.metadata,
-                meta::FILES,
-            );
-            push_summary_meta(
-                &mut metadata,
-                meta::TRUNCATED,
-                &result.metadata,
-                meta::TRUNCATED,
-            );
         }
         Some(ToolCapability::Subagents) => {
             if let Some(tasks) = call.arguments.get(arg_key::TASKS).and_then(Value::as_array) {

@@ -6,6 +6,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Remove `ast_grep`, `list_files`, `find`, and the `fffind` alias. Inspection agents now use `read` and `grep`.
+- Raise the `bash` timeout maximum to 1,800 seconds. The default remains 600 seconds.
+- Add `grep` mode `files_with_matches`, accept `output_mode` as an alias for `mode`, and accept `content` as an alias for `raw`.
+- Allow `content.text` for one successful Code Mode file read without changing `content.files`.
+
 ## [0.113.0] - 2026-12-11
 
 ### Changed

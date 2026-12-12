@@ -28,8 +28,6 @@ MCP names must be `mcp__<server>__<tool>`, at most 64 UTF-8 bytes total. Both co
 
 Non-Codex `web` search sends research queries to Exa and validates returned source URLs. Exa controls retrieval of search extracts; its DNS and redirects are not locally pinned. Direct URL open uses the protected local transport instead. Cached open makes no network requests.
 
-`ast_grep` uses embedded native parsing, not a subprocess or external CLI, so it has no child-process environment profile.
-
 ## Subprocess environment boundaries
 
 The child processes below use explicit deny-by-default environment profiles instead of inheriting all ambient variables. Every profile excludes credential-shaped ambient variables. The ambient user shell is the intentional exception.

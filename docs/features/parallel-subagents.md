@@ -54,7 +54,7 @@ Select `mode: "inspect"` explicitly. A prose instruction such as "do not edit" d
 {"intent":"Delegate read-only settings investigation","tasks":[{"intent":"Investigate the settings flow and report findings without changes","mode":"inspect"}]}
 ```
 
-Inspection permits local-file/skill `read`, `find`, `list_files`, `grep`, and read-only `ast_grep`. It denies network tools, MCP tools, edits, shell commands, builds, Code Mode, and nested delegation. Calls remain denied even if a provider requests a tool absent from its schema. Inherited and profile restrictions still apply.
+Inspection permits local-file/skill `read` and `grep`. It denies network tools, MCP tools, edits, shell commands, builds, Code Mode, and nested delegation. Calls remain denied even if a provider requests a tool absent from its schema. Inherited and profile restrictions still apply.
 
 Return partial findings when blocked. Implementation or shell access requires a separate, explicitly authorized standard task; steering and summaries cannot widen a running inspection task.
 
@@ -106,7 +106,7 @@ Nested identities append their wrapper after inherited ancestor profiles; ancest
 
 `disabled_tools` accepts a strict YAML-like subset: block lists or inline lists of unquoted names or simple fully single/double-quoted names. Comments and backslash escapes inside the list are unsupported. Unsupported syntax or unknown names makes the profile unavailable.
 
-Aliases `shell`, `ffgrep`, and `fffind` become `bash`, `grep`, and `find`. Qualified `mcp__server__tool` names are accepted. Restrictions apply to child schemas and dispatch, add to inherited restrictions, and cannot be re-enabled by children or siblings. Siblings have isolated restriction sets. The shared `<Tools>` guidance remains unfiltered.
+Aliases `shell` and `ffgrep` become `bash` and `grep`. Qualified `mcp__server__tool` names are accepted. Restrictions apply to child schemas and dispatch, add to inherited restrictions, and cannot be re-enabled by children or siblings. Siblings have isolated restriction sets. The shared `<Tools>` guidance remains unfiltered.
 
 This is not a sandbox: allowed bash, MCP, browser, or hook routes may still produce equivalent effects. Parent auth, permissions, skills, cwd, concurrency, and nesting limits remain in force.
 

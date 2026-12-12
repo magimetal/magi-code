@@ -149,20 +149,20 @@ fn hash_root_label(root: &Path) -> String {
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
-struct FindDurationStats {
+struct SearchDurationStats {
     min: f64,
     p50: f64,
     p95: f64,
     max: f64,
 }
 
-fn duration_stats(durations: &[Duration]) -> FindDurationStats {
+fn duration_stats(durations: &[Duration]) -> SearchDurationStats {
     let mut millis = durations
         .iter()
         .map(|duration| duration.as_secs_f64() * 1000.0)
         .collect::<Vec<_>>();
     millis.sort_by(f64::total_cmp);
-    FindDurationStats {
+    SearchDurationStats {
         min: round_millis(millis.first().copied().unwrap_or_default()),
         p50: round_millis(percentile(&millis, 0.50)),
         p95: round_millis(percentile(&millis, 0.95)),
@@ -272,7 +272,6 @@ fn metadata_u64(metadata: &Value, key: &str) -> u64 {
         .and_then(Value::as_u64)
         .unwrap_or_default()
 }
-use find::collect_churn_dirs;
 use render::{
     assert_render_summaries, run_render_scenario, seed_render_heavy_transcript_state,
     seed_render_streaming_state,
@@ -280,5 +279,4 @@ use render::{
 
 mod content_search;
 mod cpu;
-mod find;
 mod render;

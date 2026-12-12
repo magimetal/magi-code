@@ -40,11 +40,8 @@ const PROMPT_INJECTION_TOOL_CHOICES: &[&str] = &[
     "edit",
     "write",
     "grep",
-    "find",
-    "list_files",
     "subagents",
     "web",
-    "ast_grep",
     "magi_control",
 ];
 const COMPLETION_VERIFICATION_FAILURE_POLICY_CHOICES: &[&str] =

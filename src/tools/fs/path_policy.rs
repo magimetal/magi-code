@@ -36,27 +36,6 @@ impl ExistingPathPolicy {
             setting_name: "tools.grep.absolute_paths",
         }
     }
-
-    pub(in crate::tools) fn find(allow_absolute_paths: bool) -> Self {
-        Self {
-            allow_absolute_paths,
-            setting_name: "tools.find.absolute_paths",
-        }
-    }
-
-    pub(in crate::tools) fn list_files(allow_absolute_paths: bool) -> Self {
-        Self {
-            allow_absolute_paths,
-            setting_name: "tools.list_files.absolute_paths",
-        }
-    }
-
-    pub(in crate::tools) fn ast_grep(allow_absolute_paths: bool) -> Self {
-        Self {
-            allow_absolute_paths,
-            setting_name: "tools.ast_grep.absolute_paths",
-        }
-    }
 }
 
 pub(in crate::tools) fn resolve_existing_path_with_policy(

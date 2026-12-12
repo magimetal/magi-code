@@ -16,7 +16,7 @@ Additional paths must name readable Markdown files. Relative paths, directories,
 
 These files add instructions to the assembled prompt in that order. They do not change instruction priority: repository files cannot override product safety rules or the user's request.
 
-Enable `knowledge.instructions.subdir_discovery: true` to load subdirectory `AGENTS.md` files after tools access paths. It applies to `read`, `view_image`, `edit`, `write`, `list_files`, and explicit-path `grep`, `find`, and `ast_grep`, not bash, browser, web/code search, MCP, skills, or subagents. Discovery walks upward nearest-first within the project root, stops before root `AGENTS.md`, and injects each canonical file once per session as provider-visible transcript/activity context. It is symlink-safe and caps each file at 256 KiB.
+Enable `knowledge.instructions.subdir_discovery: true` to load subdirectory `AGENTS.md` files after tools access paths. It applies to `read`, `view_image`, `edit`, `write`, and explicit-path `grep`, not bash, browser, web/code search, MCP, skills, or subagents. Discovery walks upward nearest-first within the project root, stops before root `AGENTS.md`, and injects each canonical file once per session as provider-visible transcript/activity context. It is symlink-safe and caps each file at 256 KiB.
 
 ## Keep local prompt sources within limits
 

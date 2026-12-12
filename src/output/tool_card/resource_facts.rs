@@ -69,50 +69,10 @@ const GREP: &[(&str, &str)] = &[
     ("Output byte limit reached", "output_byte_limit_reached"),
     ("Raw lookahead reached", "raw_lookahead_reached"),
 ];
-const AST: &[(&str, &str)] = &[
-    ("Search output lines returned", "matches_returned"),
-    ("Result state", "result_state"),
-    ("Scan complete", "ast_scan_complete"),
-    ("Outline entries returned", "symbols_returned"),
-    ("Timed out", "timed_out"),
-    ("Results limited", "truncated"),
-    ("Partial scan", "partial"),
-    ("Output truncated", "stdout_truncated"),
-    ("Files skipped", "files_skipped"),
-    ("Workset limited", "workset_truncated"),
-];
-const FIND: &[(&str, &str)] = &[
-    ("Entries returned", "matches_returned"),
-    ("Result state", "result_state"),
-    ("Total matching entries", "total_matches"),
-    ("Matching entries seen", "total_matched"),
-    ("Seen count exact", "total_matched_exact"),
-    ("Scan complete", "scan_complete"),
-    ("Timed out", "timed_out"),
-    ("Results limited", "truncated"),
-    ("Has more", "has_more"),
-    ("Next offset", "next_offset"),
-    ("Entries scanned", "entries_scanned"),
-    ("Entry limit reached", "entry_limit_reached"),
-    ("Walk errors", "walk_errors"),
-    ("Walk entries omitted", "walk_entries_omitted"),
-];
-const LIST: &[(&str, &str)] = &[
-    ("Files returned", "files"),
-    ("Directories returned", "directories"),
-    ("Result state", "result_state"),
-    ("Entries returned", "entries_returned"),
-    ("Listing complete", "listing_complete"),
-    ("Results limited", "truncated"),
-];
-
 fn fields(tool: &str) -> Option<&'static [(&'static str, &'static str)]> {
     Some(match ToolCapability::from_dispatch_name(tool)? {
         ToolCapability::Read => READ,
         ToolCapability::Grep => GREP,
-        ToolCapability::AstGrep => AST,
-        ToolCapability::Find => FIND,
-        ToolCapability::ListFiles => LIST,
         _ => return None,
     })
 }
@@ -131,10 +91,7 @@ fn boolean_field(key: &str) -> bool {
             | "truncated"
             | "aggregate_truncated"
             | "matches_seen_exact"
-            | "total_matched_exact"
             | "scan_complete"
-            | "ast_scan_complete"
-            | "listing_complete"
             | "timed_out"
             | "has_more"
             | "byte_limit_reached"
@@ -144,10 +101,6 @@ fn boolean_field(key: &str) -> bool {
             | "per_file_limit_reached"
             | "output_byte_limit_reached"
             | "raw_lookahead_reached"
-            | "entry_limit_reached"
-            | "partial"
-            | "stdout_truncated"
-            | "workset_truncated"
     )
 }
 
@@ -156,18 +109,6 @@ fn fact_scalar(key: &str, value: &Value) -> Option<String> {
         value.as_bool().map(|value| value.to_string())
     } else {
         value.as_u64().map(|value| value.to_string())
-    }
-}
-
-fn ast_scan_complete(metadata: &Value) -> Option<bool> {
-    match (
-        metadata["partial"].as_bool(),
-        metadata["truncated"].as_bool(),
-        metadata["timed_out"].as_bool(),
-    ) {
-        (Some(false), Some(false), Some(false)) => Some(true),
-        (Some(true), _, _) | (_, Some(true), _) | (_, _, Some(true)) => Some(false),
-        _ => None,
     }
 }
 
@@ -192,41 +133,13 @@ fn result_state(detail: &ToolActivityDetail) -> Option<&'static str> {
                 .then(|| metadata["matches_seen"].as_u64())
                 .flatten(),
         ),
-        ToolCapability::Find => (
-            metadata["scan_complete"].as_bool(),
-            metadata["matches_returned"].as_u64(),
-            (metadata["total_matched_exact"] == true)
-                .then(|| metadata["total_matched"].as_u64())
-                .flatten(),
-        ),
-        ToolCapability::AstGrep => {
-            let count = metadata["symbols_returned"]
-                .as_u64()
-                .or_else(|| metadata["matches_returned"].as_u64());
-            (ast_scan_complete(metadata), count, count)
-        }
-        ToolCapability::ListFiles => {
-            let count = metadata["files"]
-                .as_u64()
-                .zip(metadata["directories"].as_u64())
-                .and_then(|(files, directories)| files.checked_add(directories));
-            (
-                metadata["truncated"].as_bool().map(|limited| !limited),
-                count,
-                count,
-            )
-        }
         _ => return None,
     };
     if complete == Some(false) || metadata["truncated"] == true {
         return Some("incomplete");
     }
     if complete == Some(true) && total == Some(0) {
-        return Some(if detail.tool_name.as_ref() == "list_files" {
-            "empty listing"
-        } else {
-            "no matches"
-        });
+        return Some("no matches");
     }
     if returned == Some(0) {
         return Some("no entries returned");
@@ -239,7 +152,7 @@ fn result_state(detail: &ToolActivityDetail) -> Option<&'static str> {
 
 fn result_outcome(value: Option<&str>) -> ResultOutcome {
     match value {
-        Some("success" | "complete" | "no matches" | "empty listing") => ResultOutcome::Success,
+        Some("success" | "complete" | "no matches") => ResultOutcome::Success,
         Some("failure" | "failed") => ResultOutcome::Failure,
         Some("omitted" | "incomplete" | "partial") => ResultOutcome::Partial,
         _ => ResultOutcome::Unknown,
@@ -256,20 +169,17 @@ impl ResourceReport {
             facts: fields
                 .iter()
                 .map(|(label, key)| Fact {
-                    label: (*label).into(),
+                    label: match (*key, metadata["mode"].as_str()) {
+                        ("matches_returned", Some("files_with_matches")) => {
+                            "Matching files returned"
+                        }
+                        ("total_matches", Some("files_with_matches")) => "Total matching files",
+                        ("matches_seen", Some("files_with_matches")) => "Matching files seen",
+                        _ => *label,
+                    }
+                    .into(),
                     value: match *key {
                         "result_state" => result_state(detail).map(str::to_owned),
-                        "ast_scan_complete" => {
-                            ast_scan_complete(metadata).map(|value| value.to_string())
-                        }
-                        "listing_complete" => metadata["truncated"]
-                            .as_bool()
-                            .map(|limited| (!limited).to_string()),
-                        "entries_returned" => metadata["files"]
-                            .as_u64()
-                            .zip(metadata["directories"].as_u64())
-                            .and_then(|(files, directories)| files.checked_add(directories))
-                            .map(|count| count.to_string()),
                         // Grouped output contains one structural header per returned file.
                         // Use recorded producer counts, never clipped preview rows.
                         "context_lines_returned" => metadata["output_lines_returned"]
@@ -277,39 +187,19 @@ impl ResourceReport {
                             .zip(metadata["matches_returned"].as_u64())
                             .and_then(|(output, primary)| output.checked_sub(primary))
                             .and_then(|auxiliary| match metadata["mode"].as_str() {
-                                Some("raw") => Some(auxiliary),
+                                Some("raw" | "files_with_matches") => Some(auxiliary),
                                 Some("ranked") => metadata["files_returned"]
                                     .as_u64()
                                     .and_then(|headers| auxiliary.checked_sub(headers)),
                                 _ => None,
                             })
                             .map(|count| count.to_string()),
-                        "total_matches" => {
-                            let grep = detail.tool_name.as_ref() == "grep";
-                            (metadata[if grep {
-                                "matches_seen_exact"
-                            } else {
-                                "total_matched_exact"
-                            }] == true)
-                                .then(|| {
-                                    fact_scalar(
-                                        "total_matches",
-                                        &metadata[if grep {
-                                            "matches_seen"
-                                        } else {
-                                            "total_matched"
-                                        }],
-                                    )
-                                })
-                                .flatten()
-                        }
+                        "total_matches" => (metadata["matches_seen_exact"] == true)
+                            .then(|| fact_scalar("total_matches", &metadata["matches_seen"]))
+                            .flatten(),
                         "read_complete" => {
                             fact_scalar("read_complete", &metadata["structured_result"]["complete"])
                         }
-                        "next_offset" if detail.tool_name.as_ref() == "find" => fact_scalar(
-                            "next_offset",
-                            &metadata["structured_result"]["next_offset"],
-                        ),
                         _ => fact_scalar(key, &metadata[*key]),
                     },
                 })
@@ -629,21 +519,8 @@ pub(super) fn argument_blocks(detail: &ToolActivityDetail) -> Vec<ToolBlock> {
     let params = &detail.params;
     let capability = ToolCapability::from_dispatch_name(&detail.tool_name);
     let operation = match capability {
-        Some(ToolCapability::AstGrep) => match params["operation"].as_str() {
-            Some("outline") => Some("outline"),
-            Some("search") | None if params["pattern"].as_str().is_some() => {
-                Some(if params["rewrite"].as_str().is_some() {
-                    "rewrite preview"
-                } else {
-                    "search"
-                })
-            }
-            _ => None,
-        },
         Some(ToolCapability::Read) => Some("read"),
         Some(ToolCapability::Grep) => Some("grep"),
-        Some(ToolCapability::Find) => Some("find"),
-        Some(ToolCapability::ListFiles) => Some("list files"),
         _ => return Vec::new(),
     };
     let mut rows = vec![ResultRow {
@@ -659,28 +536,6 @@ pub(super) fn argument_blocks(detail: &ToolActivityDetail) -> Vec<ToolBlock> {
             ("Limit", "limit"),
             ("Offset", "offset"),
             ("Context requested", "context"),
-        ],
-        Some(ToolCapability::AstGrep) => &[
-            ("Scope", "path"),
-            ("Language", "language"),
-            ("Pattern", "pattern"),
-            ("Name filter", "name"),
-            ("Symbol type filter", "symbol_type"),
-            ("Items", "items"),
-            ("View", "view"),
-            ("Public members only", "pub_members"),
-            ("Limit", "limit"),
-        ],
-        Some(ToolCapability::Find) => &[
-            ("Query", "query"),
-            ("Scope", "path"),
-            ("Kind", "kind"),
-            ("Limit", "limit"),
-            ("Offset", "offset"),
-        ],
-        Some(ToolCapability::ListFiles) => &[
-            ("Directory", "path"),
-            ("Include directories", "include_directories"),
         ],
         _ => &[],
     };

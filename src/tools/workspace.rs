@@ -186,59 +186,6 @@ impl WorkspaceWalker {
         }
         Ok(status)
     }
-
-    pub(super) fn visit_files_with_deadline<F>(
-        &self,
-        options: WorkspaceWalkOptions<'_>,
-        cancellation: Option<&AgentCancellation>,
-        deadline: Option<Instant>,
-        mut visitor: F,
-    ) -> anyhow::Result<WorkspaceVisitStatus>
-    where
-        F: FnMut(PathBuf) -> anyhow::Result<bool>,
-    {
-        self.visit_entries_with_environment_and_bounds(
-            options,
-            cancellation,
-            &P4Environment::process(),
-            false,
-            WorkspaceWalkBounds {
-                deadline,
-                max_entries: None,
-            },
-            |path, ty| {
-                if ty.is_file() {
-                    visitor(path.to_path_buf())
-                } else {
-                    Ok(true)
-                }
-            },
-        )
-    }
-
-    pub(super) fn visit_entries_with_bounds<F>(
-        &self,
-        options: WorkspaceWalkOptions<'_>,
-        cancellation: Option<&AgentCancellation>,
-        deadline: Instant,
-        max_entries: usize,
-        visitor: F,
-    ) -> anyhow::Result<WorkspaceVisitStatus>
-    where
-        F: FnMut(&Path, fs::FileType) -> anyhow::Result<bool>,
-    {
-        self.visit_entries_with_environment_and_bounds(
-            options,
-            cancellation,
-            &P4Environment::process(),
-            false,
-            WorkspaceWalkBounds {
-                deadline: Some(deadline),
-                max_entries: Some(max_entries),
-            },
-            visitor,
-        )
-    }
 }
 
 fn configured_walk(

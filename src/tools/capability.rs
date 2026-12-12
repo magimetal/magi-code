@@ -1,12 +1,9 @@
 use super::exa::OUTPUT_MAX_BYTES;
-use super::find::{FIND_DEADLINE_SECS, FIND_MAX_VISITED_ENTRIES};
 use super::{
     args::{
-        AST_GREP_DEFAULT_LIMIT, AST_GREP_MAX_LIMIT, AST_GREP_STDOUT_MAX_BYTES,
-        AST_GREP_TIMEOUT_SECS, BASH_DEFAULT_TIMEOUT_SECS, BASH_MAX_TIMEOUT_SECS,
-        BASH_STDERR_MAX_BYTES, BASH_STDOUT_MAX_BYTES, FILE_EDIT_TARGET_MAX_BYTES,
-        FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES,
-        FILE_READ_MAX_FILES, FILE_WRITE_MAX_BYTES, FIND_DEFAULT_LIMIT, FIND_MAX_LIMIT,
+        BASH_DEFAULT_TIMEOUT_SECS, BASH_MAX_TIMEOUT_SECS, BASH_STDERR_MAX_BYTES,
+        BASH_STDOUT_MAX_BYTES, FILE_EDIT_TARGET_MAX_BYTES, FILE_EDIT_TEXT_MAX_BYTES,
+        FILE_READ_DEFAULT_LINES, FILE_READ_MAX_BYTES, FILE_READ_MAX_FILES, FILE_WRITE_MAX_BYTES,
         GREP_DEADLINE_SECS, GREP_DEFAULT_LIMIT, GREP_MAX_CONTEXT, GREP_MAX_FILE_BYTES,
         GREP_MAX_FILES, GREP_MAX_LIMIT, GREP_MAX_OFFSET, GREP_MAX_PATTERN_BYTES,
         GREP_MAX_PATTERN_CHARS, GREP_MAX_PATTERN_TOTAL_BYTES, GREP_MAX_PATTERNS,
@@ -14,8 +11,7 @@ use super::{
         VIEW_IMAGE_RESPONSE_MAX_BYTES,
     },
     contract::{
-        BASH_DISPATCH_ALIASES, EDIT_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES,
-        arg_key, tool_name,
+        BASH_DISPATCH_ALIASES, EDIT_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
     },
 };
 use crate::config::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
@@ -38,17 +34,14 @@ pub enum ToolCapability {
     HashEdit,
     Write,
     Grep,
-    Find,
-    ListFiles,
     Subagents,
     Web,
-    AstGrep,
     MagiControl,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 13] = MVP_TOOL_CAPABILITIES;
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 10] = MVP_TOOL_CAPABILITIES;
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 10] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -56,11 +49,8 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 13] = [
     ToolCapability::HashEdit,
     ToolCapability::Write,
     ToolCapability::Grep,
-    ToolCapability::Find,
-    ToolCapability::ListFiles,
     ToolCapability::Subagents,
     ToolCapability::Web,
-    ToolCapability::AstGrep,
     ToolCapability::MagiControl,
 ];
 
@@ -71,10 +61,6 @@ impl ToolCapability {
                 "type":"object", "properties":{"path":{"type":"string"},"text":{"type":"string"},"complete":{"type":"boolean"},"error":{"type":"string"}},
                 "required":["path","text","complete"]
             }},"complete":{"type":"boolean"}},"required":["files"]}),
-            Self::Find => json!({"type":"object","properties":{
-                "files":{"type":"array","items":{"type":"string"}},"complete":{"type":"boolean"},
-                "scan_complete":{"type":"boolean"},"next_offset":{"type":["integer","null"]},"has_more":{"type":["boolean","null"]}
-            },"required":["files","complete","scan_complete","next_offset"]}),
             Self::Bash => json!({"type":"object","properties":{
                 "text":{"type":"string"},"stdout":{"type":"string"},"stderr":{"type":"string"},
                 "exit_code":{"type":["integer","null"]},"timed_out":{"type":"boolean"},
@@ -99,11 +85,8 @@ impl ToolCapability {
             Self::HashEdit => tool_name::EDIT,
             Self::Write => tool_name::WRITE,
             Self::Grep => tool_name::GREP,
-            Self::Find => tool_name::FIND,
-            Self::ListFiles => tool_name::LIST_FILES,
             Self::Subagents => tool_name::SUBAGENTS,
             Self::Web => tool_name::WEB,
-            Self::AstGrep => tool_name::AST_GREP,
             Self::MagiControl => tool_name::MAGI_CONTROL,
         }
     }
@@ -113,7 +96,6 @@ impl ToolCapability {
             Self::Bash => BASH_DISPATCH_ALIASES,
             Self::HashEdit => EDIT_DISPATCH_ALIASES,
             Self::Grep => GREP_DISPATCH_ALIASES,
-            Self::Find => FIND_DISPATCH_ALIASES,
             _ => &[],
         }
     }
@@ -154,22 +136,13 @@ impl ToolCapability {
                 "**Tool Name**: `write`\nCreate or fully replace a file, creating parent directories as needed. Use `edit` for anchored changes to existing files."
             }
             Self::Grep => {
-                "**Tool Name**: `grep`\nSearch file contents with native bounded search. `patterns` is an OR list (1–8); each item is independently treated as a case-sensitive regex with literal fallback. Results are ranked heuristically by default; use `mode: \"raw\"` for deterministic path/line order. `limit` and `offset` paginate unique primary matching lines; context is optional, does not consume the primary limit, and may be omitted at the output cap. Per-file, scan, traversal, deadline, and output budgets are reported in metadata when results are partial. Use `read` for full source and `ast_grep` for structural searches."
-            }
-            Self::Find => {
-                "**Tool Name**: `find`\nRecursively fuzzy-search file and directory paths, not contents. Ignored and hidden paths are omitted. Traversal is cancellable and bounded by an entry budget and deadline; partial scans are identified in result metadata. Use `list_files` for direct children and `grep` or `ast_grep` for content."
-            }
-            Self::ListFiles => {
-                "**Tool Name**: `list_files`\nList up to 1000 sorted names of a directory's direct children. Includes hidden and ignored entries; returns non-symlink regular files by default and also directories when requested. Non-recursive; use `find` for recursive fuzzy path search."
+                "**Tool Name**: `grep`\nSearch file contents with native bounded search. `patterns` is an OR list (1–8); each item is independently treated as a case-sensitive regex with literal fallback. Results are ranked by default. Use `raw` for path/line records or `files_with_matches` for matching paths only. `limit` and `offset` count matching lines or files, not context. Per-file, scan, traversal, deadline, and output budgets are reported in metadata when results are partial. Use `read` for full source."
             }
             Self::Subagents => {
                 "**Tool Name**: `subagents`\nDelegate independent or parallel work to child agents with self-contained context. Use a listed `identity` for specialized work; the call returns after every task finishes."
             }
             Self::Web => {
                 "**Tool Name**: `web`\nResearch public web information and programming documentation. Use search with query, or open with either url or a prior cached reference. Omit unused fields or set them to null. URL open returns bounded readable text from public HTTP(S) pages; no credentials, redirects, private networks, JavaScript, or browser interaction. Cached references are temporary, available only in this runtime, and never refresh content. With active openai-codex, search returns synthesized answers with URL citations, not page extracts or cached references; omit domainFilter and recencyFilter. Output supplies no publication/crawl/fetch timestamps, so do not infer freshness."
-            }
-            Self::AstGrep => {
-                "**Tool Name**: `ast_grep`\nSearch source code by AST structure (operation search, the default), or inspect symbols before reading source (operation outline). Search, read-only rewrite previews, and outline are embedded; no CLI installation is needed. Search requires a nonempty pattern; omit outline-only fields or set them to null. For outline, omit pattern/rewrite or set both to null, never empty strings or placeholder patterns. Unused optional fields may be omitted or null. Outline defaults to items structure and view digest (including internal symbols), and returns bounded complete top-level entries with direct members and 1-based ranges. Narrow outline with name regex, symbol_type, items, view, and pub_members. Check partial/truncated metadata; files over byte/tree budgets are skipped. Deadlines are cooperative between bounded library calls. Project configs and custom extractors are disabled. Use grep for literal text, including comments and string contents."
             }
             Self::MagiControl => {
                 "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. Use `context_usage` to inspect current context-window use; pass `action` and required `intent` for this action. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. For `compact` only, optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
@@ -217,7 +190,7 @@ impl ToolCapability {
                         "description": "Shell command to run."
                     },
                     "background": {"type": "boolean", "description": "Start a session-owned job and return after a 200 ms startup window (or exit). At most 4 running jobs; 256 KiB ring per stream. No lifetime timeout. Incompatible with timeout. Use bash_job to read output or stop; do not background with &/nohup."},
-                    (arg_key::TIMEOUT): {"type": ["integer", "null"], "minimum": 1, "maximum": BASH_MAX_TIMEOUT_SECS, "description": format!("Timeout in seconds; defaults to {BASH_DEFAULT_TIMEOUT_SECS}. Omit or set null for background jobs. Use a shorter timeout only when needed.")}
+                    (arg_key::TIMEOUT): {"type": ["integer", "null"], "minimum": 1, "maximum": BASH_MAX_TIMEOUT_SECS, "description": format!("Timeout in seconds; defaults to {BASH_DEFAULT_TIMEOUT_SECS}, maximum {BASH_MAX_TIMEOUT_SECS}. Omit or set null for background jobs.")}
                 },
                 "required": [arg_key::COMMAND],
                 "additionalProperties": false,
@@ -267,9 +240,10 @@ impl ToolCapability {
                         "description": format!("OR semantics; each pattern is an independent case-sensitive regex with literal fallback. Each pattern is limited to {GREP_MAX_PATTERN_CHARS} characters and {GREP_MAX_PATTERN_BYTES} UTF-8 bytes; all patterns together are limited to {GREP_MAX_PATTERN_TOTAL_BYTES} UTF-8 bytes.")
                     },
                     (arg_key::PATH): {"type": "string", "description": "Optional recursive search path; defaults to cwd. Relative paths resolve from cwd; outside-cwd absolute paths follow tools.grep.absolute_paths. Hidden and ignored files, .git, target, binary and special files are skipped."},
-                    (arg_key::MODE): {"type": "string", "enum": ["ranked", "raw"], "description": format!("Optional output mode; defaults to ranked. Ranked results are grouped by file, heuristically ordered, and limited to {GREP_RANKED_PER_FILE} primary matches per file. Raw results are deterministic path/line records and exhaustive only within read, traversal, scan-time, and output budgets; raw pagination uses one extra match as lookahead.")},
-                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": GREP_MAX_LIMIT, "description": format!("primary matching lines per page; defaults to {GREP_DEFAULT_LIMIT}. Context rows do not consume this limit.")},
-                    (arg_key::OFFSET): {"type": "integer", "minimum": 0, "maximum": GREP_MAX_OFFSET, "description": format!("Number of primary matching lines to skip for pagination; defaults to 0 and is capped at {GREP_MAX_OFFSET}. has_more and next_offset count primary rows only.")},
+                    (arg_key::MODE): {"type": "string", "enum": ["ranked", "raw", "content", "files_with_matches"], "description": format!("Ranked (default) groups up to {GREP_RANKED_PER_FILE} matches per file. Raw (alias content) returns deterministic path/line records. files_with_matches returns each matching path once, without context. Raw and path modes use one extra result for pagination lookahead.")},
+                    "output_mode": {"type": "string", "enum": ["ranked", "raw", "content", "files_with_matches"], "description": "Alias for mode. Specify only one of mode or output_mode."},
+                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": GREP_MAX_LIMIT, "description": format!("Matching lines or files per page; defaults to {GREP_DEFAULT_LIMIT}. Context rows do not consume this limit.")},
+                    (arg_key::OFFSET): {"type": "integer", "minimum": 0, "maximum": GREP_MAX_OFFSET, "description": format!("Matching lines or files to skip for pagination; defaults to 0 and is capped at {GREP_MAX_OFFSET}.")},
                     (arg_key::CONTEXT): {"type": "integer", "minimum": 0, "maximum": GREP_MAX_CONTEXT, "description": format!("Optional context lines before and after each primary match; defaults to 0 and is capped at {GREP_MAX_CONTEXT} per side. Context does not consume the primary limit and may be omitted at the output cap.")}
                 },
                 "required": [arg_key::PATTERNS],
@@ -285,30 +259,6 @@ impl ToolCapability {
                 "x-deadlineSeconds": GREP_DEADLINE_SECS,
                 "x-rankedPerFile": GREP_RANKED_PER_FILE,
                 "x-outputMaxBytes": GREP_OUTPUT_MAX_BYTES
-            }),
-            Self::Find => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::QUERY): {"type": "string", "minLength": 1, "maxLength": 512, "description": "Case-insensitive fuzzy terms matched against full paths; every whitespace-separated term must match. Glob syntax is unsupported."},
-                    (arg_key::PATH): {"type": "string", "description": "Existing directory to search; defaults to cwd. Relative paths resolve from cwd; outside-cwd absolute paths follow tools.find.absolute_paths."},
-                    (arg_key::KIND): {"type": "string", "enum": ["files", "directories", "mixed"], "description": "Path kinds to return; defaults to files."},
-                    (arg_key::LIMIT): {"type": "integer", "minimum": 1, "maximum": FIND_MAX_LIMIT, "description": "Maximum ranked matches returned; defaults to 50."},
-                    (arg_key::OFFSET): {"type": "integer", "minimum": 0, "description": "Ranked matches to skip for pagination; defaults to 0."}
-                },
-                "required": [arg_key::QUERY],
-                "additionalProperties": false,
-                "x-defaultLimit": FIND_DEFAULT_LIMIT,
-                "x-maxVisitedEntries": FIND_MAX_VISITED_ENTRIES,
-                "x-deadlineSeconds": FIND_DEADLINE_SECS
-            }),
-            Self::ListFiles => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::PATH): {"type": "string", "minLength": 1, "description": "Existing directory to list. Relative paths resolve from cwd; outside-cwd absolute paths follow tools.list_files.absolute_paths."},
-                    (arg_key::INCLUDE_DIRECTORIES): {"type": "boolean", "description": "Also return direct child directories; defaults to false."}
-                },
-                "required": [arg_key::PATH],
-                "additionalProperties": false
             }),
             Self::Subagents => json!({
                 "type": "object",
@@ -326,7 +276,7 @@ impl ToolCapability {
                                     "minLength": 1,
                                     "description": format!("Required nonblank objective; runtime maximum is {MAX_SUBAGENT_TASK_INTENT_BYTES} UTF-8 bytes.")
                                 },
-                                "mode": {"type": "string", "enum": ["inspect", "standard"], "description": "Select inspect for read-only discovery: only local/skill read, find, list_files, grep and ast_grep; no shell, tests, edits, network, MCP or delegation. Fixed for the task; implementation requires a separate authorized standard task. Omission means standard, still subject to inherited/profile restrictions."},
+                                "mode": {"type": "string", "enum": ["inspect", "standard"], "description": "Select inspect for read-only discovery: only local/skill read and grep; no shell, tests, edits, network, MCP or delegation. Fixed for the task; implementation requires a separate authorized standard task. Omission means standard, still subject to inherited/profile restrictions."},
                                 "agent": {"type": "string", "description": "Optional label/persona included with the task; it does not select an identity profile."},
                                 (arg_key::IDENTITY): {"type": "string", "description": "Optional profile ID from available identities listed in the system prompt. IDs use ASCII letters, digits, `_`, or `-`; availability is dynamic."},
                                 "context": {
@@ -368,27 +318,6 @@ impl ToolCapability {
                 "required": ["operation"],
                 "additionalProperties": false,
                 "x-outputMaxBytes": OUTPUT_MAX_BYTES
-            }),
-            Self::AstGrep => json!({
-                "type": "object",
-                "properties": {
-                    (arg_key::OPERATION): {"type": "string", "enum": ["search", "outline"], "description": "Defaults to search. Outline returns complete top-level symbols with direct members and 1-based ranges."},
-                    (arg_key::PATTERN): {"type": ["string", "null"], "minLength": 1, "description": "Search requires a nonempty pattern; for outline, omit or use null (not an empty string or placeholder). $X matches one named node; $$$X matches zero or more nodes."},
-                    (arg_key::LANGUAGE): {"type": ["string", "null"], "description": "Language hint; inferred from file extensions when omitted or null."},
-                    (arg_key::PATH): {"type": ["string", "null"], "description": "File or directory to search; relative paths resolve from cwd. Omit or use null to search cwd."},
-                    (arg_key::REWRITE): {"type": ["string", "null"], "description": "Search only: replacement pattern; may reuse pattern metavariables. Previews a diff without modifying files. For outline or no preview, omit or use null (not an empty string)."},
-                    "items": {"type": ["string", "null"], "enum": ["structure", "exports", "imports", "all", null], "description": "Outline only; omit or use null for search. Defaults to structure when omitted or null, including internal symbols."},
-                    "view": {"type": ["string", "null"], "enum": ["names", "signatures", "digest", "expanded", null], "description": "Outline only; omit or use null for search. Defaults to digest when omitted or null; controls included signatures and direct members."},
-                    "name": {"type": ["string", "null"], "minLength": 1, "maxLength": 512, "description": "Outline only: case-sensitive Rust regex over top-level name, signature and first source line. Runtime maximum 512 bytes. Omit or use null for no filter or for search."},
-                    "symbol_type": {"type": ["string", "null"], "minLength": 1, "maxLength": 512, "description": "Outline only: comma-separated lower camel case symbol types, e.g. class,function. Runtime maximum 512 bytes. Omit or use null for no filter or for search."},
-                    "pub_members": {"type": ["boolean", "null"], "description": "Outline only: restrict direct members to public ones; defaults to false when omitted or null. For search, omit or use null (not false)."},
-                    (arg_key::LIMIT): {"type": ["integer", "null"], "minimum": 1, "maximum": AST_GREP_MAX_LIMIT, "description": "Maximum search lines or complete top-level outline entries; defaults to 100 when omitted or null. Output byte and work budgets also apply."}
-                },
-                "required": [],
-                "additionalProperties": false,
-                "x-defaultLimit": AST_GREP_DEFAULT_LIMIT,
-                "x-timeoutSeconds": AST_GREP_TIMEOUT_SECS,
-                "x-stdoutMaxBytes": AST_GREP_STDOUT_MAX_BYTES
             }),
             Self::MagiControl => json!({
                 "type": "object",
@@ -475,18 +404,11 @@ impl ToolCapability {
             Self::Grep => {
                 r#"{"intent":"Find callers","patterns":["parse_args"],"path":"src","mode":"raw","context":2}"#
             }
-            Self::Find => r#"{"intent":"Locate config","query":"config rs","kind":"files"}"#,
-            Self::ListFiles => {
-                r#"{"intent":"List sources","path":"src","include_directories":true}"#
-            }
             Self::Subagents => {
                 r#"{"intent":"Delegate review","tasks":[{"intent":"Review src/tools for bugs","mode":"inspect"}]}"#
             }
             Self::Web => {
                 r#"{"intent":"Search docs","operation":"search","query":"serde deny_unknown_fields"}"#
-            }
-            Self::AstGrep => {
-                r#"{"intent":"Find functions","operation":"search","pattern":"fn $NAME($$$ARGS)","path":"src"}"#
             }
             Self::MagiControl => r#"{"intent":"Check context use","action":"context_usage"}"#,
         }

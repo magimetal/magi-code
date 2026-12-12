@@ -122,7 +122,7 @@ fn handle(operation: &str, name: &str, arguments: &Value) -> Value {
 }
 
 fn catalog() -> Vec<Value> {
-    ["read", "grep", "find"]
+    ["read", "grep"]
         .into_iter()
         .map(|name| json!({"name": name, "description": format!("Mock {name} tool")}))
         .collect()
@@ -166,16 +166,6 @@ fn call_tool(name: &str, arguments: &Value) -> Value {
                 .collect::<Vec<_>>()
                 .join("\n");
             json!({"success": true, "content": {"text": text}})
-        }
-        "find" => {
-            let limit = arguments["limit"].as_u64().unwrap_or(20).min(1000);
-            let files: Vec<String> = (0..limit)
-                .map(|index| {
-                    let extension = ["rs", "md", "toml", "json"][rng.below(4)];
-                    format!("src/mod{}/file{index}.{extension}", rng.below(40))
-                })
-                .collect();
-            json!({"success": true, "content": {"files": files, "complete": true, "next_offset": null, "has_more": false}})
         }
         _ => {
             json!({"success": false, "error": {"code": "unknown_tool", "message": format!("Unknown tool {name}")}})

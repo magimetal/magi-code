@@ -1322,3 +1322,29 @@ fn content_search_benchmark_compares_ffgrep_native_and_candidate_engine() {
 
     print_content_search_benchmark_summary(&cfg, scenario_count, &observed_values);
 }
+
+fn collect_churn_dirs(root: &Path, count: usize) -> Vec<PathBuf> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut dirs = Vec::new();
+    for entry in ignore::WalkBuilder::new(root)
+        .max_depth(Some(3))
+        .standard_filters(true)
+        .build()
+        .filter_map(Result::ok)
+    {
+        if dirs.len() >= count {
+            break;
+        }
+        let path = entry.path();
+        if path != root
+            && entry
+                .file_type()
+                .is_some_and(|file_type| file_type.is_dir())
+        {
+            dirs.push(path.to_path_buf());
+        }
+    }
+    dirs
+}

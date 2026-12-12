@@ -97,10 +97,7 @@ pub(super) fn project_detail(
         .cloned();
     card["tool_kind"] = json!(match projected.role {
         ToolCardRole::Read | ToolCardRole::ViewImage => "read",
-        ToolCardRole::Grep
-        | ToolCardRole::AstGrep
-        | ToolCardRole::Find
-        | ToolCardRole::ListFiles => "search",
+        ToolCardRole::Grep => "search",
         ToolCardRole::Write => "write",
         ToolCardRole::HashEdit => "edit",
         ToolCardRole::Bash => "command",

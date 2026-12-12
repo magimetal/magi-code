@@ -29,11 +29,10 @@ pub(crate) use paths::McPaths;
 pub(crate) use settings::profiling_support;
 pub(crate) use settings::set_selected_model;
 pub(crate) use settings::{
-    AnthropicCacheTtl, AstGrepToolSettings, AutoCompactionSettings, BashProtectionFailurePolicy,
-    BashProtectionLevel, BashProtectionSettings, BashToolSettings, CodeModeToolSettings,
-    CompactionSettings, CompactionTimingSettings, CompletionVerificationFailurePolicy,
-    CompletionVerificationSettings, EditToolSettings, FastSettings, FindToolSettings,
-    GrepToolSettings, HerdrSettings, HumanizeProtectionSettings, ListFilesToolSettings,
+    AnthropicCacheTtl, AutoCompactionSettings, BashProtectionFailurePolicy, BashProtectionLevel,
+    BashProtectionSettings, BashToolSettings, CodeModeToolSettings, CompactionSettings,
+    CompactionTimingSettings, CompletionVerificationFailurePolicy, CompletionVerificationSettings,
+    EditToolSettings, FastSettings, GrepToolSettings, HerdrSettings, HumanizeProtectionSettings,
     McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
     PromptInjectionFailurePolicy, PromptInjectionProtectionSettings, ReadToolSettings, Settings,
     SideAgentSettings, SkillSuggestionSettings, TextVerbosity, ToolSettings, ViewImageToolSettings,

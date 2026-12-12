@@ -20,7 +20,7 @@ cargo test --locked --lib -- --ignored --list
 
 ## Local batch
 
-Review inherited variables before execution. `FFFIND_BENCH_*` and `FFF_CONTENT_BENCH_*` can select another repository, print paths/patterns/results or increase work. `PROFILE_*` and `ISSUE_379_BENCH_REPETITIONS` change workloads. Use default settings in a clean shell; never select private data for shared logs.
+Review inherited variables before execution. `FFF_CONTENT_BENCH_*` can select another repository, print paths/patterns/results or increase work. `PROFILE_*` and `ISSUE_379_BENCH_REPETITIONS` change workloads. Use default settings in a clean shell; never select private data for shared logs.
 
 ```sh
 PROFILE_TUI_RENDER_BACKEND=test cargo test --locked --release --lib -- \
@@ -42,7 +42,6 @@ For isolated measurements, see [CPU profiling](cpu-hotspot-profiling.md), [memor
 | `sessions::write::profiling::session_snapshot_size_measurement` | Measure snapshots of 64 KiB, 32 MiB and 128 MiB temporary files. |
 | `sessions::write::profiling::session_event_append_measurement` | Append 500 single-event streamed-output batches in a temporary session root; report total/per-append elapsed time and observed counter writes. Counter observations run outside timed appends. |
 | `profiling::profile_harness::content_search::content_search_benchmark_compares_ffgrep_native_and_candidate_engine` | Compare search engines; also checks synthetic match, limit, context and case-sensitivity scenarios before timing. |
-| `profiling::profile_harness::find::find_benchmark_measures_cold_warm_filtered_and_baseline` | Measure cold/warm path searches, filters, file/directory kinds and baseline traversal. |
 | `profiling::profile_harness::mixed::profile_mixed_massive_activity_render` | Measure 30,000 synthetic activity nodes; in-memory construction, not disk-history loading. |
 | `profiling::profile_harness::cpu::profile_cpu_discover_skills` | Measure synthetic skill discovery and first body read; checks discovery counts, diagnostics and successful read. |
 | `profiling::profile_harness::cpu::profile_cpu_rendering_heavy_transcript` | Profile rendering from local transcript fixtures. |
@@ -64,7 +63,6 @@ For isolated measurements, see [CPU profiling](cpu-hotspot-profiling.md), [memor
 | `profiling::profile_harness::scroll::profile_scroll_transcript_long_reply` | Measure scrolling one long assistant reply. |
 | `profiling::profile_harness::scroll::profile_scroll_transcript_selection` | Measure deep-history scrolling with active text selection. |
 | `profiling::repeated_setup_bench::profile_issue_379_repeated_setup_paths` | Compare startup, profile/config discovery, provider selection and request-schema reuse; provider stub never sends requests. |
-| `tools::fs_cache::profiling::filesystem_cache_large_directory_measurement` | Measure cached listing of 10,000 temporary files. |
 | `tui::controller::app::profiling::prompt_input::profile_typing_under_streaming_load` | Check draft edits reach rendered prompt while output remains queued; measure idle, streaming and 120-turn history cases. Scripts controller components, not complete event loop or physical display. |
 | `tui::controller::pacing::profiling::scroll_coalescing_burst_measurement` | Measure bursts of 8, 128 and 1,023 wheel events; checks bounded coalescing and event accounting. |
 | `tui::render::activity::profiling::optimization_harness_measures_large_activity_detail_render` | Render 5,000 output lines; checks retained body length. |

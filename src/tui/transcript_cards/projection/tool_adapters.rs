@@ -94,9 +94,6 @@ pub(super) fn project_tool_card(
         ToolCardRole::MagiControl => TranscriptCardRole::MagiControl,
         ToolCardRole::Read => TranscriptCardRole::Read,
         ToolCardRole::Grep => TranscriptCardRole::Grep,
-        ToolCardRole::AstGrep => TranscriptCardRole::AstGrep,
-        ToolCardRole::Find => TranscriptCardRole::Find,
-        ToolCardRole::ListFiles => TranscriptCardRole::ListFiles,
         ToolCardRole::Web => TranscriptCardRole::Web,
         ToolCardRole::Tool => TranscriptCardRole::Tool,
         ToolCardRole::Write => TranscriptCardRole::Write,
@@ -198,9 +195,7 @@ fn render_block(block: &ToolBlock, role: ToolCardRole) -> Vec<DisplayLine> {
                 ToolCardRole::Bash
                     | ToolCardRole::CodeMode
                     | ToolCardRole::Read
-                    | ToolCardRole::Find
                     | ToolCardRole::Grep
-                    | ToolCardRole::ListFiles
                     | ToolCardRole::ViewImage
             ) =>
         {

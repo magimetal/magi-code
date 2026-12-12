@@ -37,9 +37,6 @@ pub(crate) enum TranscriptCardRole {
     Reasoning,
     Read,
     Grep,
-    AstGrep,
-    Find,
-    ListFiles,
     Web,
     Tool,
     Write,
@@ -403,9 +400,6 @@ fn normalize_projected_card(mut card: TranscriptCard) -> TranscriptCard {
                 | TranscriptCardRole::ViewImage
                 | TranscriptCardRole::HashEdit
                 | TranscriptCardRole::Grep
-                | TranscriptCardRole::AstGrep
-                | TranscriptCardRole::Find
-                | TranscriptCardRole::ListFiles
                 | TranscriptCardRole::Web
         )
         && !card.title.ends_with(" • canceled")

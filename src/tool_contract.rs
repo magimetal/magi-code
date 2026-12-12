@@ -1,6 +1,5 @@
 pub(crate) mod arg_key {
     pub(crate) const PATH: &str = "path";
-    pub(crate) const INCLUDE_DIRECTORIES: &str = "include_directories";
     pub(crate) const PROMPT: &str = "prompt";
     pub(crate) const PATHS: &str = "paths";
     pub(crate) const OFFSET: &str = "offset";
@@ -13,16 +12,12 @@ pub(crate) mod arg_key {
     pub(crate) const INPUT: &str = "input";
     pub(crate) const PATTERN: &str = "pattern";
     pub(crate) const PATTERNS: &str = "patterns";
-    pub(crate) const LANGUAGE: &str = "language";
-    pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const CONTEXT: &str = "context";
-    pub(crate) const KIND: &str = "kind";
     pub(crate) const TASKS: &str = "tasks";
     pub(crate) const IDENTITY: &str = "identity";
     pub(crate) const CONCURRENCY: &str = "concurrency";
     pub(crate) const QUERY: &str = "query";
     pub(crate) const MODE: &str = "mode";
-    pub(crate) const OPERATION: &str = "operation";
     pub(crate) const ACTION: &str = "action";
 }
 
@@ -63,15 +58,8 @@ pub(crate) mod display_label {
     pub(crate) const CLEANUP_WARNING: &str = "CLEANUP_WARNING";
     pub(crate) const CONTENT_BYTES: &str = "CONTENT_BYTES";
     pub(crate) const PATTERN: &str = "PATTERN";
-    pub(crate) const LANGUAGE: &str = "LANGUAGE";
-    pub(crate) const REWRITE: &str = "REWRITE";
     pub(crate) const CONTEXT: &str = "CONTEXT";
     pub(crate) const ENGINE: &str = "ENGINE";
-    pub(crate) const KIND: &str = "KIND";
-    pub(crate) const TOTAL_MATCHED: &str = "TOTAL_MATCHED";
-    pub(crate) const INDEX_READY: &str = "INDEX_READY";
-    pub(crate) const FILES: &str = "FILES";
-    pub(crate) const DIRECTORIES: &str = "DIRECTORIES";
     pub(crate) const TASK_COUNT: &str = "TASK_COUNT";
     pub(crate) const TASK_IDS: &str = "TASK_IDS";
     pub(crate) const IDENTITIES: &str = "IDENTITIES";
@@ -113,11 +101,7 @@ pub(crate) mod metadata_key {
     pub(crate) const STDERR_LIMIT_BYTES: &str = "stderr_limit_bytes";
     pub(crate) const CLEANUP_WARNING: &str = "cleanup_warning";
     pub(crate) const ENGINE: &str = "engine";
-    pub(crate) const LANGUAGE: &str = "language";
-    pub(crate) const REWRITE: &str = "rewrite";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
-    pub(crate) const TOTAL_MATCHED: &str = "total_matched";
-    pub(crate) const INDEX_READY: &str = "index_ready";
     pub(crate) const SKILL: &str = "skill";
     pub(crate) const KIND: &str = "kind";
     pub(crate) const REFERENCE: &str = "reference";
@@ -127,11 +111,9 @@ pub(crate) mod metadata_key {
     pub(crate) const FAILED: &str = "failed";
     pub(crate) const TOTAL_TOKENS: &str = "total_tokens";
     pub(crate) const FILES: &str = "files";
-    pub(crate) const DIRECTORIES: &str = "directories";
     pub(crate) const SUCCEEDED: &str = "succeeded";
     pub(crate) const CONCURRENCY: &str = "concurrency";
     pub(crate) const PROVIDER: &str = "provider";
-    pub(crate) const QUERY: &str = "query";
     pub(crate) const RESULTS: &str = "results";
     pub(crate) const TIMEOUT: &str = "timeout";
 }
@@ -141,7 +123,6 @@ pub(crate) mod summary_metadata_label {
     pub(crate) const EXIT_CODE: &str = "exit_code";
     pub(crate) const IDENTITIES: &str = "identities";
     pub(crate) const LIMIT: &str = "limit";
-    pub(crate) const LANGUAGE: &str = "language";
     pub(crate) const MATCHES_RETURNED: &str = "matches_returned";
     pub(crate) const OFFSET: &str = "offset";
     pub(crate) const OUTPUT_LINES: &str = "output_lines";
@@ -161,18 +142,14 @@ pub(crate) mod tool_name {
     pub(crate) const EDIT: &str = "edit";
     pub(crate) const WRITE: &str = "write";
     pub(crate) const GREP: &str = "grep";
-    pub(crate) const FIND: &str = "find";
-    pub(crate) const LIST_FILES: &str = "list_files";
     pub(crate) const SUBAGENTS: &str = "subagents";
     pub(crate) const WEB: &str = "web";
-    pub(crate) const AST_GREP: &str = "ast_grep";
     pub(crate) const MAGI_CONTROL: &str = "magi_control";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];
 pub(crate) const EDIT_DISPATCH_ALIASES: &[&str] = &["hash_edit"];
 pub(crate) const GREP_DISPATCH_ALIASES: &[&str] = &["ffgrep"];
-pub(crate) const FIND_DISPATCH_ALIASES: &[&str] = &["fffind"];
 pub(crate) const BASH_COMMAND_ARG_KEYS: &[&str] = &[arg_key::COMMAND, arg_key::CMD];
 pub(crate) const REDACTED_METADATA_KEYS: &[&str] = &[
     arg_key::CONTENT,

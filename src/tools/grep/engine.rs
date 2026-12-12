@@ -1,4 +1,4 @@
-use super::{matcher::build_matchers, reader};
+use super::{GrepMode, matcher::build_matchers, reader};
 use crate::{
     cancellation::AgentCancellation,
     tools::workspace::{WorkspaceVisitStatus, WorkspaceWalkOptions, WorkspaceWalker},
@@ -77,7 +77,7 @@ pub(super) struct GrepRequest<'a> {
     pub(super) offset: usize,
     pub(super) context: usize,
     pub(super) notice: Option<&'a str>,
-    pub(super) raw: bool,
+    pub(super) mode: GrepMode,
     pub(super) cancellation: &'a AgentCancellation,
 }
 
@@ -286,7 +286,7 @@ pub(super) fn run(r: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
     let search_abandoned = AtomicBool::new(false);
     let ctx = FileScanContext {
         matchers: &matcher_result.matchers,
-        raw: r.raw,
+        mode: r.mode,
         target: r.offset.saturating_add(r.limit).saturating_add(1),
         cancellation: r.cancellation,
         start: Instant::now(),
@@ -365,7 +365,7 @@ pub(super) fn run(r: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
     ranked_hits.sort_by(cmp_ranked);
     raw_hits.sort_by(cmp_raw);
 
-    let (page_hits, available_matches) = if r.raw {
+    let (page_hits, available_matches) = if r.mode != GrepMode::Ranked {
         let page_len = raw_hits.len().min(r.limit);
         (&raw_hits[..page_len], raw_hits.len())
     } else {
@@ -373,16 +373,27 @@ pub(super) fn run(r: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
         let end_index = start_index.saturating_add(r.limit).min(ranked_hits.len());
         (&ranked_hits[start_index..end_index], ranked_candidate_count)
     };
-    if r.raw {
-        render_raw(page_hits, r.cwd, &mut scan, r.notice);
-    } else {
-        render_grouped(page_hits, r.cwd, &mut scan, r.notice);
+    match r.mode {
+        GrepMode::FilesWithMatches => {
+            let mut output = OutputBuilder::default();
+            for hit in page_hits {
+                if !output.push(OutputRecord::primary(
+                    &hit.path,
+                    display_path(r.cwd, &hit.path),
+                )) {
+                    break;
+                }
+            }
+            finish_output(output, &mut scan);
+        }
+        GrepMode::Raw => render_raw(page_hits, r.cwd, &mut scan, r.notice),
+        GrepMode::Ranked => render_grouped(page_hits, r.cwd, &mut scan, r.notice),
     }
 
     let rendered_page_matches = scan.matches_returned;
     let page_had_unemitted_matches = rendered_page_matches < page_hits.len();
     let logical_more = if scan.scan_complete {
-        if r.raw {
+        if r.mode != GrepMode::Ranked {
             available_matches > page_hits.len()
         } else {
             available_matches > r.offset.saturating_add(page_hits.len())
@@ -406,8 +417,8 @@ pub(super) fn run(r: GrepRequest<'_>) -> anyhow::Result<GrepScan> {
 
 struct FileScanContext<'a> {
     matchers: &'a [grep_regex::RegexMatcher],
-    raw: bool,
-    /// Raw mode: offset + limit + one pagination lookahead match. Ranked mode: heap capacity.
+    mode: GrepMode,
+    /// Ordered modes: offset + limit + one lookahead result. Ranked mode: heap capacity.
     target: usize,
     cancellation: &'a AgentCancellation,
     start: Instant,
@@ -507,10 +518,10 @@ fn scan_file(
             match_start,
             kind: classify_hit(path, line),
         };
-        if ctx.raw {
+        if ctx.mode != GrepMode::Ranked {
             file.candidates.push(candidate);
-            // The ordered apply stops raw mode at target matches, so later ones are unused.
-            if file.candidates.len() >= ctx.target {
+            // One hit per file in path mode; otherwise retain enough for page lookahead.
+            if ctx.mode == GrepMode::FilesWithMatches || file.candidates.len() >= ctx.target {
                 break;
             }
         } else {
@@ -606,7 +617,7 @@ impl OrderedScanState {
             self.scan.files_with_matches += 1;
         }
 
-        if ctx.raw {
+        if ctx.mode != GrepMode::Ranked {
             for candidate in file.candidates {
                 self.scan.matches_seen = self.scan.matches_seen.saturating_add(1);
                 if self.scan.matches_seen > self.offset

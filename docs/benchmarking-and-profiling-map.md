@@ -47,7 +47,7 @@ Reading routes: [existing assets](#existing-measurement-assets) · [150-item cat
 | [tui/perf.rs](../src/tui/perf.rs) | Drain/draw timings, backlogs, projected cards, prompt-edit-to-draw and scroll-apply-to-draw | Compiled into tests/debug builds, not ordinary release binary. Scroll timing excludes input capture/queue delay and physical display. |
 | [Repeated setup](features/repeated-setup-benchmarks.md), [repeated_setup_bench.rs](../src/profiling/repeated_setup_bench.rs) | Settings/profile setup, repeated provider overrides, tool-definition body construction | Published results are historical local comparisons, not product budgets. Verify each measured cache path remains production-relevant. |
 | [replay_cache.rs profiling](../src/context/profiling/replay_cache.rs), [replay guide](features/session-replay-reuse.md) | Growing-session comparison; scans, bytes, parsed events, replay builds, hits | Small historical sample counts cannot support strong tail-latency claims. Add realistic growth, mutation, and platform cases. |
-| [fs_cache.rs](../src/tools/fs_cache.rs), [profile_harness.rs](../src/profiling/profile_harness.rs) | Large directory reuse; find cold/warm/filter comparisons; content-search comparisons | Retained name bytes are not total heap. Legacy `fffind`/`ffgrep` workload names are not current public tool names. Check result parity and scan completeness. |
+| [profile_harness.rs](../src/profiling/profile_harness.rs) | Content-search comparisons | Check result parity and scan completeness. |
 | [sessions/write.rs](../src/sessions/write.rs), [rendering/highlight.rs](../src/rendering/highlight.rs), [TUI workload guide](features/cpu-hotspot-profiling.md) | Session snapshot sizes, source highlighting, large streaming responses and text modals | Snapshot microbenchmarks do not establish complete session resume speed; TestBackend does not establish physical-terminal latency. |
 | [Prompt-cache audit](features/prompt-cache-audit-scripts.md), [tool-output measurement](features/tool-output-measurement.md) | Stable-prefix analysis, optional live checking, offline per-result compression estimates | Static stability is not a remote cache hit. Offline savings are sampled, unweighted local token estimates, not billing savings or evidence of model comprehension. |
 | [Verification](features/verification.md), [release checks](release.md#2-verify-once) | Formatting, debug/release compilation, strict Clippy, dependency and API checks (local; no CI) | No correctness-test suites, test-health artifacts or statistical performance gate. Profiling workloads run manually. |
@@ -219,15 +219,12 @@ Sources: [render harness](../src/profiling/profile_harness.rs), [rendering](../s
 
 ### H. Repository discovery, reading, and search
 
-Sources: [tool guide](../src/tools.rs), [workspace.rs](../src/tools/workspace.rs), [fs_cache.rs](../src/tools/fs_cache.rs), [grep](../src/tools/grep), [AST search](../src/tools/ast_grep).
+Sources: [tool guide](../src/tools.rs), [workspace.rs](../src/tools/workspace.rs), [grep](../src/tools/grep).
 
 | ID | Methods | Workflow | Measure / vary |
 | --- | --- | --- | --- |
 | H01 | B P F | Walk workspaces | Entries/second, metadata calls, I/O, memory; depth, wide directories, ignored/generated trees, symlinks, permission failures, cancellation. |
-| H02 | B P F | Reuse directory listings | Cold/warm enumeration, cache retention and invalidation, external changes, many roots, slow filesystems; stale results versus speed. |
-| H03 | B P Q | Find paths | Query time, ranking utility, output coverage and pagination; many similarly named paths, common/no-match queries, filtered and partial scans. |
 | H04 | B P F | Search text | Literal/regex/multiple-pattern throughput, regex setup, context expansion, ranked/raw modes, pagination, huge/minified files and no matches. |
-| H05 | B P F | Search/outline syntax trees | Read/parse/query/format time and memory by language; outline versus search, malformed code, tree limits, rewrite previews, deadline overshoot. |
 | H06 | B P F | Read files and selectors | Time/bytes actually read, anchor/hash cost, allocations; tail/range/multi-file reads, long lines, binary rejection, bounded output. |
 | H07 | B Q | Make results useful within limits | Relevant evidence returned per byte/token, path/line accuracy, omitted matches, follow-up calls; exact fixture oracle for completeness. |
 | H08 | B F | Handle changing or hostile repositories | Replacements during reads, unreadable paths, symlink races, FIFOs, oversized inputs; bounded termination, containment, truthful partial metadata. |

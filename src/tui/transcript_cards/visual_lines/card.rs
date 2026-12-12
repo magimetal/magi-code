@@ -254,10 +254,6 @@ pub(super) fn append_wide_card_lines(
             "Agent",
             title.strip_prefix("Agent").unwrap_or(&title).trim(),
         ),
-        TranscriptCardRole::AstGrep if name != "AST Grep" => (
-            "AST Grep",
-            title.strip_prefix("AST ").unwrap_or(&title).trim(),
-        ),
         _ => (name, details),
     };
     let details_text = if details.is_empty() {
@@ -516,9 +512,6 @@ fn card_token_text(
         | TranscriptCardRole::CodeMode
         | TranscriptCardRole::Read
         | TranscriptCardRole::Grep
-        | TranscriptCardRole::AstGrep
-        | TranscriptCardRole::Find
-        | TranscriptCardRole::ListFiles
         | TranscriptCardRole::Web
         | TranscriptCardRole::MagiControl
         | TranscriptCardRole::Tool
