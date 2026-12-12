@@ -235,7 +235,7 @@ Keep the welcome logo, rabbit, panels, prompt, and shortcuts as selectable HTML 
 
 Feature examples use synthetic content and real renderer structure. Put captions and website controls outside the mock:
 
-- Read and Hash Edit: flat header/body bands, left status glyph, right timestamp, and padded body rows. Read shows a target and line count, not parameter JSON or a source preview.
+- Read and Edit: flat header/body bands, left status glyph, right timestamp, and padded body rows. Read shows a target and line count, not parameter JSON or a source preview.
 - Activity Tree: prominent, always-visible selection/detail walkthrough. Square tree pane with timestamp/disclosure/status/label rows and a selected row; separate Selected Activity Detail modal with Status, tool identity, expanded Metadata / Params, and Sanitized Output. Label the two excerpts as sequential states, not simultaneous panes. Keep interaction instructions outside the mock.
 - Session files: Unicode branches and `R W E` suffixes. Whole-row colors follow edit, then write, then read precedence.
 - Subagents: settled/RUN batch header, task chips, selected task intent, an inset feed, and right-aligned `[View Subagent ↗]` text.

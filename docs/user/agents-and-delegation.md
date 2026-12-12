@@ -51,7 +51,7 @@ Save profiles under `~/.magi-code/subagents/` or `$MC_HOME/subagents/`:
 name: Documentation Reviewer
 description: Reviews user documentation for clarity and missing workflows.
 reasoning: high
-disabled_tools: ['bash', 'write', 'hash_edit']
+disabled_tools: ['bash', 'write', 'edit']
 ---
 
 Review documentation from a user's perspective. Report concrete gaps and confusing steps.

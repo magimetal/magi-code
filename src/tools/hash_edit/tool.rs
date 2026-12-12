@@ -255,7 +255,7 @@ fn commit_error(
         "failure"
     };
     PartialCommitError {
-        message: format!("hash_edit stopped after {committed} committed section(s): {error}"),
+        message: format!("edit stopped after {committed} committed section(s): {error}"),
         metadata: json!({
             "outcome": outcome, "error_kind": error_kind,
             "sections": prepared.len(), "committed": committed, "changed": changed,
@@ -287,7 +287,7 @@ fn filesystem_mutation_error(
 pub(in crate::tools) struct HashEditContext<'a> {
     pub(in crate::tools) paths: crate::tools::fs::PathContext<'a>,
     pub(in crate::tools) mutation: crate::tools::fs::MutationContext<'a>,
-    pub(in crate::tools) settings: &'a crate::config::HashEditToolSettings,
+    pub(in crate::tools) settings: &'a crate::config::EditToolSettings,
     pub(in crate::tools) hashline_snapshots: &'a Mutex<super::HashlineSnapshotStore>,
     pub(in crate::tools) humanize_protection:
         &'a Option<crate::protection::humanize::HumanizeProtection>,
@@ -324,7 +324,7 @@ impl HashEditContext<'_> {
                     .unwrap_or_default();
                 FilesystemOutcome {
                     result: ToolResult {
-                        tool_name: tool_name::HASH_EDIT.to_string(),
+                        tool_name: tool_name::EDIT.to_string(),
                         success: false,
                         content: bounded_hash_edit_output(&error.to_string()),
                         metadata,
@@ -347,7 +347,7 @@ impl HashEditContext<'_> {
         cancellation.check()?;
         if args.input.len() > FILE_EDIT_TEXT_MAX_BYTES {
             anyhow::bail!(
-                "hash_edit input is {} bytes; limit is {FILE_EDIT_TEXT_MAX_BYTES} bytes",
+                "edit input is {} bytes; limit is {FILE_EDIT_TEXT_MAX_BYTES} bytes",
                 args.input.len()
             );
         }
@@ -360,7 +360,7 @@ impl HashEditContext<'_> {
         )
         .map_err(|error| anyhow::anyhow!(error))?;
         if sections.is_empty() {
-            anyhow::bail!("hash_edit input contains no sections");
+            anyhow::bail!("edit input contains no sections");
         }
         let section_count = sections.len();
         let resolved = self.resolve_hash_edit_sections(sections)?;
@@ -408,7 +408,7 @@ impl HashEditContext<'_> {
         cancellation.check()?;
         if let Some(result) = prose_check
             .as_ref()
-            .and_then(|check| check.blocked_result(tool_name::HASH_EDIT))
+            .and_then(|check| check.blocked_result(tool_name::EDIT))
         {
             return Ok(FilesystemOutcome {
                 result,
@@ -479,26 +479,19 @@ impl HashEditContext<'_> {
             .unwrap_or(false)
         {
             anyhow::bail!(
-                "hash_edit source '{}' must not be a symlink",
+                "edit source '{}' must not be a symlink",
                 candidate.display()
             );
         }
-        let path = self.paths.resolve_existing_path(
-            path,
-            ExistingPathPolicy::hash_edit(self.settings.absolute_paths),
-        )?;
+        let path = self
+            .paths
+            .resolve_existing_path(path, ExistingPathPolicy::edit(self.settings.absolute_paths))?;
         let metadata = fs::metadata(&path)?;
         if metadata.is_dir() {
-            anyhow::bail!(
-                "hash_edit source '{}' must not be a directory",
-                path.display()
-            );
+            anyhow::bail!("edit source '{}' must not be a directory", path.display());
         }
         if !metadata.is_file() {
-            anyhow::bail!(
-                "hash_edit source '{}' must be a regular file",
-                path.display()
-            );
+            anyhow::bail!("edit source '{}' must be a regular file", path.display());
         }
         Ok(path)
     }
@@ -525,7 +518,7 @@ impl HashEditContext<'_> {
             && !normalized.starts_with(self.paths.cwd_canonical)
         {
             anyhow::bail!(
-                "path '{}' escapes cwd '{}' (tools.hash_edit.absolute_paths is false)",
+                "path '{}' escapes cwd '{}' (tools.edit.absolute_paths is false)",
                 normalized.display(),
                 self.paths.cwd_canonical.display()
             );
@@ -542,7 +535,7 @@ impl HashEditContext<'_> {
         let parent_canonical = parent.canonicalize()?;
         if !is_absolute || !self.settings.absolute_paths {
             self.paths
-                .ensure_inside_with_setting(&parent_canonical, "tools.hash_edit.absolute_paths")?;
+                .ensure_inside_with_setting(&parent_canonical, "tools.edit.absolute_paths")?;
         }
         Ok(parent_canonical.join(
             normalized
@@ -560,7 +553,7 @@ impl HashEditContext<'_> {
             let metadata = fs::metadata(&item.source)?;
             if metadata.len() > FILE_EDIT_TARGET_MAX_BYTES {
                 anyhow::bail!(
-                    "hash_edit target '{}' is {} bytes; limit is {FILE_EDIT_TARGET_MAX_BYTES} bytes",
+                    "edit target '{}' is {} bytes; limit is {FILE_EDIT_TARGET_MAX_BYTES} bytes",
                     item.source.display(),
                     metadata.len()
                 );
@@ -570,7 +563,7 @@ impl HashEditContext<'_> {
             let normalized = normalize_for_snapshot_storage(&raw);
             let expected = item.section.file_hash.as_deref().ok_or_else(|| {
                 anyhow::anyhow!(
-                    "hash_edit section for {} is missing #TAG; read the file first",
+                    "edit section for {} is missing #TAG; read the file first",
                     item.section.path
                 )
             })?;
@@ -611,7 +604,7 @@ impl HashEditContext<'_> {
             }
             if let Some(parent) = item.dest.as_ref().and_then(|path| path.parent()) {
                 self.paths
-                    .ensure_inside_with_setting(parent, "tools.hash_edit.absolute_paths")
+                    .ensure_inside_with_setting(parent, "tools.edit.absolute_paths")
                     .or_else(|error| {
                         if self.settings.absolute_paths {
                             Ok(())
@@ -704,7 +697,7 @@ impl HashEditContext<'_> {
             .unwrap_or_default();
         Ok(FilesystemOutcome {
             result: ToolResult {
-                tool_name: tool_name::HASH_EDIT.to_string(),
+                tool_name: tool_name::EDIT.to_string(),
                 success: true,
                 content,
                 metadata: json!({
@@ -908,12 +901,12 @@ fn reject_duplicate_targets(resolved: &[ResolvedSection]) -> anyhow::Result<()> 
             );
         }
         if !all_targets.insert(item.source.clone()) {
-            anyhow::bail!("duplicate hash_edit target '{}'", item.source.display());
+            anyhow::bail!("duplicate edit target '{}'", item.source.display());
         }
         if let Some(dest) = &item.dest
             && !all_targets.insert(dest.clone())
         {
-            anyhow::bail!("duplicate hash_edit target '{}'", dest.display());
+            anyhow::bail!("duplicate edit target '{}'", dest.display());
         }
     }
     Ok(())

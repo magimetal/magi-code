@@ -37,7 +37,7 @@ const PROMPT_INJECTION_TOOL_CHOICES: &[&str] = &[
     "read",
     "view_image",
     "bash",
-    "hash_edit",
+    "edit",
     "write",
     "grep",
     "find",

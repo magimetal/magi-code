@@ -143,7 +143,7 @@ impl<'a> RecordedPreviews<'a> {
         {
             return;
         }
-        if !matches!(result.tool_name.as_str(), "hash_edit" | "write") {
+        if !matches!(result.tool_name.as_str(), "edit" | "hash_edit" | "write") {
             return;
         }
         if let Some(preview) = AppliedPreview::parse(&record.payload["preview"]) {

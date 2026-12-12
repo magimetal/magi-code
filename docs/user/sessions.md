@@ -34,7 +34,7 @@ Compaction uses a provider call and can consume quota.
 
 Enter `/changes` to inspect captured file changes. `/rewind` offers conversation only, files only, or both. Conversation rewind creates a new session before the selected prompt and preserves the original.
 
-File restore covers captured `write` and `hash_edit` changes, not shell commands or external edits. Later user edits can cause conflicts; review the reported result.
+File restore covers captured `write` and `edit` changes, not shell commands or external edits. Later user edits can cause conflicts; review the reported result.
 
 ## Export a session
 

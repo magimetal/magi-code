@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Rename `hash_edit` to `edit`. Existing settings and saved sessions still work. Patch format stays the same.
+
 ## [0.112.0] - 2026-12-11
 
 ### Added

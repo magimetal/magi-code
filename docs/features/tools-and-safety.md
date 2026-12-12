@@ -6,10 +6,10 @@ Choose a tool below, then check its path, output, and credential limits before u
 
 | Tool | Contract |
 | --- | --- |
-| `read` | Read local files and skills. Local reads supply tags and line anchors for `hash_edit`. |
+| `read` | Read local files and skills. Local reads supply tags and line anchors for `edit`. |
 | `bash` | Run non-interactive shell commands or bounded background jobs. Aliases: `shell`, `cmd`. |
 | `bash_job` | Read output, inspect, stop, or list this session's background jobs. |
-| `hash_edit` | Edit existing UTF-8 files using a current content tag and line anchors. Supports block edits, moves, and deletion. |
+| `edit` | Edit existing UTF-8 files using a current content tag and line anchors. Supports block edits, moves, and deletion. |
 | `write` | Create or replace a UTF-8 file, up to 1 MiB. Creates parent directories and rejects final symlink targets. |
 | `grep` | Search file contents with regex or literal patterns, ranked or raw results, and pagination. |
 | `find` | Find file and directory paths with fuzzy matching and ignore rules. |
@@ -120,9 +120,9 @@ Use one operation per call. Omit unused fields or set them to null:
 
 ## Visible tool output
 
-Mission Control shows pending and completed tool activity with safe status, metadata, and bounded output. Pending `write`/`hash_edit` entries do not include file contents or replacement payloads. `web` shows query/result/truncation metadata and redacts credential-shaped text. `read` shows requested paths. Subagent summaries omit raw child output. Shared summaries live in `src/output/tool_summary.rs`.
+Mission Control shows pending and completed tool activity with safe status, metadata, and bounded output. Pending `write`/`edit` entries do not include file contents or replacement payloads. `web` shows query/result/truncation metadata and redacts credential-shaped text. `read` shows requested paths. Subagent summaries omit raw child output. Shared summaries live in `src/output/tool_summary.rs`.
 
-Mission Control may show successful `hash_edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff. Both are display-only, not provider tool results or JSONL session data.
+Mission Control may show successful `edit` changes as a bounded changed-line transcript preview and a larger activity-detail diff. Both are display-only, not provider tool results or JSONL session data.
 
 `subagents` displays a bounded aggregate summary rather than raw child output.
 
@@ -147,7 +147,7 @@ Use `paths` for known local files or skills:
 - Local file reads default to hashline output: `<File path="<absolute-path>" tag="<TAG>">` plus 1-indexed `LINE:TEXT` rows, followed by `</File>`.
 - `:raw` bypasses hashline formatting inside the file wrapper (`path:raw`, `path:raw:20-40`); explicit line ranges allow bounded excerpts of larger files, without bypassing output caps or path/skill protections.
 - Skill reference reads are limited to discovered/enabled skills. References must be relative, cannot contain `..`, cannot target symlinks or directories, must remain under the canonical skill directory, and must be UTF-8 under the 1 MiB read cap.
-- For `hash_edit`, form `[PATH#TAG]` from a non-raw read, a previous `hash_edit` result header, or rejection context; no prior read of the anchor lines is required. Line anchors are interpreted against the content the tag identifies. A tag matching the file's current content applies directly. Anchors taken from current content (for example `grep` output) need the current tag.
+- For `edit`, form `[PATH#TAG]` from a non-raw read, a previous `edit` result header, or rejection context; no prior read of the anchor lines is required. Line anchors are interpreted against the content the tag identifies. A tag matching the file's current content applies directly. Anchors taken from current content (for example `grep` output) need the current tag.
 - If the file changed after the tag, a snapshot still retained in the session is recovered by exact 3-way merge, anchor remap, or session-chain replay, with a warning. Otherwise the edit is rejected with tagged context around requested anchors (up to two surrounding lines per side, 40 complete rows and 16 KiB total). Review the supplied snapshot and submit a new edit decision; re-read omitted ranges. Rejection never automatically reapplies the patch.
 
 
@@ -198,12 +198,12 @@ Anchor patches to a tag and the line numbers of the content it identifies:
 
 Rules:
 
-- Each file section starts `[PATH#TAG]`. Form it from a non-raw read's decoded `path` and `tag` attributes, a previous `hash_edit` result header, or rejection context. Patch syntax remains `[PATH#TAG]`, not `<File>`.
+- Each file section starts `[PATH#TAG]`. Form it from a non-raw read's decoded `path` and `tag` attributes, a previous `edit` result header, or rejection context. Patch syntax remains `[PATH#TAG]`, not `<File>`.
 - Supported ops: `SWAP`, `SWAP.BLK`, `DEL`, `DEL.BLK`, `INS.PRE`, `INS.POST`, `INS.BLK.POST`, `INS.HEAD`, `INS.TAIL`, `MV`, and `REM`.
 - Body-taking ops end with `:` and accept only `+TEXT` rows. Literal leading plus/minus content still needs the body prefix: `++value`, `+- item`.
 - A bodyless `DEL N:` or `DEL N.=M:` is accepted with a trailing-colon warning. A following body row remains an error; it is never interpreted as replacement text.
 - Stale tag or surprising result: use the rejection's tagged context or re-read the file, then reissue the patch with that tag and its line anchors.
-- `hash_edit` does not create new files; use `write` for creation.
+- `edit` does not create new files; use `write` for creation.
 
 ## Inspecting images
 
@@ -240,7 +240,7 @@ Rules:
 - `bash` / `shell` allows shell expansion by default. Set `capabilities.tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
 - Bash preflight rejects any command text with a `..` path component, including text in quoted strings, heredoc bodies and `cd` targets. When `capabilities.tools.bash.absolute_paths` is `false`, it also rejects `cd` to any target other than `.` and every absolute path. Each rejection quotes the matched text (up to 120 characters), so you can fix that text without rewriting the whole command.
 - Decision (#968): preflight does not resolve `..` paths to check if they stay inside the working directory. Preflight only scans text: it does not track the directory after `cd`, symlinks or variables, and a heredoc passed to an interpreter can still open paths. A resolved-path check would allow commands it cannot prove safe. Use paths inside the working directory, or absolute paths when `absolute_paths` is `true`. Revisit only with a real shell parser and a security review.
-- `hash_edit` and `write` reject final symlink mutation targets and enforce size/count limits. `hash_edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored hunks and stale tags, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
+- `edit` and `write` reject final symlink mutation targets and enforce size/count limits. `edit` validates all sections before mutation when semantic/path checks fail, rejects unanchored hunks and stale tags, and guards `REM` to regular files only. Write replacement is atomic, but committed-but-undurable failures are possible.
 - Cwd/root checks reduce accidental escapes and common symlink escapes, but they are not a full TOCTOU-safe sandbox against a malicious concurrent local process racing the filesystem.
 - `bash` / `shell` runs through the host shell and is not an OS sandbox.
 - `web` uses Codex OAuth for active Codex search and environment-only `EXA_API_KEY` for other search, with no backend/MCP fallback. URL open fetches directly without an API key. URL checks, timeouts, bounded snapshots, and output limits are described [above](#web-contract).

@@ -107,7 +107,7 @@ Claude prefers the five-hour window, falling back to the weekly window. Codex Pr
 
 Background refresh runs at most every five minutes during or shortly after agent work. Missing quota data also retries while idle; failed Claude loads retry after 60 seconds. `/usage` requests fresh data. Keyboard and mouse activity alone do not refresh known quota. Each completed `claude-subscription` request also updates Claude quota from Anthropic's rate-limit response headers. Failed Codex auth reads hide its indicator; Claude hides its indicator after three consecutive failed status probes.
 
-Tool cards show status and bounded, sanitized summaries. Write/edit cards update in place; a successful `hash_edit` previews at most four changed lines. Use activity detail for captured output and metadata.
+Tool cards show status and bounded, sanitized summaries. Write/edit cards update in place; a successful `edit` previews at most four changed lines. Use activity detail for captured output and metadata.
 
 Kitty, Ghostty, and Herdr can show [local image previews](terminal-images.md) in `view_image` cards and completed assistant Markdown. Other terminals keep text. Remote URLs and data URLs are never loaded.
 
@@ -115,7 +115,7 @@ Kitty, Ghostty, and Herdr can show [local image previews](terminal-images.md) in
 
 Click an activity tree row or select it with Up/Down and press `Enter` to open Selected Activity Detail in a modal. `Escape` closes it and returns focus to the tree. Up/Down, Page Up/Down, and the mouse wheel scroll details without scrolling the panes behind it. Background clicks, typing, and pane shortcuts are blocked while it is open. Left/Right in the tree still collapse/expand activities.
 
-Selected Activity Detail has `Status`, `Tool • <actual name> • <label>`, `Metadata / Params`, and `Sanitized Output`. A successful live `hash_edit` may add `Applied Diff`. Click `▸ Metadata / Params` (or other activities' `▸ Metadata`) to expand; click `▾` to collapse. Selecting another activity resets it to collapsed.
+Selected Activity Detail has `Status`, `Tool • <actual name> • <label>`, `Metadata / Params`, and `Sanitized Output`. A successful live `edit` may add `Applied Diff`. Click `▸ Metadata / Params` (or other activities' `▸ Metadata`) to expand; click `▾` to collapse. Selecting another activity resets it to collapsed.
 
 Detail retains all submitted parameters and result-metadata fields with recursive credential redaction and terminal-control sanitization. Output is complete up to each tool's native capture limit; expanded metadata retains truncation details. Parent `subagents` output is not compacted here. Applied diffs are display-only and absent after session hydration.
 

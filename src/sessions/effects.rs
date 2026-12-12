@@ -177,7 +177,7 @@ impl ExecutionEffects {
                     paths.push(path);
                 }
                 true
-            } else if name == "hash_edit" {
+            } else if matches!(name, "edit" | "hash_edit") {
                 if let Some(files) = metadata["files"].as_array() {
                     for file in files {
                         let committed = matches!(

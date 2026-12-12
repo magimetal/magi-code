@@ -177,8 +177,13 @@ impl HookDefinition {
     }
 
     pub(crate) fn matches_tool(&self, tool_name: &str) -> bool {
-        (self.include_tools.is_empty() || self.include_tools.iter().any(|tool| tool == tool_name))
-            && !self.exclude_tools.iter().any(|tool| tool == tool_name)
+        let matches = |tool: &String| {
+            tool == tool_name
+                || (matches!(tool_name, "edit" | "hash_edit")
+                    && matches!(tool.as_str(), "edit" | "hash_edit"))
+        };
+        (self.include_tools.is_empty() || self.include_tools.iter().any(matches))
+            && !self.exclude_tools.iter().any(matches)
     }
 
     pub(crate) fn effective_provider_context_injection(&self, settings: &HookSettings) -> bool {

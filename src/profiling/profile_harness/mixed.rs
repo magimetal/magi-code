@@ -39,7 +39,7 @@ fn add_synthetic_node(
         _ => ActivityStatus::Running,
     };
     let label = match kind {
-        ActivityKind::Tool => ["read", "bash", "hash_edit", "grep"][index % 4],
+        ActivityKind::Tool => ["read", "bash", "edit", "grep"][index % 4],
         ActivityKind::Assistant => "reasoning • synthetic inspection",
         _ => "synthetic activity",
     };

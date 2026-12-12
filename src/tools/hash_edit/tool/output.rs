@@ -4,7 +4,7 @@ pub(super) fn hash_edit_success_content(
     results: &[SectionCommitResult],
     prepared: &[PreparedSection],
 ) -> String {
-    let mut lines = vec![format!("applied {} hash_edit section(s)", results.len())];
+    let mut lines = vec![format!("applied {} edit section(s)", results.len())];
     for result in results {
         lines.push(format!("{} {}", result.op, result.header));
     }
@@ -146,7 +146,7 @@ pub(super) fn bounded_hash_edit_output(text: &str) -> String {
         end -= 1;
     }
     format!(
-        "{}\n[truncated: hash_edit output exceeded {HASH_EDIT_OUTPUT_MAX_BYTES} bytes]",
+        "{}\n[truncated: edit output exceeded {HASH_EDIT_OUTPUT_MAX_BYTES} bytes]",
         &text[..end]
     )
 }

@@ -85,7 +85,7 @@ impl std::fmt::Debug for ToolRuntime {
             .field("view_image_has_paths", &self.paths.is_some())
             .field(
                 "hashline_absolute_paths",
-                &self.settings.hash_edit.absolute_paths,
+                &self.settings.edit.absolute_paths,
             )
             .field("write_absolute_paths", &self.settings.write.absolute_paths)
             .field("grep_absolute_paths", &self.settings.grep.absolute_paths)
@@ -640,7 +640,7 @@ impl ToolRuntime {
         super::hash_edit::tool::HashEditContext {
             paths: self.path_context(),
             mutation: self.mutation_context(),
-            settings: &self.settings.hash_edit,
+            settings: &self.settings.edit,
             hashline_snapshots: &self.hashline_snapshots,
             humanize_protection: &self.humanize_protection,
         }
@@ -742,7 +742,7 @@ impl ToolRuntime {
                 .unwrap_or_default(),
             read_absolute_paths: self.settings.read.absolute_paths,
             view_image_absolute_paths: self.settings.view_image.absolute_paths,
-            hashline_absolute_paths: self.settings.hash_edit.absolute_paths,
+            hashline_absolute_paths: self.settings.edit.absolute_paths,
             write_absolute_paths: self.settings.write.absolute_paths,
             grep_absolute_paths: self.settings.grep.absolute_paths,
             find_absolute_paths: self.settings.find.absolute_paths,
@@ -792,7 +792,7 @@ impl ToolRuntime {
         self.disabled_tools = std::sync::Arc::new(std::sync::Mutex::new(disabled));
         self.settings.read.absolute_paths &= ceiling.read_absolute_paths;
         self.settings.view_image.absolute_paths &= ceiling.view_image_absolute_paths;
-        self.settings.hash_edit.absolute_paths &= ceiling.hashline_absolute_paths;
+        self.settings.edit.absolute_paths &= ceiling.hashline_absolute_paths;
         self.settings.write.absolute_paths &= ceiling.write_absolute_paths;
         self.settings.grep.absolute_paths &= ceiling.grep_absolute_paths;
         self.settings.find.absolute_paths &= ceiling.find_absolute_paths;

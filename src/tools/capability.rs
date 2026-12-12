@@ -14,7 +14,8 @@ use super::{
         VIEW_IMAGE_RESPONSE_MAX_BYTES,
     },
     contract::{
-        BASH_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES, arg_key, tool_name,
+        BASH_DISPATCH_ALIASES, EDIT_DISPATCH_ALIASES, FIND_DISPATCH_ALIASES, GREP_DISPATCH_ALIASES,
+        arg_key, tool_name,
     },
 };
 use crate::config::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
@@ -26,7 +27,7 @@ use serde_json::{Value, json};
 use std::{collections::HashSet, sync::OnceLock};
 
 pub(crate) const MAGI_CONTROL_CONTEXT_MAX_CHARS: usize = 12_000;
-const HASH_EDIT_INPUT_DESCRIPTION: &str = "Hashline patch text. Form [PATH#TAG] from a non-raw read's File path and tag attributes (decode XML attribute escapes), a previous hash_edit result header, or a rejection's tagged context. Line anchors are interpreted against the content TAG identifies. Anchors taken from current content (grep, other tool output) need the tag of the current content. No prior read of the anchor lines is required, but know the text of every line you change. REM has no reusable tag. After an error or unexpected result, inspect touched files and rebuild the patch instead of replaying it. If the file changed after TAG, a retained snapshot may be merged into current content with a warning; otherwise the edit is rejected with tagged context. Review it before submitting a new edit.\n\nEach file section starts [PATH#TAG].\n\nBody operations:\nSWAP N.=M: replaces inclusive lines N..M.\nSWAP.BLK N: replaces the syntax block starting at N.\nINS.PRE N: and INS.POST N: insert around line N.\nINS.BLK.POST N: inserts after the block starting at N.\nINS.HEAD: and INS.TAIL: insert at file boundaries.\n\nBodyless operations:\nDEL N or DEL N.=M deletes lines. A trailing colon is accepted with a warning only when no body follows.\nDEL.BLK N deletes a syntax block.\nMV DEST moves the file after line edits.\nREM deletes the file and must be the section's only operation.\n\nAll line numbers refer to the original tagged snapshot; never shift later hunk numbers. .BLK supports Rust, Python, JavaScript/JSX, TypeScript/TSX, and Go.\n\nEvery body row is +TEXT. The first + is removed. + means a blank line; use ++text or +-text for content beginning with + or -. Bodies contain final content, never diff context, -old rows, hashline prefixes, or unchanged surrounding lines.\n\nExample:\n[src/app.rs#A1B2]\nSWAP 10.=12:\n+fn main() {\n+    println!(\"ok\");\n+}\nDEL 25:";
+const HASH_EDIT_INPUT_DESCRIPTION: &str = "Hashline patch text. Form [PATH#TAG] from a non-raw read's File path and tag attributes (decode XML attribute escapes), a previous edit result header, or a rejection's tagged context. Line anchors are interpreted against the content TAG identifies. Anchors taken from current content (grep, other tool output) need the tag of the current content. No prior read of the anchor lines is required, but know the text of every line you change. REM has no reusable tag. After an error or unexpected result, inspect touched files and rebuild the patch instead of replaying it. If the file changed after TAG, a retained snapshot may be merged into current content with a warning; otherwise the edit is rejected with tagged context. Review it before submitting a new edit.\n\nEach file section starts [PATH#TAG].\n\nBody operations:\nSWAP N.=M: replaces inclusive lines N..M.\nSWAP.BLK N: replaces the syntax block starting at N.\nINS.PRE N: and INS.POST N: insert around line N.\nINS.BLK.POST N: inserts after the block starting at N.\nINS.HEAD: and INS.TAIL: insert at file boundaries.\n\nBodyless operations:\nDEL N or DEL N.=M deletes lines. A trailing colon is accepted with a warning only when no body follows.\nDEL.BLK N deletes a syntax block.\nMV DEST moves the file after line edits.\nREM deletes the file and must be the section's only operation.\n\nAll line numbers refer to the original tagged snapshot; never shift later hunk numbers. .BLK supports Rust, Python, JavaScript/JSX, TypeScript/TSX, and Go.\n\nEvery body row is +TEXT. The first + is removed. + means a blank line; use ++text or +-text for content beginning with + or -. Bodies contain final content, never diff context, -old rows, hashline prefixes, or unchanged surrounding lines.\n\nExample:\n[src/app.rs#A1B2]\nSWAP 10.=12:\n+fn main() {\n+    println!(\"ok\");\n+}\nDEL 25:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCapability {
@@ -95,7 +96,7 @@ impl ToolCapability {
             Self::ViewImage => tool_name::VIEW_IMAGE,
             Self::Bash => tool_name::BASH,
             Self::BashJob => tool_name::BASH_JOB,
-            Self::HashEdit => tool_name::HASH_EDIT,
+            Self::HashEdit => tool_name::EDIT,
             Self::Write => tool_name::WRITE,
             Self::Grep => tool_name::GREP,
             Self::Find => tool_name::FIND,
@@ -110,6 +111,7 @@ impl ToolCapability {
     pub fn aliases(self) -> &'static [&'static str] {
         match self {
             Self::Bash => BASH_DISPATCH_ALIASES,
+            Self::HashEdit => EDIT_DISPATCH_ALIASES,
             Self::Grep => GREP_DISPATCH_ALIASES,
             Self::Find => FIND_DISPATCH_ALIASES,
             _ => &[],
@@ -134,22 +136,22 @@ impl ToolCapability {
     pub(crate) fn description(self) -> &'static str {
         match self {
             Self::Read => {
-                "**Tool Name**: `read`\nRead ordered local files and skills. Prefer focused local-file reads with line selectors instead of reading an entire file. Skills and skill references always load in full and reject line selectors. Local files without a selector return up to 400 lines. Large local files support bounded raw line ranges without edit anchors. Use web open for HTTP(S) URLs. Local files return `<File path=\"PATH\" tag=\"TAG\">` wrappers with 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. Raw reads omit tag and line numbers, not the File wrapper. Attribute values are XML-escaped. For `hash_edit`, form `[PATH#TAG]` from a non-raw read's decoded path and tag attributes. Follow truncation and omission notices."
+                "**Tool Name**: `read`\nRead ordered local files and skills. Prefer focused local-file reads with line selectors instead of reading an entire file. Skills and skill references always load in full and reject line selectors. Local files without a selector return up to 400 lines. Large local files support bounded raw line ranges without edit anchors. Use web open for HTTP(S) URLs. Local files return `<File path=\"PATH\" tag=\"TAG\">` wrappers with 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. Raw reads omit tag and line numbers, not the File wrapper. Attribute values are XML-escaped. For `edit`, form `[PATH#TAG]` from a non-raw read's decoded path and tag attributes. Follow truncation and omission notices."
             }
             Self::ViewImage => {
                 "**Tool Name**: `view_image`\nInspect one local image with the configured vision model; provide an absolute path and specific visual details to report."
             }
             Self::Bash => {
-                "**Tool Name**: `bash`\nRun non-interactive commands from cwd. Unix calls start Bash with pipefail so pipeline failures affect exit status. For HTTP, use this only for explicit/custom methods, headers, bodies, redirect control, binary/downloads, private/local services, or when the user explicitly requests `bash` or `curl`; prefer dedicated tools when available. Never block or rewrite `curl`. Use `hash_edit` for anchored changes to existing files and `write` for new files or complete replacements instead of shell-based editing. Excessive output can terminate the command."
+                "**Tool Name**: `bash`\nRun non-interactive commands from cwd. Unix calls start Bash with pipefail so pipeline failures affect exit status. For HTTP, use this only for explicit/custom methods, headers, bodies, redirect control, binary/downloads, private/local services, or when the user explicitly requests `bash` or `curl`; prefer dedicated tools when available. Never block or rewrite `curl`. Use `edit` for anchored changes to existing files and `write` for new files or complete replacements instead of shell-based editing. Excessive output can terminate the command."
             }
             Self::BashJob => {
                 "**Tool Name**: `bash_job`\nManage background bash jobs owned by this session. output reads only new stdout/stderr, optionally waiting up to 30 seconds for output or exit. status reports state, uptime and dropped bytes. stop terminates the process group and returns final output; list shows retained jobs. Turn cancellation only cancels waits. Stop jobs when finished. Jobs end on session switch or runtime exit; old and foreign IDs cannot be used."
             }
             Self::HashEdit => {
-                "**Tool Name**: `hash_edit`\nEdit existing files using a hashline tag and line anchors into the content that tag identifies. Tags come from non-raw `read`, previous `hash_edit` results or rejection context; a prior read of the anchor lines is not required. Anchors from current content need the current tag. Use `write` for new files."
+                "**Tool Name**: `edit`\nEdit existing files using a hashline tag and line anchors into the content that tag identifies. Tags come from non-raw `read`, previous `edit` results or rejection context; a prior read of the anchor lines is not required. Anchors from current content need the current tag. Use `write` for new files."
             }
             Self::Write => {
-                "**Tool Name**: `write`\nCreate or fully replace a file, creating parent directories as needed. Use `hash_edit` for anchored changes to existing files."
+                "**Tool Name**: `write`\nCreate or fully replace a file, creating parent directories as needed. Use `edit` for anchored changes to existing files."
             }
             Self::Grep => {
                 "**Tool Name**: `grep`\nSearch file contents with native bounded search. `patterns` is an OR list (1–8); each item is independently treated as a case-sensitive regex with literal fallback. Results are ranked heuristically by default; use `mode: \"raw\"` for deterministic path/line order. `limit` and `offset` paginate unique primary matching lines; context is optional, does not consume the primary limit, and may be omitted at the output cap. Per-file, scan, traversal, deadline, and output budgets are reported in metadata when results are partial. Use `read` for full source and `ast_grep` for structural searches."

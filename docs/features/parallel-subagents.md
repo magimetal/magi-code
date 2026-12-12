@@ -118,7 +118,7 @@ Persisted launches append a local-only `subagent_session` event with the child's
 
 ## Understand retries and compaction
 
-A retryable transport/stream error or HTTP `408`, `425`, `429`, `500`, `502`, `503`, or `504` gets one retry in the same child run after a 2 s backoff. Persisted runs retain their child session; `--no-session` repeats the original prompt. No retry occurs after a committed `write`/`hash_edit` filesystem change, a committed compaction checkpoint, or batch cancellation. Final failure text starts with `[provider retry exhausted after N attempts]` only when the final error is retryable and the retry limit has been reached.
+A retryable transport/stream error or HTTP `408`, `425`, `429`, `500`, `502`, `503`, or `504` gets one retry in the same child run after a 2 s backoff. Persisted runs retain their child session; `--no-session` repeats the original prompt. No retry occurs after a committed `write`/`edit` filesystem change, a committed compaction checkpoint, or batch cancellation. Final failure text starts with `[provider retry exhausted after N attempts]` only when the final error is retryable and the retry limit has been reached.
 
 Persisted children share the main agent's one-shot incomplete-stream and reasoning-only continuation behavior. With `agent.compaction.auto` enabled, eligible children also use hard-budget preflight and clean-boundary compaction with their selected model and context budget. See [Sessions, context, and cache](sessions-context-cache.md) for triggers and recovery.
 

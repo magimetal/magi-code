@@ -159,7 +159,7 @@ Prompt cache material includes provider id, model, system prompt, and conversati
 
 ### Repeated read bodies
 
-Provider requests replace later identical skill and local-file read bodies with references to earlier bodies still fully present in that request. Stored tool output and hash-edit snapshots remain unchanged. Rebuilding after compaction, rewind or replay restores full bodies when their earlier witnesses disappear.
+Provider requests replace later identical skill and local-file read bodies with references to earlier bodies still fully present in that request. Stored tool output and hashline snapshots remain unchanged. Rebuilding after compaction, rewind or replay restores full bodies when their earlier witnesses disappear.
 
 Local-file witnesses require successful structured entries with `complete` and `request_complete` set, matching canonical path, selector and hashline tag, and byte-identical delivered bodies. Tags alone are not content identity: they are short, normalized hashes. The overlay preserves each `<File path="..." tag="...">` wrapper and replaces only repeated section bodies. Raw reads, partial source reads, clipped replay, missing metadata and ambiguous call IDs retain full output. Mixed multi-path reads are handled per section.
 

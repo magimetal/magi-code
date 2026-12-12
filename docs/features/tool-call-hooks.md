@@ -89,14 +89,14 @@ Per-hook fields apply to all four phase arrays:
 | `stderr_max_bytes` | integer | global `automation.hooks.stderr_max_bytes` | Override stderr cap, `1` to `65536`. |
 | `provider_context_injection` | boolean | global `automation.hooks.provider_context_injection` | Per-hook context-injection override for after phases. No runtime effect for `before_tool`. |
 | `provider_context_max_bytes` | integer | global `automation.hooks.provider_context_max_bytes` | Per-hook context byte limit, `1` to `16384`. |
-| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical names such as `read`, `bash`, `hash_edit`, `write`, `grep`, `find`, `subagents`, `web`. Has no effect for `after_assistant` / `after_reasoning`. |
+| `include_tools` | string array | `[]` | If non-empty, hook runs only for exact tool names listed. Prefer canonical names such as `read`, `bash`, `edit`, `write`, `grep`, `find`, `subagents`, `web`. Has no effect for `after_assistant` / `after_reasoning`. |
 | `exclude_tools` | string array | `[]` | Hook does not run for exact tool names listed. Applied after `include_tools`. Has no effect for `after_assistant` / `after_reasoning`. |
 
 Hook stdin JSON has a hard 1 MiB cap. Redacted payloads are summarized before spawn. When possible, trusted `payload: "full"` bodies above this cap move to an ephemeral local `payload_ref` file. Otherwise stdin remains valid JSON with `payload.status: "omitted_too_large"` and bounded summaries.
 
 A hook that exits or stops reading stdin early may cause `BrokenPipe` during payload-writer cleanup. This is normal and does not affect classification. Exit status, timeout, cleanup warnings, and output limits still determine the result. Only other stdin write errors or envelope failures count as `stdin` failures.
 
-Use `include_tools: ["bash", "write", "hash_edit"]` to select tools or `exclude_tools: ["read", "grep"]` to skip them. Matching is exact, and exclusions win. For a before-only policy gate, set `failure_policy: "block"` on that hook instead of globally.
+Use `include_tools: ["bash", "write", "edit"]` to select tools or `exclude_tools: ["read", "grep"]` to skip them. Matching is exact except that `edit` and its old name `hash_edit` match each other. Exclusions win. For a before-only policy gate, set `failure_policy: "block"` on that hook instead of globally.
 
 ## Lifecycle
 
@@ -205,7 +205,7 @@ Context metadata availability:
 `payload: "redacted"` summarizes or removes sensitive material before the hook sees it:
 
 - command bodies: `command`, `cmd`
-- file contents: `content`; hash-edit patch text: `input`
+- file contents: `content`; `edit` patch text: `input`
 - captured output: `stdout`, `stderr`, `output`
 - credential-shaped keys: API keys, tokens, bearer/OAuth values, auth codes, account ids, and similar fields
 - credential-shaped substrings inside strings

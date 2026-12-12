@@ -621,7 +621,7 @@ impl HashEditActivityTreeSummary {
         }
         Self {
             label: format!(
-                "hash_edit {operation_count} {}",
+                "edit {operation_count} {}",
                 if operation_count == 1 {
                     "file"
                 } else {
@@ -634,7 +634,7 @@ impl HashEditActivityTreeSummary {
 
     fn malformed(input_bytes: usize) -> Self {
         Self {
-            label: "hash_edit".to_string(),
+            label: "edit".to_string(),
             metadata: format!("bytes {input_bytes}"),
         }
     }
@@ -651,7 +651,7 @@ impl HashEditActivityTreeSummary {
 pub(crate) fn hash_edit_activity_tree_summary(
     detail: &crate::output::ToolActivityDetail,
 ) -> Option<HashEditActivityTreeSummary> {
-    if detail.tool_name.as_ref() != "hash_edit" {
+    if !matches!(detail.tool_name.as_ref(), "edit" | "hash_edit") {
         return None;
     }
     let input = detail.params.get("input")?.as_str()?;

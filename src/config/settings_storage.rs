@@ -82,12 +82,26 @@ pub(super) fn merge_local_settings_json(
     merge_local_settings_values(raw, local.unwrap_or_else(|| serde_json::json!({})))
 }
 
+// Normalize each scope before merging so project overrides work across the rename.
+fn normalize_edit_key(raw: &mut serde_json::Value) {
+    if let Some(tools) = raw
+        .pointer_mut("/capabilities/tools")
+        .and_then(serde_json::Value::as_object_mut)
+        && !tools.contains_key("edit")
+        && let Some(settings) = tools.remove("hash_edit")
+    {
+        tools.insert("edit".into(), settings);
+    }
+}
+
 pub(super) fn merge_local_settings_values(
     mut raw: serde_json::Value,
     mut local: serde_json::Value,
 ) -> anyhow::Result<serde_json::Value> {
     validate_settings_schema_version(&raw)?;
     validate_settings_schema_version(&local)?;
+    normalize_edit_key(&mut raw);
+    normalize_edit_key(&mut local);
     let global_fast = value_at_path(&raw, &["agent", "fast"]).cloned();
     let global_appearance = value_at_path(&raw, &["interface", "appearance"]).cloned();
     let global_panel_layout = value_at_path(&raw, &["interface", "tui", "panel_layout"]).cloned();
@@ -152,6 +166,7 @@ fn update_settings_json_locked(
             anyhow::bail!("settings must be a JSON object: {}", target.display());
         }
         validate_settings_schema_version(&raw)?;
+        normalize_edit_key(&mut raw);
         mutate(&mut raw)?;
         raw.as_object_mut()
             .ok_or_else(|| anyhow::anyhow!("settings must be a JSON object"))?

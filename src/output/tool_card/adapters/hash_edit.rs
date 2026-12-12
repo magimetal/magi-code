@@ -42,10 +42,10 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
             .and_then(serde_json::Value::as_str)
             .map(hash_edit_running_ops)
             .unwrap_or_default();
-        ("Hash Edit".to_string(), hash_edit_bounded_rows(operations))
+        ("Edit".to_string(), hash_edit_bounded_rows(operations))
     } else if status == CardStatus::Canceled && !partial {
         (
-            "Hash Edit • canceled".to_string(),
+            "Edit • canceled".to_string(),
             vec!["Canceled before completion".to_string()],
         )
     } else if stale {
@@ -59,7 +59,7 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
             .map(sanitized_single_line)
             .unwrap_or_default();
         (
-            "Hash Edit • stale tag".to_string(),
+            "Edit • stale tag".to_string(),
             vec![
                 path,
                 format!("Expected #{expected} · current #{current}"),
@@ -96,8 +96,8 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
             ));
         }
         let title = committed.zip(sections).map_or_else(
-            || "Hash Edit • partial".into(),
-            |(committed, sections)| format!("Hash Edit • partial {committed}/{sections}"),
+            || "Edit • partial".into(),
+            |(committed, sections)| format!("Edit • partial {committed}/{sections}"),
         );
         (title, rows)
     } else if status == CardStatus::Failed {
@@ -108,7 +108,7 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
         rows.push(
             detail
                 .and_then(|detail| first_non_empty_line(detail.output.as_ref()))
-                .unwrap_or_else(|| "hash_edit failed".to_string()),
+                .unwrap_or_else(|| "edit failed".to_string()),
         );
         if metadata
             .and_then(|value| value.get("humanize_protection_denied"))
@@ -119,7 +119,7 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
                 detail.and_then(|detail| detail.params.get("input")),
             ));
         }
-        ("Hash Edit".to_string(), rows)
+        ("Edit".to_string(), rows)
     } else if status == CardStatus::Success {
         let operations = files
             .map(|files| {
@@ -157,7 +157,7 @@ pub(super) fn hash_edit_card(input: &ToolCardInput<'_>) -> CardDraft {
         }
         (title, rows)
     } else {
-        ("Hash Edit".to_string(), Vec::new())
+        ("Edit".to_string(), Vec::new())
     };
     let body_lines = lines
         .iter()
@@ -226,11 +226,11 @@ fn hash_edit_success_title(
             })
         });
         return if all_noop {
-            format!("Hash Edit • {total} files • no changes")
+            format!("Edit • {total} files • no changes")
         } else {
             counts.as_ref().map_or_else(
-                || format!("Hash Edit • {total} files"),
-                |counts| format!("Hash Edit • {total} files • {counts}"),
+                || format!("Edit • {total} files"),
+                |counts| format!("Edit • {total} files • {counts}"),
             )
         };
     }
@@ -245,19 +245,16 @@ fn hash_edit_success_title(
                     .zip(removed)
                     .is_some_and(|(added, removed)| added.saturating_add(removed) > 0) =>
         {
-            format!("Hash Edit • moved • {}", counts.unwrap_or_default())
+            format!("Edit • moved • {}", counts.unwrap_or_default())
         }
-        Some("move") => "Hash Edit • moved".to_string(),
+        Some("move") => "Edit • moved".to_string(),
         Some("delete") => removed.map_or_else(
-            || "Hash Edit • deleted".into(),
-            |removed| format!("Hash Edit • deleted • −{removed}"),
+            || "Edit • deleted".into(),
+            |removed| format!("Edit • deleted • −{removed}"),
         ),
-        Some("noop") => "Hash Edit • no changes".to_string(),
-        Some("update") => counts.map_or_else(
-            || "Hash Edit".into(),
-            |counts| format!("Hash Edit • {counts}"),
-        ),
-        _ => "Hash Edit".to_string(),
+        Some("noop") => "Edit • no changes".to_string(),
+        Some("update") => counts.map_or_else(|| "Edit".into(), |counts| format!("Edit • {counts}")),
+        _ => "Edit".to_string(),
     }
 }
 

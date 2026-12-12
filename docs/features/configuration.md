@@ -337,7 +337,7 @@ Enabled title generation starts best-effort in the background after the first du
 
 Skill roots load in this order: `~/.magi-code/skills`, configured `knowledge.skills.additional_paths`, then active-repository `.agents/skills`. Later configured roots override earlier ones for the same name; grouping does not change skill names.
 
-Subdirectory discovery supports `read`, `view_image`, `hash_edit`, `write`, `list_files`, and explicit-path `grep`, `find`, `ast_grep`. It walks upward nearest-first inside the active project root, stopping before root `AGENTS.md`; it is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Startup instruction paths and replayed `SubdirInstructionLoad` audit events seed deduplication. It excludes Bash, browser, web/code search, MCP, skills, and subagents.
+Subdirectory discovery supports `read`, `view_image`, `edit`, `write`, `list_files`, and explicit-path `grep`, `find`, `ast_grep`. It walks upward nearest-first inside the active project root, stopping before root `AGENTS.md`; it is symlink-safe, caps files at 256KB, and injects each canonical file once per session as provider-visible transcript/activity context. Startup instruction paths and replayed `SubdirInstructionLoad` audit events seed deduplication. It excludes Bash, browser, web/code search, MCP, skills, and subagents.
 
 See [Instructions, prompts, skills, and primary agents](instructions-prompts-skills-and-agents.md).
 
@@ -351,7 +351,7 @@ Code Mode is enabled by default. Set `capabilities.tools.code_mode.enabled` to `
 
 ### File paths and shell commands
 
-`capabilities.tools.<tool>.absolute_paths` defaults to `true` for `read`, `view_image`, `hash_edit`, `write`, `grep`, `find`, `list_files`, `ast_grep`, `bash`, and `subagents`. Relative paths cannot escape the working directory. Set the flag to `false` to keep absolute paths within it too. Skills, MCP arguments, and other resource schemes use separate checks.
+`capabilities.tools.<tool>.absolute_paths` defaults to `true` for `read`, `view_image`, `edit`, `write`, `grep`, `find`, `list_files`, `ast_grep`, `bash`, and `subagents`. Relative paths cannot escape the working directory. Set the flag to `false` to keep absolute paths within it too. Skills, MCP arguments, and other resource schemes use separate checks.
 
 `capabilities.tools.bash.shell_expansion` defaults true, allowing `$VAR`, `~`, command substitution, and brace expansion. False rejects `$`, `~`, backticks, `{`, and `}` during preflight. Bash still runs through the host shell: neither this setting nor `absolute_paths` provides an OS sandbox.
 

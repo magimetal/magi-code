@@ -184,8 +184,8 @@
                       <pre class="example-box-gap">3 calls completed</pre>
                       <pre class="example-box"><span class="ex-success">✓</span> grep  "loadSession"
 <span class="ex-success">✓</span> read  src/routes.ts • 18 lines
-<span class="ex-success">✓</span> hash_edit  Updated src/routes.ts
-<span class="ex-user">●</span> hash_edit  Update src/session.ts</pre>
+<span class="ex-success">✓</span> edit  Updated src/routes.ts
+<span class="ex-user">●</span> edit  Update src/session.ts</pre>
                     </div>
                   </div>
                 </div>
@@ -207,10 +207,10 @@
   src/routes.ts
   src/session.ts
   src/auth.ts</pre>
-                      <pre class="example-box"><span class="ex-success">✓</span> hash_edit  Updated src/routes.ts
+                      <pre class="example-box"><span class="ex-success">✓</span> edit  Updated src/routes.ts
 <span class="ex-success">✓</span> read  src/auth.ts • 24 lines
-<span class="ex-success">✓</span> hash_edit  Updated src/auth.ts
-<span class="ex-success">✓</span> hash_edit  Updated src/session.ts</pre>
+<span class="ex-success">✓</span> edit  Updated src/auth.ts
+<span class="ex-success">✓</span> edit  Updated src/session.ts</pre>
                       <pre class="example-box-gap"><span class="ex-right">≈186 out · ≈412 in</span></pre>
                     </div>
                   </div>
@@ -240,7 +240,7 @@
                         <div class="example-pane-title">Activity Tree</div>
                         <pre><span class="ex-dim">12:03:10 •</span> <span class="ex-success">✓</span> read src/session.ts
 <span class="ex-dim">12:03:12 •</span> <span class="ex-success">✓</span> read src/routes.ts
-<span class="ex-dim">12:03:14 •</span> <span class="ex-success">✓</span> hash_edit src/session.ts
+<span class="ex-dim">12:03:14 •</span> <span class="ex-success">✓</span> edit src/session.ts
 <span class="ex-activity-selected"><span class="ex-dim">12:03:18 •</span> <span class="ex-success">✓</span> bash npm test</span></pre>
                         <div class="example-scrollbar" aria-hidden="true"><span>↑</span><i></i><span>↓</span></div>
                       </div>
@@ -297,7 +297,7 @@ stderr:</pre>
             <figure class="tui-example">
               <figcaption>Transcript cards <span>Static · synthetic example</span></figcaption>
               <div class="example-scroll" tabindex="0" role="region" aria-label="Tool transcript example, scroll horizontally on small screens">
-                <div class="example-terminal example-tools" role="group" aria-label="Completed Read and Hash Edit transcript cards">
+                <div class="example-terminal example-tools" role="group" aria-label="Completed Read and Edit transcript cards">
                   <div class="example-band">
                     <div class="example-band-header"><span><span class="ex-success">✓</span> Read</span><span class="ex-dim">12:03:10</span></div>
                     <div class="example-band-body">
@@ -306,7 +306,7 @@ stderr:</pre>
                     </div>
                   </div>
                   <div class="example-band">
-                    <div class="example-band-header"><span><span class="ex-success">✓</span> Hash Edit • +1 −1</span><span class="ex-dim">12:03:14</span></div>
+                    <div class="example-band-header"><span><span class="ex-success">✓</span> Edit • +1 −1</span><span class="ex-dim">12:03:14</span></div>
                     <div class="example-band-body">
                       <pre class="example-box">Intent: Check expiry when restoring</pre>
                       <pre class="example-box-gap">Updated src/session.ts
@@ -427,7 +427,7 @@ and verify the recovery path.</pre>
         <div class="section-heading" data-reveal><div><p class="eyebrow"><span class="section-number">04 /</span> Sessions + context</p><h2 id="context-title">Pick up where you left off.</h2></div><p>Return to an earlier conversation or try a different direction. Compaction makes room in context for the next part of the task.</p></div>
         <div class="continuity-track" aria-hidden="true"><span>Start</span><i></i><span>Work</span><i></i><span>Compact</span><i></i><span>Continue →</span></div>
         <div class="three-grid">
-          <article class="editorial-card" data-reveal><span class="large-symbol" aria-hidden="true">↶</span><h3>Rewind a session.</h3><p>Rewind the conversation, captured file changes, or both. Conversation rewind forks history, so trying a different direction doesn't overwrite the original conversation.</p><p class="fine-print">File restore covers captured <code>write</code>/<code>hash_edit</code> changes, not shell commands or external edits. Conflicts can be skipped.</p></article>
+          <article class="editorial-card" data-reveal><span class="large-symbol" aria-hidden="true">↶</span><h3>Rewind a session.</h3><p>Rewind the conversation, captured file changes, or both. Conversation rewind forks history, so trying a different direction doesn't overwrite the original conversation.</p><p class="fine-print">File restore covers captured <code>write</code>/<code>edit</code> changes, not shell commands or external edits. Conflicts can be skipped.</p></article>
           <article class="editorial-card" data-reveal><span class="large-symbol" aria-hidden="true">≡</span><h3>Find a saved conversation.</h3><p>The session switcher previews the first and recent messages, so you can recognize a conversation without relying on its session ID.</p><a class="text-link" href="/docs/mission-control-tui/">Browse saved sessions <span aria-hidden="true">→</span></a></article>
           <article class="editorial-card" data-reveal><span class="large-symbol" aria-hidden="true">∞</span><h3>Continue as context fills.</h3><p>Automatic compaction summarizes earlier context to make room for the next part of your task. Keep working in the same conversation as context fills.</p><p class="fine-print">Optional Progressive Session Maintenance (PSM) writes background summaries of saved session events. It is off by default and makes extra provider calls.</p><a class="text-link" href="/docs/sessions-context-cache/">Sessions, rewind &amp; compaction <span aria-hidden="true">→</span></a></article>
         </div>

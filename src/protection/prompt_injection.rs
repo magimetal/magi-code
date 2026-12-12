@@ -24,7 +24,7 @@ impl ToolResultSourceClass {
 
 pub(crate) fn classify_tool_result_source(tool_name: &str) -> ToolResultSourceClass {
     match tool_name {
-        "write" | "hash_edit" | "magi_control" => ToolResultSourceClass::TrustedControl,
+        "write" | "edit" | "hash_edit" | "magi_control" => ToolResultSourceClass::TrustedControl,
         _ => ToolResultSourceClass::UntrustedToolOutput,
     }
 }

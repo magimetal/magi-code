@@ -9,7 +9,7 @@ Magi-code uses tools to inspect repositories, edit files, run commands, research
 | `read` | Read files and skills. |
 | `find`, `list_files` | Find paths or list a directory. |
 | `grep`, `ast_grep` | Search text or source structure. |
-| `write`, `hash_edit` | Create, replace, or edit files. |
+| `write`, `edit` | Create, replace, or edit files. |
 | `bash` | Run shell commands. |
 | `bash_job` | Read, inspect, stop, or list background shell jobs. |
 | `view_image` | Inspect a local image with a vision model. |
@@ -48,7 +48,7 @@ Code Mode is not a transaction: completed edits and commands remain applied afte
 
 With Jev enabled, **Track Bash file activity** under `/settings` → Optional Features adds files that Bash commands likely read, wrote, or edited to Session Files. Restart after enabling. Simple literal reads are recognized locally; other commands are classified by Jev in bounded background work.
 
-These entries are inferences. They never count as confirmed edits and never allow `hash_edit` without a fresh read. See [Jev and internal tooling](../features/jev-and-internal-tooling.md).
+These entries are inferences. They never count as confirmed edits and do not supply tags for `edit`. See [Jev and internal tooling](../features/jev-and-internal-tooling.md).
 
 ## Control path access
 

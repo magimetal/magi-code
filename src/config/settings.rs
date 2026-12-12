@@ -36,8 +36,8 @@ pub(crate) use services::{
     McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
 };
 pub(crate) use tools::{
-    AstGrepToolSettings, BashToolSettings, CodeModeToolSettings, FindToolSettings,
-    GrepToolSettings, HashEditToolSettings, ListFilesToolSettings, ReadToolSettings, ToolSettings,
+    AstGrepToolSettings, BashToolSettings, CodeModeToolSettings, EditToolSettings,
+    FindToolSettings, GrepToolSettings, ListFilesToolSettings, ReadToolSettings, ToolSettings,
     ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use tools::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};

@@ -49,7 +49,7 @@ Metadata records all dimensions and the returned model. The displayed score is t
 
 **Track Bash file activity** adds inferred reads, writes, and edits to **Session files**. Enable it under `/settings` → **Beta features → Jev → Bash file tracking**, or set `internal_tooling.jev.bash_file_tracking.enabled` to `true` with beta and Jev enabled. Restart after saving.
 
-The tracker extracts literal path candidates without executing them. Plain `cat`, `head`, and `tail` calls with literal filenames are handled locally. Other supported commands go to Jev in one batch. Entries carry an **(inferred)** label; a later dedicated-tool operation replaces the inferred label for that operation. Inferences survive session reloads but never grant `hash_edit` anchors, load directory instructions, or count as confirmed mutations.
+The tracker extracts literal path candidates without executing them. Plain `cat`, `head`, and `tail` calls with literal filenames are handled locally. Other supported commands go to Jev in one batch. Entries carry an **(inferred)** label; a later dedicated-tool operation replaces the inferred label for that operation. Inferences survive session reloads but never grant `edit` anchors, load directory instructions, or count as confirmed mutations.
 
 Bash transcript cards show a separate **Jev: file tracking** row with inferred file counts, R/W/E counts, and minimum confidence among accepted classifications. Local-only reads say **local**. Empty results, skipped assessments, failures, and timeouts get an outcome instead of file counts. Disabled tracking adds no row.
 
@@ -64,7 +64,7 @@ Tracking assessments bypass the shared Jev response cache and do not retry. Thei
 
 ## Prose protection
 
-**Prose protection** checks added or replacement documentation and code comments through `write` or `hash_edit`. It compares prepared before/after content under file mutation locks, before any writes. Deletion-only edits and unchanged files require no assessment. Prose presence and quality run together; quality matters only when prose is present. A style rejection tells the agent to load `$writer-humanizer`, revise, and retry.
+**Prose protection** checks added or replacement documentation and code comments through `write` or `edit`. It compares prepared before/after content under file mutation locks, before any writes. Deletion-only edits and unchanged files require no assessment. Prose presence and quality run together; quality matters only when prose is present. A style rejection tells the agent to load `$writer-humanizer`, revise, and retry.
 
 Settings:
 
@@ -87,7 +87,7 @@ Assessment defaults to observe-only. Enable **Enforce decisions** to apply the r
 
 Choose a protection level from `permissive`, `relaxed`, `balanced` (default), `cautious`, or `strict`. **Maximum assessed bytes** bounds content sent for one assessment; default is 32 KiB. **Protected tools** defaults to `web`.
 
-`write`, `hash_edit`, and `magi_control` results are trusted control output and bypass this assessment.
+`write`, `edit`, and `magi_control` results are trusted control output and bypass this assessment.
 
 With enforcement enabled, output exceeding the assessment budget is withheld in full, without an API call. Observe-only mode preserves it unchanged. The `annotate` failure policy can forward unassessed output with a warning after an API failure; it does not override the oversized-output rule. `escalate`, like `quarantine`, withholds output; it does not open an approval prompt.
 

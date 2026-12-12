@@ -15,7 +15,7 @@ Mission Control's `projection/tool_adapters.rs` gathers facts and maps shared bl
 `ChangeState` is independent of outcome:
 
 - Read/search/Web/View Image/Magi Control: not applicable to filesystem changes.
-- Hash Edit: committed operation rows establish applied changes; no-op rows, stale-tag rejection, denied prose or an explicit zero changed count establish none. Partial commit evidence remains partial, including cancellation after changes.
+- Edit: committed operation rows establish applied changes; no-op rows, stale-tag rejection, denied prose or an explicit zero changed count establish none. Partial commit evidence remains partial, including cancellation after changes.
 - Write: returned byte metadata establishes application, including committed-but-undurable results. A denied write establishes none. Failure without mutation evidence stays unknown.
 - Code Mode: positive host-owned tracked-change evidence establishes applied or partial tracked changes. Zero tracked paths does not establish absence of shell/MCP effects.
 - Bash, custom/MCP and delegation without effect evidence: unknown. Cancellation never implies rollback.
@@ -30,7 +30,7 @@ Displayed counts come from source metadata or an explicitly complete child inven
 | Read | Requested resources, observed per-resource success/error, known line counts; no file contents in compact cards. |
 | Grep / AST Grep | Explicit search/outline/rewrite-preview operation, patterns/symbol filters, scope/language, returned/seen/exact counts with output-line versus outline-entry units, scan-limit facts and bounded literal previews. |
 | Find / List Files | Scope/query/kind, known counts, selected paths and fixed traversal/output limits. |
-| Write / Hash Edit | Resource/operation, known bytes/change counts, rejected input preview, stale-tag details, partial commit rows, selected applied diff. Rejected input is not an applied diff. |
+| Write / Edit | Resource/operation, known bytes/change counts, rejected input preview, stale-tag details, partial commit rows, selected applied diff. Rejected input is not an applied diff. |
 | Web / View Image | Selected query/URL/path, operation/provider/model, known result/image counts and bounded response/error text. |
 | Magi Control | Allowlisted operation, recorded numeric usage and compaction request status; no private context or raw output. |
 | Custom / MCP | Sanitized tool name and observed status; arbitrary arguments, metadata and raw results are unavailable. |

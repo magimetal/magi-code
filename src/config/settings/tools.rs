@@ -9,7 +9,7 @@ use super::helpers::default_true;
 pub struct ToolSettings {
     pub read: ReadToolSettings,
     pub view_image: ViewImageToolSettings,
-    pub hash_edit: HashEditToolSettings,
+    pub edit: EditToolSettings,
     pub write: WriteToolSettings,
     pub grep: GrepToolSettings,
     pub find: FindToolSettings,
@@ -27,7 +27,7 @@ impl Default for ToolSettings {
         Self {
             read: Default::default(),
             view_image: Default::default(),
-            hash_edit: Default::default(),
+            edit: Default::default(),
             write: Default::default(),
             grep: Default::default(),
             find: Default::default(),
@@ -58,9 +58,13 @@ struct ToolSettingsWire {
     #[serde(default, skip_serializing_if = "ViewImageToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     view_image: ViewImageToolSettings,
-    #[serde(default, skip_serializing_if = "HashEditToolSettings::is_default")]
+    #[serde(
+        default,
+        alias = "hash_edit",
+        skip_serializing_if = "EditToolSettings::is_default"
+    )]
     #[schemars(!skip_serializing_if)]
-    hash_edit: HashEditToolSettings,
+    edit: EditToolSettings,
     #[serde(default, skip_serializing_if = "WriteToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     write: WriteToolSettings,
@@ -95,11 +99,16 @@ struct ToolSettingsWire {
 }
 
 impl From<ToolSettingsWire> for ToolSettings {
-    fn from(wire: ToolSettingsWire) -> Self {
+    fn from(mut wire: ToolSettingsWire) -> Self {
+        for name in wire.disabled.iter_mut().chain(&mut wire.code_mode.disabled) {
+            if name.trim() == "hash_edit" {
+                *name = "edit".into();
+            }
+        }
         Self {
             read: wire.read,
             view_image: wire.view_image,
-            hash_edit: wire.hash_edit,
+            edit: wire.edit,
             write: wire.write,
             grep: wire.grep,
             find: wire.find,
@@ -119,7 +128,7 @@ impl From<&ToolSettings> for ToolSettingsWire {
         Self {
             read: settings.read.clone(),
             view_image: settings.view_image.clone(),
-            hash_edit: settings.hash_edit.clone(),
+            edit: settings.edit.clone(),
             write: settings.write.clone(),
             grep: settings.grep.clone(),
             find: settings.find.clone(),
@@ -256,7 +265,7 @@ macro_rules! absolute_path_tool_settings {
 
 absolute_path_tool_settings!(
     ReadToolSettings,
-    HashEditToolSettings,
+    EditToolSettings,
     WriteToolSettings,
     GrepToolSettings,
     FindToolSettings,

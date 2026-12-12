@@ -8,7 +8,7 @@ const MECHANICAL_TOOLS: &[&str] = &[
     "list_files",
     "ast_grep",
     "write",
-    "hash_edit",
+    "edit",
 ];
 const CALL_THRESHOLD: usize = 6;
 const REPEATED_TOOL_THRESHOLD: usize = 4;

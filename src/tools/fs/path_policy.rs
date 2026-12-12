@@ -23,10 +23,10 @@ impl ExistingPathPolicy {
         }
     }
 
-    pub(in crate::tools) fn hash_edit(allow_absolute_paths: bool) -> Self {
+    pub(in crate::tools) fn edit(allow_absolute_paths: bool) -> Self {
         Self {
             allow_absolute_paths,
-            setting_name: "tools.hash_edit.absolute_paths",
+            setting_name: "tools.edit.absolute_paths",
         }
     }
 

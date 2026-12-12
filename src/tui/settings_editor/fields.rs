@@ -373,7 +373,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         "  Enable prose protection",
         Boolean,
         s.jev.humanize_protection.enabled,
-        "Used only when Jev tooling is enabled. Check comments and documentation before write and hash_edit calls.",
+        "Used only when Jev tooling is enabled. Check comments and documentation before write and edit calls.",
         "  Prose protection"
     );
     field!(

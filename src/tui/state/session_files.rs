@@ -57,7 +57,7 @@ impl SessionFiles {
                     self.add_path(&path.to_string_lossy(), 2);
                 }
             }
-            "hash_edit" => {
+            "edit" | "hash_edit" => {
                 for path in changed {
                     self.add_path(&path.to_string_lossy(), 4);
                 }

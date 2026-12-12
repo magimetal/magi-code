@@ -670,6 +670,15 @@
         "anthropic-like"
       ]
     },
+    "EditToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
     "FastSettings": {
       "type": "object",
       "properties": {
@@ -693,15 +702,6 @@
       }
     },
     "GrepToolSettings": {
-      "type": "object",
-      "properties": {
-        "absolute_paths": {
-          "type": "boolean",
-          "default": true
-        }
-      }
-    },
-    "HashEditToolSettings": {
       "type": "object",
       "properties": {
         "absolute_paths": {
@@ -1728,6 +1728,12 @@
             "type": "string"
           }
         },
+        "edit": {
+          "$ref": "#/$defs/EditToolSettings",
+          "default": {
+            "absolute_paths": true
+          }
+        },
         "find": {
           "$ref": "#/$defs/FindToolSettings",
           "default": {
@@ -1736,12 +1742,6 @@
         },
         "grep": {
           "$ref": "#/$defs/GrepToolSettings",
-          "default": {
-            "absolute_paths": true
-          }
-        },
-        "hash_edit": {
-          "$ref": "#/$defs/HashEditToolSettings",
           "default": {
             "absolute_paths": true
           }
