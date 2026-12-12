@@ -26,7 +26,7 @@ use crate::{
 /// The Codex `/models` endpoint gates the returned account-available catalog by
 /// client version. The crate package version is not a Codex client version and
 /// can cause the backend to return an artificially narrow catalog.
-pub(crate) const CODEX_MODEL_CATALOG_CLIENT_VERSION: &str = "0.166.0";
+pub(crate) const CODEX_MODEL_CATALOG_CLIENT_VERSION: &str = "0.177.3";
 
 pub trait Provider: Send + Sync {
     fn requested_service_tier(&self) -> Option<&str> {

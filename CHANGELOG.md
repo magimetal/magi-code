@@ -6,9 +6,15 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.113.0] - 2026-12-11
+
 ### Changed
 
 - Rename `hash_edit` to `edit`. Existing settings and saved sessions still work. Patch format stays the same.
+
+### Fixed
+
+- Update Codex client compatibility from `0.166.0` to `0.177.3` so model discovery can include GPT-6.3 Astra for eligible accounts. Invalidate older Codex catalog caches automatically.
 
 ## [0.112.0] - 2026-12-11
 
