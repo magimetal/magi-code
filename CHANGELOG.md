@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.114.0] - 2026-12-11
+
 ### Changed
 
 - Remove `ast_grep`, `list_files`, `find`, and the `fffind` alias. Inspection agents now use `read` and `grep`.
