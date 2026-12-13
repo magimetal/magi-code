@@ -3,7 +3,6 @@ use super::*;
 #[derive(Default)]
 pub(super) struct ConversationReplayBuilder {
     pub(super) items: Vec<ProviderConversationItem>,
-    pub(super) legacy_lossy_events: Vec<String>,
     pub(super) replay_diagnostics: Vec<String>,
     pub(super) warnings: Vec<String>,
     pub(super) pending_assistant: String,
@@ -654,7 +653,6 @@ impl ConversationReplayBuilder {
         } else {
             event_line(event)
         };
-        self.legacy_lossy_events.push(event.event_type.clone());
         self.push_replay_item(ProviderConversationItem::LegacyReplayNote {
             event_type: event.event_type.clone(),
             content,

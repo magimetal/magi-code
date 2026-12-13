@@ -198,12 +198,6 @@ pub struct CliArgs {
 
     #[arg(
         long,
-        help = "Deprecated: override provider API key for this process; prefer provider-specific environment variables or /login because argv can be exposed"
-    )]
-    pub api_key: Option<String>,
-
-    #[arg(
-        long,
         value_name = "THEME",
         help = "Select a built-in or custom appearance theme for this run"
     )]
@@ -325,11 +319,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
 
     validate_tui_launch()?;
     let cwd = env::current_dir().map_err(AppError::runtime)?;
-    if args.api_key.is_some() {
-        eprintln!(
-            "warning: --api-key is deprecated because command-line arguments can be exposed by process listings; prefer provider-specific environment variables or /login"
-        );
-    }
     let paths = runtime(McPaths::resolve())?;
     let crate::runtime_context::LaunchContext {
         cwd,
@@ -345,7 +334,6 @@ pub fn run(args: CliArgs) -> AppResult<()> {
         CliConfigOverrides {
             provider: args.provider.clone(),
             model: args.model.clone(),
-            api_key: args.api_key.clone(),
             color: None,
         },
     ))?;

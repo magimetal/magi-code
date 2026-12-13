@@ -6,8 +6,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::Context;
-
 const MC_HOME_ENV: &str = "MC_HOME";
 
 #[derive(Debug, Clone, Copy)]
@@ -41,7 +39,7 @@ impl McPaths {
         Ok(Self::from_root_and_project_dir(root, project_dir))
     }
 
-    /// Resolves the storage root without migration or runtime directory creation.
+    /// Resolves the storage root without creating runtime directories.
     pub(crate) fn resolve_read_only() -> anyhow::Result<Self> {
         let root = resolve_storage_root(RootResolutionMode::ReadOnly)?;
         let project_dir = current_project_dir();
@@ -107,16 +105,10 @@ fn resolve_storage_root(mode: RootResolutionMode) -> anyhow::Result<PathBuf> {
             let home = dirs::home_dir().ok_or_else(|| {
                 anyhow::anyhow!("could not resolve home directory for ~/.magi-code")
             })?;
-            match mode {
-                RootResolutionMode::Runtime => default_root_with_migration(&home)?,
-                RootResolutionMode::ReadOnly => home.join(".magi-code"),
-            }
+            home.join(".magi-code")
         }
     };
     validate_storage_root(&root, mode)?;
-    if matches!(mode, RootResolutionMode::Runtime) {
-        migrate_primary_agents_directory(&root)?;
-    }
     Ok(root)
 }
 
@@ -164,132 +156,4 @@ fn validate_read_only_mc_home(root: &Path) -> anyhow::Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => anyhow::bail!("{MC_HOME_ENV} could not be inspected"),
     }
-}
-
-// Temporary compatibility for the primary-agents -> agents transition (introduced in 0.79).
-// Keep for the next few releases, then remove this helper and its runtime call.
-fn migrate_primary_agents_directory(root: &Path) -> anyhow::Result<()> {
-    let legacy = root.join("primary-agents");
-    let destination = root.join("agents");
-    match fs::symlink_metadata(&legacy) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => return Ok(()), // Never follow a legacy directory symlink.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).context("could not inspect primary-agents directory"),
-    }
-    match fs::symlink_metadata(&destination) {
-        Ok(_) => return Ok(()), // Preserve both paths, including dangling symlinks.
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error).context("could not inspect agents directory"),
-    }
-    match fs::rename(&legacy, &destination) {
-        Ok(()) => Ok(()),
-        Err(_) if migration_already_completed(&legacy, &destination) => Ok(()),
-        Err(error) => Err(error).context("could not migrate primary-agents directory to agents"),
-    }
-}
-
-fn default_root_with_migration(home: &Path) -> anyhow::Result<PathBuf> {
-    let new_root = home.join(".magi-code");
-    let legacy_root = home.join(".mc");
-    if new_root.exists() || !legacy_root.is_dir() {
-        return Ok(new_root);
-    }
-    migrate_legacy_default_root(&legacy_root, &new_root)?;
-    Ok(new_root)
-}
-
-fn migrate_legacy_default_root(legacy_root: &Path, new_root: &Path) -> anyhow::Result<()> {
-    match fs::rename(legacy_root, new_root) {
-        Ok(()) => Ok(()),
-        Err(_) if migration_already_completed(legacy_root, new_root) => Ok(()),
-        Err(rename_error) => copy_legacy_root_via_temp(legacy_root, new_root).with_context(|| {
-            format!(
-                "failed to rename legacy config root {} to {}; fallback copy also failed after rename error: {rename_error}",
-                legacy_root.display(),
-                new_root.display()
-            )
-        }),
-    }
-}
-
-fn migration_already_completed(legacy_root: &Path, new_root: &Path) -> bool {
-    new_root.is_dir() && !legacy_root.exists()
-}
-
-fn copy_legacy_root_via_temp(legacy_root: &Path, new_root: &Path) -> anyhow::Result<()> {
-    let parent = new_root.parent().ok_or_else(|| {
-        anyhow::anyhow!(
-            "new config root has no parent directory: {}",
-            new_root.display()
-        )
-    })?;
-    let temp_root = parent.join(format!(".magi-code.tmp-{}", std::process::id()));
-
-    if temp_root.exists() {
-        fs::remove_dir_all(&temp_root).with_context(|| {
-            format!(
-                "failed to remove stale temp config dir: {}",
-                temp_root.display()
-            )
-        })?;
-    }
-
-    if let Err(error) = copy_dir_all(legacy_root, &temp_root) {
-        let _ = fs::remove_dir_all(&temp_root);
-        return Err(error).with_context(|| {
-            format!(
-                "failed to copy legacy config root {} to temp dir {}",
-                legacy_root.display(),
-                temp_root.display()
-            )
-        });
-    }
-
-    if new_root.exists() {
-        let _ = fs::remove_dir_all(&temp_root);
-        if migration_already_completed(legacy_root, new_root) {
-            return Ok(());
-        }
-        anyhow::bail!(
-            "new config root appeared during migration; refusing to overwrite: {}",
-            new_root.display()
-        );
-    }
-
-    if let Err(error) = fs::rename(&temp_root, new_root) {
-        let _ = fs::remove_dir_all(&temp_root);
-        return Err(error).with_context(|| {
-            format!(
-                "failed to finalize migrated config root from {} to {}",
-                temp_root.display(),
-                new_root.display()
-            )
-        });
-    }
-
-    fs::remove_dir_all(legacy_root).with_context(|| {
-        format!(
-            "migrated config root to {} but failed to remove legacy config root {}; credentials may be duplicated",
-            new_root.display(),
-            legacy_root.display()
-        )
-    })?;
-    Ok(())
-}
-
-fn copy_dir_all(src: &Path, dst: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(dst)?;
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if file_type.is_dir() {
-            copy_dir_all(&from, &to)?;
-        } else {
-            fs::copy(&from, &to)?;
-        }
-    }
-    Ok(())
 }

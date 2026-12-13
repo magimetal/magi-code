@@ -88,7 +88,6 @@ pub(crate) enum ColorChoice {
 pub(crate) struct CliConfigOverrides {
     pub(crate) provider: Option<String>,
     pub(crate) model: Option<String>,
-    pub(crate) api_key: Option<String>,
     pub(crate) color: Option<ColorChoice>,
 }
 
@@ -194,11 +193,11 @@ fn missing_auth_error(
         "Antigravity subscription unavailable: on Unix, install the Google Antigravity CLI and run `agy` once to sign in; `agy models` must list models; API keys are not used".to_string()
     } else if provider == crate::provider_ids::OPENAI_CODEX_PROVIDER {
         format!(
-            "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; --api-key, MC_API_KEY, and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in {auth_path}"
+            "missing auth: missing OAuth auth or expired OAuth credentials without refresh for provider 'openai-codex'; needs re-login with /login openai-codex; MC_API_KEY and OPENAI_API_KEY are unsupported for openai-codex; OAuth auth includes access token and accountId in {auth_path}"
         )
     } else if provider == crate::provider_ids::ANTHROPIC_PROVIDER {
         format!(
-            "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in {auth_path}; OPENAI_API_KEY, MC_API_KEY, and --api-key are not used for Anthropic"
+            "missing auth: provider 'anthropic' requires an Anthropic API key; set ANTHROPIC_API_KEY or configure provider-keyed API-key auth in {auth_path}; OPENAI_API_KEY and MC_API_KEY are not used for Anthropic"
         )
     } else {
         format!(

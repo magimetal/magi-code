@@ -278,7 +278,6 @@ impl AgentSession {
             .lock()
             .map_err(|_| anyhow::anyhow!("session replay cache was poisoned"))?
             .replay(session)?;
-        let _legacy_lossy_events = replay.legacy_lossy_events;
         let mut conversation = Vec::with_capacity(replay.items.len() + 2);
         conversation.push(ProviderConversationItem::Message(ChatMessage::system(
             self.system_prompt.clone(),

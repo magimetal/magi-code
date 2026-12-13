@@ -78,8 +78,6 @@ pub struct ModelCatalogEntry {
     pub reasoning_efforts: Option<Vec<ThinkingLevel>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supports_reasoning: Option<bool>,
-    #[serde(default, rename = "supports_reasoning_effort", skip_serializing)]
-    pub legacy_supports_reasoning_effort: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_cost: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,11 +106,17 @@ impl ModelCatalogEntry {
             max_output_tokens: None,
             reasoning_efforts: None,
             supports_reasoning: None,
-            legacy_supports_reasoning_effort: None,
             input_cost: None,
             output_cost: None,
             modalities: None,
             service_tiers: None,
+        }
+    }
+
+    pub(crate) fn thinking_metadata(&self) -> crate::thinking::CatalogThinkingMetadata {
+        crate::thinking::CatalogThinkingMetadata {
+            reasoning_efforts: self.reasoning_efforts.clone(),
+            supports_reasoning: self.supports_reasoning,
         }
     }
 

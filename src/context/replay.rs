@@ -37,7 +37,6 @@ use super::{canonical_json, code_mode, event_line, is_local_only_session_event};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConversationReplay {
     pub items: Vec<ProviderConversationItem>,
-    pub legacy_lossy_events: Vec<String>,
     pub session_read_diagnostics: Vec<SessionReadDiagnostic>,
     pub replay_diagnostics: Vec<String>,
     pub warnings: Vec<String>,
@@ -120,7 +119,6 @@ pub(crate) fn build_conversation_replay_with_limits(
 fn empty_conversation_replay() -> ConversationReplay {
     ConversationReplay {
         items: Vec::new(),
-        legacy_lossy_events: Vec::new(),
         session_read_diagnostics: Vec::new(),
         replay_diagnostics: Vec::new(),
         warnings: Vec::new(),
@@ -272,7 +270,6 @@ fn build_conversation_replay_from_events_with_diagnostics(
     replay_diagnostics.extend(builder.replay_diagnostics);
     ConversationReplay {
         items: builder.items,
-        legacy_lossy_events: builder.legacy_lossy_events,
         session_read_diagnostics: Vec::new(),
         replay_diagnostics,
         warnings: builder.warnings,

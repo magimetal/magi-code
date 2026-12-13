@@ -113,7 +113,6 @@ fn seed_skill_discovery_fixture() -> anyhow::Result<SkillDiscoveryFixture> {
         roots: SkillRoots {
             mc_skills: root,
             repo_skills: temp.path().join("missing-repo"),
-            legacy_agents_skills: temp.path().join("missing-legacy"),
             additional_paths: Vec::new(),
         },
         _temp: temp,
@@ -138,7 +137,6 @@ fn startup_discovery_once(paths: &McPaths, repo_root: &Path) -> anyhow::Result<u
     let skills = discover_skills(&SkillRoots {
         mc_skills: paths.skills.clone(),
         repo_skills: repo_root.join(".agents/skills"),
-        legacy_agents_skills: repo_root.join("missing-legacy"),
         additional_paths: Vec::new(),
     });
     let sessions = SessionManager::new(paths.sessions.clone()).list()?;

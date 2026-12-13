@@ -329,11 +329,9 @@ impl AuthState {
 pub(crate) fn resolve_provider_credential(
     provider: &str,
     auth: &Auth,
-    cli_api_key: Option<String>,
     custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<Option<ProviderCredential>> {
-    let resolved =
-        resolve_provider_credential_with_readiness(provider, auth, cli_api_key, custom_providers)?;
+    let resolved = resolve_provider_credential_with_readiness(provider, auth, custom_providers)?;
     if resolved.readiness == CredentialReadiness::Ready {
         Ok(resolved.credential)
     } else {
@@ -344,11 +342,10 @@ pub(crate) fn resolve_provider_credential(
 pub(crate) fn resolve_provider_credential_with_readiness(
     provider: &str,
     auth: &Auth,
-    cli_api_key: Option<String>,
     custom_providers: &BTreeMap<String, CustomProviderConfig>,
 ) -> anyhow::Result<ResolvedAuth> {
     if crate::provider_ids::is_cli_subscription_provider(provider) {
-        let ready = cli_api_key.is_none() && crate::providers::cli_subscription_ready(provider);
+        let ready = crate::providers::cli_subscription_ready(provider);
         return Ok(ResolvedAuth {
             readiness: if ready {
                 CredentialReadiness::Ready
@@ -388,21 +385,13 @@ pub(crate) fn resolve_provider_credential_with_readiness(
     }
     if provider != crate::provider_ids::OPENAI_CODEX_PROVIDER
         && provider != crate::provider_ids::ANTHROPIC_PROVIDER
+        && let Ok(key) = env::var(super::MC_API_KEY_ENV)
+        && !key.is_empty()
     {
-        if let Some(key) = cli_api_key.filter(|key| !key.is_empty()) {
-            return Ok(ResolvedAuth {
-                readiness: CredentialReadiness::Ready,
-                credential: Some(ProviderCredential::ApiKey { key }),
-            });
-        }
-        if let Ok(key) = env::var(super::MC_API_KEY_ENV)
-            && !key.is_empty()
-        {
-            return Ok(ResolvedAuth {
-                readiness: CredentialReadiness::Ready,
-                credential: Some(ProviderCredential::ApiKey { key }),
-            });
-        }
+        return Ok(ResolvedAuth {
+            readiness: CredentialReadiness::Ready,
+            credential: Some(ProviderCredential::ApiKey { key }),
+        });
     }
     if provider == "openai" {
         return Ok(ResolvedAuth {

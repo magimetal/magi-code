@@ -179,23 +179,9 @@ pub(super) fn enrich_with_models_dev_namespace(
         "cost": { "input": 8, "output": 40 },
     });
     for entry in &mut entries {
-        let preserve_provider_reasoning =
-            entry.provider == crate::provider_ids::OPENAI_CODEX_PROVIDER;
-        let provider_reasoning_efforts = preserve_provider_reasoning
-            .then(|| entry.reasoning_efforts.clone())
-            .flatten();
-        let provider_supports_reasoning = preserve_provider_reasoning
-            .then_some(entry.supports_reasoning)
-            .flatten()
-            .or_else(|| {
-                preserve_provider_reasoning
-                    .then_some(entry.legacy_supports_reasoning_effort)
-                    .flatten()
-            });
-        if !preserve_provider_reasoning {
+        if entry.provider != crate::provider_ids::OPENAI_CODEX_PROVIDER {
             entry.reasoning_efforts = None;
             entry.supports_reasoning = None;
-            entry.legacy_supports_reasoning_effort = None;
         }
         let Some(model) = value
             .get(namespace)
@@ -224,9 +210,11 @@ pub(super) fn enrich_with_models_dev_namespace(
                 .max_output_tokens
                 .or_else(|| limit.get("output").and_then(serde_json::Value::as_u64));
         }
-        entry.reasoning_efforts =
-            provider_reasoning_efforts.or_else(|| explicit_reasoning_efforts(model));
-        entry.supports_reasoning = provider_supports_reasoning
+        if entry.reasoning_efforts.is_none() {
+            entry.reasoning_efforts = explicit_reasoning_efforts(model);
+        }
+        entry.supports_reasoning = entry
+            .supports_reasoning
             .or_else(|| model.get("reasoning").and_then(serde_json::Value::as_bool))
             .or_else(|| supports_reasoning(model).then_some(true));
         if let Some(cost) = model.get("cost") {

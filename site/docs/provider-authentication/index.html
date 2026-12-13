@@ -19,7 +19,7 @@
 <pre tabindex="0"><code class="language-text">/login openai-codex</code></pre>
 <p>Complete the ChatGPT browser OAuth flow, then check access:</p>
 <pre tabindex="0"><code class="language-sh">magi-code --provider openai-codex --model gpt-5.5 --prompt &quot;Reply with only: ok&quot;</code></pre>
-<p><code>openai-codex</code> requires provider-keyed OAuth credentials and a ChatGPT account id. It calls <code>https://chatgpt.com/backend-api/codex/responses</code>. Inference and model discovery do not use <code>--api-key</code>, <code>MC_API_KEY</code>, <code>OPENAI_API_KEY</code>, or custom-provider keys. Do not pass OAuth tokens through those options: runtime-token/API-key auth is refused for Codex.</p>
+<p><code>openai-codex</code> requires provider-keyed OAuth credentials and a ChatGPT account id. It calls <code>https://chatgpt.com/backend-api/codex/responses</code>. Inference and model discovery do not use <code>MC_API_KEY</code>, <code>OPENAI_API_KEY</code>, or custom-provider keys. Do not pass OAuth tokens through those options: runtime-token/API-key auth is refused for Codex.</p>
 <p>Login displays an authorization URL and binds <code>127.0.0.1:1455</code> for the registered redirect URI <code>http://localhost:1455/auth/callback</code>. Credentials are saved in <code>auth.json</code>. The visible URL is transient and redacted from logs/debug output. Manual redirect/code input is visually redacted, never stored in settings or sessions or sent to the model, and goes to the token exchange only when explicitly submitted.</p>
 <p>At 80×24, custom setup shows the active field; Tab and Shift-Tab move between fields. OAuth keeps browser, copy, and redirect-input controls visible. URLs that exceed the available space show a page count: Page Up and Page Down cycle through every URL page. Copy URL always copies the complete URL.</p>
 <pre tabindex="0"><code class="language-text">/logout openai-codex</code></pre>
@@ -31,7 +31,7 @@
 <h3 id="anthropic"><a href="#anthropic" aria-label="Link to this section">Anthropic</a></h3>
 <pre tabindex="0"><code class="language-sh">export ANTHROPIC_API_KEY=&quot;&lt;ANTHROPIC_API_KEY&gt;&quot;
 magi-code --provider anthropic --model claude-sonnet-4-5-20250929 --prompt &quot;Reply with only: ok&quot;</code></pre>
-<p>Auth checks <code>ANTHROPIC_API_KEY</code> first, then the provider-keyed <code>anthropic</code> API-key record in <code>auth.json</code>. OAuth and no-auth configurations are rejected. Anthropic ignores <code>--api-key</code>, <code>MC_API_KEY</code>, and OpenAI keys such as <code>OPENAI_API_KEY</code>.</p>
+<p>Auth checks <code>ANTHROPIC_API_KEY</code> first, then the provider-keyed <code>anthropic</code> API-key record in <code>auth.json</code>. OAuth and no-auth configurations are rejected. Anthropic ignores <code>MC_API_KEY</code> and OpenAI keys such as <code>OPENAI_API_KEY</code>.</p>
 <p>To save the model selection without storing a key:</p>
 <pre tabindex="0"><code class="language-json">{
   &quot;agent&quot;: { &quot;model&quot;: {

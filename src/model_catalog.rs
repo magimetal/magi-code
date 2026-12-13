@@ -92,7 +92,6 @@ fn load_aggregated_catalog_with_models_dev(
     let credential = crate::auth::resolve_provider_credential(
         crate::provider_ids::OPENAI_CODEX_PROVIDER,
         &auth,
-        None,
         &settings.custom_providers,
     )
     .ok()
@@ -104,7 +103,6 @@ fn load_aggregated_catalog_with_models_dev(
     let anthropic_credential = crate::auth::resolve_provider_credential(
         crate::provider_ids::ANTHROPIC_PROVIDER,
         &auth,
-        None,
         &settings.custom_providers,
     )
     .ok()
@@ -636,12 +634,7 @@ fn thinking_metadata_for_model(
     entries
         .iter()
         .find(|entry| entry.provider == provider && entry.model == model)
-        .map(|entry| crate::thinking::CatalogThinkingMetadata {
-            reasoning_efforts: entry.reasoning_efforts.clone(),
-            supports_reasoning: entry
-                .supports_reasoning
-                .or(entry.legacy_supports_reasoning_effort),
-        })
+        .map(ModelCatalogEntry::thinking_metadata)
 }
 
 pub fn persist_selected_model(paths: &McPaths, provider: &str, model: &str) -> anyhow::Result<()> {
@@ -850,7 +843,6 @@ fn switch_model_with_settings(
         let target_credential = crate::auth::resolve_provider_credential(
             model_id.provider(),
             &auth,
-            None,
             &settings.custom_providers,
         )?;
         if let Some(custom) = settings.custom_providers.get(model_id.provider())

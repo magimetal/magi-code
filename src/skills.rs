@@ -29,25 +29,17 @@ pub struct SkillDiscovery {
 pub struct SkillRoots {
     pub mc_skills: PathBuf,
     pub repo_skills: PathBuf,
-    pub legacy_agents_skills: PathBuf,
     pub additional_paths: Vec<PathBuf>,
 }
 
 impl SkillRoots {
     pub fn from_paths(mc_root: &Path, project_root: &Path) -> Self {
-        let home = dirs::home_dir();
         Self {
             mc_skills: mc_root.join("skills"),
             repo_skills: project_root.join(".agents").join("skills"),
-            legacy_agents_skills: legacy_agents_skills_root(home),
             additional_paths: Vec::new(),
         }
     }
-}
-
-fn legacy_agents_skills_root(home: Option<PathBuf>) -> PathBuf {
-    home.map(|home| home.join(".agents").join("skills"))
-        .unwrap_or_else(|| PathBuf::from("/.magi-code-no-home-skills-sentinel"))
 }
 
 pub fn discover_skills(roots: &SkillRoots) -> SkillDiscovery {
@@ -55,11 +47,7 @@ pub fn discover_skills(roots: &SkillRoots) -> SkillDiscovery {
         return SkillDiscovery::default();
     }
     let mut discovery = SkillDiscovery::default();
-    // Deterministic collision policy: higher-priority roots overwrite lower-priority
-    // roots for the same skill directory name. Priority is:
-    // repo `.agents/skills` > configured additional paths in listed order >
-    // `~/.magi-code/skills` > legacy `~/.agents/skills`.
-    discover_root(&roots.legacy_agents_skills, &mut discovery);
+    // Later roots override earlier ones for the same skill name.
     discover_root(&roots.mc_skills, &mut discovery);
     for root in &roots.additional_paths {
         discover_additional_root(root, &mut discovery);

@@ -474,12 +474,7 @@ impl MissionControlApp {
                     if let Some(entry) = catalog.entries.iter().find(|entry| {
                         entry.provider == ui_state.provider && entry.model == ui_state.model
                     }) {
-                        let metadata = crate::thinking::CatalogThinkingMetadata {
-                            reasoning_efforts: entry.reasoning_efforts.clone(),
-                            supports_reasoning: entry
-                                .supports_reasoning
-                                .or(entry.legacy_supports_reasoning_effort),
-                        };
+                        let metadata = entry.thinking_metadata();
                         let levels = crate::thinking::available_thinking_levels(
                             &entry.provider,
                             &entry.model,

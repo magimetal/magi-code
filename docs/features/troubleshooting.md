@@ -14,7 +14,7 @@ Paths below use `~/.magi-code` unless `MC_HOME` is set. Errors report the resolv
 
 - `missing auth for provider 'openai-codex'`: run `/login openai-codex`. See [Provider authentication](provider-authentication.md) for provider-keyed OAuth records.
 - `missing ChatGPT account id`: repeat `/login openai-codex`. Do not edit or paste access tokens to repair login.
-- `provider 'openai-codex' requires provider-keyed OAuth auth`: do not use `--api-key` or `MC_API_KEY` for Codex OAuth.
+- `provider 'openai-codex' requires provider-keyed OAuth auth`: run `/login openai-codex`. Codex does not use `MC_API_KEY`.
 - `missing auth for provider 'openai'`: set `OPENAI_API_KEY` before launch, or choose another configured provider through `/login`.
 - `401`/`403` from Codex backend: token may be expired, scoped incorrectly, or from a mismatched account. Re-run `/login openai-codex`; do not paste tokens into logs.
 - Wrong provider selected: check CLI flags, environment variables, cwd `.magi-code/settings.json`, then global settings. See [Configuration](configuration.md).

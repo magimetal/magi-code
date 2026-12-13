@@ -105,7 +105,7 @@ Startup generates the schema used for editor help. Its sections include `agent`,
 
 Highest priority first:
 
-1. CLI flags such as `--provider`, `--model`, `--api-key`, `--theme`, and `--enable-tool`.
+1. CLI flags such as `--provider`, `--model`, `--theme`, and `--enable-tool`.
 2. Environment variables such as `MC_PROVIDER`, `MC_MODEL`, and applicable API-key variables.
 3. Cwd project settings.
 4. Global settings and provider-keyed credentials.
@@ -120,7 +120,7 @@ Exceptions:
 - `MC_DISABLE_SKILLS`, `MC_DISABLE_MCP`, and `MC_DISABLE_SUBAGENTS` are launch-only capability ceilings. Presence, regardless of value, skips all skill discovery, skips MCP definition loading/connections, or disables the subagents tool respectively. Subagents remain disabled on direct and Code Mode surfaces. They do not change stored settings, approvals or credentials. Local-agent `status.capability_restrictions` confirms which ceilings are active. These are not filesystem or process sandboxes: ordinary file and shell tools retain their configured access.
 - MCP definitions come from `.mcp.json`, not settings. Global-only `capabilities.mcp_approvals` binds canonical source/name to a versioned definition fingerprint; `false` revokes approval. Project settings cannot grant approval. The separate private `$MC_HOME/mcp-approval.key` protects fingerprints of secret-bearing configuration. See [MCP approval](mcp-stdio-tools.md#configuration-and-approval) for normalization and environment-reference limits.
 - Color follows `interface.no_color` > `NO_COLOR` > terminal detection. Unicode and animation settings are separate from color.
-- Codex requires its OAuth record and ignores API keys. Anthropic checks `ANTHROPIC_API_KEY`, then its saved API-key record; it ignores `--api-key`, `MC_API_KEY`, and OpenAI keys. A custom provider with `api_key_env_var` reads only that named variable.
+- Codex requires its OAuth record and ignores API keys. Anthropic checks `ANTHROPIC_API_KEY`, then its saved API-key record; it ignores `MC_API_KEY` and OpenAI keys. A custom provider with `api_key_env_var` reads only that named variable.
 
 Objects merge recursively. Arrays and scalars replace existing values. Project keys take precedence when combining `providers.custom`. MCP definitions use the separate whole-server replacement rule below. For example:
 

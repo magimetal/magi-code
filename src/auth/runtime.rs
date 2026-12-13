@@ -42,7 +42,6 @@ impl EffectiveConfig {
                 && resolve_provider_credential_with_readiness(
                     provider,
                     &auth_file,
-                    cli.api_key.clone(),
                     &settings.custom_providers,
                 )?
                 .readiness
@@ -63,12 +62,8 @@ impl EffectiveConfig {
         let provider_id = provider
             .as_deref()
             .unwrap_or(crate::provider_ids::OPENAI_CODEX_PROVIDER);
-        let auth = resolve_provider_credential(
-            provider_id,
-            &auth_file,
-            cli.api_key,
-            &settings.custom_providers,
-        )?;
+        let auth =
+            resolve_provider_credential(provider_id, &auth_file, &settings.custom_providers)?;
         Ok(Self {
             provider,
             model,
@@ -104,22 +99,13 @@ impl EffectiveConfig {
         &self,
         prepare_codex_auth: impl FnOnce(&McPaths) -> anyhow::Result<ProviderCredential>,
     ) -> anyhow::Result<ProviderCredential> {
-        if self.provider_id() == crate::provider_ids::ANTHROPIC_PROVIDER {
+        if self.provider_id() == crate::provider_ids::ANTHROPIC_PROVIDER
+            || crate::provider_ids::is_cli_subscription_provider(self.provider_id())
+        {
             // Long-lived configs must not reuse a stored key after logout or replacement.
             return resolve_provider_credential(
                 self.provider_id(),
                 &read_auth(&self.paths)?,
-                None,
-                &self.custom_providers,
-            )?
-            .ok_or_else(|| self.missing_auth_error().into());
-        }
-
-        if crate::provider_ids::is_cli_subscription_provider(self.provider_id()) {
-            return resolve_provider_credential(
-                self.provider_id(),
-                &read_auth(&self.paths)?,
-                None,
                 &self.custom_providers,
             )?
             .ok_or_else(|| self.missing_auth_error().into());
@@ -150,7 +136,7 @@ pub(crate) fn load_effective_provider_selection_with_settings(
 ) -> anyhow::Result<EffectiveConfig> {
     reject_retired_provider_selection(provider, model)?;
     let auth_file = read_auth(paths)?;
-    let auth = resolve_provider_credential(provider, &auth_file, None, &settings.custom_providers)?;
+    let auth = resolve_provider_credential(provider, &auth_file, &settings.custom_providers)?;
     let (color_enabled, _) = resolve_output_style(settings, None);
     Ok(EffectiveConfig {
         provider: Some(provider.to_string()),

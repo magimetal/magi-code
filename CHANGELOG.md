@@ -6,6 +6,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Startup no longer moves `~/.mc` or `primary-agents/`. Move settings to `~/.magi-code/` and agent profiles to `agents/` under your config root. Move user skills from `~/.agents/skills/` to `skills/` under that root or add their absolute path to `knowledge.skills.additional_paths`. Repository skills still load.
+- Removed `--api-key`. Use `/login` or your provider's API key environment variable.
+- Model selection now reads `supports_reasoning` without falling back to `supports_reasoning_effort` in old catalogs.
+
 ## [0.114.1] - 2026-12-12
 
 ### Fixed

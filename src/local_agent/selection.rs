@@ -5,7 +5,7 @@ use crate::{
     config::EffectiveConfig,
     model_catalog::ModelCatalogEntry,
     sessions::{SessionAppendBudget, SessionAppendOutcome, SessionEvent, SessionEventKind},
-    thinking::{CatalogThinkingMetadata, ThinkingCapabilityScope, ThinkingLevel},
+    thinking::{ThinkingCapabilityScope, ThinkingLevel},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,12 +22,7 @@ impl EffortOptions {
         entry: Option<&ModelCatalogEntry>,
         scope: ThinkingCapabilityScope,
     ) -> Self {
-        let metadata = entry.map(|entry| CatalogThinkingMetadata {
-            reasoning_efforts: entry.reasoning_efforts.clone(),
-            supports_reasoning: entry
-                .supports_reasoning
-                .or(entry.legacy_supports_reasoning_effort),
-        });
+        let metadata = entry.map(ModelCatalogEntry::thinking_metadata);
         let levels =
             crate::thinking::available_thinking_levels(provider, model, metadata.as_ref(), scope);
         let support = if levels.len() > 1 {

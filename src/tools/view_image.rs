@@ -233,7 +233,6 @@ impl ViewImageContext<'_> {
             let credential = crate::auth::resolve_provider_credential(
                 ANTHROPIC_PROVIDER,
                 &auth,
-                None,
                 self.view_image_custom_providers,
             )?
             .ok_or_else(|| {
