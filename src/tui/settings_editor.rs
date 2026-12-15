@@ -288,8 +288,7 @@ impl SettingsEditor {
             .iter()
             .enumerate()
             .filter_map(|(index, field)| {
-                let beta_feature = field.path.starts_with("sessions.psm.")
-                    || field.path.starts_with("internal_tooling.jev.");
+                let beta_feature = field.path.starts_with("internal_tooling.jev.");
                 if field.kind == FieldType::Hidden || (!beta && beta_feature) {
                     return None;
                 }

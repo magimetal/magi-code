@@ -92,7 +92,7 @@ Antigravity is not in the automatic provider fallback order. Select it explicitl
 - Unix only (macOS, Linux, or WSL).
 - Text prompts only. Images and attachments are not sent.
 - No mid-turn steering. Queue the next prompt after the turn ends.
-- Host compaction, session titles and subagents do not use this provider; they fail closed instead of sending local history to Antigravity. `/rewind` is refused for Antigravity sessions. The session summarizer and progressive session maintenance do not inherit Antigravity as their provider; set `agent.summarizer.provider`/`agent.summarizer.model` or `sessions.psm.provider`/`sessions.psm.model` to use them while Antigravity is active.
+- Host compaction, session titles and subagents do not use this provider; they fail closed instead of sending local history to Antigravity. `/rewind` is refused for Antigravity sessions. The session summarizer does not inherit Antigravity as its provider; set `agent.summarizer.provider`/`agent.summarizer.model` to use it while Antigravity is active.
 - Context never moves between Antigravity and another provider. Use `/new` to change provider; see [Session engine lock](#session-engine-lock).
 - Antigravity quota (`agy usage`) is not shown.
 - Native session titles (`session_info_update`) are not shown.

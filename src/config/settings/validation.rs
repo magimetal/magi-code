@@ -20,9 +20,7 @@ pub(crate) fn validate_settings(settings: &Settings) -> anyhow::Result<()> {
     validate_mcp_servers_settings(&settings.mcp_servers)?;
     settings.compaction.auto.validate()?;
     settings.summarizer.validate()?;
-    if settings.beta {
-        settings.psm.validate()?;
-    }
+    settings.psm.validate()?;
     settings.side.validate()?;
     settings.provider_stream.validate()?;
     settings.subagents.validate()?;

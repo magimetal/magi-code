@@ -285,7 +285,7 @@ fn prepare_with_codex_auth<'config>(
         ),
     }?;
     if let Some(session) = options.session {
-        crate::progressive_session_maintenance::configure(session, config, &settings, options.cwd);
+        crate::progressive_session_maintenance::configure(session, &settings);
     }
     let title_job = match settings.session_titles.eligible_config() {
         Ok(Some(title_config)) => {

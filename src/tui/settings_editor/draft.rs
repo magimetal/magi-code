@@ -95,8 +95,6 @@ pub(super) fn draft_fields(settings: &Settings) -> Vec<SettingsField> {
         field.label = field.label.trim();
         match field.path {
             "sessions.psm.enabled" => field.label = "Maintain background summaries",
-            "sessions.psm.model" => field.label = "Background summary model",
-            "sessions.psm.reasoning" => field.label = "Background summary reasoning",
             "capabilities.tools.manage" => {
                 field.label = "Direct tool availability";
                 field.help = "Choose direct tools. Code Mode access is configured separately. Disabled tools remain configurable; changes wait for Save.";

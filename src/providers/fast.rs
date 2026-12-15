@@ -179,15 +179,11 @@ pub(crate) enum FastWorkload {
     Subagent,
     Compaction,
     SessionTitle,
-    ProgressiveSessionMaintenance,
 }
 
 impl FastWorkload {
     pub(crate) const fn allows_fast(self) -> bool {
-        !matches!(
-            self,
-            Self::SessionTitle | Self::ProgressiveSessionMaintenance
-        )
+        !matches!(self, Self::SessionTitle)
     }
 }
 

@@ -34,9 +34,9 @@ After readiness, an input fence checks for later queue decisions, then runs the 
 
 ## Edit settings
 
-`/settings` opens six task groups, plus **Search** and **Browse every setting**. **Beta features** shows an overview when beta is off and grouped PSM/Jev settings below the opt-in toggle when on. Preferences—including availability lists—share one Global/Project draft. `Ctrl-S` saves, `Ctrl-G` changes scope, and `Tab` selects Review/Save/Discard. Dirty close or scope changes offer Save/Discard/Stay. `F1` shows full help. Catalog refresh, skill rescan, cache deletion, and MCP approvals remain separate operations. See [Configuration](configuration.md#edit-settings-in-mission-control) for controls and application timing.
+`/settings` opens six task groups, plus **Search** and **Browse every setting**. **Beta features** shows an overview when beta is off and grouped Jev settings below the opt-in toggle when on. Preferences—including availability lists—share one Global/Project draft. `Ctrl-S` saves, `Ctrl-G` changes scope, and `Tab` selects Review/Save/Discard. Dirty close or scope changes offer Save/Discard/Stay. `F1` shows full help. Catalog refresh, skill rescan, cache deletion, and MCP approvals remain separate operations. See [Configuration](configuration.md#edit-settings-in-mission-control) for controls and application timing.
 
-Compaction, Side agent, Summary, Session titles, PSM, and Images each use one paired provider/model picker. It lists enabled cached models, including unsaved availability edits. Enter accepts into the draft; Esc cancels. Opening the picker does not refresh catalogs.
+Compaction, Side agent, Summary, Session titles, and Images each use one paired provider/model picker. It lists enabled cached models, including unsaved availability edits. Enter accepts into the draft; Esc cancels. Opening the picker does not refresh catalogs.
 
 ## Side conversation
 

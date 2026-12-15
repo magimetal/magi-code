@@ -13,7 +13,7 @@ use ratatui::{
     widgets::{Block, Borders, HighlightSpacing, List, ListItem, ListState, Paragraph, Wrap},
 };
 
-const BETA_FEATURE_SUMMARY: &str = "Current beta features\n\nProgressive Session Maintenance (PSM): background summaries of saved session events, separate from conversation compaction.\n\nJev: optional command-risk, prose, prompt-injection and completion checks, plus skill suggestions, early compaction decisions and Bash file tracking. Requires TYPESAFE_API_KEY.\n\nEnable beta features to reveal their settings here. Each feature remains separately opt-in. Save and restart to apply runtime changes.";
+const BETA_FEATURE_SUMMARY: &str = "Current beta features\n\nJev: optional command-risk, prose, prompt-injection and completion checks, plus skill suggestions, early compaction decisions and Bash file tracking. Requires TYPESAFE_API_KEY.\n\nEnable beta features to reveal their settings here. Each feature remains separately opt-in. Save and restart to apply runtime changes.";
 
 struct Geometry {
     modal: Rect,

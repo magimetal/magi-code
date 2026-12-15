@@ -23,9 +23,9 @@ Run `/settings` to open a task-first hub in **Global** scope. **Project** shows 
 | Choose models | New session defaults, model availability, and advanced response timeouts. |
 | Manage agents and skills | Side agent, subagent profiles/execution, skill availability and directories. |
 | Control tools and access | Direct tools, Code Mode, images, and MCP approvals. |
-| Manage sessions and context | Compaction, context limits, Summary agent, and session titles. |
+| Manage sessions and context | Compaction, context limits, Summary agent, session titles, and background session summaries (PSM). |
 | Change interface and integrations | Prompt visibility, diff/changes, subagent cards, file suggestions, and Herdr. |
-| Beta features | Beta opt-in, Jev checks and assistance, and background session summaries (PSM). |
+| Beta features | Beta opt-in and Jev checks and assistance. |
 
 Preferences—including model, tool, Code Mode tool, skill, and profile availability—remain drafts until **Save**. **Review** lists old/new values and the destination file. **Discard** restores saved preferences. Closing or changing scope with unsaved edits offers **Save**, **Discard**, or **Stay**. Operations and security approvals are separate from this draft.
 
@@ -59,9 +59,9 @@ Saving updates future actions and affected Mission Control views. Active work ke
 
 **Use automatic startup selection** clears the scoped provider/model with null overrides. This uses built-in provider/model defaults and the active-provider fallback described below; it does not reuse the current conversation model. Reasoning `default` sends no explicit effort; unsupported levels resolve to `default`.
 
-New session defaults, Compaction, Side agent, Summary, Session titles, PSM, and Images use paired provider/model pickers. Choices include unsaved availability edits. Enter accepts; Esc cancels. Stored disabled or missing selections still display but cannot be newly selected. Opening a picker never refreshes catalogs.
+New session defaults, Compaction, Side agent, Summary, Session titles, and Images use paired provider/model pickers. Choices include unsaved availability edits. Enter accepts; Esc cancels. Stored disabled or missing selections still display but cannot be newly selected. Opening a picker never refreshes catalogs.
 
-Compaction, Summary, and PSM offer **Use active conversation model**; Side agent offers **Use primary provider/model**; Images offers **No image model override**. Clear the title selection only while title generation is disabled. Clearing writes null overrides; Ctrl-R instead removes scoped overrides to inherit defaults. **Subagent auto compact limit** accepts blank for 4 or 0 for no count cap.
+Compaction and Summary offer **Use active conversation model**; Side agent offers **Use primary provider/model**; Images offers **No image model override**. Clear the title selection only while title generation is disabled. Clearing writes null overrides; Ctrl-R instead removes scoped overrides to inherit defaults. **Subagent auto compact limit** accepts blank for 4 or 0 for no count cap.
 
 The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Unset values inherit the primary selection at side creation. Restart after changing these defaults; `/reset` recreates the side conversation from the process's loaded defaults.
 
@@ -69,17 +69,17 @@ The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` an
 
 One boolean, `beta`, controls access to beta functionality and its settings. It defaults to `false` and supports Global and Project scope with normal override precedence. No per-feature beta flags are required.
 
-In `/settings`, open **Beta features**, or search for `beta`. With **Enable beta features** off, an overview below the toggle describes PSM and Jev. Turning it on reveals their grouped settings below the toggle on the same page. All beta settings live here rather than in separate root tasks or session management. Search and Browse reach the same settings while beta is enabled. Each feature remains separately opt-in. Save with `Ctrl-S` and restart to apply all runtime changes.
+In `/settings`, open **Beta features**, or search for `beta`. With **Enable beta features** off, an overview below the toggle describes Jev. Turning it on reveals Jev settings below the toggle on the same page. All beta settings live here rather than in separate root tasks or session management. Search and Browse reach the same settings while beta is enabled. Each feature remains separately opt-in. Save with `Ctrl-S` and restart to apply all runtime changes.
 
 ```json
 {
   "schema_version": 2,
   "beta": true,
-  "sessions": { "psm": { "enabled": true } }
+  "internal_tooling": { "jev": { "enabled": true } }
 }
 ```
 
-PSM requires both `beta: true` and `sessions.psm.enabled: true`. With beta off, PSM settings remain stored but hidden; no new PSM observer, background request, summary, or status snapshot starts. PSM semantic constraints are checked when beta is enabled; JSON types remain checked when disabled. Active work keeps its captured settings. Existing summary/status files remain available to export and pruning regardless of beta state.
+[Progressive Session Maintenance](progressive-session-maintenance.md) is not a beta feature. It is on by default and controlled only by `sessions.psm.enabled`.
 
 [Jev](jev-and-internal-tooling.md) requires both `beta: true` and `internal_tooling.jev.enabled: true`, plus each feature's enable setting. With beta off, all Jev settings and cache-reset controls are hidden, no new Jev functionality runs, and Jev semantic validation and API-key checks are skipped. Saved configuration, caches, and historical assessments are retained. Existing replay protection and ordinary tool permissions remain enforced. Save and restart to apply all runtime changes.
 
@@ -282,7 +282,7 @@ Provider/model identifiers must be nonblank, contain no internal ASCII whitespac
 | Setting | Default and constraints |
 | --- | --- |
 | `sessions.titles` | Disabled by default. Enabling requires explicit nonblank `provider` and `model`; no fallback to active selection, CLI, or environment. Disabled settings may retain the pair. |
-| `sessions.psm` | [Progressive Session Maintenance](progressive-session-maintenance.md): requires `beta: true`; hidden and inactive otherwise. Disabled by default; `event_threshold` defaults to 20 (1 through 1000). Set both `provider` and `model` or omit both to inherit; optional `reasoning` inherits when unset. |
+| `sessions.psm` | [Progressive Session Maintenance](progressive-session-maintenance.md): enabled by default; set `enabled: false` to stop new summaries. `event_threshold` defaults to 20 (1 through 1000). Summaries are rule-based; no provider or model is used. |
 | `agent.compaction.provider`, `.model` | Omit both to inherit the active selection; if either exists, both must be nonblank. Shared by `/compact` and automatic compaction. Credentials stay in provider auth/environment. |
 | `agent.compaction.auto.enabled` | Default `true`; set `false` to disable. Enabling requires at least one valid trigger below. |
 | `agent.compaction.auto.threshold_percent` | Default `80`; `1..=100`, projected next-request tokens as a percentage of the active model maximum, not `max_tokens - reserve_tokens`. `null` disables this trigger. |

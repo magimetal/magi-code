@@ -1,23 +1,12 @@
 //! Passive, opt-in maintenance. Scheduling observes only committed session records.
-mod generation;
-pub(crate) use generation::summarize_records;
-
 use crate::{
-    config::{EffectiveConfig, Settings},
+    config::Settings,
     sessions::{Session, SessionEvent, SessionEventKind},
 };
 use std::{
-    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
 };
-
-#[derive(Clone)]
-struct Job {
-    config: EffectiveConfig,
-    settings: Settings,
-    cwd: PathBuf,
-}
 
 #[derive(Clone)]
 pub(crate) struct Trigger {
@@ -26,7 +15,7 @@ pub(crate) struct Trigger {
 }
 
 pub(crate) struct Observer {
-    job: Job,
+    settings: Settings,
     count: usize,
     pending: Option<Trigger>,
     running: bool,
@@ -36,25 +25,15 @@ pub(crate) struct Observer {
 
 pub(crate) type ObserverSlot = Arc<Mutex<Option<Observer>>>;
 
-pub(crate) fn configure(
-    session: &Session,
-    config: &EffectiveConfig,
-    settings: &Settings,
-    cwd: &std::path::Path,
-) {
+pub(crate) fn configure(session: &Session, settings: &Settings) {
     let Ok(mut slot) = session.maintenance.lock() else {
         return;
     };
     if !settings.psm_enabled() && slot.is_none() {
         return;
     }
-    let job = Job {
-        config: config.clone(),
-        settings: settings.clone(),
-        cwd: cwd.to_path_buf(),
-    };
     if let Some(observer) = slot.as_mut() {
-        observer.job = job;
+        observer.settings = settings.clone();
         if !settings.psm_enabled() {
             observer.pending = None;
             observer.count = 0;
@@ -62,7 +41,7 @@ pub(crate) fn configure(
         }
     } else if settings.psm_enabled() {
         *slot = Some(Observer {
-            job,
+            settings: settings.clone(),
             count: 0,
             pending: None,
             running: false,
@@ -80,7 +59,7 @@ pub(crate) fn observe(session: &Session, events: &[SessionEvent]) {
     let Some(observer) = slot.as_mut() else {
         return;
     };
-    if !observer.job.settings.psm_enabled() {
+    if !observer.settings.psm_enabled() {
         return;
     }
     for event in events {
@@ -95,7 +74,7 @@ pub(crate) fn observe(session: &Session, events: &[SessionEvent]) {
                 .is_some_and(|status| status != "incomplete");
         let response_ready =
             observer.waiting_for_response && event.kind() == Some(SessionEventKind::ToolResult);
-        if ((tracked && observer.count >= observer.job.settings.psm.event_threshold)
+        if ((tracked && observer.count >= observer.settings.psm.event_threshold)
             || turn_ended
             || response_ready)
             && let Some(id) = &event.event_id
@@ -137,7 +116,7 @@ impl Drop for TurnGuard<'_> {
         let Some(observer) = slot.as_mut() else {
             return;
         };
-        if !observer.job.settings.psm_enabled() {
+        if !observer.settings.psm_enabled() {
             return;
         }
         let Some(id) = observer.latest_event_id.clone() else {
@@ -160,29 +139,17 @@ pub(crate) fn is_tracked(kind: &str) -> bool {
 }
 
 fn run(session: Session) {
-    while let Some((job, trigger)) = session.maintenance.lock().ok().and_then(|mut slot| {
+    while let Some(trigger) = session.maintenance.lock().ok().and_then(|mut slot| {
         let observer = slot.as_mut()?;
-        if !observer.job.settings.psm_enabled() {
+        if !observer.settings.psm_enabled() {
             observer.pending = None;
             return None;
         }
-        let trigger = observer.pending.take()?;
-        Some((observer.job.clone(), trigger))
+        observer.pending.take()
     }) {
-        let mut status = crate::sessions::progressive_summaries::Status::new(
-            &session,
-            &trigger,
-            &job.config,
-            &job.settings,
-        );
-        let result = crate::sessions::progressive_summaries::maintain(
-            &session,
-            &trigger,
-            &job.config,
-            &job.settings,
-            &job.cwd,
-            &mut status,
-        );
+        let mut status = crate::sessions::progressive_summaries::Status::new(&session, &trigger);
+        let result =
+            crate::sessions::progressive_summaries::maintain(&session, &trigger, &mut status);
         status.finish(&result);
         let Ok(mut slot) = session.maintenance.lock() else {
             return;
