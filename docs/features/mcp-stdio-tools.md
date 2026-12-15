@@ -141,16 +141,15 @@ Example: server `filesystem` tool `read_file` becomes `mcp__filesystem__read_fil
 
 ## Tool call arguments
 
-Direct provider calls and Code Mode share the same MCP call schema: required nonblank `intent` plus required `arguments` object. `intent` explains why the tool is needed; `arguments` contains the server's inputs. Even tools with no inputs require `arguments: {}`.
+Direct provider calls require nonblank `intent` plus an `arguments` object. `intent` explains why the tool is needed; `arguments` contains the server's inputs. Code Mode calls take only `arguments`; the outer `code_mode` intent covers them. Even tools with no inputs require `arguments: {}`.
 
 ```javascript
 tools.call("mcp__filesystem__read_file", {
-  intent: "Read the project setup instructions",
   arguments: {path: "README.md"}
 });
 ```
 
-The harness validates intent before execution and forwards only `arguments` to the MCP server. Server-owned fields, including any `intent` field inside `arguments`, remain unchanged. The outer call rejects fields other than `intent` and `arguments`. Session history and hooks retain the full call. Built-ins use the same intent validation without the MCP argument wrapper; client-registered tools keep their declared schemas without an added intent requirement.
+The harness validates direct-call intent before execution and forwards only `arguments` to the MCP server. Server-owned fields, including any `intent` field inside `arguments`, remain unchanged. The outer call rejects fields other than `intent` and `arguments`. Session history and hooks retain the full call. Built-ins use the same intent validation without the MCP argument wrapper; client-registered tools keep their declared schemas without an added intent requirement.
 
 ## Server messages and live tool discovery
 

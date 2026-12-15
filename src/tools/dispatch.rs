@@ -114,7 +114,9 @@ impl ToolRuntime {
             tool.is_some() || name.starts_with(MCP_TOOL_PREFIX),
             "unknown tool '{name}'"
         );
-        super::contract::validate_intent(&arguments)?;
+        if !self.inside_code_mode() {
+            super::contract::validate_intent(&arguments)?;
+        }
         if name.starts_with(MCP_TOOL_PREFIX) {
             return self
                 .dispatch_mcp(name, arguments, &context)
@@ -123,51 +125,55 @@ impl ToolRuntime {
         let tool = tool.expect("non-MCP dispatch resolves to a built-in tool");
         let explicit_path = explicit_path_for_dispatch(name, &arguments);
         // Keep call metadata in history/hooks, not in tool-specific argument payloads.
-        arguments
-            .as_object_mut()
-            .expect("validated intent belongs to an argument object")
-            .remove(super::contract::arg_key::INTENT);
+        if let Some(arguments) = arguments.as_object_mut() {
+            arguments.remove(super::contract::arg_key::INTENT);
+        }
         let result = match tool {
             ToolCapability::Read => self.read_context().read(
-                parse_tool_arguments::<ReadArgs>(tool, arguments)?.validate()?,
+                self.parse_tool_arguments::<ReadArgs>(tool, arguments)?
+                    .validate()?,
                 &context.cancellation,
             ),
             ToolCapability::ViewImage => self.view_image_context().view_image(
-                parse_tool_arguments::<ViewImageArgs>(tool, arguments)?.validate()?,
+                self.parse_tool_arguments::<ViewImageArgs>(tool, arguments)?
+                    .validate()?,
                 &context.cancellation,
             ),
             ToolCapability::Bash => self.bash_context().bash(
-                parse_tool_arguments(tool, arguments)?,
+                self.parse_tool_arguments(tool, arguments)?,
                 &context.cancellation,
             ),
             ToolCapability::BashJob => self.bash_job(
-                parse_tool_arguments(tool, arguments)?,
+                self.parse_tool_arguments(tool, arguments)?,
                 &context.cancellation,
             ),
             ToolCapability::HashEdit => {
                 let outcome = self.hash_edit_context().hash_edit_outcome(
-                    parse_tool_arguments::<HashEditArgs>(tool, arguments)?.validate()?,
+                    self.parse_tool_arguments::<HashEditArgs>(tool, arguments)?
+                        .validate()?,
                     &context.cancellation,
                 );
                 return Ok(self.filesystem_dispatch_outcome(outcome, TouchedPathKind::HashEdit));
             }
             ToolCapability::Write => {
                 let outcome = self.write_context().write_file_outcome(
-                    parse_tool_arguments(tool, arguments)?,
+                    self.parse_tool_arguments(tool, arguments)?,
                     &context.cancellation,
                 )?;
                 return Ok(self.filesystem_dispatch_outcome(outcome, TouchedPathKind::Write));
             }
             ToolCapability::Grep => self.grep_context().grep(
-                parse_tool_arguments::<GrepArgs>(tool, arguments)?.validate()?,
+                self.parse_tool_arguments::<GrepArgs>(tool, arguments)?
+                    .validate()?,
                 &context.cancellation,
             ),
             ToolCapability::Subagents => self
                 .subagents_context()
-                .run(parse_tool_arguments(tool, arguments)?, context),
-            ToolCapability::Web => self
-                .exa_context()
-                .web_for_context(parse_tool_arguments::<WebArgs>(tool, arguments)?, &context),
+                .run(self.parse_tool_arguments(tool, arguments)?, context),
+            ToolCapability::Web => self.exa_context().web_for_context(
+                self.parse_tool_arguments::<WebArgs>(tool, arguments)?,
+                &context,
+            ),
             ToolCapability::MagiControl => self.magi_control_context().run(arguments, context),
         }?;
         let touched_paths =
@@ -180,21 +186,22 @@ impl ToolRuntime {
     }
 }
 
-/// Argument errors name accepted fields and one valid call, so a guessed call is fixable without a schema lookup.
-fn parse_tool_arguments<T: DeserializeOwned>(
-    tool: ToolCapability,
-    arguments: Value,
-) -> anyhow::Result<T> {
-    serde_json::from_value(arguments).map_err(|error| {
-        anyhow::anyhow!(
-            "invalid {} arguments: {error}. {}",
-            tool.canonical_name(),
-            tool.argument_hint()
-        )
-    })
-}
-
 impl ToolRuntime {
+    /// Argument errors name accepted fields and one valid call, so a guessed call is fixable without a schema lookup.
+    fn parse_tool_arguments<T: DeserializeOwned>(
+        &self,
+        tool: ToolCapability,
+        arguments: Value,
+    ) -> anyhow::Result<T> {
+        serde_json::from_value(arguments).map_err(|error| {
+            anyhow::anyhow!(
+                "invalid {} arguments: {error}. {}",
+                tool.canonical_name(),
+                tool.argument_hint(!self.inside_code_mode())
+            )
+        })
+    }
+
     fn touched_paths_for_dispatch(
         &self,
         name: &str,

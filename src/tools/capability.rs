@@ -347,8 +347,11 @@ impl ToolCapability {
     }
 
     /// Compact field list (required first, enum values inline) plus one valid call, for argument errors.
-    pub(crate) fn argument_hint(self) -> String {
-        let parameters = self.parameters_json();
+    pub(crate) fn argument_hint(self, include_intent: bool) -> String {
+        let mut parameters = self.parameters_json();
+        if !include_intent {
+            super::contract::remove_intent(&mut parameters);
+        }
         let required = parameters["required"]
             .as_array()
             .cloned()
@@ -381,9 +384,14 @@ impl ToolCapability {
             .collect::<Vec<_>>()
             .join(", ");
         let name = self.canonical_name();
+        let example = self.argument_example();
+        // Every example starts with intent, so Code Mode drops its first field.
+        let example = match example.split_once(',') {
+            Some((_, rest)) if !include_intent => format!("{{{rest}"),
+            _ => example.to_owned(),
+        };
         format!(
-            "{name} accepts {{{fields}}}. Example: {}. In Code Mode, tools.describe('{name}') returns the full schema.",
-            self.argument_example()
+            "{name} accepts {{{fields}}}. Example: {example}. In Code Mode, tools.describe('{name}') returns the full schema."
         )
     }
 

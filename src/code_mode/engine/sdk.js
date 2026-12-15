@@ -36,18 +36,16 @@
         return result;
     };
     delete globalThis.__bridge;
-    const readMany = ({paths, intent}) => {
+    const readMany = ({paths}) => {
         if (!isArray(paths) || paths.length > readBatchSize * maxBatchCalls)
             fail(`readMany requires at most ${readBatchSize * maxBatchCalls} paths`);
-        if (typeof intent !== 'string' || !trim(intent))
-            fail('readMany requires a nonblank intent');
         const calls = [];
         for (let i = 0; i < paths.length; i++) {
             const path = paths[i];
             if (typeof path !== 'string' || !trim(path))
                 fail('readMany paths must be nonblank strings');
             const group = floor(i / readBatchSize);
-            if (i % readBatchSize === 0) calls[group] = {name: 'read', args: {paths: [], intent}};
+            if (i % readBatchSize === 0) calls[group] = {name: 'read', args: {paths: []}};
             calls[group].args.paths[i % readBatchSize] = path;
         }
         const results = bridge('call_all', '', stringify(calls));

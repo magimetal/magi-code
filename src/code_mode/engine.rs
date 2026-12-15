@@ -218,8 +218,6 @@ fn run_javascript(
                                         "tools.callAll accepts at most {} calls; received {}",
                                         super::limits::MAX_CALL_ALL_ENTRIES, calls.len()
                                     );
-                                    // Intent is checked per call by dispatch, so a missing intent
-                                    // fails only that entry, as with tools.call.
                                     for call in calls {
                                         anyhow::ensure!(call["name"].as_str().is_some(), "tools.callAll entries require a string name");
                                     }
