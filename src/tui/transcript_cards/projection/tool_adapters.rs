@@ -67,6 +67,7 @@ pub(super) fn project_tool_card(
         body,
         children: &children,
         children_complete: false,
+        hide_allowed_code_mode_decisions: state.hide_allowed_code_mode_decisions,
     });
     if shared.role == ToolCardRole::ViewImage {
         let source = shared.blocks.iter().find_map(|block| match block {

@@ -68,6 +68,7 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "capabilities.tools.code_mode.limits.max_return_bytes",
     "internal_tooling.jev.enabled",
     "internal_tooling.jev.show_debug_messages",
+    "internal_tooling.jev.hide_allowed_code_mode_decisions",
     "internal_tooling.jev.completion_verification.enabled",
     "internal_tooling.jev.completion_verification.enforcement_enabled",
     "internal_tooling.jev.completion_verification.threshold",

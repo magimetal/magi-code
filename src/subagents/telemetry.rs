@@ -161,6 +161,7 @@ impl TaskTelemetryCapture {
                             body: "",
                             children: &[],
                             children_complete: false,
+                            hide_allowed_code_mode_decisions: false,
                         },
                     );
                     task.calls_changed = task.calls_changed.map(|n| {

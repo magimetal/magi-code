@@ -224,6 +224,7 @@ impl MissionControlApp {
             theme: ui.theme,
             color_enabled: ui.color_enabled,
             prompt_visibility: ui.prompt_visibility.clone(),
+            hide_allowed_code_mode_decisions: ui.hide_allowed_code_mode_decisions,
             thinking_level: ui.thinking_level,
             status: "Creating side session…".into(),
             ..Default::default()

@@ -311,6 +311,14 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     );
     field!(
         4,
+        "internal_tooling.jev.hide_allowed_code_mode_decisions",
+        "  Hide allowed Code Mode decisions",
+        Boolean,
+        s.jev.hide_allowed_code_mode_decisions,
+        "Show the Code Mode Jev row only when a check denies, blocks, or waits for approval."
+    );
+    field!(
+        4,
         "internal_tooling.jev.bash_protection.enabled",
         "  Enable Bash protection",
         Boolean,

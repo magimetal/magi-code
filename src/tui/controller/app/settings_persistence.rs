@@ -700,9 +700,12 @@ impl MissionControlApp {
         if let Some(modal) = &mut ui.conversation_modal {
             modal.state.refresh_compaction_settings(&self.settings);
             modal.state.prompt_visibility = self.settings.tui.prompt_visibility.clone();
+            modal.state.hide_allowed_code_mode_decisions =
+                self.settings.jev.hide_allowed_code_mode_decisions;
         }
         ui.changes_disabled = !self.settings.tui.changes_enabled;
         ui.primary_agents_disabled = !self.settings.primary_agents_enabled;
+        ui.hide_allowed_code_mode_decisions = self.settings.jev.hide_allowed_code_mode_decisions;
         ui.prompt_visibility = self.settings.tui.prompt_visibility.clone();
         self.steering
             .set_changes_enabled(self.settings.tui.changes_enabled);

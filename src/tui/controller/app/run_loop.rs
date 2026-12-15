@@ -92,6 +92,7 @@ impl MissionControlApp {
             ),
             changes_disabled: !self.settings.tui.changes_enabled,
             primary_agents_disabled: !self.settings.primary_agents_enabled,
+            hide_allowed_code_mode_decisions: self.settings.jev.hide_allowed_code_mode_decisions,
             prompt_visibility: self.settings.tui.prompt_visibility.clone(),
             focus_pane: state::TuiFocusPane::Prompt,
             startup_prompt_queued: self.pending_initial_prompt.is_some(),

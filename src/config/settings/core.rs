@@ -439,6 +439,8 @@ pub struct JevSettings {
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub show_debug_messages: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_allowed_code_mode_decisions: bool,
     #[serde(default)]
     pub bash_protection: BashProtectionSettings,
     #[serde(default)]

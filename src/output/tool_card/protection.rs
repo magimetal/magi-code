@@ -42,6 +42,35 @@ pub(crate) fn public_decision_label(
     })
 }
 
+/// Every reported Jev decision for one tool call, with fixed public labels.
+pub(super) fn jev_decisions(
+    detail: Option<&ToolActivityDetail>,
+) -> Vec<(PublicProtectionDecision, &'static str)> {
+    let mut decisions: Vec<_> = ["bash_protection", "humanize_protection"]
+        .into_iter()
+        .filter_map(|key| public_decision(detail, key))
+        .collect();
+    decisions.extend(detail.and_then(|detail| {
+        prompt_injection_decision(&detail.metadata["prompt_injection_protection"])
+    }));
+    decisions
+}
+
+// Fixed public labels only. Pending and unassessed results are not decisions.
+fn prompt_injection_decision(
+    metadata: &serde_json::Value,
+) -> Option<(PublicProtectionDecision, &'static str)> {
+    use PublicProtectionDecision::*;
+    let enforced = metadata["enforced"].as_bool() == Some(true);
+    Some(match metadata["action"].as_str()? {
+        "allow" => (Allowed, "prompt injection allowed"),
+        "annotate" => (Allowed, "prompt injection annotated"),
+        "quarantine" | "escalate" if enforced => (Blocked, "prompt injection withheld"),
+        "quarantine" | "escalate" => (Allowed, "prompt injection flagged; not enforced"),
+        _ => return None,
+    })
+}
+
 pub(super) fn public_protection(
     input: &ToolCardInput<'_>,
     summaries: &[String],

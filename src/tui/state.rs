@@ -190,6 +190,7 @@ pub(crate) struct MissionControlState {
     pub(crate) transcript_only_layout: bool,
     pub(crate) changes_disabled: bool,
     pub(crate) primary_agents_disabled: bool,
+    pub(crate) hide_allowed_code_mode_decisions: bool,
     pub(crate) right_column_tab: RightColumnTab,
     pub(crate) summary: summary::SummaryDisplay,
     pub(crate) session_files: session_files::SessionFiles,

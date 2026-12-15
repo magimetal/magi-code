@@ -30,9 +30,12 @@ pub(super) fn assesses_structured_content(
     persistence.code_mode_parent.is_some() && result.structured_content().is_some()
 }
 
+#[expect(clippy::too_many_arguments)]
 pub(super) fn protected_result(
     tools: Option<&ToolRuntime>,
     persistence: &SessionPersistence<'_>,
+    sink: &mut Option<&mut dyn AgentOutputSink>,
+    activity_id: &ActivityId,
     result: &ToolResult,
     provider_output: &str,
     protection_context: &Value,
@@ -86,6 +89,13 @@ pub(super) fn protected_result(
             SessionEventKind::CodeModeAssessment,
             json!({"tool_name": result.tool_name, "prompt_injection_protection": metadata}),
         )?;
+        // The lifecycle reported this result as pending; show the final decision on its card.
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.activity_event(ActivityEvent::ToolMetadata {
+                id: activity_id.clone(),
+                metadata: json!({"prompt_injection_protection": metadata}),
+            })?;
+        }
     }
     let (assessment, withheld) = structured_assessment.unwrap_or_else(|| {
         (
@@ -259,7 +269,7 @@ fn finish_inner_call(
             after_hook_context_items,
             ..
         } => {
-            tool_lifecycle::emit_tool_finished(sink, activity_id, inner, &tool_result)?;
+            tool_lifecycle::emit_tool_finished(sink, activity_id.clone(), inner, &tool_result)?;
             for item in &after_hook_context_items {
                 tool_lifecycle::record_provider_context_item(nested, sink, item)?;
             }
@@ -270,6 +280,8 @@ fn finish_inner_call(
             protected_result(
                 Some(tools),
                 nested,
+                sink,
+                &activity_id,
                 &tool_result,
                 &provider_result.output,
                 &json!({

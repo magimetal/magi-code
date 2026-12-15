@@ -42,6 +42,8 @@ pub(crate) struct ToolCardInput<'a> {
     pub(crate) body: &'a str,
     pub(crate) children: &'a [ChildToolFacts<'a>],
     pub(crate) children_complete: bool,
+    /// Display preference: omit the Code Mode Jev row when every decision allowed the call.
+    pub(crate) hide_allowed_code_mode_decisions: bool,
 }
 
 pub(crate) fn project_tool_card(input: &ToolCardInput<'_>) -> ToolCard {

@@ -72,7 +72,7 @@ Movement is character-based, not guaranteed grapheme-safe. Extremely long prompt
 
 Transcript occupies the body beside the tab rail. `Shift-Tab` or a rail click switches between Transcript and Changes without removing Prompt. The header shows session and branch information plus panel controls.
 
-Bash, Code Mode, and Read transcript cards hide detailed metadata rows. Bash keeps its command and exit status; Code Mode keeps its outcome summary and recent calls; Read keeps resource paths. Execution metadata, stored history, provider results, and local-agent card facts remain unchanged.
+Bash, Code Mode, and Read transcript cards hide detailed metadata rows. Bash keeps its command and exit status; Code Mode keeps its outcome summary, recent calls, and [Jev decisions](jev-and-internal-tooling.md#code-mode-decisions); Read keeps resource paths. Execution metadata, stored history, provider results, and local-agent card facts remain unchanged.
 
 Header row 1 shows `[Alt+`] Panels • [Alt-A] Pin`. Clicking **Panels** or pressing `Alt-`` shows or hides a small card below the header listing **Activities** (`Alt-1`), **Session Files** (`Alt-2`), **AI Summary** (`Alt-3`), and **Background Jobs** (`Alt-4`); `[•]` marks open panels and clicking a row toggles that panel. `Esc` or a click outside hides the card. `Alt-1`–`Alt-4` work whether the card is shown or not. Panels overlay the right side by default, at one third of transcript width with a 27-column minimum where space permits. Panels stack in opening order and share the available height. Closing one expands the others; reopening puts it last.
 

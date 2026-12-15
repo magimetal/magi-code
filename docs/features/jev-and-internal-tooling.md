@@ -95,6 +95,18 @@ Raw results and execution effects are saved before assessment, with normal sessi
 
 Only configured tools are covered. Semantic detection can miss adversarial instructions; permissions and source trust still apply independently.
 
+## Code Mode decisions
+
+Bash protection, humanize protection, and prompt-injection protection also check tool calls made inside Code Mode. The Code Mode card shows their decisions:
+
+- A summary row counts decisions, for example `Jev: 2 allowed · 1 denied · 1 blocked`. Buckets are `allowed`, `approved by user`, `awaiting approval`, `denied`, and `blocked`. Empty buckets are not shown.
+- Up to two rows name calls that are awaiting approval, denied, or blocked, for example `Jev · bash: denied by user`. More calls show `Jev · N more; inspect activity details`.
+- Recent-call rows for those calls end with `· Jev <decision>`.
+
+Rows use fixed labels only. Assessment text is never shown. Prompt-injection labels are `prompt injection allowed`, `prompt injection annotated`, `prompt injection withheld`, and `prompt injection flagged; not enforced`. Pending or unassessed results show no row. Rows are restored when a session is resumed.
+
+**Hide allowed Code Mode decisions** (`internal_tooling.jev.hide_allowed_code_mode_decisions`) hides all Jev rows on a card when no decision is awaiting approval, denied, or blocked. Default: off, so the summary row always shows.
+
 ## Completion verification
 
 **Completion verification** evaluates a proposed terminal response against bounded prior context and current-turn evidence. It checks request satisfaction, accurate disclosure of blockers, support for material claims, and scope. Each dimension selects `pass`, `fail`, `insufficient_evidence`, or `not_applicable`.

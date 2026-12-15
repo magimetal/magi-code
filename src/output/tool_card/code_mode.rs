@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
     let detail = input.detail;
@@ -156,6 +156,48 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
     if matches!(status, CardStatus::Failed | CardStatus::Canceled) {
         rows.push("⚠ Completed actions remain applied; no rollback".into());
     }
+    let mut jev_counts = [0u64; JEV_COUNT_LABELS.len()];
+    let mut jev_exceptions = Vec::new();
+    let mut jev_flagged = HashMap::new();
+    for child in children {
+        for (decision, label) in super::protection::jev_decisions(child.detail) {
+            let slot = match decision {
+                PublicProtectionDecision::Allowed if label == "allowed by user" => 1,
+                PublicProtectionDecision::NotReported | PublicProtectionDecision::Allowed => 0,
+                PublicProtectionDecision::ApprovalRequired => 2,
+                PublicProtectionDecision::Denied => 3,
+                PublicProtectionDecision::Blocked => 4,
+            };
+            jev_counts[slot] += 1;
+            if slot > 1 {
+                jev_exceptions.push((child.tool_name.unwrap_or("tool"), label));
+                jev_flagged.entry(child.id).or_insert(label);
+            }
+        }
+    }
+    if jev_counts.iter().any(|count| *count > 0)
+        && (!input.hide_allowed_code_mode_decisions || !jev_exceptions.is_empty())
+    {
+        rows.push(format!(
+            "Jev: {}",
+            jev_counts
+                .iter()
+                .zip(JEV_COUNT_LABELS)
+                .filter(|(count, _)| **count > 0)
+                .map(|(count, label)| format!("{count} {label}"))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        ));
+        for (name, label) in jev_exceptions.iter().take(2) {
+            rows.push(format!("Jev · {}: {label}", compact_line(name)));
+        }
+        if jev_exceptions.len() > 2 {
+            rows.push(format!(
+                "Jev · {} more; inspect activity details",
+                jev_exceptions.len() - 2
+            ));
+        }
+    }
     // Keep failures visible even when they have fallen out of the recent-call tail.
     for child in children
         .iter()
@@ -174,6 +216,7 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
             body: "",
             children: &[],
             children_complete: false,
+            hide_allowed_code_mode_decisions: false,
         });
         rows.push(format!(
             "✗ {}: {}",
@@ -204,10 +247,14 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
                 .filter(|_| ToolCapability::from_dispatch_name(name).is_some())
                 .map(compact_line)
                 .unwrap_or_default();
+            let mut label = format!("{}  {target}", compact_line(name))
+                .trim_end()
+                .to_string();
+            if let Some(decision) = jev_flagged.get(child.id) {
+                label.push_str(&format!("  · Jev {decision}"));
+            }
             ToolActivityRow {
-                label: format!("{}  {target}", compact_line(name))
-                    .trim_end()
-                    .to_string(),
+                label,
                 status: card_status_from_activity(child.status),
                 activity_id: child.id.clone(),
             }
@@ -266,6 +313,15 @@ pub(super) fn project_code_mode_card(input: &ToolCardInput<'_>) -> CardDraft {
         activity_rows,
     }
 }
+
+/// Display buckets for Jev decisions, in summary order.
+const JEV_COUNT_LABELS: [&str; 5] = [
+    "allowed",
+    "approved by user",
+    "awaiting approval",
+    "denied",
+    "blocked",
+];
 
 fn compact_line(text: &str) -> String {
     truncate_preview_line(&sanitized_single_line(text), PREVIEW_LINE_MAX_CHARS)

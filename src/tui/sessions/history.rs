@@ -106,6 +106,7 @@ pub(crate) fn hydrate_session_history(
         provider_context_content_pairs(events, injected_content_settings);
     let mut tool_calls = std::collections::HashMap::<String, ToolCall>::new();
     let mut tool_activity_ids = std::collections::HashMap::<String, ActivityId>::new();
+    let mut code_mode_activity_ids = std::collections::HashMap::<(String, u64), ActivityId>::new();
     let mut hook_activity_sequence = 0usize;
     let mut started_hooks = std::collections::HashSet::<ActivityId>::new();
     let mut pending_assistant_text = String::new();
@@ -332,6 +333,13 @@ pub(crate) fn hydrate_session_history(
                 let mut display_call = call.clone();
                 display_call.id = activity_id.as_str().to_string();
                 if nested {
+                    if let (Some(parent), Some(sequence)) = (
+                        event.payload["parent_call_id"].as_str(),
+                        event.payload["sequence"].as_u64(),
+                    ) {
+                        code_mode_activity_ids
+                            .insert((parent.to_owned(), sequence), activity_id.clone());
+                    }
                     ui_state.apply_historical_activity_event(ActivityEvent::ToolStartedDetail {
                         id: activity_id.clone(),
                         detail: crate::output::tool_display::tool_activity_detail_pending(
@@ -558,6 +566,21 @@ pub(crate) fn hydrate_session_history(
                     &mut pending_assistant_timestamp,
                 );
                 hydrate_subdir_instruction_load_event(ui_state, event, &tool_activity_ids);
+            }
+            Some(SessionEventKind::CodeModeAssessment | SessionEventKind::ToolResultAssessment) => {
+                // Inner results are assessed after their result record; join by parent and sequence.
+                if let (Some(parent), Some(sequence)) = (
+                    event.payload["parent_call_id"].as_str(),
+                    event.payload["sequence"].as_u64(),
+                ) && let Some(id) = code_mode_activity_ids.get(&(parent.to_owned(), sequence))
+                {
+                    ui_state.apply_historical_activity_event(ActivityEvent::ToolMetadata {
+                        id: id.clone(),
+                        metadata: serde_json::json!({
+                            "prompt_injection_protection": event.payload["prompt_injection_protection"].clone()
+                        }),
+                    });
+                }
             }
             _ => {}
         }

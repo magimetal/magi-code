@@ -1110,6 +1110,9 @@
         "enabled": {
           "type": "boolean"
         },
+        "hide_allowed_code_mode_decisions": {
+          "type": "boolean"
+        },
         "humanize_protection": {
           "$ref": "#/$defs/HumanizeProtectionSettings",
           "default": {

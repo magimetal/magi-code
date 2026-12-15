@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Code Mode cards show Jev decisions for inner tool calls: a count of allowed, approved, awaiting, denied, and blocked calls, plus rows that name calls Jev did not allow. Turn on **Hide allowed Code Mode decisions** to show the rows only when a call was not allowed.
+
 ### Changed
 
 - Startup no longer moves `~/.mc` or `primary-agents/`. Move settings to `~/.magi-code/` and agent profiles to `agents/` under your config root. Move user skills from `~/.agents/skills/` to `skills/` under that root or add their absolute path to `knowledge.skills.additional_paths`. Repository skills still load.

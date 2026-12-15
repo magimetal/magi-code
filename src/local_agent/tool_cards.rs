@@ -79,6 +79,7 @@ pub(super) fn project_detail(
         body: "",
         children: &[],
         children_complete: false,
+        hide_allowed_code_mode_decisions: false,
     });
     let previous_outcome = card["outcome"].clone();
     let previous_changes = card["changes"].clone();
