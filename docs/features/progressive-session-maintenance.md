@@ -38,7 +38,7 @@ Summary rules:
 
 - User and assistant text of at most 240 characters is copied exactly. Longer text has whitespace collapsed and is cut at the last sentence end within 240 characters, followed by `…`.
 - Tool calls use `<tool>: <intent> → <outcome>`. When `intent` is missing, the first nonblank `command`, `path`, `pattern`, or `action` argument is used instead.
-- Outcomes come from result metadata: exit code or timeout for `bash`; job status for `bash_job`; files read for `read`; matching files for `grep`; path and added/removed lines for `edit`; bytes and path for `write`; inner-call tools, failures, and changed paths for `code_mode`. Other successful tools report `succeeded`. Failed calls report `failed:` with the first 240 characters of the error.
+- Outcomes come from result metadata: exit code or timeout for `bash`; job status for `bash_job`; files read for `read`; matching files for `grep`; path and added/removed lines for `edit`; bytes and path for `write`; inner-call tools, failures, and changed paths for `code_mode`. Other successful tools report `succeeded`. Failed calls report `failed:` with the first 240 characters of the error. When the result's saved prompt-injection decision is enforced and does not allow the output unchanged (including a pending decision), the summary reads `failed: output not shown (prompt-injection protection)` instead.
 - All summaries pass through sensitive-text redaction. Tool output text is not copied.
 
 Summaries append to `<session-id>.psm.ndjson` beside the original session. Each line commits one batch:
@@ -48,6 +48,23 @@ Summaries append to `<session-id>.psm.ndjson` beside the original session. Each 
 ```
 
 `source_event_ids` includes tool results and records which inputs have been processed. `entries` preserves source order. Files written by earlier model-based versions use the same format and remain valid. PSM does not modify session JSONL, replay, compaction, context caches, or the Summary pane. Session exports include readable PSM files; session pruning removes them.
+
+## `session_history` tool
+
+`session_history` gives the agent read-only access to the current session's summaries and the saved records behind them, including turns from before a compaction. It is a direct tool and also runs inside Code Mode. It stays a direct tool when Code-mode Only is on. Turn it off with `capabilities.tools.disabled` (direct) or `capabilities.tools.code_mode.disabled` (inside Code Mode). Inspection-only agents do not receive it. The session comes from the running agent, never from tool arguments. Runs without a saved session (`--no-session`) and sessions without a summary file return an error. A summary file written before PSM was turned off stays readable.
+
+`list` returns summary entries newest first as JSON: `entries[{event_id, type, summary, has_result}]`, `next_cursor` and `has_more`. Optional fields:
+
+- `before_event_id`: return entries older than this listed entry, in summary-file order. Pass `next_cursor` from the previous page.
+- `type`: `user_input`, `assistant_output` or `tool_call`.
+- `query`: case-insensitive literal text that the summary must contain.
+- `limit`: 1 to 100 entries; default 30.
+
+Entries for `session_history` calls are left out.
+
+`get` takes a listed `event_id` and returns one saved record as JSON: `text` and `origin` for user input, `text` for assistant output, and a JSON document with `name` and `arguments` for tool calls. With `include_result: true`, a tool call also includes `result{success, content}` and `result_status` (`included`, `withheld` or `no_result`). Result content uses the saved prompt-injection decision exactly as history replay does; it is never assessed again, so withheld output stays withheld. Text then passes through sensitive-text redaction. Pages hold at most 16 KiB and end on a UTF-8 character boundary; when `complete` is `false`, pass `next_offset` as `offset`.
+
+`get` scans compaction archives in order, then the active session file. The first occurrence of an event ID wins, every record must belong to the current session, and a partial final line from an append in progress is skipped. When the record is not found, the scan repeats once to cover a compaction during the lookup. The tool never locks or repairs the summary file. Scans use the PSM limits below; exceeding them returns a scan-limit error.
 
 ## Diagnose progress
 

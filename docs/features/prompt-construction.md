@@ -59,7 +59,7 @@ Bundled defaults live in `prompts/`. User overrides live in `$MC_HOME/prompts/` 
 | --- | --- | --- |
 | `system.md` | Core assistant identity, global behavior, bounded runtime facts and session context. | `{{operating_system}}`, `{{terminal_environment}}`, `{{session_id}}`, `{{cwd}}` |
 | `tools.md` | General built-in tool-use guidance; it does not enumerate tool definitions. Omitted with Code-mode Only. | runtime fact and session variables, `{{SKILLS_LIST}}` |
-| `codemode_only.md` | Replaces `tools.md` with Code-mode Only: tool guidance where `code_mode` and `magi_control` are the only direct tools. | runtime fact and session variables, `{{SKILLS_LIST}}` |
+| `codemode_only.md` | Replaces `tools.md` with Code-mode Only: tool guidance where `code_mode`, `magi_control` and `session_history` are the only direct tools. | runtime fact and session variables, `{{SKILLS_LIST}}` |
 | `subagents.md` | Template for generated subagent identity metadata. | `{{LIST_SUBAGENTS}}` at generation site |
 | `skills.md` | Human-readable enabled skill list and skill-use rule. | runtime fact and session variables, `{{SKILLS_LIST}}` |
 | `compact.md` | `/compact` summary instruction prompt, not part of normal system prompt. | runtime fact and session variables |

@@ -37,11 +37,12 @@ pub enum ToolCapability {
     Subagents,
     Web,
     MagiControl,
+    SessionHistory,
 }
 
-pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 10] = MVP_TOOL_CAPABILITIES;
+pub(crate) const ALL_TOOL_CAPABILITIES: [ToolCapability; 11] = MVP_TOOL_CAPABILITIES;
 
-pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 10] = [
+pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 11] = [
     ToolCapability::Read,
     ToolCapability::ViewImage,
     ToolCapability::Bash,
@@ -52,6 +53,7 @@ pub(crate) const MVP_TOOL_CAPABILITIES: [ToolCapability; 10] = [
     ToolCapability::Subagents,
     ToolCapability::Web,
     ToolCapability::MagiControl,
+    ToolCapability::SessionHistory,
 ];
 
 impl ToolCapability {
@@ -88,6 +90,7 @@ impl ToolCapability {
             Self::Subagents => tool_name::SUBAGENTS,
             Self::Web => tool_name::WEB,
             Self::MagiControl => tool_name::MAGI_CONTROL,
+            Self::SessionHistory => tool_name::SESSION_HISTORY,
         }
     }
 
@@ -146,6 +149,9 @@ impl ToolCapability {
             }
             Self::MagiControl => {
                 "**Tool Name**: `magi_control`\nManage the current agent session through enabled internal actions. Use `context_usage` to inspect current context-window use; pass `action` and required `intent` for this action. The agent operates within a finite context window, so manage tokens proactively to preserve capacity for remaining work. Use `compact` when an operation reaches a good stopping point, a clear path remains, and a summary can preserve enough context to continue reliably. For `compact` only, optionally provide `context` containing facts that must survive compaction. `magi_control` must be the only tool call in its provider response. After compaction, execution automatically continues."
+            }
+            Self::SessionHistory => {
+                "**Tool Name**: `session_history`\nRead this session's saved history through its progressive session maintenance summaries, including turns from before a compaction. Use when a compaction summary lacks a detail you need. `list` returns summary entries newest first; page with `before_event_id` set to `next_cursor`, and narrow with `type` or a case-insensitive literal `query`. `get` returns the full saved record for one listed `event_id`: text for user input and assistant output, name and arguments for tool calls, and with `include_result` the tool result after its saved prompt-injection decision. Long records return 16 KiB pages; pass `next_offset` as `offset`. Requires a saved session with progressive session maintenance summaries. Read-only."
             }
         }
     }
@@ -333,6 +339,21 @@ impl ToolCapability {
                 "required": [arg_key::ACTION],
                 "additionalProperties": false
             }),
+            Self::SessionHistory => json!({
+                "type": "object",
+                "properties": {
+                    (arg_key::ACTION): {"type": "string", "enum": ["list", "get"], "description": "list summary entries, or get one saved record."},
+                    "before_event_id": {"type": ["string", "null"], "minLength": 1, "description": "list only: return entries older than this entry; use next_cursor from the previous page."},
+                    "type": {"type": ["string", "null"], "enum": ["user_input", "assistant_output", "tool_call", null], "description": "list only: return only this entry type."},
+                    (arg_key::QUERY): {"type": ["string", "null"], "minLength": 1, "description": "list only: case-insensitive literal text that the summary must contain."},
+                    (arg_key::LIMIT): {"type": ["integer", "null"], "minimum": 1, "maximum": super::session_history::LIST_MAX_LIMIT, "description": format!("list only: entries per page; defaults to {}.", super::session_history::LIST_DEFAULT_LIMIT)},
+                    "event_id": {"type": ["string", "null"], "minLength": 1, "description": "get only: event_id of a listed entry."},
+                    "include_result": {"type": ["boolean", "null"], "description": "get only: for tool_call entries, also return the tool result."},
+                    (arg_key::OFFSET): {"type": ["integer", "null"], "minimum": 0, "description": format!("get only: byte offset from next_offset of the previous page; pages hold up to {} bytes.", super::session_history::GET_PAGE_BYTES)}
+                },
+                "required": [arg_key::ACTION],
+                "additionalProperties": false
+            }),
         };
         super::contract::with_required_intent(parameters)
     }
@@ -419,6 +440,9 @@ impl ToolCapability {
                 r#"{"intent":"Search docs","operation":"search","query":"serde deny_unknown_fields"}"#
             }
             Self::MagiControl => r#"{"intent":"Check context use","action":"context_usage"}"#,
+            Self::SessionHistory => {
+                r#"{"intent":"Find the earlier build error","action":"list","type":"tool_call","query":"cargo"}"#
+            }
         }
     }
 }

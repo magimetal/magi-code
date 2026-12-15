@@ -410,7 +410,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 meta::TIMEOUT,
             );
         }
-        Some(ToolCapability::MagiControl) => {}
+        Some(ToolCapability::MagiControl | ToolCapability::SessionHistory) => {}
         None => {}
     }
     let control_metadata = is_tool(&call.name, ToolCapability::MagiControl)

@@ -362,7 +362,7 @@
       "type": "object",
       "properties": {
         "code_mode_only": {
-          "description": "Only `code_mode` and `magi_control` are direct tools; other tools run inside Code Mode.",
+          "description": "Only `code_mode`, `magi_control` and `session_history` are direct tools; other tools run inside Code Mode.",
           "type": "boolean",
           "default": false
         },

@@ -126,7 +126,7 @@ impl From<&ToolSettings> for ToolSettingsWire {
 #[serde(default, deny_unknown_fields)]
 pub struct CodeModeToolSettings {
     pub enabled: bool,
-    /// Only `code_mode` and `magi_control` are direct tools; other tools run inside Code Mode.
+    /// Only `code_mode`, `magi_control` and `session_history` are direct tools; other tools run inside Code Mode.
     pub code_mode_only: bool,
     pub nudges_enabled: bool,
     /// Tools unavailable inside Code Mode, independent of direct-tool availability.

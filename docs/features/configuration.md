@@ -345,7 +345,7 @@ See [Instructions, prompts, skills, and primary agents](instructions-prompts-ski
 
 ### Code Mode
 
-Code Mode is enabled by default. Set `capabilities.tools.code_mode.enabled` to `false` to disable it. `code_mode_only` (**Code-mode Only**) defaults to `false`; when `true`, only `code_mode` and `magi_control` are direct tools. `nudges_enabled` defaults to `true`. Code-mode Only requires Code Mode enabled. Save and restart after changes. See [Code Mode](code-mode.md) for the SDK, resource limits, and recovery rules.
+Code Mode is enabled by default. Set `capabilities.tools.code_mode.enabled` to `false` to disable it. `code_mode_only` (**Code-mode Only**) defaults to `false`; when `true`, only `code_mode`, `magi_control` and `session_history` are direct tools. `nudges_enabled` defaults to `true`. Code-mode Only requires Code Mode enabled. Save and restart after changes. See [Code Mode](code-mode.md) for the SDK, resource limits, and recovery rules.
 
 **Manage Code Mode tools** edits `capabilities.tools.code_mode.disabled` (default `[]`). Code Mode permissions are independent of direct-tool exclusions in `capabilities.tools.disabled`; tools can be enabled on either surface separately. Inspection, profile restrictions, saved delegation limits, and MCP approvals still apply.
 

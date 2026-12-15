@@ -8,12 +8,12 @@ pub(crate) enum ToolCatalogSurface {
     CodeModeInternal,
 }
 
-/// Code-mode Only keeps `magi_control` direct, plus tools this launch enabled with --enable-tool.
+/// Code-mode Only keeps `magi_control` and `session_history` direct, plus tools this launch enabled with --enable-tool.
 fn shown_in_code_mode_only(runtime: &ToolRuntime, name: &str) -> bool {
-    use crate::tools::contract::tool_name::{BASH, BASH_JOB};
+    use crate::tools::contract::tool_name::{BASH, BASH_JOB, MAGI_CONTROL, SESSION_HISTORY};
     // bash_job only manages jobs that bash starts, so it follows bash.
     let key = if name == BASH_JOB { BASH } else { name };
-    name == "magi_control"
+    matches!(name, MAGI_CONTROL | SESSION_HISTORY)
         || ToolRuntime::canonical_disabled_key(key).is_ok_and(|key| {
             runtime
                 .code_mode_settings()

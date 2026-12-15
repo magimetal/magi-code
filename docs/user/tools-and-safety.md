@@ -16,6 +16,7 @@ Magi-code uses tools to inspect repositories, edit files, run commands, research
 | `subagents` | Delegate independent work. |
 | `code_mode` | Batch tool calls with JavaScript. |
 | `magi_control` | Check context usage or compact the conversation. |
+| `session_history` | Look up earlier turns of this session, including turns from before a compaction. |
 
 Use `/settings` → Tools to enable or disable tools for Global or Project scope (`Ctrl-G`). Successful saves apply to future actions in the current session; Code Mode changes require restart. The tab shows settings only for enabled tools; enable a tool to edit its settings.
 

@@ -161,6 +161,7 @@ pub(crate) mod tool_name {
     pub(crate) const SUBAGENTS: &str = "subagents";
     pub(crate) const WEB: &str = "web";
     pub(crate) const MAGI_CONTROL: &str = "magi_control";
+    pub(crate) const SESSION_HISTORY: &str = "session_history";
 }
 
 pub(crate) const BASH_DISPATCH_ALIASES: &[&str] = &["shell"];

@@ -22,6 +22,7 @@ mod read_selector;
 mod read_stream;
 mod result;
 mod runtime;
+mod session_history;
 mod skill;
 pub(crate) mod skill_provenance;
 mod subagents;

@@ -175,6 +175,9 @@ impl ToolRuntime {
                 &context,
             ),
             ToolCapability::MagiControl => self.magi_control_context().run(arguments, context),
+            ToolCapability::SessionHistory => {
+                super::session_history::run(self.parse_tool_arguments(tool, arguments)?, &context)
+            }
         }?;
         let touched_paths =
             self.touched_paths_for_dispatch(name, explicit_path.as_deref(), &result);

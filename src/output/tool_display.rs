@@ -253,6 +253,9 @@ fn tool_label(call: &ToolCall) -> String {
         Some(ToolCapability::MagiControl) => crate::output::control::operation(&call.arguments)
             .map(|action| format!("magi_control {action}"))
             .unwrap_or_else(|| "magi_control".into()),
+        Some(ToolCapability::SessionHistory) => string_arg(&call.arguments, arg_key::ACTION)
+            .map(|action| format!("session_history {action}"))
+            .unwrap_or_else(|| call.name.clone()),
         None => call.name.clone(),
     }
 }
