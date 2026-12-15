@@ -21,10 +21,7 @@ pub(super) const TASKS: &[(&str, &str)] = &[
         "Change interface and integrations",
         "Prompt customization, display, and file completion\nDiff/changes with inline agent comments, and Herdr",
     ),
-    (
-        "Beta features",
-        "Beta opt-in, Jev, and background session summaries",
-    ),
+    ("Beta features", "Beta opt-in and Jev"),
 ];
 
 const BETA_TASK_INDEX: usize = 5;
@@ -168,7 +165,7 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
         return (3, "Session titles");
     }
     if path.starts_with("sessions.psm.") {
-        return (BETA_TASK_INDEX, "Background session summaries (PSM)");
+        return (3, "Background session summaries (PSM)");
     }
     if path.starts_with("capabilities.tools.code_mode.") {
         return (

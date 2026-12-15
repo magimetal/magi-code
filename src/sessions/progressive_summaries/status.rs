@@ -1,7 +1,6 @@
 //! Best-effort diagnostic snapshot, separate from durable session history.
 use super::super::Session;
 use crate::{
-    config::{EffectiveConfig, Settings},
     persistence::{atomic_write_with_permissions, read_regular_file_bounded},
     progressive_session_maintenance::Trigger,
 };
@@ -17,10 +16,7 @@ pub(crate) enum Stage {
     WaitingForLock,
     ReadingSummaries,
     ReadingHistory,
-    PreparingProvider,
-    RequestingSummary,
-    ReceivingSummary,
-    ValidatingSummary,
+    SummarizingBatch,
     WritingSummaries,
     WaitingForToolResult,
     Completed,
@@ -45,12 +41,8 @@ struct Snapshot {
     stage: Stage,
     through_event_id: String,
     turn_ended: bool,
-    provider: String,
-    model: String,
-    reasoning: String,
     pending_records: usize,
     batch_records: usize,
-    batch_input_bytes: usize,
     saved_records: usize,
     saved_batches: usize,
     last_success_at: Option<Timestamp>,
@@ -64,12 +56,7 @@ pub(crate) struct Status {
 }
 
 impl Status {
-    pub(crate) fn new(
-        session: &Session,
-        trigger: &Trigger,
-        config: &EffectiveConfig,
-        settings: &Settings,
-    ) -> Self {
+    pub(crate) fn new(session: &Session, trigger: &Trigger) -> Self {
         let path = session
             .path()
             .with_file_name(format!("{}.psm.status.json", session.id()));
@@ -98,31 +85,8 @@ impl Status {
                 stage: Stage::WaitingForLock,
                 through_event_id: trigger.through_event_id.clone(),
                 turn_ended: trigger.turn_ended,
-                provider: safe_text(
-                    settings
-                        .psm
-                        .provider
-                        .as_deref()
-                        .unwrap_or(config.provider_id()),
-                    256,
-                ),
-                model: safe_text(
-                    settings
-                        .psm
-                        .model
-                        .as_deref()
-                        .or(config.model.as_deref())
-                        .unwrap_or("provider default"),
-                    256,
-                ),
-                reasoning: settings
-                    .psm
-                    .reasoning
-                    .unwrap_or(config.thinking_level)
-                    .to_string(),
                 pending_records: 0,
                 batch_records: 0,
-                batch_input_bytes: 0,
                 saved_records: 0,
                 saved_batches: 0,
                 last_success_at: previous
@@ -138,19 +102,13 @@ impl Status {
         self.save();
     }
 
-    pub(crate) fn selection(&mut self, selection: &crate::providers::ProviderSelection) {
-        self.snapshot.provider = safe_text(&selection.provider, 256);
-        self.snapshot.model = safe_text(&selection.model, 256);
-    }
-
     pub(crate) fn pending(&mut self, records: usize) {
         self.snapshot.pending_records = records;
     }
 
-    pub(crate) fn batch(&mut self, records: usize, bytes: usize) {
+    pub(crate) fn batch(&mut self, records: usize) {
         self.snapshot.batch_records = records;
-        self.snapshot.batch_input_bytes = bytes;
-        self.stage(Stage::PreparingProvider);
+        self.stage(Stage::SummarizingBatch);
     }
 
     pub(crate) fn saved(&mut self, records: usize) {

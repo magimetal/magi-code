@@ -115,9 +115,6 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "sessions.titles.provider",
     "sessions.psm.enabled",
     "sessions.psm.event_threshold",
-    "sessions.psm.provider",
-    "sessions.psm.model",
-    "sessions.psm.reasoning",
 ];
 
 /// Validation failed before the storage layer could write the document.

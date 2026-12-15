@@ -1,25 +1,26 @@
 //! Append-only passive summaries; never used for replay or compaction.
+//! Entries derive from saved session records; no provider request is made.
 mod status;
 use super::{Session, SessionEvent};
 use crate::{
-    config::{EffectiveConfig, Settings},
     persistence::{CrossProcessFileLock, read_regular_file_bounded},
     progressive_session_maintenance::{Trigger, is_tracked},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 pub(crate) use status::{Stage, Status};
 use std::{
     collections::HashSet,
     fs::File,
     io::{BufRead, BufReader, Read},
-    path::Path,
 };
 
-const MAX_INPUT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_RECORD_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SIDECAR_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_SCAN_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_SCAN_RECORDS: usize = 1_000_000;
 const MAX_BATCH_RECORDS: usize = 1000;
+const MAX_EXACT_TEXT_CHARS: usize = 240;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,7 +41,6 @@ struct Batch {
 
 struct Record {
     event: SessionEvent,
-    raw: String,
     turn: usize,
     // A terminal status allows a failed/cancelled call to have no response.
     turn_ended: bool,
@@ -50,9 +50,6 @@ struct Record {
 pub(crate) fn maintain(
     session: &Session,
     trigger: &Trigger,
-    config: &EffectiveConfig,
-    settings: &Settings,
-    cwd: &Path,
     status: &mut Status,
 ) -> anyhow::Result<bool> {
     let root = session
@@ -71,24 +68,14 @@ pub(crate) fn maintain(
     status.pending(records.len());
     let mut start = 0;
     while start < records.len() {
-        let mut end = start;
-        let mut bytes = 2;
-        while end < records.len() && end - start < MAX_BATCH_RECORDS {
-            let next = records[end].raw.len() + 1;
-            if bytes + next > MAX_INPUT_BYTES {
-                break;
-            }
-            bytes += next;
-            end += 1;
-        }
-        anyhow::ensure!(end > start, "PSM record exceeds full-record request limit");
+        let mut end = records.len().min(start + MAX_BATCH_RECORDS);
         // Never commit a call without a response that may still arrive. Keep the
-        // entire suffix for the next trigger, even across a size/count boundary.
+        // entire suffix for the next trigger, even across a count boundary.
         while end > start {
             let incomplete = records[start..end].iter().position(|record| {
                 record.event.event_type == "tool_call"
-                    && response_id(record, &records[start..end]).is_none()
-                    && (!record.turn_ended || response_id(record, &records).is_some())
+                    && find_tool_result(record, &records[start..end]).is_none()
+                    && (!record.turn_ended || find_tool_result(record, &records).is_some())
             });
             match incomplete {
                 Some(index) => end = start + index,
@@ -97,21 +84,20 @@ pub(crate) fn maintain(
         }
         if end == start {
             anyhow::ensure!(
-                response_id(&records[start], &records).is_none(),
+                find_tool_result(&records[start], &records).is_none(),
                 "PSM call/response span exceeds batch limits"
             );
             return Ok(true);
         }
         let pending = &records[start..end];
-        let entries = generate_entries(config, settings, cwd, pending, status)?;
-        let source_event_ids = pending
-            .iter()
-            .filter_map(|record| record.event.event_id.clone())
-            .collect();
+        status.batch(pending.len());
         let batch = Batch {
             schema_version: 1,
-            source_event_ids,
-            entries,
+            source_event_ids: pending
+                .iter()
+                .filter_map(|record| record.event.event_id.clone())
+                .collect(),
+            entries: summarize_batch(pending),
         };
         let mut line = serde_json::to_vec(&batch)?;
         status.stage(Stage::WritingSummaries);
@@ -130,7 +116,7 @@ pub(crate) fn maintain(
     Ok(false)
 }
 
-fn read_acknowledged(root: &Path, name: &str) -> anyhow::Result<HashSet<String>> {
+fn read_acknowledged(root: &std::path::Path, name: &str) -> anyhow::Result<HashSet<String>> {
     let Some(file) = super::store::open_existing_named(root, name)? else {
         return Ok(HashSet::new());
     };
@@ -160,7 +146,7 @@ fn read_acknowledged(root: &Path, name: &str) -> anyhow::Result<HashSet<String>>
 
 fn source_files(session: &Session) -> anyhow::Result<Vec<File>> {
     // Hold append/rotation lock only while opening immutable archives and the
-    // current inode. No model request or history scan holds a session write lock.
+    // current inode. No history scan holds a session write lock.
     let append_lock = super::write::session_append_lock(session.path())?;
     let _guard = append_lock
         .lock()
@@ -226,7 +212,7 @@ fn collect_records(
             let mut line = Vec::new();
             let count = reader
                 .by_ref()
-                .take(MAX_INPUT_BYTES as u64 + 1)
+                .take(MAX_RECORD_BYTES as u64 + 1)
                 .read_until(b'\n', &mut line)?;
             if count == 0 {
                 break;
@@ -234,7 +220,7 @@ fn collect_records(
             scanned_bytes += count as u64;
             scanned_records += 1;
             anyhow::ensure!(
-                count <= MAX_INPUT_BYTES
+                count <= MAX_RECORD_BYTES
                     && scanned_bytes <= MAX_SCAN_BYTES
                     && scanned_records <= MAX_SCAN_RECORDS,
                 "PSM history scan exceeds limits"
@@ -276,7 +262,6 @@ fn collect_records(
                     );
                     records.push(Record {
                         event,
-                        raw: String::from_utf8(line)?,
                         turn,
                         turn_ended: false,
                     });
@@ -295,7 +280,7 @@ fn collect_records(
     anyhow::bail!("PSM trigger record not found in session history")
 }
 
-fn response_id<'a>(call: &Record, records: &'a [Record]) -> Option<&'a str> {
+fn find_tool_result<'a>(call: &Record, records: &'a [Record]) -> Option<&'a Record> {
     let call_id = call.event.payload["id"].as_str()?;
     let call_index = records
         .iter()
@@ -307,64 +292,174 @@ fn response_id<'a>(call: &Record, records: &'a [Record]) -> Option<&'a str> {
             record.event.event_type == "tool_result"
                 && record.event.payload["call_id"].as_str() == Some(call_id)
         })
-        .and_then(|record| record.event.event_id.as_deref())
 }
 
-fn generate_entries(
-    config: &EffectiveConfig,
-    settings: &Settings,
-    cwd: &Path,
-    records: &[Record],
-    status: &mut Status,
-) -> anyhow::Result<Vec<Entry>> {
-    let raw_records: Vec<_> = records.iter().map(|record| record.raw.trim_end()).collect();
-    let raw = crate::progressive_session_maintenance::summarize_records(
-        config,
-        settings,
-        cwd,
-        &raw_records,
-        status,
-    )?;
-    status.stage(Stage::ValidatingSummary);
-    let mut entries: Vec<Entry> = serde_json::from_str(raw.trim())?;
-    let sources: Vec<_> = records
+/// Tool results supply evidence for their call and never produce their own entry.
+fn summarize_batch(records: &[Record]) -> Vec<Entry> {
+    records
         .iter()
         .filter(|record| record.event.event_type != "tool_result")
-        .collect();
-    anyhow::ensure!(
-        entries.len() == sources.len(),
-        "PSM response must cover every summary event exactly once"
-    );
-    for (entry, source) in entries.iter_mut().zip(sources) {
-        anyhow::ensure!(
-            Some(entry.event_id.as_str()) == source.event.event_id.as_deref()
-                && entry.event_type == source.event.event_type,
-            "PSM event identity or order mismatch"
-        );
-        let expected_response = if entry.event_type == "tool_call" {
-            response_id(source, records)
-        } else {
-            None
-        };
-        anyhow::ensure!(
-            entry.response_id.as_deref() == expected_response,
-            "PSM response link mismatch"
-        );
-        let mut preserved_text = false;
-        if matches!(entry.event_type.as_str(), "user_input" | "assistant_output")
-            && let Some(text) = source.event.payload["text"]
-                .as_str()
-                .filter(|text| text.chars().count() <= 240)
-        {
-            entry.summary = text.to_string();
-            preserved_text = true;
-        }
-        anyhow::ensure!(
-            (preserved_text || !entry.summary.trim().is_empty())
-                && entry.summary.chars().count() <= 2000,
-            "PSM summary is empty or too long"
-        );
-        entry.summary = crate::output::redact_sensitive_text(&entry.summary);
+        .filter_map(|record| {
+            let payload = &record.event.payload;
+            let (summary, response_id) = if record.event.event_type == "tool_call" {
+                let result = find_tool_result(record, records);
+                (
+                    summarize_tool_call(payload, result.map(|result| &result.event.payload)),
+                    result.and_then(|result| result.event.event_id.clone()),
+                )
+            } else {
+                (
+                    summarize_text(payload["text"].as_str().unwrap_or_default()),
+                    None,
+                )
+            };
+            Some(Entry {
+                event_id: record.event.event_id.clone()?,
+                event_type: record.event.event_type.clone(),
+                summary: crate::output::redact_sensitive_text(&summary),
+                response_id,
+            })
+        })
+        .collect()
+}
+
+fn summarize_text(text: &str) -> String {
+    if text.chars().count() <= MAX_EXACT_TEXT_CHARS {
+        text.to_owned()
+    } else {
+        clip_at_sentence(text, MAX_EXACT_TEXT_CHARS)
     }
-    Ok(entries)
+}
+
+/// Collapses whitespace and cuts at the last sentence end in the later half of the limit.
+fn clip_at_sentence(text: &str, limit: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= limit {
+        return text;
+    }
+    let cut: String = text.chars().take(limit).collect();
+    let end = cut
+        .char_indices()
+        .rev()
+        .find(|(index, character)| {
+            matches!(character, '.' | '?' | '!') && cut[index + 1..].starts_with(' ')
+        })
+        .map(|(index, _)| index + 1)
+        .filter(|end| *end > cut.len() / 2)
+        .unwrap_or_else(|| cut.trim_end().len());
+    format!("{} …", &cut[..end])
+}
+
+/// Formats "tool: intent → outcome" from the call arguments and its result record.
+fn summarize_tool_call(call: &Value, result: Option<&Value>) -> String {
+    let tool = call["name"].as_str().unwrap_or("unknown tool");
+    let parsed_arguments;
+    let arguments = match &call["arguments"] {
+        Value::String(text) => {
+            parsed_arguments = serde_json::from_str(text).unwrap_or(Value::Null);
+            &parsed_arguments
+        }
+        arguments => arguments,
+    };
+    // Built-in calls carry intent; the fallbacks cover MCP and legacy calls.
+    let action = ["intent", "command", "path", "pattern", "action"]
+        .into_iter()
+        .find_map(|key| {
+            arguments[key]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+        })
+        .map_or_else(
+            || "no stated intent".to_owned(),
+            |text| clip_at_sentence(text, 240),
+        );
+    let outcome = result.map_or_else(
+        || "no result recorded".to_owned(),
+        |result| summarize_tool_outcome(tool, &result["result"]),
+    );
+    format!("{tool}: {action} → {outcome}")
+}
+
+fn summarize_tool_outcome(tool: &str, result: &Value) -> String {
+    if result["success"].as_bool() == Some(false) {
+        let content = match &result["content"] {
+            Value::String(text) => text.clone(),
+            content => content.to_string(),
+        };
+        // Code Mode failures wrap their message in a JSON object.
+        let error = serde_json::from_str::<Value>(&content)
+            .ok()
+            .and_then(|content| content["error"].as_str().map(str::to_owned))
+            .unwrap_or(content);
+        return format!("failed: {}", clip_at_sentence(&error, 240));
+    }
+    let metadata = &result["metadata"];
+    let field = |key: &str| match &metadata[key] {
+        Value::String(text) => text.clone(),
+        Value::Null => "?".to_owned(),
+        value => value.to_string(),
+    };
+    match tool {
+        "bash" if metadata["timed_out"].as_bool() == Some(true) => "timed out".to_owned(),
+        "bash" => format!("exit {}", field("exit_code")),
+        "bash_job" => match metadata["exit_code"].as_i64() {
+            Some(code) => format!("job {}, exit {code}", field("status")),
+            None => format!("job {}", field("status")),
+        },
+        "read" => format!("{} of {} files read", field("succeeded"), field("files")),
+        "grep" => format!("{} files matched", field("files_with_matches")),
+        "edit" | "hash_edit" => format!(
+            "{} +{} -{}",
+            field("path"),
+            field("added"),
+            field("removed")
+        ),
+        "write" => format!("wrote {} bytes to {}", field("bytes"), field("path")),
+        "view_image" => format!("viewed {}", field("path")),
+        "magi_control" => match metadata["percentage"].as_u64() {
+            Some(percentage) => format!("{} {percentage}%", field("action")),
+            None => field("action"),
+        },
+        "code_mode" => summarize_code_mode_outcome(&metadata["code_mode_execution"]),
+        _ => "succeeded".to_owned(),
+    }
+}
+
+fn summarize_code_mode_outcome(execution: &Value) -> String {
+    let actions = execution["actions"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if actions.is_empty() {
+        return "succeeded with no inner calls".to_owned();
+    }
+    let mut tool_counts: Vec<(&str, usize)> = Vec::new();
+    for action in actions {
+        let tool = action["tool"].as_str().unwrap_or("unknown");
+        match tool_counts.iter_mut().find(|(name, _)| *name == tool) {
+            Some((_, count)) => *count += 1,
+            None => tool_counts.push((tool, 1)),
+        }
+    }
+    let tools = tool_counts
+        .iter()
+        .map(|(tool, count)| match count {
+            1 => (*tool).to_owned(),
+            count => format!("{tool}×{count}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let failed = actions
+        .iter()
+        .filter(|action| action["success"].as_bool() != Some(true))
+        .count();
+    let noun = if actions.len() == 1 { "call" } else { "calls" };
+    let mut outcome = format!("{} inner {noun} ({tools}), {failed} failed", actions.len());
+    if let Some(changed) = execution["changed_path_count"]
+        .as_u64()
+        .filter(|changed| *changed > 0)
+    {
+        outcome.push_str(&format!(", {changed} paths changed"));
+    }
+    outcome
 }

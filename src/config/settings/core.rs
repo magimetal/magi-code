@@ -537,7 +537,7 @@ impl Default for Settings {
 
 impl Settings {
     pub(crate) fn psm_enabled(&self) -> bool {
-        self.beta && self.psm.enabled
+        self.psm.enabled
     }
 
     pub(crate) fn jev_enabled(&self) -> bool {
