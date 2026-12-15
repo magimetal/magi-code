@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.116.0] - 2026-12-15
+
 ### Added
 
 - New read-only `session_history` tool. The agent can list this session's Progressive Session Maintenance summaries, newest first, and get the full saved record for one entry, including turns from before a compaction. Tool results keep their saved prompt-injection decision. The tool works directly and inside Code Mode, stays a direct tool in Code-mode Only, and turns off through `tools.disabled` or `code_mode.disabled`.
