@@ -69,7 +69,13 @@ pub(crate) fn disabled_skill_names_from_settings(settings: &Settings) -> BTreeSe
 }
 
 pub(crate) fn disabled_tool_names_from_settings(settings: &Settings) -> BTreeSet<String> {
-    normalized_name_set(&settings.tools.disabled)
+    // Saved lists can outlive tools. Only canonical keys belong in delegated task scopes.
+    settings
+        .tools
+        .disabled
+        .iter()
+        .filter_map(|name| crate::tools::names::canonical_disabled_key(name.trim()).ok())
+        .collect()
 }
 
 pub(crate) fn disabled_subagent_profile_names_from_settings(
@@ -94,7 +100,7 @@ fn normalized_name_set(names: &[String]) -> BTreeSet<String> {
 fn list_names_from_settings(settings: &Settings, kind: SettingsListKind) -> BTreeSet<String> {
     match kind {
         SettingsListKind::Skills => disabled_skill_names_from_settings(settings),
-        SettingsListKind::Tools => disabled_tool_names_from_settings(settings),
+        SettingsListKind::Tools => normalized_name_set(&settings.tools.disabled),
         SettingsListKind::Subagents => disabled_subagent_profile_names_from_settings(settings),
         SettingsListKind::Models => enabled_model_ids_from_settings(settings),
     }

@@ -12,6 +12,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Removed `--api-key`. Use `/login` or your provider's API key environment variable.
 - Model selection now reads `supports_reasoning` without falling back to `supports_reasoning_effort` in old catalogs.
 
+### Fixed
+
+- Subagents can start when saved direct tool exclusions still name removed tools such as `ast_grep` or `find`. Saved settings stay intact.
+
 ## [0.114.1] - 2026-12-12
 
 ### Fixed
