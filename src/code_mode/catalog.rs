@@ -72,10 +72,14 @@ pub(crate) fn effective_catalog(runtime: &ToolRuntime, surface: ToolCatalogSurfa
     if matches!(surface, ToolCatalogSurface::CodeModeInternal) {
         let mut schemas = runtime.dynamic_tool_output_schemas();
         for definition in &mut definitions {
-            if let Some(schema) = definition["name"]
-                .as_str()
-                .and_then(|name| schemas.remove(name))
-            {
+            let Some(name) = definition["name"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            // Inner calls take no intent; client tools keep their declared schemas.
+            if !name.starts_with(crate::tools::client::PREFIX) {
+                crate::tools::contract::remove_intent(&mut definition["parameters"]);
+            }
+            if let Some(schema) = schemas.remove(&name) {
                 definition["output_schema"] = json!({"type":"object","properties":{
                     "success":{"type":"boolean"},"content":{"type":"object","properties":{
                         "content":{"type":"array","items":{"type":"object"}},

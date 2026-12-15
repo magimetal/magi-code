@@ -21,7 +21,7 @@ pub(crate) mod arg_key {
     pub(crate) const ACTION: &str = "action";
 }
 
-/// Shared call metadata for built-in and MCP tools, including Code Mode.
+/// Shared call metadata for direct built-in and MCP tool calls, including `code_mode`.
 pub(crate) fn with_required_intent(mut parameters: serde_json::Value) -> serde_json::Value {
     parameters["properties"][arg_key::INTENT] = serde_json::json!({
         "type": "string",
@@ -33,6 +33,22 @@ pub(crate) fn with_required_intent(mut parameters: serde_json::Value) -> serde_j
         .expect("tool call schema has a required array")
         .push(serde_json::json!(arg_key::INTENT));
     parameters
+}
+
+/// Code Mode inner calls take no intent; the outer `code_mode` call carries it.
+pub(crate) fn remove_intent(parameters: &mut serde_json::Value) {
+    if let Some(properties) = parameters
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        properties.remove(arg_key::INTENT);
+    }
+    if let Some(required) = parameters
+        .get_mut("required")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        required.retain(|field| *field != arg_key::INTENT);
+    }
 }
 
 pub(crate) fn validate_intent(arguments: &serde_json::Value) -> anyhow::Result<()> {

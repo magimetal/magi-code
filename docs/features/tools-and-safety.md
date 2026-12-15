@@ -20,7 +20,7 @@ Choose a tool below, then check its path, output, and credential limits before u
 
 Availability depends on settings, agent permissions, and approved MCP servers. Direct tools and tools inside Code Mode have separate enable/disable lists.
 
-Every built-in and MCP tool requires a top-level `intent`: a nonblank string briefly explaining why the call is needed. This includes `code_mode`, `magi_control`, and each built-in or MCP call inside Code Mode; an outer batch intent does not replace inner-call intents. Missing, non-string, empty, or whitespace-only intent fails before tool execution. Subagent task objectives remain separate from the batch intent. MCP calls put server inputs in a separate `arguments` object; only that object reaches the server, preserving any server-owned `intent` field. Client-registered tools retain their own schemas and do not require harness intent.
+Every direct built-in and MCP tool call requires a top-level `intent`: a nonblank string briefly explaining why the call is needed. This includes `code_mode` and `magi_control`. Calls inside Code Mode take no `intent`; the outer `code_mode` intent covers them. Missing, non-string, empty, or whitespace-only intent on a direct call fails before tool execution. Subagent task objectives remain separate from the batch intent. MCP calls put server inputs in a separate `arguments` object; only that object reaches the server, preserving any server-owned `intent` field. Client-registered tools retain their own schemas and do not require harness intent.
 
 ## Concurrent calls
 

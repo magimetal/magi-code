@@ -33,10 +33,10 @@ Tools hidden by Code-mode Only remain available inside Code Mode unless disabled
 
 ## JavaScript and tool discovery
 
-Call `code_mode` with `code`, containing a synchronous function body, and required `intent`, a short nonblank explanation of the batch's purpose. Each built-in or MCP `tools.call` also requires its own nonblank `intent` in its arguments; the outer intent does not supply it. MCP calls use `{intent, arguments}`, with server inputs inside `arguments`; client-registered tools retain their own schemas. Discovery and budget SDK methods do not take intent. Use an explicit `return`:
+Call `code_mode` with `code`, containing a synchronous function body, and required `intent`, a short nonblank explanation of the batch's purpose. Inner calls take no `intent`: the batch intent covers them, `tools.describe` omits it from built-in and MCP schemas, and the harness ignores any `intent` a script still passes. MCP calls use `{arguments}`, with server inputs inside `arguments`; client-registered tools retain their own schemas. Use an explicit `return`:
 
 ```javascript
-const result = tools.call("grep", {intent: "Locate Rust entry points", patterns: ["fn main"], path: "src"});
+const result = tools.call("grep", {patterns: ["fn main"], path: "src"});
 if (!result.success) return result;
 return result.content.text;
 ```
@@ -50,7 +50,7 @@ The SDK exposes:
 | `tools.describe(name)` | Canonical definition, input parameters, available output schema; `null` when unavailable |
 | `tools.call(name, arguments)` | Protected structured result from normal guarded execution |
 | `tools.callAll([{name, args}, ...])` | Array of guarded results in input order, at most 32 calls |
-| `tools.readMany({paths, intent})` | Ordered per-file results for up to 256 known paths/selectors, grouped into reads of eight |
+| `tools.readMany({paths})` | Ordered per-file results for up to 256 known paths/selectors, grouped into reads of eight |
 | `tools.budget()` | Host-owned snapshot of remaining execution and history budgets |
 
 Built-in dispatch aliases also work with `describe`, `call` and `callAll`. Dynamic MCP tools use their qualified `mcp__…` names. Discover schemas rather than guessing arguments. A built-in argument that fails to parse returns `invalid <tool> arguments: <reason>`, followed by the accepted fields (required first, enum values inline) and one valid call; aliases such as `output_mode` are not accepted. SDK calls are synchronous; promises and `await` are unsupported. `readMany` is the bounded read helper; there is no `tools.read` method.
@@ -63,25 +63,25 @@ Use `tools.callAll` when entries do not need model reasoning or earlier results 
 
 ```javascript
 return tools.callAll([
-  {name: "read", args: {intent: "Inspect package settings", paths: ["Cargo.toml"]}},
-  {name: "grep", args: {intent: "Locate entry points", patterns: ["fn main"], path: "src"}}
+  {name: "read", args: {paths: ["Cargo.toml"]}},
+  {name: "grep", args: {patterns: ["fn main"], path: "src"}}
 ]);
 ```
 
 Consecutive eligible `read`, `grep`, `web` and `view_image` calls share the same four-worker path as direct calls. Other tools (including MCP and client tools) and unavailable entries form barriers. Earlier work finishes before each barrier; later reads see its changes. Any configured hook keeps the batch sequential. Use separate `tools.call` calls when later arguments depend on earlier results.
 
-Every built-in or MCP entry requires its own nonblank `args.intent`; client-registered tools retain their own schemas, as in direct calls. An entry without a required intent returns its own failed result, as with `tools.call`; other entries still run. More than 32 entries, entries without a string `name`, or a batch exceeding the remaining inner-call allowance are rejected before any dispatch. Each entry counts as one call; memory, individual/aggregate result bytes, history headroom, permissions and protected-result assessment retain their normal limits. An empty batch returns `[]` and consumes no calls. Check every result, not just the array. `tools.call` runs as a one-entry batch, so it has the same persistence, recovery and limits.
+More than 32 entries, entries without a string `name`, or a batch exceeding the remaining inner-call allowance are rejected before any dispatch. An entry with invalid arguments returns its own failed result, as with `tools.call`; other entries still run. Each entry counts as one call; memory, individual/aggregate result bytes, history headroom, permissions and protected-result assessment retain their normal limits. An empty batch returns `[]` and consumes no calls. Check every result, not just the array. `tools.call` runs as a one-entry batch, so it has the same persistence, recovery and limits.
 
 All batch calls are recorded and shown as started in input order before dispatch. Worker results, read coverage, instructions, nested previews and finish events are committed in input order on the host thread. Cancellation joins active workers and records failed results for undispatched entries. Required persistence failures can still leave incomplete records as described below. A batch is not a transaction.
 
 ### Reading many files
 
 ```javascript
-const result = tools.readMany({paths: knownPaths, intent: "Inspect selected source files"});
+const result = tools.readMany({paths: knownPaths});
 return result;
 ```
 
-`readMany` validates all paths and the nonblank intent before dispatch, then uses one guarded `callAll` with up to 32 reads of eight paths. An empty array returns an empty successful result without consuming calls. Each read group counts against existing call, memory, output and history limits. Large responses can still terminate the batch; use selectors, smaller groups, and a reduced return value when needed.
+`readMany` validates all paths before dispatch, then uses one guarded `callAll` with up to 32 reads of eight paths. An empty array returns an empty successful result without consuming calls. Each read group counts against existing call, memory, output and history limits. Large responses can still terminate the batch; use selectors, smaller groups, and a reduced return value when needed.
 
 The result is `{success, content: {files, complete, request_complete, outcome}}`. Every requested path has an entry in input order, including duplicates, failures and omissions. Failed groups retain their error on omitted entries. `success` requires all groups and files to succeed. `complete` requires whole-source coverage; `request_complete` requires delivery of all requested selections. `outcome` is `complete`, `partial`, or `failed` for delivery. Check per-file flags, not just the aggregate.
 
@@ -98,7 +98,7 @@ Check before starting another work unit and reserve calls for saving progress:
 ```javascript
 let next = 0;
 while (next < paths.length && tools.budget().inner_calls.remaining > 1) {
-  const result = tools.call("read", {intent: "Read the next source file", paths: [paths[next]]});
+  const result = tools.call("read", {paths: [paths[next]]});
   if (!result.success) return {next, error: result.error};
   // Process result before advancing progress.
   next++;

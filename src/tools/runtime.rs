@@ -44,6 +44,8 @@ pub struct ToolRuntime {
     disabled_tools: Arc<Mutex<HashSet<String>>>,
     restricted_tools: HashSet<String>,
     inspection: bool,
+    /// Code Mode inner calls take no intent; the outer `code_mode` call carries it.
+    inside_code_mode: bool,
     task_scope: Option<Arc<Mutex<crate::sessions::task_scope::TaskScope>>>,
     client_tools: Option<Arc<super::client::ClientToolRun>>,
     client_task: Option<(String, String)>,
@@ -153,6 +155,7 @@ impl ToolRuntime {
                 HashSet::new()
             },
             inspection: false,
+            inside_code_mode: false,
             task_scope: None,
             client_tools: None,
             client_task: None,
@@ -334,7 +337,12 @@ impl ToolRuntime {
             .filter_map(|name| Self::canonical_disabled_key(name).ok())
             .collect();
         runtime.disabled_tools = Arc::new(Mutex::new(disabled));
+        runtime.inside_code_mode = true;
         runtime
+    }
+
+    pub(super) fn inside_code_mode(&self) -> bool {
+        self.inside_code_mode
     }
 
     pub(crate) fn assess_bash_command(
@@ -439,6 +447,7 @@ impl ToolRuntime {
             disabled_tools: Arc::clone(&self.disabled_tools),
             restricted_tools: self.restricted_tools.clone(),
             inspection: self.inspection,
+            inside_code_mode: false,
             task_scope: None,
             client_tools: self.client_tools.clone(),
             client_task: self.client_task.clone(),
