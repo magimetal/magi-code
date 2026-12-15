@@ -343,6 +343,7 @@ fn change_state(input: &ToolCardInput<'_>) -> ChangeState {
                 | ToolCapability::Web
                 | ToolCapability::ViewImage
                 | ToolCapability::MagiControl
+                | ToolCapability::SessionHistory
         )
     ) {
         return ChangeState::NotApplicable;

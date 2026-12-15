@@ -27,7 +27,7 @@ Project settings override global settings. An explicit `enabled: false` disables
 
 - Disabled: existing provider tool inventory.
 - Enabled: existing inventory plus `code_mode`.
-- Enabled, **Code-mode Only** (`code_mode_only: true`): only `code_mode` and `magi_control`, plus tools that this launch enables with a direct `--enable-tool <TOOL>`. Built-in, MCP and [client-provided tools](local-agent-client-tools.md) are hidden from direct calls. A direct call to a hidden tool fails before dispatch with an error that points to `code_mode`.
+- Enabled, **Code-mode Only** (`code_mode_only: true`): only `code_mode`, `magi_control` and `session_history`, plus tools that this launch enables with a direct `--enable-tool <TOOL>`. Built-in, MCP and [client-provided tools](local-agent-client-tools.md) are hidden from direct calls. A direct call to a hidden tool fails before dispatch with an error that points to `code_mode`.
 
 Tools hidden by Code-mode Only remain available inside Code Mode unless disabled in `code_mode.disabled`. A direct `--enable-tool <TOOL>` shows the tool directly; `--enable-tool codemode.<TOOL>` affects only Code Mode; give both for both surfaces. With Code-mode Only, `prompts/codemode_only.md` replaces `prompts/tools.md` in the system prompt. Inspection restrictions, profile restrictions, capability ceilings, and MCP approvals still apply on both surfaces. Inspection-only agents never receive `code_mode`, even when inherited settings enable it, so they keep the existing inventory. `magi_control` stays direct-only; recursive `code_mode` calls are unavailable. Claude CLI uses this same inventory through its inventory-only MCP relay. Execution happens in the Magi-Code host, never in that relay.
 

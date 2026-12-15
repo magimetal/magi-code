@@ -17,6 +17,7 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `web` | Search public sources or open a public URL. Does not control a browser. |
 | `code_mode` | Run synchronous JavaScript that calls permitted tools and returns selected results. Enabled by default. See [Code Mode](code-mode.md). |
 | `magi_control` | Inspect context usage or compact the current session. Direct calls only. See [Sessions and context](sessions-context-cache.md). |
+| `session_history` | List this session's Progressive Session Maintenance summaries and get the full saved record for one entry, including turns from before a compaction. Read-only. Direct and inside Code Mode. See [Progressive Session Maintenance](progressive-session-maintenance.md#session_history-tool). |
 
 Availability depends on settings, agent permissions, and approved MCP servers. Direct tools and tools inside Code Mode have separate enable/disable lists.
 

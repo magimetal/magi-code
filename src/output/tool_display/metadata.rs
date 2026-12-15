@@ -152,6 +152,11 @@ pub(super) fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, re
                 lines.push(format!("ACTION: {action}"));
             }
         }
+        Some(ToolCapability::SessionHistory) => {
+            push_arg_string(lines, "ACTION", &call.arguments, arg_key::ACTION);
+            push_arg_string(lines, "EVENT", &call.arguments, "event_id");
+            push_arg_string(lines, label::QUERY, &call.arguments, arg_key::QUERY);
+        }
         None => append_safe_scalar_arguments(lines, &call.arguments),
     }
 }

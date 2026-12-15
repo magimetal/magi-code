@@ -60,7 +60,8 @@ impl LaunchToolEnables {
                 .iter()
                 .filter(|name| {
                     disabled.contains(*name)
-                        || (hidden_by_code_mode_only && name.as_str() != "magi_control")
+                        || (hidden_by_code_mode_only
+                            && !matches!(name.as_str(), "magi_control" | "session_history"))
                 })
                 .filter(|name| {
                     name.as_str() != super::contract::tool_name::SUBAGENTS

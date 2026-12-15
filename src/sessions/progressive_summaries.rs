@@ -1,5 +1,6 @@
 //! Append-only passive summaries; never used for replay or compaction.
 //! Entries derive from saved session records; no provider request is made.
+pub(crate) mod history;
 mod status;
 use super::{Session, SessionEvent};
 use crate::{
@@ -144,23 +145,22 @@ fn read_acknowledged(root: &std::path::Path, name: &str) -> anyhow::Result<HashS
     Ok(ids)
 }
 
-fn source_files(session: &Session) -> anyhow::Result<Vec<File>> {
+fn source_files(session_path: &std::path::Path, session_id: &str) -> anyhow::Result<Vec<File>> {
     // Hold append/rotation lock only while opening immutable archives and the
     // current inode. No history scan holds a session write lock.
-    let append_lock = super::write::session_append_lock(session.path())?;
+    let append_lock = super::write::session_append_lock(session_path)?;
     let _guard = append_lock
         .lock()
         .map_err(|_| anyhow::anyhow!("session append lock poisoned"))?;
-    let _file_guard = CrossProcessFileLock::acquire(session.path())?;
-    let root = session
-        .path()
+    let _file_guard = CrossProcessFileLock::acquire(session_path)?;
+    let root = session_path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("session root missing"))?;
     let history_parent = root.join(".history");
     let mut files = Vec::new();
     if history_parent.try_exists()? {
         super::store::prepare_session_root(&history_parent)?;
-        let history = history_parent.join(session.id());
+        let history = history_parent.join(session_id);
         if history.try_exists()? {
             super::store::prepare_session_root(&history)?;
             let mut generations = Vec::new();
@@ -186,7 +186,7 @@ fn source_files(session: &Session) -> anyhow::Result<Vec<File>> {
             }
         }
     }
-    if let Some(file) = super::store::open_existing_primary(root, session.id())? {
+    if let Some(file) = super::store::open_existing_primary(root, session_id)? {
         files.push(file);
     }
     Ok(files)
@@ -204,7 +204,7 @@ fn collect_records(
     let mut scanned_records = 0;
     let mut turn_start = 0;
     let mut turn = 0;
-    for file in source_files(session)? {
+    for file in source_files(session.path(), session.id())? {
         // Read only the captured length; concurrent appends belong to a later trigger.
         let len = file.metadata()?.len();
         let mut reader = BufReader::new(file.take(len));
@@ -386,6 +386,14 @@ fn summarize_tool_outcome(tool: &str, result: &Value) -> String {
             Value::String(text) => text.clone(),
             content => content.to_string(),
         };
+        // Only the initial decision is in this batch; a pending or non-allow
+        // decision never lets failure text into the summary.
+        let protection = &result["metadata"]["prompt_injection_protection"];
+        if crate::protection::prompt_injection::replay_projection(&content, protection)
+            .is_some_and(|projected| projected != content)
+        {
+            return "failed: output not shown (prompt-injection protection)".to_owned();
+        }
         // Code Mode failures wrap their message in a JSON object.
         let error = serde_json::from_str::<Value>(&content)
             .ok()

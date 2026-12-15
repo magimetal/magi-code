@@ -11,6 +11,10 @@ impl ToolResult {
                 self.metadata.get("structured_result").map(Cow::Borrowed)
             }
             tool_name::BASH => self.foreground_bash_content().map(Cow::Owned),
+            // Content is the JSON document; parsed on demand to keep session metadata small.
+            tool_name::SESSION_HISTORY if self.success => {
+                serde_json::from_str(&self.content).ok().map(Cow::Owned)
+            }
             _ => None,
         }
     }
