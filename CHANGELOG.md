@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.115.0] - 2026-12-15
+
 ### Added
 
 - Code Mode cards show Jev decisions for inner tool calls: a count of allowed, approved, awaiting, denied, and blocked calls, plus rows that name calls Jev did not allow. Turn on **Hide allowed Code Mode decisions** to show the rows only when a call was not allowed.
