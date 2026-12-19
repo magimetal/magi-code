@@ -196,6 +196,7 @@ fn append_child_facts(rows: &mut Vec<ResultRow>, total: Option<u64>, shown: usiz
 }
 
 /// Small non-text safety core; all other facts remain optional under run budgets.
+#[cfg(unix)]
 pub(crate) fn core_label(label: &str) -> bool {
     matches!(
         label,

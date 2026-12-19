@@ -426,10 +426,6 @@ pub(crate) enum InvocationMode {
     )]
     Print,
     MissionControl,
-    #[cfg_attr(
-        all(not(unix), not(test)),
-        expect(dead_code, reason = "local-agent stdio requires Unix pipes")
-    )]
     LocalAgent,
     Side,
     Subagent,

@@ -89,6 +89,13 @@ pub(crate) struct PathRecovery {
     pub(crate) hash: String,
 }
 
+#[cfg_attr(
+    windows,
+    expect(
+        clippy::result_large_err,
+        reason = "Windows path buffers push this error past the lint size limit"
+    )
+)]
 pub(crate) fn apply_with_staleness_recovery(
     store: &mut HashlineSnapshotStore,
     path: &Path,

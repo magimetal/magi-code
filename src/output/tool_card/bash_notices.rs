@@ -6,6 +6,13 @@ pub(crate) struct BashNotice {
     pub(crate) value: Option<String>,
 }
 
+#[cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "notice-loss counts feed only the Unix local-agent wire"
+    )
+)]
 pub(crate) struct BashNotices {
     pub(crate) rows: Vec<BashNotice>,
     pub(crate) limited_entries: usize,

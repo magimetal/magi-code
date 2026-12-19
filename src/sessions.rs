@@ -24,7 +24,6 @@ mod write;
 mod writer;
 
 pub(crate) use event::SessionEvent;
-#[cfg(unix)]
 pub(crate) use manager::SessionWriterBusy;
 pub(crate) use manager::{Session, SessionManager};
 pub(crate) use metadata::latest_session_title;

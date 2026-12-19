@@ -1,4 +1,11 @@
 //! Startup-only client tool descriptors. These are not MCP tools or approval claims.
+#![cfg_attr(
+    not(unix),
+    expect(
+        dead_code,
+        reason = "client tools run only through the Unix local-agent transport"
+    )
+)]
 mod broker;
 pub(crate) use broker::ClientToolRun;
 

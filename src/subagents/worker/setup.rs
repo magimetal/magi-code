@@ -29,6 +29,13 @@ pub(super) struct ChildSetupFailure {
 impl ChildRunSetup<'_> {
     /// Resolves the child agent, durable session, tools and hooks before any
     /// child provider work starts.
+    #[cfg_attr(
+        windows,
+        expect(
+            clippy::result_large_err,
+            reason = "Windows path buffers push this error past the lint size limit"
+        )
+    )]
     pub(super) fn prepare(&self) -> Result<PreparedChildRun, ChildSetupFailure> {
         let config = self.config;
         let mut run = child_agent_for_task(self.task, self.cwd, config).map_err(|error| {
@@ -90,6 +97,13 @@ impl ChildRunSetup<'_> {
         })
     }
 
+    #[cfg_attr(
+        windows,
+        expect(
+            clippy::result_large_err,
+            reason = "Windows path buffers push this error past the lint size limit"
+        )
+    )]
     fn open_linked_session(&self) -> Result<Option<Session>, ChildSetupFailure> {
         let config = self.config;
         let session = match config.sessions_root.as_ref() {

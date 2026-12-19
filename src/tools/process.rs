@@ -210,10 +210,10 @@ fn is_no_such_process(stderr: &[u8]) -> bool {
 fn terminate_direct_child(child: &mut Child) -> anyhow::Result<CleanupOutcome> {
     let mut warnings = Vec::new();
     let mut observed_status = child.try_wait()?;
-    if observed_status.is_none() {
-        if let Err(_error) = child.kill() {
-            warnings.push("direct child kill command failed");
-        }
+    if observed_status.is_none()
+        && let Err(_error) = child.kill()
+    {
+        warnings.push("direct child kill command failed");
     }
     let start = Instant::now();
     while observed_status.is_none() && start.elapsed() < KILL_GRACE {
