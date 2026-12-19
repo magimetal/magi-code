@@ -6,6 +6,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.116.1] - 2026-12-18
+
+### Fixed
+
+- `cargo install magi-code` builds on Windows again. 0.116.0 failed with `cannot find type SessionWriterBusy in module crate::sessions` because a Unix-only gate hid a type that all platforms use.
+
+### Changed
+
+- Windows builds no longer show compiler warnings for code that only Unix uses.
+
 ## [0.116.0] - 2026-12-15
 
 ### Added
