@@ -84,6 +84,7 @@ impl SessionManager {
     pub(crate) fn discovery_inventory(
         &self,
         cancellation: &crate::cancellation::AgentCancellation,
+        deadline: std::time::Instant,
     ) -> Result<(Vec<Session>, [u8; 32]), &'static str> {
         super::store::validate_session_root(&self.root).map_err(|_| "discovery_unavailable")?;
         let mut files = BTreeMap::new();
@@ -92,6 +93,9 @@ impl SessionManager {
             .enumerate()
         {
             cancellation.check().map_err(|_| "operation_cancelled")?;
+            if std::time::Instant::now() >= deadline {
+                return Err("discovery_limit");
+            }
             if index == 4096 {
                 return Err("discovery_limit");
             }
