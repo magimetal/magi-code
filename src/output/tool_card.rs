@@ -16,7 +16,7 @@ use crate::output::{
 };
 use crate::tools::ToolCapability;
 pub(crate) use bash_notices::bash_notices;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use execution_facts::core_label as execution_core_label;
 pub(crate) use model::*;
 pub(crate) use protection::{PublicProtection, PublicProtectionDecision, public_decision_label};

@@ -70,10 +70,10 @@ pub(crate) struct StartupPolicy {
 #[derive(Debug)]
 pub(crate) struct StartupFailure {
     #[cfg_attr(
-        not(unix),
+        not(any(unix, windows)),
         expect(
             dead_code,
-            reason = "structured startup codes belong to Unix local-agent protocol"
+            reason = "structured startup codes belong to the local-agent protocol"
         )
     )]
     pub(crate) code: &'static str,

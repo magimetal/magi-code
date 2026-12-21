@@ -112,7 +112,7 @@ impl RuntimeContext {
     fn scan_sessions(&self, cancellation: &AgentCancellation) -> Result<Snapshot, &'static str> {
         let deadline = Instant::now() + Duration::from_secs(2);
         let manager = SessionManager::new(self.launch.config.paths.sessions.clone());
-        let (sessions, inventory) = manager.discovery_inventory(cancellation)?;
+        let (sessions, inventory) = manager.discovery_inventory(cancellation, deadline)?;
         let mut digest = Sha256::new();
         digest.update(inventory);
         let mut entries = Vec::new();
@@ -210,7 +210,7 @@ impl RuntimeContext {
                 },
             });
         }
-        if manager.discovery_inventory(cancellation)?.1 != inventory {
+        if manager.discovery_inventory(cancellation, deadline)?.1 != inventory {
             return Err("stale_revision");
         }
         cancellation.check().map_err(|_| "operation_cancelled")?;

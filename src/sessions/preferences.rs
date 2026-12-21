@@ -31,7 +31,7 @@ pub(crate) struct RestoredSessionPreferences {
     pub(crate) config: EffectiveConfig,
     pub(crate) notice: Option<String>,
     #[cfg_attr(
-        not(unix),
+        not(any(unix, windows)),
         expect(dead_code, reason = "local-agent safe selection notice")
     )]
     pub(crate) selection_restored: bool,

@@ -7,10 +7,10 @@ pub(crate) struct BashNotice {
 }
 
 #[cfg_attr(
-    not(unix),
+    not(any(unix, windows)),
     expect(
         dead_code,
-        reason = "notice-loss counts feed only the Unix local-agent wire"
+        reason = "notice-loss counts feed only the local-agent wire"
     )
 )]
 pub(crate) struct BashNotices {

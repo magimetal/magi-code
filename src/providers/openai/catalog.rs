@@ -25,7 +25,7 @@ use std::{
 #[error("model catalog request failed: {0}")]
 pub(crate) struct ModelCatalogRequestFailure(&'static str);
 impl ModelCatalogRequestFailure {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn code(&self) -> &'static str {
         self.0
     }

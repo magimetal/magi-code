@@ -1,6 +1,6 @@
 # Connect a local client
 
-Use `magi-code serve --stdio` to run an owned local-agent process over Unix pipes. The backend handles models, tools, approvals, and durable history. Your client handles drafts and display.
+Use `magi-code serve --stdio` to run an owned local-agent process over inherited pipes on macOS, Linux, or Windows. The backend handles models, tools, approvals, and durable history. Your client handles drafts and display.
 
 ## Start the backend
 

@@ -143,7 +143,7 @@ pub(super) fn validate_catalog_cache(
     Some(cache)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) struct SelectionCatalog {
     pub(crate) entries: Option<Vec<ModelCatalogEntry>>,
     pub(crate) status: &'static str,
@@ -152,7 +152,7 @@ pub(crate) struct SelectionCatalog {
 }
 
 /// Local-agent cache-only admission, with explicit limits rather than silent oversize fallback.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn read_selection_catalog(
     paths: &McPaths,
     provider: &str,

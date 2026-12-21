@@ -6,6 +6,18 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Native Windows support for `magi-code serve --stdio` over inherited pipes, using the same local-agent protocol as macOS and Linux.
+
+### Changed
+
+- On macOS and Linux, `session.list` inventory fingerprints now use the shared discovery file signature, which also includes inode change time. Expect one `stale_revision` for a continuation that spans the upgrade. A continuation also returns `stale_revision` when a session-directory entry changes only its inode change time (for example after `chmod`). Lock files still ignore renewal timestamps.
+
+### Fixed
+
+- `session.list` inventory passes now check the 2000 ms scan deadline between directory entries, as the protocol documents. Before, they checked only cancellation there.
+
 ## [0.116.1] - 2026-12-18
 
 ### Fixed

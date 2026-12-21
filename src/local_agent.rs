@@ -1,37 +1,37 @@
 //! Private wire boundary, deliberately independent of runtime/display/session enums.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod catalog;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod discovery;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod selection;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod sessions;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod startup;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod tool_cards;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod transport;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod turns;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use serde::Deserialize;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use serde_json::{Value, json};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::collections::HashSet;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const PROTOCOL: &str = "magi-code.local-agent";
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const VERSION: u32 = 1;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const MAX_FRAME_BYTES: usize = 65_536;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const MAX_REQUESTS: usize = 4096;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const CAPABILITIES: [&str; 16] = [
     "initialize",
     "status",
@@ -63,16 +63,16 @@ impl std::fmt::Display for TransportStopped {
 impl std::error::Error for TransportStopped {}
 
 pub(crate) fn run() -> anyhow::Result<()> {
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
         // Fail silently: even a fixed stderr diagnostic could block child cleanup.
         transport::run().map_err(|_| TransportStopped.into())
     }
-    #[cfg(not(unix))]
-    anyhow::bail!("serve --stdio currently requires Unix pipes")
+    #[cfg(not(any(unix, windows)))]
+    anyhow::bail!("serve --stdio requires Unix or Windows pipes")
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
@@ -83,7 +83,7 @@ struct Request {
     params: Box<serde_json::value::RawValue>,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Initialize {
@@ -92,31 +92,31 @@ struct Initialize {
     client_tools: Option<Vec<crate::tools::client::Descriptor>>,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn present_client_tools<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<Vec<crate::tools::client::Descriptor>>, D::Error> {
     Vec::<crate::tools::client::Descriptor>::deserialize(deserializer).map(Some)
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CancelOperation {
     request_id: String,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EmptyParams {}
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn empty_params(params: &serde_json::value::RawValue) -> bool {
     params.get().starts_with('{') && serde_json::from_str::<EmptyParams>(params.get()).is_ok()
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 struct Connection {
     instance_id: String,
     cwd: std::path::PathBuf,
@@ -139,7 +139,7 @@ struct Connection {
     bash_jobs: Option<crate::tools::bash_jobs::BashJobs>,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Connection {
     fn new() -> anyhow::Result<Self> {
         let cwd = std::env::current_dir()?.canonicalize()?;
@@ -605,7 +605,7 @@ impl Connection {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Drop for Connection {
     fn drop(&mut self) {
         self.cancel_startup();
@@ -624,7 +624,7 @@ impl Drop for Connection {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn safe_name(name: &str) -> Option<String> {
     let redacted = crate::output::redact_sensitive_text(name);
     (name.len() <= 256
@@ -634,7 +634,7 @@ fn safe_name(name: &str) -> Option<String> {
     .then(|| name.to_owned())
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
@@ -643,7 +643,7 @@ fn valid_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn bounded_json_depth(bytes: &[u8]) -> bool {
     let (mut depth, mut quoted, mut escaped) = (0usize, false, false);
     for &byte in bytes {
