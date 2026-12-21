@@ -14,7 +14,9 @@ const CLAUDE_FABLE_5_2: &str = "claude-fable-5-2";
 
 /// Subscription candidates listed even when models.dev omits them, with fallback display names.
 /// Models without extended-context support are listed at standard context.
-const CLAUDE_SUBSCRIPTION_SUPPLEMENTAL_MODELS: [(&str, &str); 5] = [
+const CLAUDE_SUBSCRIPTION_SUPPLEMENTAL_MODELS: [(&str, &str); 7] = [
+    ("claude-opus-5-6", "Claude Opus 5.6"),
+    ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
     (CLAUDE_FABLE_5_2, "Claude Fable 5.2"),
     ("claude-sonnet-5-5", "Claude Sonnet 5.5"),
     ("claude-haiku-5-5", "Claude Haiku 5.5"),

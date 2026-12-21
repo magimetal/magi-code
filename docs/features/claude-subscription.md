@@ -50,14 +50,14 @@ Native lines are capped at 1 MiB and cross a bounded 16-message channel. Startup
 
 | Explicit model selection | Input ceiling |
 | --- | ---: |
-| Opus 4.6 and newer with `[1m]`, including `claude-opus-5-5[1m]` | 1,000,000 |
+| Opus 4.6 and newer with `[1m]`, including `claude-opus-5-5[1m]` and `claude-opus-5-6[1m]` | 1,000,000 |
 | Fable 5 and newer with `[1m]`, including `claude-fable-5-2[1m]` | 1,000,000 |
-| Sonnet 5.5 and newer and Haiku 5.5 and newer with `[1m]`, including `claude-sonnet-5-5[1m]` and `claude-haiku-5-5[1m]` | 1,000,000 |
+| Sonnet 5.5 and newer and Haiku 5.5 and newer with `[1m]`, including `claude-sonnet-5-5[1m]`, `claude-sonnet-5-6[1m]` and `claude-haiku-5-5[1m]` | 1,000,000 |
 | All other selections, including aliases | 202,000 |
 
 The subscription catalog surfaces eligible one-million-token `[1m]` variants, plus standard-context `claude-sonnet-5` and `claude-haiku-4-5`. Explicit selections without the suffix retain the conservative ceiling above; existing selections are not rewritten. Compaction uses the same settings, context reserve, model inheritance and prompt-border display as every other provider. Defaults are an 80% automatic trigger and four compactions per run; no separate Claude controls or required alternative model. Catalog windows and native `modelUsage` cannot raise transport limits.
 
-Candidates come from models.dev. `claude-fable-5-2[1m]`, `claude-sonnet-5-5[1m]`, `claude-haiku-5-5[1m]`, `claude-sonnet-5` and `claude-haiku-4-5` are always listed, even when models.dev omits them. Enable a model in Settings → Choose models → Available models, then select it in `/model`. Candidate listing does not guarantee subscription access. The Anthropic API catalog uses the authenticated Models API and includes Fable 5.2 when returned by that API; published limits, effort levels and API pricing supplement missing models.dev metadata.
+Candidates come from models.dev. `claude-opus-5-6[1m]`, `claude-sonnet-5-6[1m]`, `claude-fable-5-2[1m]`, `claude-sonnet-5-5[1m]`, `claude-haiku-5-5[1m]`, `claude-sonnet-5` and `claude-haiku-4-5` are always listed, even when models.dev omits them. Enable a model in Settings → Choose models → Available models, then select it in `/model`. Candidate listing does not guarantee subscription access. The Anthropic API catalog uses the authenticated Models API and includes Fable 5.2 when returned by that API; published limits, effort levels and API pricing supplement missing models.dev metadata.
 
 The explicit suffix matters when `ANTHROPIC_BASE_URL` points at a relay: native gateway defaults can differ from direct subscription defaults. See [Claude model configuration](https://code.claude.com/docs/en/model-config). Account entitlements still decide acceptance. Estimates are not provider token counts; token-dense input can exceed them substantially. Keep headroom. Oversize rejection uses host compaction, not a hidden model or billing fallback.
 
