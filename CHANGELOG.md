@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.117.0] - 2026-12-21
+
 ### Added
 
 - Native Windows support for `magi-code serve --stdio` over inherited pipes, using the same local-agent protocol as macOS and Linux.
