@@ -1,16 +1,16 @@
 //! Presentation-independent chat reconciliation; never provider replay or raw event export.
 use super::SessionEvent;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use super::{SessionEventKind, TurnStatus};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use crate::output::sanitize_display_controls;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) const CHAT_MAX_BYTES: usize = 8 * 1024 * 1024;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) const CHAT_MAX_ENTRIES: usize = 10_000;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Debug)]
 pub(crate) struct ChatMessage {
     pub(crate) kind: &'static str,
@@ -19,7 +19,7 @@ pub(crate) struct ChatMessage {
     pub(crate) activity: Option<HistoryActivity>,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Debug, Clone)]
 pub(crate) struct HistoryActivity {
     pub(crate) call: Option<usize>,
@@ -96,14 +96,14 @@ pub(crate) fn tool_result(
     Ok((call, result))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Hash, PartialEq, Eq)]
 struct ToolIdentity {
     nested: bool,
     parent: Option<String>,
     call_id: String,
 }
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl ToolIdentity {
     fn from_event(event: &SessionEvent, call_id: &str) -> Self {
         let nested = matches!(
@@ -120,7 +120,7 @@ impl ToolIdentity {
     }
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Default)]
 struct Projection {
     messages: Vec<ChatMessage>,
@@ -137,7 +137,7 @@ struct Projection {
     reasoning_entries: std::collections::HashMap<(String, String), usize>,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 impl Projection {
     fn push(
         &mut self,
@@ -251,7 +251,7 @@ impl Projection {
 }
 
 /// Bounded chat projection follows hydration's segment/output reconciliation rules.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool), &'static str> {
     let mut projection = Projection::default();
     for (event_index, event) in events.iter().enumerate() {

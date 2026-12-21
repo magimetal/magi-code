@@ -6,7 +6,7 @@
 
 Implemented: `initialize`, `status`, `shutdown`, `session.create`, `session.open`, `session.list`, `session.discover`, `model.catalog`, `model.catalog.status`, `model.refresh`, `operation.cancel`, `selection.set`, `history.page`, `turn.start`, `turn.cancel`, `approval.answer`. All sixteen capabilities are advertised. Require `session.discover`, `model.catalog.status`, `model.refresh` and `operation.cancel` individually during initialization to enable those operations; calling one without negotiation returns `unsupported_capability`. Initialization loads the same configuration, instructions, skills, profiles and strict cancellable MCP policy as Mission Control, without terminal state. Turns use the existing full agent runner, not a separate provider path.
 
-The transport requires Unix pipes (macOS/Linux). Windows serving, TTYs, regular files, and sockets are unsupported. Other launch flags cannot accompany `serve`.
+The transport requires inherited stdin and stdout pipes (macOS, Linux, or Windows). TTYs, regular files, and sockets are unsupported. Other launch flags cannot accompany `serve`.
 
 The client chooses the working directory and owns the child process. The backend resolves normal `MC_HOME` storage independently, owns history, and executes tools. The client owns drafts, display state, and its selected durable session ID. Tool access is not an OS sandbox; do not fall back to client-side execution. The explicitly negotiated `client.tools` extension is the only exception: clients execute their own startup-registered tools, never built-ins or MCP tools.
 

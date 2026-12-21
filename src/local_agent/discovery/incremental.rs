@@ -6,11 +6,9 @@ use crate::{
     sessions::{SessionEvent, SessionManager},
 };
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, ReadDir},
     io::{BufRead, BufReader},
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -34,37 +32,7 @@ impl Inventory {
         self.count = self.count.wrapping_add(1);
     }
 }
-fn signature(path: &Path) -> Result<[u8; 32], &'static str> {
-    let metadata = fs::symlink_metadata(path).map_err(|_| "stale_revision")?;
-    let lock = path
-        .extension()
-        .is_some_and(|extension| extension == "lock");
-    let mut digest = Sha256::new();
-    digest.update(path.file_name().ok_or("discovery_unavailable")?.as_bytes());
-    for value in [
-        metadata.dev(),
-        metadata.ino(),
-        metadata.mode() as u64,
-        metadata.uid() as u64,
-        metadata.nlink(),
-        if lock { 0 } else { metadata.len() },
-        if lock { 0 } else { metadata.mtime() as u64 },
-        if lock {
-            0
-        } else {
-            metadata.mtime_nsec() as u64
-        },
-        if lock { 0 } else { metadata.ctime() as u64 },
-        if lock {
-            0
-        } else {
-            metadata.ctime_nsec() as u64
-        },
-    ] {
-        digest.update(value.to_le_bytes());
-    }
-    Ok(digest.finalize().into())
-}
+use crate::sessions::discovery::discovery_signature as signature;
 struct History {
     path: PathBuf,
     signature: [u8; 32],

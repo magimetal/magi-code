@@ -27,7 +27,7 @@ pub(crate) use factory::{
     provider_from_selection_with_settings_for_workload_with_resolved_auth,
     supported_custom_provider,
 };
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use fast::standard_speed_forced;
 pub(crate) use fast::{
     FastObservation, FastObservationOrder, FastOutcome, FastRequestState, FastWarningKey,
@@ -35,7 +35,7 @@ pub(crate) use fast::{
     compare_fast_observation_order, fast_observation_warning, fast_outcome,
     resolve_fast_capability, speed_command_status,
 };
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use openai::ModelCatalogRequestFailure;
 pub(crate) use openai::{
     CODEX_MODEL_CATALOG_CLIENT_VERSION, codex_account_id_for, codex_sse_headers_with_routing_hint,

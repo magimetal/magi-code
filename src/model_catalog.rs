@@ -1,8 +1,8 @@
 mod cache;
 mod models_dev;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 mod refresh;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use refresh::refresh_provider_catalog;
 pub(crate) mod types;
 
@@ -13,7 +13,7 @@ use crate::{
 };
 use std::{sync::Arc, thread};
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use cache::read_selection_catalog;
 pub(crate) use cache::write_catalog_cache;
 use cache::{

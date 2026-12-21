@@ -2,8 +2,8 @@
 
 pub(crate) mod active_time;
 pub(crate) mod chat;
-#[cfg(unix)]
-mod discovery;
+#[cfg(any(unix, windows))]
+pub(crate) mod discovery;
 pub(crate) mod effects;
 mod event;
 mod export;
