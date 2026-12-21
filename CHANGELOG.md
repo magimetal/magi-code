@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.117.1] - 2026-12-21
+
 ### Added
 
 - `claude-subscription` catalog now always lists `claude-opus-5-6[1m]` and `claude-sonnet-5-6[1m]` (Claude Opus 5.6 and Claude Sonnet 5.6, extended context), even when models.dev omits them.
