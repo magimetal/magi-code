@@ -1,6 +1,6 @@
 # ADR-0054: Apache 2.0 with Commons Clause for magi-code
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0064
 - **Date:** 2026-07-18
 - **Decision Maker:** Magi Metal
 - **Related:** [`LICENSE`](../../LICENSE); [ADR-0053](0053-crates-io-distribution-and-custom-source-available-license.md)
@@ -71,3 +71,4 @@ This ADR records repository licensing policy, not legal advice. Obtain qualified
 ## Status History
 
 - 2026-07-18: Accepted; supersedes ADR-0053 and adopts Apache License 2.0 with Commons Clause for magi-code.
+- 2026-12-22: Superseded by ADR-0064; magi-code moves to AGPL-3.0-or-later.

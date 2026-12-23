@@ -120,7 +120,7 @@ Maintain in `docs/adr/README.md`:
 | 0051 | Metadata-Gated Custom GPT-Like Reasoning Capability | Accepted | 2026-07-11 |
 | 0052 | Physical Session History Rotation | Superseded by ADR-0055 | 2026-07-11 |
 | 0053 | Crates.io Distribution and Custom Source-Available License | Superseded by ADR-0054 | 2026-07-11 |
-| 0054 | Apache 2.0 with Commons Clause for magi-code | Accepted | 2026-07-18 |
+| 0054 | Apache 2.0 with Commons Clause for magi-code | Superseded by ADR-0064 | 2026-07-18 |
 | 0055 | Opt-in Post-Turn Session Auto-Compaction | Superseded by ADR-0057 | 2026-08-09 |
 | 0056 | Narrow Embedded LSP to Post-Edit Diagnostic Injection | Accepted | 2026-08-21 |
 | 0057 | First-Hit Dual-Threshold Automatic Compaction | Accepted | 2026-08-23 |
@@ -130,6 +130,7 @@ Maintain in `docs/adr/README.md`:
 | 0061 | Unified Fast Preference and Explicit Custom Provider Capability | Accepted | 2026-08-27 | Global preference, explicit capability, returned-tier status, and session-local observations |
 | 0062 | Native Bounded Ranked/Raw `grep` | Accepted | 2026-08-29 |
 | 0063 | Remove Prompt-Guidance Eval Harness | Accepted | 2026-08-30 |
+| 0064 | AGPL-3.0-or-later for magi-code | Accepted | 2026-12-22 |
 ### Historical duplicate identifier
 
 `0042-view-image-tool-uses-tool-internal-vision-http-requests.md` is a retained historical duplicate of canonical [ADR-0044](0044-view-image-tool-uses-tool-internal-vision-http-requests.md), not a second ADR-0042 decision. Its Claude Code-specific scope is superseded by [ADR-0058](0058-remove-claude-code-subscription-provider.md). Canonical [ADR-0042](0042-after-assistant-and-after-reasoning-hook-phases.md) remains the hook-phases decision.

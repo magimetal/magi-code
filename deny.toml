@@ -30,12 +30,14 @@ allow = [
 # cap release removes this exception or publishes a compatible license expression.
 exceptions = [
   { crate = "winx@0.36.4", allow = ["Apache-2.0 WITH LLVM-exception"] },
+  # magi-code itself; AGPL stays disallowed for dependencies.
+  { crate = "magi-code", allow = ["AGPL-3.0-or-later"] },
 ]
 confidence-threshold = 0.8
 
 [licenses.private]
-# magi-code uses Apache License 2.0 plus Commons Clause in an included license file;
-# dependency license policy still applies to crates from public sources.
+# Applies only to unpublished workspace crates; dependency license policy still
+# applies to crates from public sources.
 ignore = true
 registries = []
 

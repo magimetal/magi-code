@@ -24,3 +24,7 @@ Only benchmark/profiling workloads and their required support belong in this rep
 [User guides](docs/user/README.md) cover workflows and practical configuration. [Technical references](docs/features/README.md) define shipped contracts. Archived ADRs, PRDs, plans, and RFCs record historical intent, not current requirements or proof that a feature shipped. Resolve disagreements with current source.
 
 Link to existing instructions rather than copying them. Release work follows the canonical [release checklist](docs/release.md).
+
+## License
+
+Magi-code is licensed under [AGPL-3.0-or-later](LICENSE). By submitting a contribution, you agree to license it under the same terms and confirm that you have the right to do so.

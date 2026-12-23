@@ -16,7 +16,7 @@
 
 <p align="center">
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
-  <img alt="License: Apache 2.0 plus Commons Clause" src="https://img.shields.io/badge/license-Apache%202.0%20%2B%20Commons%20Clause-lightgrey">
+  <a href="LICENSE"><img alt="License: AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue"></a>
   <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
 </p>
 
@@ -86,6 +86,8 @@ See [Contributing](CONTRIBUTING.md), [verification](docs/features/verification.m
 
 ## License
 
-Magi-code uses Apache License 2.0 with Commons Clause. It is source-available, not OSI-approved open source or plain Apache-2.0.
+Copyright (C) 2026 magimetal and contributors.
 
-You may modify it, redistribute it for free, and use it commercially inside your organization, subject to the required notices. You may not sell magi-code itself or a product or service whose value comes entirely or substantially from its functionality. See [LICENSE](LICENSE) for the full terms.
+Magi-code is open source under the GNU Affero General Public License, version 3 or later (`AGPL-3.0-or-later`).
+
+You may use, modify, share, and sell it, including at work. If you distribute a modified version or let users interact with one over a network, you must offer them its source under the same license. See [LICENSE](LICENSE) for the full terms. Versions through 0.118.0 keep the terms they were published under.
