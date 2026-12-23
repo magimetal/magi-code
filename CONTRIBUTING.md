@@ -1,5 +1,7 @@
 # Contributing
 
+Only invited collaborators can open pull requests. Everyone else: [open an issue](https://github.com/magimetal/magi-code/issues) for bugs and ideas. Report vulnerabilities through the [security policy](SECURITY.md), not a public issue.
+
 ## Start here
 
 1. Read the [project guide](AGENTS.md); it lists the checks every change must pass.
@@ -12,7 +14,7 @@
 | --- | --- |
 | [src/](src/) | Runtime code and co-located profiling workloads. |
 | [prompts/](prompts/) | Shipped agent instructions. |
-| [scripts/](scripts/) and [.github/workflows/](.github/workflows/) | Development helpers and automation. |
+| [scripts/](scripts/) | Development helpers and automation. |
 | [docs/](docs/) | Feature guides, architecture decisions, requirements, and historical plans. |
 
 Each `src/<module>.rs` facade owns its `src/<module>/` directory.
