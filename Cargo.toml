@@ -1,6 +1,6 @@
 [package]
 name = "magi-code"
-version = "0.119.0"
+version = "0.120.0"
 edition = "2024"
 rust-version = "1.99.0"
 description = "Repository-aware CLI coding agent for terminal work"

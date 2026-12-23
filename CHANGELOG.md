@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.120.0] - 2026-12-23
+
 ### Fixed
 
 - The bundled system prompt now links to the current documentation at <https://magi-code.app/docs/> instead of the 0.111.0 docs, so agents no longer read outdated settings guidance.

@@ -51,7 +51,7 @@ Select an image to open it at full size.
 Requires [Rust 1.99.0+ and Cargo](https://rustup.rs/), network access, and a supported provider account or API key.
 
 ```sh
-cargo install magi-code --version 0.119.0 --locked
+cargo install magi-code --version 0.120.0 --locked
 cd /path/to/your/repository
 magi-code
 ```
