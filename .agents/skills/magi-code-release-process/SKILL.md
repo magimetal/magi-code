@@ -12,7 +12,7 @@ Release to crates.io, then publish the matching immutable tag and GitHub Release
 - For execution, confirm exact `VERSION=X.Y.Z`, `CRATE=magi-code`, `TAG=v${VERSION}`, and the user's requested actions. One explicit end-to-end release instruction covers the release commit, pushes, crates.io publication, and stable GitHub Release. Respect narrower requests; preparation alone authorizes none of those actions.
 - Get agreement on the complete official notes once. The same reply can authorize publication. Do not ask again unless the user revokes permission or the version, action scope, shipped behavior, or note substance materially changes. Harmless fixes need only affected checks rerun.
 - Publish from clean, merged `main`. Never use `--allow-dirty`, force-push, or replace a published version/tag. Never read or expose credentials.
-- Preserve **Apache License 2.0 plus Commons Clause License Condition v1.0**, source-available and non-OSI wording, with `license-file = "LICENSE"`. Consult [ADR-0054](../../../docs/archive/adr/0054-apache-2-with-commons-clause-for-magi-code.md) only when license questions arise.
+- Preserve the **AGPL-3.0-or-later** license, with `license = "AGPL-3.0-or-later"` in `Cargo.toml` and a verbatim `LICENSE`. Consult [ADR-0064](../../../docs/archive/adr/0064-agpl-3-or-later-for-magi-code.md) only when license questions arise.
 
 ## 1. Prepare
 

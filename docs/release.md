@@ -8,7 +8,7 @@ This is the authoritative procedure for normal `magi-code` releases: crates.io f
 - An explicit end-to-end release instruction covers the release commit, pushes, crates.io publication, and stable GitHub Release. Respect narrower requests: preparation, Cargo-only, and GitHub-only instructions do not authorize other actions.
 - Agree on the complete official notes once. That reply may also authorize publication. Continue without repeated confirmation unless permission is revoked or the version, requested actions, shipped behavior (including license, security, or compatibility), or note substance materially changes.
 - Release from clean, merged `main`. Never use `--allow-dirty`, force-push, or move, delete, reuse, or retag a published version/tag. Never inspect or expose credential files or tokens.
-- Preserve **Apache License 2.0 plus Commons Clause License Condition v1.0**, source-available and non-OSI wording. Cargo uses `license-file = "LICENSE"`, not a combined SPDX expression. [LICENSE](../LICENSE) and [ADR-0054](archive/adr/0054-apache-2-with-commons-clause-for-magi-code.md) cover the terms; no routine legal/business checkpoint is required.
+- Preserve the **AGPL-3.0-or-later** license. Cargo uses `license = "AGPL-3.0-or-later"`; keep [LICENSE](../LICENSE) verbatim. [ADR-0064](archive/adr/0064-agpl-3-or-later-for-magi-code.md) covers the decision; no routine legal/business checkpoint is required.
 
 ## 1. Prepare
 
