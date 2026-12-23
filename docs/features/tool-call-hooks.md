@@ -200,7 +200,20 @@ Context metadata availability:
 | `subagent` | `true` only for child subagent runs. |
 | `timestamp` | Hook payload construction time in UTC. |
 
-`affected_paths` is a bounded allowlisted array, not a comprehensive inventory of effects. `read.paths` uses `kind: "read_target"` and `source: "request.paths"`. `grep`/`ffgrep` uses its `path` field with `kind: "read_target"` and `source: "request.path"`; `write.path` uses `kind: "write_target"` and `source: "request.path"`. Each tool's `capabilities.tools.<tool>.absolute_paths` policy controls absolute paths outside cwd (aliases use the canonical tool's policy). Relative and symlink-resolved escapes forbidden by that policy, overlong paths, and paths that cannot be safely resolved are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
+`affected_paths` is a bounded allowlisted array (at most 16 entries), not a comprehensive inventory of effects. It has the same content in `redacted` and `full` payload modes.
+
+| Tool | `kind` | `source` | Path |
+| --- | --- | --- | --- |
+| `read` | `read_target` | `request.paths` | Each `paths` item |
+| `grep` / `ffgrep` | `read_target` | `request.path` | `path` |
+| `write` | `write_target` | `request.path` | `path` |
+| `edit` / `hash_edit` | `edit_target` | `request.input` | Section path, including the source of an `MV` section |
+| `edit` / `hash_edit` | `move_target` | `request.input` | `MV` destination, listed directly after its source |
+| `edit` / `hash_edit` | `delete_target` | `request.input` | Section path of a `REM` section |
+
+`edit` paths come from the edit tool's own patch parser, so hooks do not need to parse patch text. Patch text that does not parse gives no entries. Entries show requested targets in both `before_tool` and `after_tool`; they do not prove that a file changed. In `after_tool`, check `result.success` too. If a section path does not exist and the edit tool finds the file by its tag instead, the entry keeps the requested path.
+
+Each tool's `capabilities.tools.<tool>.absolute_paths` policy controls absolute paths outside cwd (aliases use the canonical tool's policy). Relative and symlink-resolved escapes forbidden by that policy, overlong paths, and paths that cannot be safely resolved are omitted. Bash command text, stdout/stderr, model prose, and arbitrary strings are never parsed for paths.
 
 `payload: "redacted"` summarizes or removes sensitive material before the hook sees it:
 

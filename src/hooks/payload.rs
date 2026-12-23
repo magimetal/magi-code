@@ -10,7 +10,10 @@ use crate::{
     output::{ToolDispatchContext, is_credential_like_key, redact_sensitive_text},
     providers::{ChatMessage, ProviderConversationItem, ToolCall},
     support::{hex::lower_hex, path::lexical_normalize},
-    tools::ToolResult,
+    tools::{
+        FILE_EDIT_TEXT_MAX_BYTES, HashEditOperationSummary, ToolCapability, ToolResult,
+        hash_edit_operation_summaries,
+    },
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -499,7 +502,16 @@ fn hardened_payload_ref_dir(path: &Path, label: &str) -> anyhow::Result<PathBuf>
 fn request_payload(payload_mode: HookPayloadMode, call: &ToolCall) -> Value {
     match payload_mode {
         HookPayloadMode::Full => call.arguments.clone(),
-        HookPayloadMode::Redacted => redact_json(&call.arguments, true),
+        HookPayloadMode::Redacted => {
+            let mut request = redact_json(&call.arguments, true);
+            // `input` is patch text only for edit; other tools may use the key for anything.
+            if ToolCapability::from_dispatch_name(&call.name) == Some(ToolCapability::HashEdit)
+                && let Some(input) = call.arguments.get("input")
+            {
+                request["input"] = summarize_value("input", input);
+            }
+            request
+        }
     }
 }
 
@@ -633,18 +645,18 @@ pub(super) fn affected_paths_for_call(
     call: &ToolCall,
     policies: HookPathPolicies,
 ) -> Vec<AffectedPath> {
-    let Some(source) = affected_path_source(call.name.as_str(), policies) else {
+    let targets = affected_path_targets(call, policies);
+    if targets.is_empty() {
         return Vec::new();
-    };
-    let raw_paths = affected_path_raw_values(call);
+    }
     // Runtime cwd is canonical; tests/external callers may pass non-canonical cwd directly.
     let Ok(canonical_cwd) = cwd.canonicalize() else {
         return Vec::new();
     };
-    raw_paths
+    targets
         .into_iter()
-        .filter_map(|raw_path| {
-            normalize_affected_path(&canonical_cwd, raw_path, source.resolution).map(|path| {
+        .filter_map(|(raw_path, source)| {
+            normalize_affected_path(&canonical_cwd, &raw_path, source.resolution).map(|path| {
                 AffectedPath {
                     path,
                     kind: source.kind,
@@ -653,6 +665,58 @@ pub(super) fn affected_paths_for_call(
             })
         })
         .take(MAX_AFFECTED_PATHS)
+        .collect()
+}
+
+fn affected_path_targets(
+    call: &ToolCall,
+    policies: HookPathPolicies,
+) -> Vec<(String, AffectedPathSource)> {
+    if ToolCapability::from_dispatch_name(&call.name) == Some(ToolCapability::HashEdit) {
+        return edit_affected_path_targets(call, policies);
+    }
+    let Some(source) = affected_path_source(call.name.as_str(), policies) else {
+        return Vec::new();
+    };
+    affected_path_raw_values(call)
+        .into_iter()
+        .map(|path| (path.to_string(), source))
+        .collect()
+}
+
+/// Uses the edit tool's own parser. Input it would reject yields no targets.
+fn edit_affected_path_targets(
+    call: &ToolCall,
+    policies: HookPathPolicies,
+) -> Vec<(String, AffectedPathSource)> {
+    let Some(input) = call.arguments.get("input").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let input = input.trim();
+    if input.len() > FILE_EDIT_TEXT_MAX_BYTES {
+        return Vec::new();
+    }
+    let target = |path: String, kind: &'static str| {
+        let source = AffectedPathSource {
+            kind,
+            source: "request.input",
+            // After hooks run once REM and MV sources are gone, so targets need not exist.
+            resolution: AffectedPathResolution::Write {
+                allow_absolute_paths: policies.edit_absolute_paths,
+            },
+        };
+        (path, source)
+    };
+    hash_edit_operation_summaries(input)
+        .into_iter()
+        .flat_map(|operation| match operation {
+            HashEditOperationSummary::Update { path } => vec![target(path, "edit_target")],
+            HashEditOperationSummary::Move { path, destination } => vec![
+                target(path, "edit_target"),
+                target(destination, "move_target"),
+            ],
+            HashEditOperationSummary::Delete { path } => vec![target(path, "delete_target")],
+        })
         .collect()
 }
 

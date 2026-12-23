@@ -30,7 +30,7 @@ pub(crate) mod url_fetch;
 mod view_image;
 mod workspace;
 
-pub(crate) use args::FILE_READ_MAX_FILES;
+pub(crate) use args::{FILE_EDIT_TEXT_MAX_BYTES, FILE_READ_MAX_FILES};
 pub use capability::ToolCapability;
 pub(crate) use capability::mvp_tool_definitions_json_with_subagents;
 pub(crate) use capability::{MVP_TOOL_CAPABILITIES, tool_definitions_json_with_dynamic};
