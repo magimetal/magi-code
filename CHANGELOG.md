@@ -8,11 +8,13 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+- Claude subscriptions now work on native Windows with the native Claude Code install (`claude.exe`), without WSL (#987).
 - Tool-call hooks now list `edit` (and `hash_edit`) targets in `affected_paths` with `source: "request.input"`: `edit_target` for section paths, `move_target` for `MV` destinations, and `delete_target` for `REM` sections. Hooks no longer need to parse patch text to find these paths (#981).
 
 ### Fixed
 
 - Tool-call hooks with `payload: "redacted"` now summarize `edit` patch text in `request.input`, as documented. Before, they received the raw patch. Use `affected_paths` for paths, or `payload: "full"` in trusted hooks that need the patch (#981).
+- Claude subscription requests on macOS and Linux now stop promptly when the Claude CLI exits but a process it started keeps its output open. Before, they could wait about 5 minutes (#987).
 
 ## [0.117.1] - 2026-12-21
 

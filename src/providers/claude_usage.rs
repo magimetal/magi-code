@@ -231,17 +231,16 @@ fn read_cli_token(status: &serde_json::Value) -> Result<String, String> {
 fn read_private_credentials_file(path: &std::path::Path) -> Option<String> {
     use std::io::Read;
     const MAX_CREDENTIALS_BYTES: u64 = 64 * 1024;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // O_NONBLOCK keeps a FIFO planted at this path from blocking open before the
-        // regular-file check; it does not change reads of regular files.
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path).ok()?;
+    let file = crate::persistence::open_regular_file(path, false).ok()?;
     let metadata = file.metadata().ok()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return None;
+        }
+    }
     if !metadata.is_file() || metadata.len() > MAX_CREDENTIALS_BYTES {
         return None;
     }

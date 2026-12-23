@@ -46,7 +46,7 @@ Choose a provider:
 
 - OpenAI Codex uses ChatGPT browser sign-in.
 - OpenAI uses an `OPENAI_API_KEY` environment variable.
-- Claude Subscription uses your installed Claude Code login (`claude auth login`). On Windows, run both tools inside WSL.
+- Claude Subscription uses your installed Claude Code login (`claude auth login`). On Windows, install native Claude Code (`claude.exe`), or run both tools inside WSL.
 - Anthropic uses an `ANTHROPIC_API_KEY` environment variable.
 - Custom Provider connects an OpenAI-compatible service.
 

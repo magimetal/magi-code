@@ -108,7 +108,7 @@ Claude subscription normally uses a 202,000-token input ceiling. Explicit `[1m]`
 
 #### Execution, cost, and limits
 
-Magi-code owns tools, approvals, session history, and compaction. Each request starts the installed CLI and a temporary relay that permits one generation. The CLI supplies authentication but cannot execute host tools. This requires Unix; on Windows, run magi-code and Claude Code inside WSL.
+Magi-code owns tools, approvals, session history, and compaction. Each request starts the installed CLI and a temporary relay that permits one generation. The CLI supplies authentication but cannot execute host tools. On Windows, install native Claude Code (`claude.exe`) on `PATH` or in `%USERPROFILE%\.local\bin`. The npm wrappers `claude.cmd` and `claude.ps1` are not supported.
 
 Text, reasoning, and partial usage stream as they arrive. Tools run only after the complete response and CLI result pass validation. A failed or incomplete response keeps accepted partial text but releases no incomplete tool calls. There is no automatic retry through another model or API-key billing.
 

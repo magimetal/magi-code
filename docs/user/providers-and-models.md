@@ -25,7 +25,7 @@ Do not put keys in `settings.json`, prompts, or repository files.
 
 ### Claude Subscription
 
-You need the `claude` CLI installed and signed in to claude.ai. Magi-code looks for `claude` on your `PATH` first, then at `~/.local/bin/claude`. It works on macOS, Linux, and WSL. Native Windows isn't supported, so on Windows run both magi-code and Claude Code inside WSL.
+You need the `claude` CLI installed and signed in to claude.ai. Magi-code looks for `claude` on your `PATH` first, then at `~/.local/bin/claude`. It works on macOS, Linux, WSL, and native Windows. Native Windows needs `claude.exe` on `PATH` or in `%USERPROFILE%\.local\bin`; the npm wrappers `claude.cmd` and `claude.ps1` aren't supported. You can also run both magi-code and Claude Code inside WSL.
 
 Magi-code never stores or reuses your Claude credentials. It removes API-key and alternate-backend overrides from Claude child processes only, so you can keep `ANTHROPIC_API_KEY` set for the separate Anthropic provider. `/logout` can't sign you out of the CLI; run `claude auth logout` for that.
 
