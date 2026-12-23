@@ -5,20 +5,34 @@
 <h1 align="center">magi-code</h1>
 
 <p align="center">
-  A coding harness you can inspect. Follow tool activity, direct agents, and review code changes from your terminal.
+  <strong>Opinionated, feature-rich coding agent for your terminal, built in Rust.</strong><br>
+  Follow every tool call, direct agents, and review code changes in one place.
 </p>
 
 <p align="center">
   <a href="https://magi-code.app">Website</a> ·
   <a href="https://magi-code.app/features/">Feature guide</a> ·
-  <a href="https://magi-code.app/docs/">Documentation</a>
+  <a href="https://magi-code.app/docs/">Documentation</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-000000?logo=rust&logoColor=white">
+  <a href="https://crates.io/crates/magi-code"><img alt="crates.io version" src="https://img.shields.io/crates/v/magi-code?logo=rust&logoColor=white"></a>
   <a href="LICENSE"><img alt="License: AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue"></a>
-  <a href="docs/features/provider-authentication.md"><img alt="Providers" src="https://img.shields.io/badge/providers-Codex%20%7C%20Anthropic%20%7C%20custom-412991"></a>
+  <a href="https://rustup.rs/"><img alt="Rust 1.99.0 or newer" src="https://img.shields.io/badge/rust-1.99.0%2B-000000?logo=rust&logoColor=white"></a>
+  <a href="docs/features/installation-and-updates.md"><img alt="Platforms: macOS, Linux, Windows" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-555555"></a>
+  <a href="docs/features/provider-authentication.md"><img alt="Providers: Codex, Claude, Antigravity, OpenAI-compatible" src="https://img.shields.io/badge/providers-Codex%20%7C%20Claude%20%7C%20Antigravity%20%7C%20OpenAI--compatible-412991"></a>
 </p>
+
+## Highlights
+
+- **Small core prompt:** The bundled core system prompt is under 500 tokens. Your instructions, skills, and agent profiles add to it, and tool definitions are sent separately. Run `/system-prompt` to inspect every part with its token estimate.
+- **Your choice of provider:** Use a Codex, Claude, or Antigravity subscription, an Anthropic API key, or any OpenAI-compatible provider.
+- **Terminal or headless:** Work in Mission Control, the terminal interface, or run [`magi-code serve --stdio`](docs/features/local-agent-handoff.md) behind your own client.
+- **Scripted tool use:** [Code Mode](docs/features/code-mode.md) batches tool calls in sandboxed JavaScript, so intermediate results stay out of model context.
+- **Built-in code review:** Comment on lines in the [Changes view](docs/features/diff-review.md), then send the feedback to the agent.
+- **Extensible:** Add [MCP servers](docs/features/mcp-stdio-tools.md), [hooks](docs/features/tool-call-hooks.md), skills, [themes](docs/features/runtime-theming.md), and optional [parallel subagents](docs/features/parallel-subagents.md).
+- **Open source:** Licensed under [AGPL-3.0-or-later](LICENSE).
 
 ## Quick start
 
