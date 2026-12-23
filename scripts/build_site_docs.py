@@ -342,7 +342,7 @@ def header() -> str:
 
 
 def footer() -> str:
-    return '''<footer class="site-footer"><div class="container footer-layout"><a class="wordmark footer-wordmark" href="/">magi-code<span class="wordmark-cursor" aria-hidden="true">_</span></a><p>A little closer to the code.</p><nav aria-label="Footer navigation"><a href="/features/">Features</a><a href="/docs/">Documentation</a><a href="https://github.com/magimetal/magi-code">GitHub ↗</a><a href="https://github.com/magimetal/magi-code/blob/main/LICENSE">License</a></nav></div></footer>'''
+    return '''<footer class="site-footer"><div class="container footer-layout"><a class="wordmark footer-wordmark" href="/">magi-code<span class="wordmark-cursor" aria-hidden="true">_</span></a><p>A little closer to the code.</p><nav aria-label="Footer navigation"><a href="/features/">Features</a><a href="/docs/">Documentation</a><a href="https://github.com/magimetal/magi-code">GitHub ↗</a><a href="https://github.com/magimetal/magi-code/blob/main/LICENSE">License: AGPL-3.0-or-later</a></nav></div></footer>'''
 
 
 def page_shell(title: str, description: str, canonical: str, body: str) -> str:

@@ -8,7 +8,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
-- magi-code is now open source under the GNU Affero General Public License, version 3 or later (`AGPL-3.0-or-later`), replacing Apache License 2.0 plus Commons Clause. You may use, modify, share, and sell it. If you distribute a modified version or let users interact with one over a network, you must offer them its source under the same license. Versions through 0.118.0 keep their original terms.
+- magi-code is now open source under the GNU Affero General Public License, version 3 or later (`AGPL-3.0-or-later`), replacing Apache License 2.0 plus Commons Clause. You may use, modify, share, and sell it. If you distribute it, or let users interact with a modified version over a network, you must offer them the source under the same license. Versions through 0.118.0 keep their original terms.
 
 ## [0.118.0] - 2026-12-22
 

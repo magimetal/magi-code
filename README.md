@@ -90,4 +90,4 @@ Copyright (C) 2026 magimetal and contributors.
 
 Magi-code is open source under the GNU Affero General Public License, version 3 or later (`AGPL-3.0-or-later`).
 
-You may use, modify, share, and sell it, including at work. If you distribute a modified version or let users interact with one over a network, you must offer them its source under the same license. See [LICENSE](LICENSE) for the full terms. Versions through 0.118.0 keep the terms they were published under.
+You may use, modify, share, and sell it, including at work. If you distribute it, or let users interact with a modified version over a network, you must offer them the source under the same license. See [LICENSE](LICENSE) for the full terms. Versions through 0.118.0 keep the terms they were published under.
