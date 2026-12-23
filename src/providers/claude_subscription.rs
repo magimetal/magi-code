@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{
     cancellation::AgentCancellation,
-    tools::process::{PIPE_READER_JOIN_TIMEOUT, terminate_child_tree_and_wait},
+    tools::process::{PIPE_READER_JOIN_TIMEOUT, TreeChild},
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -107,16 +107,40 @@ fn probe_and_cache_cli_subscription() -> Result<Value, String> {
     status
 }
 
-fn claude_cli_program() -> PathBuf {
-    super::find_cli_program("claude")
+#[cfg(not(windows))]
+fn claude_cli_program() -> Result<PathBuf, String> {
+    Ok(super::find_cli_program("claude"))
+}
+
+#[cfg(windows)]
+fn claude_cli_program() -> Result<PathBuf, String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = std::env::split_paths(&path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .chain(std::env::var_os("USERPROFILE").map(|home| PathBuf::from(home).join(".local/bin")));
+    let mut wrapper = false;
+    for dir in dirs {
+        let exe = dir.join("claude.exe");
+        if exe.is_file() {
+            return exe
+                .canonicalize()
+                .map_err(|e| format!("cannot resolve claude.exe: {e}"));
+        }
+        wrapper |= ["claude.cmd", "claude.ps1", "claude"]
+            .iter()
+            .any(|name| dir.join(name).is_file());
+    }
+    Err(if wrapper {
+        "Claude npm wrappers are unsupported on Windows; install native Claude Code (claude.exe)"
+    } else {
+        "Claude Code is not installed; install native Claude Code (claude.exe) on PATH"
+    }
+    .into())
 }
 
 fn probe_cli_subscription_uncached() -> Result<Value, String> {
-    if !cfg!(unix) {
-        return Err("Claude subscription requires Unix (macOS, Linux, or WSL)".into());
-    }
-    use crate::tools::process::{BoundedChildProcessLimits, run_bounded_child_process};
-    let mut command = Command::new(claude_cli_program());
+    use crate::tools::process::BoundedChildProcessLimits;
+    let mut command = Command::new(claude_cli_program()?);
     command
         .args(["auth", "status", "--json"])
         .stdin(Stdio::null())
@@ -128,21 +152,21 @@ fn probe_cli_subscription_uncached() -> Result<Value, String> {
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let child = command.spawn().map_err(|error| {
+    let child = TreeChild::spawn(&mut command).map_err(|error| {
         format!("cannot run `claude` ({error}); install Claude Code and put `claude` on PATH")
     })?;
-    let output = run_bounded_child_process(
-        child,
-        BoundedChildProcessLimits {
-            stdout_max_bytes: 8192,
-            stderr_max_bytes: 16 * 1024,
-            // Cold npm/Node starts, especially under WSL, can exceed a few seconds.
-            timeout: Duration::from_secs(10),
-            poll_interval: Duration::from_millis(20),
-        },
-        &AgentCancellation::default(),
-    )
-    .map_err(|error| format!("`claude auth status --json` failed: {error}"))?;
+    let output = child
+        .run_bounded(
+            BoundedChildProcessLimits {
+                stdout_max_bytes: 8192,
+                stderr_max_bytes: 16 * 1024,
+                // Cold npm/Node starts, especially under WSL, can exceed a few seconds.
+                timeout: Duration::from_secs(10),
+                poll_interval: Duration::from_millis(20),
+            },
+            &AgentCancellation::default(),
+        )
+        .map_err(|error| format!("`claude auth status --json` failed: {error}"))?;
     if output.timed_out {
         return Err("`claude auth status --json` timed out".into());
     }
@@ -185,9 +209,6 @@ impl Provider for ClaudeSubscriptionProvider {
         on_event: &mut dyn FnMut(ProviderEvent) -> Result<()>,
     ) -> Result<()> {
         cancellation.check()?;
-        if cfg!(not(unix)) {
-            bail!("Claude subscription process-tree cleanup requires Unix");
-        }
         let estimated_tokens = crate::context::project_provider_request_input_tokens(
             super::CLAUDE_SUBSCRIPTION_PROVIDER,
             &request,
@@ -205,19 +226,29 @@ impl Provider for ClaudeSubscriptionProvider {
         let files = ClaudeRequestFiles::write(root.path(), &projection)?;
         let relay = ClaudeAdmission::start(cancellation, projection.messages)?;
         let mut command = claude_cli_command(&self.cwd, &request, &files, &relay.url)?;
-        let child = command
-            .spawn()
-            .context("Claude CLI not installed; install and sign in to Claude Code")?;
+        let child = TreeChild::spawn(&mut command).context("starting Claude CLI")?;
         let mut child = OwnedChild(Some(child));
-        let (receiver, stdout_reader, stderr_reader) =
-            spawn_claude_pipe_readers(child.0.as_mut().context("Claude child missing")?)?;
+        let (receiver, stdout_reader, stderr_reader) = spawn_claude_pipe_readers(
+            &mut child.0.as_mut().context("Claude child missing")?.child,
+        )?;
         let mut parser = AnthropicStreamParser::default();
         let mut pending_utf8 = Vec::new();
         let mut read_bytes = 0;
         // Delivered events are kept to prove the captured replay starts with them.
         let mut streamed_events = Vec::new();
         let mut tools_pending = false;
+        #[cfg(windows)]
+        let mut exited = None;
         let mut stream_progress = |deadline: &mut NativeDeadline| {
+            // A descendant may hold stdout open after the CLI exits. Stop the job
+            // now so the reader can drain buffered lines and report EOF.
+            #[cfg(windows)]
+            if exited.is_none() {
+                let tree = child.0.as_mut().context("Claude child missing")?;
+                if tree.child.try_wait()?.is_some() {
+                    exited = Some(tree.terminate()?);
+                }
+            }
             let bytes = relay.stream_bytes(&mut read_bytes)?;
             dispatch_utf8_bytes(&mut pending_utf8, &bytes, &mut |chunk| {
                 let parsed = parser.push_chunk_outcome(chunk).map_err(|error| {
@@ -266,7 +297,13 @@ impl Provider for ClaudeSubscriptionProvider {
         let cleanup = child
             .0
             .take()
-            .map(|mut process| terminate_child_tree_and_wait(&mut process))
+            .map(|mut process| {
+                #[cfg(windows)]
+                if let Some(cleanup) = exited {
+                    return Ok(cleanup);
+                }
+                process.terminate()
+            })
             .context("Claude child missing")?;
         drop(receiver);
         join_pipe_reader(stdout_reader);
@@ -351,7 +388,7 @@ fn claude_cli_command(
         "MAGI_CLAUDE_INERT_MCP_INVENTORY": manifest
     }}}});
     let no_proxy = claude_loopback_no_proxy();
-    let mut command = Command::new(claude_cli_program());
+    let mut command = Command::new(claude_cli_program().map_err(anyhow::Error::msg)?);
     command
         .args([
             "-p",
@@ -580,11 +617,11 @@ fn host_tool_name<'a>(name: &str, host_tool_names: &'a HashMap<String, String>) 
     })
 }
 
-struct OwnedChild(Option<Child>);
+struct OwnedChild(Option<TreeChild>);
 impl Drop for OwnedChild {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
-            let _ = terminate_child_tree_and_wait(&mut child);
+            let _ = child.terminate();
         }
     }
 }

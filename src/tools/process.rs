@@ -43,6 +43,46 @@ impl CleanupOutcome {
     }
 }
 
+#[cfg(windows)]
+mod windows_job;
+
+pub(crate) struct TreeChild {
+    pub(crate) child: Child,
+    #[cfg(windows)]
+    job: windows_job::Job,
+}
+
+impl TreeChild {
+    pub(crate) fn spawn(command: &mut std::process::Command) -> io::Result<Self> {
+        #[cfg(windows)]
+        return windows_job::spawn(command);
+        #[cfg(not(windows))]
+        Ok(Self {
+            child: command.spawn()?,
+        })
+    }
+
+    pub(crate) fn terminate(&mut self) -> anyhow::Result<CleanupOutcome> {
+        #[cfg(windows)]
+        return self.job.terminate(&mut self.child);
+        #[cfg(not(windows))]
+        terminate_child_tree_and_wait(&mut self.child)
+    }
+
+    pub(crate) fn run_bounded(
+        mut self,
+        limits: BoundedChildProcessLimits,
+        cancellation: &AgentCancellation,
+    ) -> anyhow::Result<BoundedChildProcessOutput> {
+        run_bounded(&mut self.child, limits, cancellation, |child| {
+            #[cfg(windows)]
+            return self.job.terminate(child);
+            #[cfg(not(windows))]
+            terminate_child_tree_and_wait(child)
+        })
+    }
+}
+
 pub(crate) fn terminate_child_tree_and_wait(child: &mut Child) -> anyhow::Result<CleanupOutcome> {
     #[cfg(unix)]
     {
@@ -203,9 +243,8 @@ fn is_no_such_process(stderr: &[u8]) -> bool {
         .contains("no such process")
 }
 
-// ponytail: non-Unix cancellation kills only the direct child, not descendants; Windows has no
-// process-group equivalent without Job Objects, upgrade path: use winapi Job Objects with
-// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE if Windows becomes a supported target.
+// Non-Unix callers without a job can only stop the direct child. Claude uses
+// TreeChild instead, which owns a Windows job from launch through cleanup.
 #[cfg(not(unix))]
 fn terminate_direct_child(child: &mut Child) -> anyhow::Result<CleanupOutcome> {
     let mut warnings = Vec::new();
@@ -253,6 +292,20 @@ pub(crate) fn run_bounded_child_process(
     limits: BoundedChildProcessLimits,
     cancellation: &AgentCancellation,
 ) -> anyhow::Result<BoundedChildProcessOutput> {
+    run_bounded(
+        &mut child,
+        limits,
+        cancellation,
+        terminate_child_tree_and_wait,
+    )
+}
+
+fn run_bounded(
+    child: &mut Child,
+    limits: BoundedChildProcessLimits,
+    cancellation: &AgentCancellation,
+    terminate: impl FnOnce(&mut Child) -> anyhow::Result<CleanupOutcome>,
+) -> anyhow::Result<BoundedChildProcessOutput> {
     let stdout_pipe = child
         .stdout
         .take()
@@ -276,22 +329,18 @@ pub(crate) fn run_bounded_child_process(
 
     let start = Instant::now();
     let mut timed_out = false;
-    let cleanup = loop {
-        if cancellation.is_canceled() {
-            break terminate_child_tree_and_wait(&mut child)?;
-        }
-        if child.try_wait()?.is_some() {
-            break terminate_child_tree_and_wait(&mut child)?;
-        }
-        if stdout_truncated.load(Ordering::Relaxed) || stderr_truncated.load(Ordering::Relaxed) {
-            break terminate_child_tree_and_wait(&mut child)?;
-        }
+    while !cancellation.is_canceled()
+        && child.try_wait()?.is_none()
+        && !stdout_truncated.load(Ordering::Relaxed)
+        && !stderr_truncated.load(Ordering::Relaxed)
+    {
         if start.elapsed() >= limits.timeout {
             timed_out = true;
-            break terminate_child_tree_and_wait(&mut child)?;
+            break;
         }
         thread::sleep(limits.poll_interval);
-    };
+    }
+    let cleanup = terminate(child)?;
 
     let stdout_result = recv_pipe_reader_with_timeout(stdout_receiver);
     let stderr_result = recv_pipe_reader_with_timeout(stderr_receiver);
