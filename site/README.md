@@ -42,7 +42,7 @@ Push generated `site/` changes to `main` to deploy. The custom domain uses a pro
 | `landing.js` | Galaxy, entrances, install copying, synthetic hero session |
 | `mission-control.css`, `tui-examples.css` | HTML terminal replica and labeled feature excerpts |
 | `assets/jetbrains-mono-*.woff2` | Bundled JetBrains Mono fonts; retain `jetbrains-mono-OFL.txt` |
-| `assets/mission-control-mocha.png` | Reference/social image; never load it as the hero |
+| `assets/mission-control-activity.png` | Social image, scaled from `docs/images/activity-details.png`; never load it as the hero |
 | `robots.txt`, `sitemap.xml` | Production-domain discovery |
 
 ## Terminal examples

@@ -24,6 +24,10 @@
   <a href="docs/features/provider-authentication.md"><img alt="Providers: Codex, Claude, Antigravity, OpenAI-compatible" src="https://img.shields.io/badge/providers-Codex%20%7C%20Claude%20%7C%20Antigravity%20%7C%20OpenAI--compatible-412991"></a>
 </p>
 
+<p align="center">
+  <a href="docs/images/activity-details.png"><img src="docs/images/activity-details.png" alt="Mission Control with a transcript, the Activity Tree, and the details of a completed tool call" width="100%"></a>
+</p>
+
 ## Highlights
 
 - **Small core prompt:** The bundled core system prompt is under 500 tokens. Your instructions, skills, and agent profiles add to it, and tool definitions are sent separately. Run `/system-prompt` to inspect every part with its token estimate.
@@ -33,6 +37,14 @@
 - **Built-in code review:** Comment on lines in the [Changes view](docs/features/diff-review.md), then send the feedback to the agent.
 - **Extensible:** Add [MCP servers](docs/features/mcp-stdio-tools.md), [hooks](docs/features/tool-call-hooks.md), skills, [themes](docs/features/runtime-theming.md), and optional [parallel subagents](docs/features/parallel-subagents.md).
 - **Open source:** Licensed under [AGPL-3.0-or-later](LICENSE).
+
+## Screenshots
+
+Select an image to open it at full size.
+
+| System prompt inspector | Transcript without side panels | Settings |
+| --- | --- | --- |
+| [![System prompt inspector showing each prompt section with its token estimate](docs/images/system-prompt-modal.png)](docs/images/system-prompt-modal.png) | [![Full-width transcript with Code Mode, reasoning, and agent cards](docs/images/minimal-without-panels.png)](docs/images/minimal-without-panels.png) | [![Settings dialog with model, agent, tool, and session options](docs/images/settings.png)](docs/images/settings.png) |
 
 ## Quick start
 
