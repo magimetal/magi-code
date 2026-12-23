@@ -226,7 +226,8 @@ impl Provider for ClaudeSubscriptionProvider {
         let files = ClaudeRequestFiles::write(root.path(), &projection)?;
         let relay = ClaudeAdmission::start(cancellation, projection.messages)?;
         let mut command = claude_cli_command(&self.cwd, &request, &files, &relay.url)?;
-        let child = TreeChild::spawn(&mut command).context("starting Claude CLI")?;
+        let child = TreeChild::spawn(&mut command)
+            .context("could not start Claude CLI; check that Claude Code is installed")?;
         let mut child = OwnedChild(Some(child));
         let (receiver, stdout_reader, stderr_reader) = spawn_claude_pipe_readers(
             &mut child.0.as_mut().context("Claude child missing")?.child,
@@ -237,12 +238,10 @@ impl Provider for ClaudeSubscriptionProvider {
         // Delivered events are kept to prove the captured replay starts with them.
         let mut streamed_events = Vec::new();
         let mut tools_pending = false;
-        #[cfg(windows)]
         let mut exited = None;
         let mut stream_progress = |deadline: &mut NativeDeadline| {
-            // A descendant may hold stdout open after the CLI exits. Stop the job
+            // A descendant may hold stdout open after the CLI exits. Stop the process tree
             // now so the reader can drain buffered lines and report EOF.
-            #[cfg(windows)]
             if exited.is_none() {
                 let tree = child.0.as_mut().context("Claude child missing")?;
                 if tree.child.try_wait()?.is_some() {
@@ -298,7 +297,6 @@ impl Provider for ClaudeSubscriptionProvider {
             .0
             .take()
             .map(|mut process| {
-                #[cfg(windows)]
                 if let Some(cleanup) = exited {
                     return Ok(cleanup);
                 }

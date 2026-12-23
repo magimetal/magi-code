@@ -14,6 +14,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Tool-call hooks with `payload: "redacted"` now summarize `edit` patch text in `request.input`, as documented. Before, they received the raw patch. Use `affected_paths` for paths, or `payload: "full"` in trusted hooks that need the patch (#981).
+- Claude subscription requests on macOS and Linux now stop promptly when the Claude CLI exits but a process it started keeps its output open. Before, they could wait about 5 minutes (#987).
 
 ## [0.117.1] - 2026-12-21
 
