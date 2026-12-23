@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.118.0] - 2026-12-22
+
 ### Added
 
 - Claude subscriptions now work on native Windows with the native Claude Code install (`claude.exe`), without WSL (#987).
@@ -15,6 +17,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Tool-call hooks with `payload: "redacted"` now summarize `edit` patch text in `request.input`, as documented. Before, they received the raw patch. Use `affected_paths` for paths, or `payload: "full"` in trusted hooks that need the patch (#981).
 - Claude subscription requests on macOS and Linux now stop promptly when the Claude CLI exits but a process it started keeps its output open. Before, they could wait about 5 minutes (#987).
+- Upgrade the Code Mode JavaScript sandbox to `rquickjs` 0.15.0, which includes upstream QuickJS-NG fixes for memory-safety bugs that a script could trigger ([RUSTSEC-2026-0709](https://rustsec.org/advisories/RUSTSEC-2026-0709)).
 
 ## [0.117.1] - 2026-12-21
 
