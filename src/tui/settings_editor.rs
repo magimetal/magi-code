@@ -36,6 +36,7 @@ const PROMPT_INJECTION_FAILURE_POLICY_CHOICES: &[&str] = &["annotate", "quaranti
 const PROMPT_INJECTION_TOOL_CHOICES: &[&str] = &[
     "read",
     "view_image",
+    "listen_audio",
     "bash",
     "edit",
     "write",
@@ -189,30 +190,22 @@ impl SettingsEditor {
     }
 
     pub fn changes(&self) -> Vec<(&'static str, Value)> {
-        let image_fields: Vec<_> = self
-            .fields
-            .iter()
-            .filter(|f| {
-                f.path
-                    .starts_with("capabilities.tools.view_image.vision_model.")
+        let group = |field: &SettingsField| crate::config::optional_model_group(field.path);
+        let cleared: Vec<&'static str> = crate::config::OPTIONAL_MODEL_GROUPS
+            .into_iter()
+            .filter(|path| {
+                let mut leaves = self.fields.iter().filter(|f| group(f) == Some(*path));
+                leaves.clone().all(|f| f.value.is_null()) && leaves.any(|f| self.field_dirty(f))
             })
             .collect();
-        let clearing_image = image_fields.iter().all(|f| f.value.is_null())
-            && image_fields.iter().any(|f| self.field_dirty(f));
         let mut changes: Vec<_> = self
             .fields
             .iter()
             .filter(|f| self.field_dirty(f))
-            .filter(|f| {
-                !(clearing_image
-                    && f.path
-                        .starts_with("capabilities.tools.view_image.vision_model."))
-            })
+            .filter(|f| group(f).is_none_or(|path| !cleared.contains(&path)))
             .map(|f| (f.path, f.value.clone()))
             .collect();
-        if clearing_image {
-            changes.push(("capabilities.tools.view_image.vision_model", Value::Null));
-        }
+        changes.extend(cleared.into_iter().map(|path| (path, Value::Null)));
         self.include_paired_changes(&mut changes);
         changes
             .into_iter()

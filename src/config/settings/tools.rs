@@ -1,6 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::provider_ids::{ANTHROPIC_PROVIDER, is_cli_subscription_provider};
 use crate::subagents::{DEFAULT_SUBAGENT_MAX_DEPTH, MAX_SUBAGENT_MAX_DEPTH};
 
 use super::helpers::default_true;
@@ -9,6 +10,7 @@ use super::helpers::default_true;
 pub struct ToolSettings {
     pub read: ReadToolSettings,
     pub view_image: ViewImageToolSettings,
+    pub listen_audio: ListenAudioToolSettings,
     pub edit: EditToolSettings,
     pub write: WriteToolSettings,
     pub grep: GrepToolSettings,
@@ -24,6 +26,7 @@ impl Default for ToolSettings {
         Self {
             read: Default::default(),
             view_image: Default::default(),
+            listen_audio: Default::default(),
             edit: Default::default(),
             write: Default::default(),
             grep: Default::default(),
@@ -52,6 +55,9 @@ struct ToolSettingsWire {
     #[serde(default, skip_serializing_if = "ViewImageToolSettings::is_default")]
     #[schemars(!skip_serializing_if)]
     view_image: ViewImageToolSettings,
+    #[serde(default, skip_serializing_if = "ListenAudioToolSettings::is_default")]
+    #[schemars(!skip_serializing_if)]
+    listen_audio: ListenAudioToolSettings,
     #[serde(
         default,
         alias = "hash_edit",
@@ -93,6 +99,7 @@ impl From<ToolSettingsWire> for ToolSettings {
         Self {
             read: wire.read,
             view_image: wire.view_image,
+            listen_audio: wire.listen_audio,
             edit: wire.edit,
             write: wire.write,
             grep: wire.grep,
@@ -110,6 +117,7 @@ impl From<&ToolSettings> for ToolSettingsWire {
         Self {
             read: settings.read.clone(),
             view_image: settings.view_image.clone(),
+            listen_audio: settings.listen_audio.clone(),
             edit: settings.edit.clone(),
             write: settings.write.clone(),
             grep: settings.grep.clone(),
@@ -332,6 +340,76 @@ impl Default for ViewImageToolSettings {
             max_image_bytes: DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES,
         }
     }
+}
+
+pub const DEFAULT_LISTEN_AUDIO_MAX_AUDIO_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_LISTEN_AUDIO_MAX_AUDIO_BYTES: u64 = 20 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ListenAudioToolSettings {
+    /// The tool stays off until a model is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_model: Option<ListenAudioModelSettings>,
+    /// Off by default, unlike other tools: recordings leave this machine.
+    #[serde(default)]
+    pub absolute_paths: bool,
+    #[serde(default = "default_listen_audio_max_audio_bytes")]
+    pub max_audio_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+pub struct ListenAudioModelSettings {
+    pub provider: String,
+    pub model: String,
+}
+
+impl ListenAudioToolSettings {
+    pub(crate) fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+impl Default for ListenAudioToolSettings {
+    fn default() -> Self {
+        Self {
+            audio_model: None,
+            absolute_paths: false,
+            max_audio_bytes: DEFAULT_LISTEN_AUDIO_MAX_AUDIO_BYTES,
+        }
+    }
+}
+
+fn default_listen_audio_max_audio_bytes() -> u64 {
+    DEFAULT_LISTEN_AUDIO_MAX_AUDIO_BYTES
+}
+
+pub(crate) fn provider_accepts_audio(provider: &str) -> bool {
+    provider != ANTHROPIC_PROVIDER && !is_cli_subscription_provider(provider)
+}
+
+/// Return the trimmed selection, rejecting providers that cannot receive audio.
+pub(crate) fn validate_listen_audio_model(
+    selection: &ListenAudioModelSettings,
+) -> anyhow::Result<ListenAudioModelSettings> {
+    let field = |name: &str, value: &str| {
+        validate_model_identifier(&format!("tools.listen_audio.audio_model.{name}"), value)
+    };
+    let provider = field("provider", &selection.provider)?;
+    let model = field("model", &selection.model)?;
+    anyhow::ensure!(
+        provider_accepts_audio(&provider),
+        "listen_audio provider '{provider}' does not accept audio; choose openai-codex, openai, or an OpenAI-compatible custom provider"
+    );
+    Ok(ListenAudioModelSettings { provider, model })
+}
+
+pub(crate) fn validate_listen_audio_max_audio_bytes(value: u64) -> anyhow::Result<u64> {
+    if !(1..=MAX_LISTEN_AUDIO_MAX_AUDIO_BYTES).contains(&value) {
+        anyhow::bail!(
+            "tools.listen_audio.max_audio_bytes must be between 1 and {MAX_LISTEN_AUDIO_MAX_AUDIO_BYTES}"
+        );
+    }
+    Ok(value)
 }
 
 pub(crate) fn default_view_image_max_image_bytes() -> u64 {

@@ -252,7 +252,7 @@ pub(crate) fn validate_mcp_http_url_field(
     }
 }
 
-fn is_loopback_http_host(host: Option<&str>) -> bool {
+pub(crate) fn is_loopback_http_host(host: Option<&str>) -> bool {
     match host {
         Some("localhost") => true,
         Some(host) => host

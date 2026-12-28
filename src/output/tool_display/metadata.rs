@@ -26,6 +26,19 @@ pub(super) fn append_metadata_lines(lines: &mut Vec<String>, call: &ToolCall, re
                 meta::LIMIT,
             );
         }
+        Some(ToolCapability::ListenAudio) => {
+            push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
+            push_meta_value(lines, label::PROVIDER, &result.metadata, meta::PROVIDER);
+            push_meta_value(lines, label::MODEL, &result.metadata, meta::MODEL);
+            push_meta_value(lines, label::MEDIA_TYPE, &result.metadata, meta::MEDIA_TYPE);
+            push_meta_value(
+                lines,
+                label::AUDIO_BYTES,
+                &result.metadata,
+                meta::AUDIO_BYTES,
+            );
+            push_meta_value(lines, label::TRUNCATED, &result.metadata, meta::TRUNCATED);
+        }
         Some(ToolCapability::ViewImage) => {
             push_arg_string(lines, label::PATH, &call.arguments, arg_key::PATH);
             push_meta_value(lines, label::PROVIDER, &result.metadata, meta::PROVIDER);

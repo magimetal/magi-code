@@ -33,9 +33,10 @@ pub(crate) use settings::{
     BashProtectionSettings, BashToolSettings, CodeModeToolSettings, CompactionSettings,
     CompactionTimingSettings, CompletionVerificationFailurePolicy, CompletionVerificationSettings,
     EditToolSettings, FastSettings, GrepToolSettings, HerdrSettings, HumanizeProtectionSettings,
-    McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
-    PromptInjectionFailurePolicy, PromptInjectionProtectionSettings, ReadToolSettings, Settings,
-    SideAgentSettings, SkillSuggestionSettings, TextVerbosity, ToolSettings, ViewImageToolSettings,
+    ListenAudioToolSettings, McpHttpServerConfig, McpOAuthConfig, McpServerConfig,
+    McpServersSettings, McpStdioServerConfig, PromptInjectionFailurePolicy,
+    PromptInjectionProtectionSettings, ReadToolSettings, Settings, SideAgentSettings,
+    SkillSuggestionSettings, TextVerbosity, ToolSettings, ViewImageToolSettings,
     ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use settings::{AppearanceSettings, AutoCompactionLimit, set_appearance_theme};
@@ -46,6 +47,10 @@ pub(crate) use settings::{
 pub(crate) use settings::{DEFAULT_MCP_TIMEOUT_SECONDS, SettingsListKind, SettingsScope};
 pub(crate) use settings::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 pub(crate) use settings::{McpApprovalIdentity, McpApprovalSnapshot};
+pub(crate) use settings::{
+    OPTIONAL_MODEL_GROUPS, is_loopback_http_host, optional_model_group, provider_accepts_audio,
+    validate_listen_audio_max_audio_bytes, validate_listen_audio_model,
+};
 pub(crate) use settings::{
     SettingsDraftRejected, SettingsEditorSnapshot, load_settings_editor_snapshot,
     save_settings_editor_draft,

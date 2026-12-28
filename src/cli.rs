@@ -360,6 +360,7 @@ pub fn run(args: CliArgs) -> AppResult<()> {
     }
     let appearance = appearance_resolution.appearance;
     warn_ineffective_code_mode_tool_enables(&settings, &launch_tool_enables);
+    warn_unconfigured_listen_audio_enable(&settings, &launch_tool_enables);
     let commands = CommandRegistry::mvp();
 
     let manager = SessionManager::new(paths.sessions.clone());
@@ -441,6 +442,22 @@ fn warn_ineffective_code_mode_tool_enables(
     for name in &launch_tool_enables.code_mode {
         eprintln!(
             "warning: --enable-tool codemode.{name} has no effect because Code Mode is disabled"
+        );
+    }
+}
+
+fn warn_unconfigured_listen_audio_enable(
+    settings: &crate::config::Settings,
+    launch_tool_enables: &crate::tools::LaunchToolEnables,
+) {
+    let name = crate::tools::contract::tool_name::LISTEN_AUDIO;
+    if settings.tools.listen_audio.audio_model.is_none()
+        && (launch_tool_enables.direct.contains(name)
+            || launch_tool_enables.code_mode.contains(name))
+    {
+        eprintln!(
+            "warning: --enable-tool has no effect: {}",
+            crate::tools::LISTEN_AUDIO_MISSING_MODEL
         );
     }
 }

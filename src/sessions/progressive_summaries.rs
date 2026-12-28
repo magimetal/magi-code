@@ -424,6 +424,7 @@ fn summarize_tool_outcome(tool: &str, result: &Value) -> String {
         ),
         "write" => format!("wrote {} bytes to {}", field("bytes"), field("path")),
         "view_image" => format!("viewed {}", field("path")),
+        "listen_audio" => format!("listened to {}", field("path")),
         "magi_control" => match metadata["percentage"].as_u64() {
             Some(percentage) => format!("{} {percentage}%", field("action")),
             None => field("action"),

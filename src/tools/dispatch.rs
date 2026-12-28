@@ -98,6 +98,10 @@ impl ToolRuntime {
             );
         }
         anyhow::ensure!(
+            name != super::contract::tool_name::LISTEN_AUDIO || self.listen_audio_configured(),
+            super::listen_audio::MISSING_MODEL
+        );
+        anyhow::ensure!(
             !self.is_tool_disabled(name),
             "tool disabled for this session: {name}"
         );
@@ -132,6 +136,12 @@ impl ToolRuntime {
             ToolCapability::Read => self.read_context().read(
                 self.parse_tool_arguments::<ReadArgs>(tool, arguments)?
                     .validate()?,
+                &context.cancellation,
+            ),
+            ToolCapability::ListenAudio => super::listen_audio::review(
+                &self.view_image_context(),
+                self.listen_audio_settings(),
+                self.parse_tool_arguments(tool, arguments)?,
                 &context.cancellation,
             ),
             ToolCapability::ViewImage => self.view_image_context().view_image(
@@ -216,6 +226,13 @@ impl ToolRuntime {
         };
         match tool {
             ToolCapability::Read => self.touched_read_paths(result),
+            ToolCapability::ListenAudio if result.success => result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Read, false))
+                .into_iter()
+                .collect(),
             ToolCapability::ViewImage if result.success => result
                 .metadata
                 .get("path")

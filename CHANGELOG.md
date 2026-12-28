@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- The new `listen_audio` tool sends a local WAV or MP3 recording to an audio model and returns a text review. It is off until you choose an **Audio model** in `/settings` → **Control tools and access** → **Audio**. It works with a Codex subscription, an OpenAI key, or an OpenAI-compatible custom provider, including a server on your machine. `capabilities.tools.listen_audio` also sets the size limit and whether recordings outside the project are allowed, which is off by default (#991).
+
 ## [0.120.0] - 2026-12-23
 
 ### Fixed

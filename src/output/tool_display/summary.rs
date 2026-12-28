@@ -312,7 +312,7 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 line_count(&result.content).to_string(),
             ));
         }
-        Some(ToolCapability::ViewImage) => {
+        Some(ToolCapability::ViewImage | ToolCapability::ListenAudio) => {
             push_summary_arg_or_meta(
                 &mut metadata,
                 summary_label::PATH,
@@ -332,6 +332,12 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
                 meta::IMAGE_BYTES,
                 &result.metadata,
                 meta::IMAGE_BYTES,
+            );
+            push_summary_meta(
+                &mut metadata,
+                meta::AUDIO_BYTES,
+                &result.metadata,
+                meta::AUDIO_BYTES,
             );
             push_summary_meta(
                 &mut metadata,

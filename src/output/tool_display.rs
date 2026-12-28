@@ -229,7 +229,7 @@ fn tool_label(call: &ToolCall) -> String {
                 .map(|path| format!("{} {path}", call.name))
                 .unwrap_or_else(|| call.name.clone())
         }
-        Some(ToolCapability::Read | ToolCapability::ViewImage) => {
+        Some(ToolCapability::Read | ToolCapability::ViewImage | ToolCapability::ListenAudio) => {
             string_arg(&call.arguments, arg_key::PATH)
                 .map(|path| format!("{} {path}", call.name))
                 .or_else(|| {
@@ -267,6 +267,7 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
             ToolCapability::Write
                 | ToolCapability::HashEdit
                 | ToolCapability::ViewImage
+                | ToolCapability::ListenAudio
                 | ToolCapability::Web,
         )
     )

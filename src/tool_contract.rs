@@ -88,6 +88,7 @@ pub(crate) mod display_label {
     pub(crate) const MODEL: &str = "MODEL";
     pub(crate) const MEDIA_TYPE: &str = "MEDIA_TYPE";
     pub(crate) const IMAGE_BYTES: &str = "IMAGE_BYTES";
+    pub(crate) const AUDIO_BYTES: &str = "AUDIO_BYTES";
 }
 
 pub(crate) mod metadata_key {
@@ -103,6 +104,7 @@ pub(crate) mod metadata_key {
     pub(crate) const MODEL: &str = "model";
     pub(crate) const MEDIA_TYPE: &str = "media_type";
     pub(crate) const IMAGE_BYTES: &str = "image_bytes";
+    pub(crate) const AUDIO_BYTES: &str = "audio_bytes";
     pub(crate) const PROMPT_CHARS: &str = "prompt_chars";
     pub(crate) const TOTAL_LINES: &str = "total_lines";
     pub(crate) const BYTES: &str = "bytes";
@@ -153,6 +155,7 @@ pub(crate) mod summary_metadata_label {
 pub(crate) mod tool_name {
     pub(crate) const READ: &str = "read";
     pub(crate) const VIEW_IMAGE: &str = "view_image";
+    pub(crate) const LISTEN_AUDIO: &str = "listen_audio";
     pub(crate) const BASH: &str = "bash";
     pub(crate) const BASH_JOB: &str = "bash_job";
     pub(crate) const EDIT: &str = "edit";

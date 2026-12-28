@@ -46,6 +46,7 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
     use FieldType::*;
     let context = s.context.clone().unwrap_or_default();
     let image = &s.tools.view_image;
+    let audio = &s.tools.listen_audio;
     let mut fields = Vec::new();
     macro_rules! field {
         ($tab:expr, $path:literal, $label:literal, $kind:expr, $value:expr, $help:literal $(, $heading:literal)? $(, subheading: $subheading:literal)?) => {{
@@ -586,6 +587,39 @@ pub(super) fn fields(s: &Settings) -> Vec<SettingsField> {
         Model,
         image.vision_model.as_ref().map(|m| &m.model),
         "Choose an enabled model, or clear the image model override."
+    );
+    field!(
+        3,
+        "capabilities.tools.listen_audio.audio_model.provider",
+        "Audio provider",
+        Hidden,
+        audio.audio_model.as_ref().map(|m| &m.provider),
+        ""
+    );
+    field!(
+        3,
+        "capabilities.tools.listen_audio.audio_model.model",
+        "Audio model",
+        Model,
+        audio.audio_model.as_ref().map(|m| &m.model),
+        "Choose an enabled model that accepts audio. This turns on listen_audio: the agent can send recordings to that provider without asking for each one. Clear to turn it off.",
+        "Listen audio"
+    );
+    field!(
+        3,
+        "capabilities.tools.listen_audio.absolute_paths",
+        "Recordings outside project",
+        Boolean,
+        audio.absolute_paths,
+        "Allow the agent to send recordings from outside the project. Off by default."
+    );
+    field!(
+        3,
+        "capabilities.tools.listen_audio.max_audio_bytes",
+        "Maximum audio bytes",
+        Number,
+        audio.max_audio_bytes,
+        "Positive byte limit, up to 20 MiB; validated on save."
     );
     field!(
         3,

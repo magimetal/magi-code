@@ -1,5 +1,7 @@
 use super::*;
 
+pub(super) const AUDIO_MODEL_PATH: &str = "capabilities.tools.listen_audio.audio_model.model";
+
 pub(super) const MODEL_PAIRS: &[(&str, &str)] = &[
     ("agent.model.model", "agent.model.provider"),
     ("agent.compaction.model", "agent.compaction.provider"),
@@ -9,6 +11,10 @@ pub(super) const MODEL_PAIRS: &[(&str, &str)] = &[
     (
         "capabilities.tools.view_image.vision_model.model",
         "capabilities.tools.view_image.vision_model.provider",
+    ),
+    (
+        AUDIO_MODEL_PATH,
+        "capabilities.tools.listen_audio.audio_model.provider",
     ),
 ];
 
@@ -101,6 +107,7 @@ impl SettingsEditor {
             "agent.model.model" => "Use automatic startup selection",
             "sessions.titles.model" => "No title model (titles disabled)",
             "capabilities.tools.view_image.vision_model.model" => "No image model override",
+            AUDIO_MODEL_PATH => "No audio model (listen_audio off)",
             "agent.side.model" => "Use primary provider/model",
             _ => "Use active conversation model",
         }
@@ -122,6 +129,10 @@ impl SettingsEditor {
             self.model_choices
                 .iter()
                 .filter(|choice| self.model_enabled(&choice.id))
+                .filter(|choice| {
+                    field.path != AUDIO_MODEL_PATH
+                        || crate::config::provider_accepts_audio(&choice.provider)
+                })
                 .cloned()
                 .map(Some),
         );

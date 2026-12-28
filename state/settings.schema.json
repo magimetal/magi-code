@@ -1157,6 +1157,48 @@
         }
       }
     },
+    "ListenAudioModelSettings": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ]
+    },
+    "ListenAudioToolSettings": {
+      "type": "object",
+      "properties": {
+        "absolute_paths": {
+          "description": "Off by default, unlike other tools: recordings leave this machine.",
+          "type": "boolean",
+          "default": false
+        },
+        "audio_model": {
+          "description": "The tool stays off until a model is chosen.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ListenAudioModelSettings"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "max_audio_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "default": 5242880,
+          "minimum": 0
+        }
+      }
+    },
     "MagiControlToolSettings": {
       "type": "object",
       "properties": {
@@ -1686,6 +1728,13 @@
           "$ref": "#/$defs/GrepToolSettings",
           "default": {
             "absolute_paths": true
+          }
+        },
+        "listen_audio": {
+          "$ref": "#/$defs/ListenAudioToolSettings",
+          "default": {
+            "absolute_paths": false,
+            "max_audio_bytes": 5242880
           }
         },
         "magi_control": {

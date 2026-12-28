@@ -343,6 +343,7 @@ fn change_state(input: &ToolCardInput<'_>) -> ChangeState {
                 | ToolCapability::Grep
                 | ToolCapability::Web
                 | ToolCapability::ViewImage
+                | ToolCapability::ListenAudio
                 | ToolCapability::MagiControl
                 | ToolCapability::SessionHistory
         )

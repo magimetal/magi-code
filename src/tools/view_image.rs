@@ -2,6 +2,7 @@ use crate::provider_ids::{ANTHROPIC_PROVIDER, OPENAI_CODEX_PROVIDER};
 mod requests;
 use requests::build_vision_request;
 use requests::encode_image_base64;
+pub(super) use requests::json_headers;
 
 use super::{
     ToolResult, ToolResultDisplay,
@@ -45,14 +46,15 @@ const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const VISION_WORKER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
-struct VisionHttpRequest {
-    url: String,
-    headers: BTreeMap<String, String>,
-    body: String,
+pub(super) struct VisionHttpRequest {
+    pub(super) url: String,
+    pub(super) headers: BTreeMap<String, String>,
+    pub(super) body: String,
 }
 
+/// Also resolves the listen_audio provider, so both tools share one credential lookup.
 #[derive(Debug, Clone)]
-enum VisionProvider {
+pub(super) enum VisionProvider {
     OpenAiCompatible {
         base_url: String,
         api_key: Option<String>,
@@ -72,10 +74,10 @@ enum VisionProvider {
 }
 
 #[derive(Debug, Clone)]
-struct VisionConfig {
-    provider: String,
-    model: String,
-    provider_kind: VisionProvider,
+pub(super) struct VisionConfig {
+    pub(super) provider: String,
+    pub(super) model: String,
+    pub(super) provider_kind: VisionProvider,
     text_verbosity: Option<crate::config::TextVerbosity>,
 }
 
@@ -111,7 +113,7 @@ pub(crate) fn read_local_preview_image(
         "preview requires a regular file"
     );
     let format = image_format_for_path(&path)?;
-    let bytes = read_bounded_image_bytes(&path, max_bytes.min(8 * 1024 * 1024))?;
+    let bytes = read_bounded_file(&path, max_bytes.min(8 * 1024 * 1024), "image")?;
     validate_image_magic_bytes_for_path(&path, &bytes, format)?;
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
@@ -164,7 +166,7 @@ impl ViewImageContext<'_> {
         let config = self.resolve_vision_config()?;
         let image_format = image_format_for_path(&path)?;
         let media_type = image_format.media_type();
-        let bytes = read_bounded_image_bytes(&path, max_image_bytes)?;
+        let bytes = read_bounded_file(&path, max_image_bytes, "image")?;
         let image_bytes = bytes.len();
         validate_image_magic_bytes_for_path(&path, &bytes, image_format)?;
         let base64 = encode_image_base64(bytes);
@@ -199,7 +201,8 @@ impl ViewImageContext<'_> {
             }
         };
         let sanitized_response = redact_sensitive_text(response.trim());
-        let (content, truncated) = truncate_utf8_response(&sanitized_response);
+        let (content, truncated) =
+            truncate_utf8_response(tool_name::VIEW_IMAGE, &sanitized_response);
         Ok(ToolResult {
             tool_name: tool_name::VIEW_IMAGE.to_string(),
             success: true,
@@ -224,11 +227,21 @@ impl ViewImageContext<'_> {
             })?;
         let provider = crate::config::validate_view_image_identifier("provider", &provider)?;
         let model = crate::config::validate_view_image_identifier("model", &model)?;
+        self.resolve_model_config(tool_name::VIEW_IMAGE, provider, model)
+    }
+
+    /// Resolve credentials for a validated provider/model selection; `tool` only names errors.
+    pub(super) fn resolve_model_config(
+        &self,
+        tool: &str,
+        provider: String,
+        model: String,
+    ) -> anyhow::Result<VisionConfig> {
         if provider == ANTHROPIC_PROVIDER {
             let paths = self
                 .credential_paths
                 .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
+                .ok_or_else(|| anyhow::anyhow!("{tool} auth paths are not configured"))?;
             let auth = crate::auth::read_auth(paths)?;
             let credential = crate::auth::resolve_provider_credential(
                 ANTHROPIC_PROVIDER,
@@ -243,7 +256,7 @@ impl ViewImageContext<'_> {
                 )
             })?;
             let ProviderCredential::ApiKey { key } = credential else {
-                anyhow::bail!("view_image provider 'anthropic' requires API key auth");
+                anyhow::bail!("{tool} provider 'anthropic' requires API key auth");
             };
             return Ok(VisionConfig {
                 provider,
@@ -256,10 +269,10 @@ impl ViewImageContext<'_> {
             let paths = self
                 .credential_paths
                 .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
-            let credential = resolve_openai_codex_view_image_credential(paths)?;
+                .ok_or_else(|| anyhow::anyhow!("{tool} auth paths are not configured"))?;
+            let credential = resolve_openai_codex_view_image_credential(tool, paths)?;
             let ProviderCredential::OAuth { access, account_id } = credential else {
-                anyhow::bail!("view_image provider 'openai-codex' requires OAuth auth");
+                anyhow::bail!("{tool} provider 'openai-codex' requires OAuth auth");
             };
             let account_id = codex_account_id_for(&access, &account_id)?;
             return Ok(VisionConfig {
@@ -273,7 +286,7 @@ impl ViewImageContext<'_> {
             });
         }
         if provider == "openai" {
-            let api_key = self.resolve_openai_responses_api_key()?;
+            let api_key = self.resolve_openai_responses_api_key(tool)?;
             return Ok(VisionConfig {
                 provider,
                 model,
@@ -285,7 +298,7 @@ impl ViewImageContext<'_> {
             });
         }
         let Some(custom) = self.view_image_custom_providers.get(&provider) else {
-            anyhow::bail!("view_image provider '{provider}' is not a configured custom provider");
+            anyhow::bail!("{tool} provider '{provider}' is not a configured custom provider");
         };
         let credential = match &custom.api_key_env_var {
             Some(env_var) => std::env::var(env_var)
@@ -308,7 +321,7 @@ impl ViewImageContext<'_> {
             ProviderCredential::ApiKey { key } => Some(key),
             ProviderCredential::NoAuth => None,
             _ => {
-                anyhow::bail!("view_image custom provider '{provider}' requires API key or no-auth")
+                anyhow::bail!("{tool} custom provider '{provider}' requires API key or no-auth")
             }
         };
         Ok(VisionConfig {
@@ -327,7 +340,7 @@ impl ViewImageContext<'_> {
         })
     }
 
-    fn resolve_openai_responses_api_key(&self) -> anyhow::Result<String> {
+    fn resolve_openai_responses_api_key(&self, tool: &str) -> anyhow::Result<String> {
         if let Ok(key) = std::env::var(crate::auth::OPENAI_API_KEY_ENV)
             && !key.is_empty()
         {
@@ -341,7 +354,7 @@ impl ViewImageContext<'_> {
         let paths = self
             .credential_paths
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("view_image auth paths are not configured"))?;
+            .ok_or_else(|| anyhow::anyhow!("{tool} auth paths are not configured"))?;
         let auth = crate::auth::read_auth(paths)?;
         if let Some(crate::auth::AuthProviderRecord::ApiKey { key }) = auth.providers.get("openai")
             && !key.is_empty()
@@ -366,15 +379,18 @@ impl ViewImageContext<'_> {
 }
 
 fn resolve_openai_codex_view_image_credential(
+    tool: &str,
     paths: &crate::config::McPaths,
 ) -> anyhow::Result<ProviderCredential> {
     resolve_openai_codex_view_image_credential_with_exchange(
+        tool,
         paths,
         crate::auth::refresh_codex_token,
     )
 }
 
 fn resolve_openai_codex_view_image_credential_with_exchange(
+    tool: &str,
     paths: &crate::config::McPaths,
     exchange: impl FnOnce(&str) -> anyhow::Result<crate::auth::NormalizedToken>,
 ) -> anyhow::Result<ProviderCredential> {
@@ -389,7 +405,7 @@ fn resolve_openai_codex_view_image_credential_with_exchange(
         account_id,
     } = record
     else {
-        anyhow::bail!("view_image provider 'openai-codex' requires OAuth auth")
+        anyhow::bail!("{tool} provider 'openai-codex' requires OAuth auth")
     };
     let near_expiry =
         expires.is_none_or(|expires| expires <= jiff::Timestamp::now().as_second() + 300);
@@ -398,7 +414,7 @@ fn resolve_openai_codex_view_image_credential_with_exchange(
     }
     crate::auth::codex_credential_from_store_with_exchange(paths, exchange).map_err(|error| {
         anyhow::anyhow!(
-            "view_image provider 'openai-codex' OAuth refresh failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"
+            "{tool} provider 'openai-codex' OAuth refresh failed; {OPENAI_CODEX_RELOGIN_GUIDANCE}: {error}"
         )
     })
 }
@@ -420,23 +436,23 @@ impl VisionHttpClient for ReqwestVisionHttpClient {
         request: VisionHttpRequest,
         cancellation: &AgentCancellation,
     ) -> anyhow::Result<String> {
-        post_json(request, cancellation)
+        post_json(vision_http_client()?, request, cancellation)
     }
 }
 
-fn post_json(
+pub(super) fn post_json(
+    client: &reqwest::blocking::Client,
     request: VisionHttpRequest,
     cancellation: &AgentCancellation,
 ) -> anyhow::Result<String> {
     cancellation.check()?;
-    let client = vision_http_client()?;
     let mut builder = client.post(&request.url);
     for (name, value) in request.headers {
         builder = builder.header(name, value);
     }
     let url = request.url.clone();
     let response = run_cancellable(
-        "vision provider response header timeout",
+        "model provider response header timeout",
         VISION_HTTP_IDLE_TIMEOUT,
         cancellation,
         move || {
@@ -460,7 +476,7 @@ fn post_json(
     let text = String::from_utf8_lossy(&body).into_owned();
     if !status.is_success() {
         anyhow::bail!(
-            "vision provider request failed for {} with status {status}: {}",
+            "model provider request failed for {} with status {status}: {}",
             sanitize_url(&url),
             redact_sensitive_text(&text)
         );
@@ -569,7 +585,7 @@ fn recv_cancellable<T>(
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 cancellation.check()?;
-                anyhow::bail!("vision provider HTTP worker disconnected");
+                anyhow::bail!("model provider HTTP worker disconnected");
             }
         }
     }
@@ -613,7 +629,7 @@ where
     loop {
         let message = match recv_cancellable(
             &receiver,
-            "vision provider response body timeout",
+            "model provider response body timeout",
             idle_timeout,
             cancellation,
         ) {
@@ -692,7 +708,11 @@ fn image_format_for_path(path: &Path) -> anyhow::Result<ImageFormat> {
     }
 }
 
-fn read_bounded_image_bytes(path: &Path, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
+pub(super) fn read_bounded_file(
+    path: &Path,
+    max_bytes: u64,
+    kind: &str,
+) -> anyhow::Result<Vec<u8>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -702,17 +722,17 @@ fn read_bounded_image_bytes(path: &Path, max_bytes: u64) -> anyhow::Result<Vec<u
     }
     let file = options
         .open(path)
-        .with_context(|| format!("failed to open image file '{}'", path.display()))?;
+        .with_context(|| format!("failed to open {kind} file '{}'", path.display()))?;
     let metadata = file
         .metadata()
-        .with_context(|| format!("failed to read image metadata for '{}'", path.display()))?;
+        .with_context(|| format!("failed to read {kind} metadata for '{}'", path.display()))?;
     if !metadata.is_file() {
-        anyhow::bail!("image path must be a regular file: {}", path.display());
+        anyhow::bail!("{kind} path must be a regular file: {}", path.display());
     }
     let read_limit = max_bytes.saturating_add(1);
     if metadata.len() > read_limit {
         anyhow::bail!(
-            "image file is {} bytes, exceeding configured maximum of {} bytes",
+            "{kind} file is {} bytes, exceeding configured maximum of {} bytes",
             metadata.len(),
             max_bytes
         );
@@ -722,10 +742,10 @@ fn read_bounded_image_bytes(path: &Path, max_bytes: u64) -> anyhow::Result<Vec<u
     let mut bytes = Vec::new();
     reader
         .read_to_end(&mut bytes)
-        .with_context(|| format!("failed to read image file '{}'", path.display()))?;
+        .with_context(|| format!("failed to read {kind} file '{}'", path.display()))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
         anyhow::bail!(
-            "image file is {} bytes, exceeding configured maximum of {} bytes",
+            "{kind} file is {} bytes, exceeding configured maximum of {} bytes",
             bytes.len(),
             max_bytes
         );
@@ -754,14 +774,14 @@ fn validate_image_magic_bytes_for_path(
     Ok(())
 }
 
-fn parse_openai_compatible_response(value: &Value) -> anyhow::Result<String> {
+pub(super) fn parse_openai_compatible_response(value: &Value) -> anyhow::Result<String> {
     let text = value
         .pointer("/choices/0/message/content")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|text| !text.is_empty())
         .ok_or_else(|| {
-            anyhow::anyhow!("vision provider response missing choices[0].message.content")
+            anyhow::anyhow!("model provider response missing choices[0].message.content")
         })?;
     Ok(text.to_string())
 }
@@ -786,7 +806,7 @@ fn parse_responses_response(value: &Value) -> anyhow::Result<String> {
     Ok(text.to_string())
 }
 
-fn parse_codex_sse_response(text: &str) -> anyhow::Result<String> {
+pub(super) fn parse_codex_sse_response(text: &str) -> anyhow::Result<String> {
     let mut parser = StreamParser::default();
     let mut output = String::new();
     for event in parser.push_chunk_outcome(text)?.events {
@@ -801,7 +821,7 @@ fn parse_codex_sse_response(text: &str) -> anyhow::Result<String> {
     }
     let output = output.trim();
     if output.is_empty() {
-        anyhow::bail!("codex vision SSE response contained no output text");
+        anyhow::bail!("codex SSE response contained no output text");
     }
     Ok(output.to_string())
 }
@@ -824,17 +844,18 @@ fn parse_anthropic_response(value: &Value) -> anyhow::Result<String> {
     Ok(text.to_string())
 }
 
-fn truncate_utf8_response(text: &str) -> (String, bool) {
+pub(super) fn truncate_utf8_response(tool: &str, text: &str) -> (String, bool) {
     if text.len() <= VIEW_IMAGE_RESPONSE_MAX_BYTES {
         return (text.to_string(), false);
     }
-    const MARKER: &str = "\n\n[view_image response truncated at 65536 bytes]";
-    let cap = VIEW_IMAGE_RESPONSE_MAX_BYTES.saturating_sub(MARKER.len());
+    let marker =
+        format!("\n\n[{tool} response truncated at {VIEW_IMAGE_RESPONSE_MAX_BYTES} bytes]");
+    let cap = VIEW_IMAGE_RESPONSE_MAX_BYTES.saturating_sub(marker.len());
     let mut end = cap;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
     let mut truncated = text[..end].to_string();
-    truncated.push_str(MARKER);
+    truncated.push_str(&marker);
     (truncated, true)
 }

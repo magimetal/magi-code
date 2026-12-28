@@ -285,6 +285,9 @@ impl ToolRuntime {
             disabled.insert(super::contract::tool_name::BASH_JOB.to_string());
         }
         disabled.extend(self.restricted_tools.iter().cloned());
+        if !self.listen_audio_configured() {
+            disabled.insert(super::contract::tool_name::LISTEN_AUDIO.to_string());
+        }
         if self.inspection {
             disabled.extend(
                 super::MVP_TOOL_CAPABILITIES
@@ -297,6 +300,9 @@ impl ToolRuntime {
     }
 
     pub(crate) fn is_tool_disabled(&self, name: &str) -> bool {
+        if name == super::contract::tool_name::LISTEN_AUDIO && !self.listen_audio_configured() {
+            return true;
+        }
         if name == super::contract::tool_name::BASH_JOB
             && self.is_tool_disabled(super::contract::tool_name::BASH)
         {
@@ -577,6 +583,15 @@ impl ToolRuntime {
         self.bash_jobs.call(args, cancellation)
     }
 
+    pub(super) fn listen_audio_settings(&self) -> &crate::config::ListenAudioToolSettings {
+        &self.settings.listen_audio
+    }
+
+    /// listen_audio uploads recordings, so it stays off until the user chooses a model.
+    pub(super) fn listen_audio_configured(&self) -> bool {
+        self.settings.listen_audio.audio_model.is_some()
+    }
+
     pub(super) fn view_image_context(&self) -> super::view_image::ViewImageContext<'_> {
         super::view_image::ViewImageContext {
             paths: self.path_context(),
@@ -707,6 +722,7 @@ impl ToolRuntime {
                 .unwrap_or_default(),
             read_absolute_paths: self.settings.read.absolute_paths,
             view_image_absolute_paths: self.settings.view_image.absolute_paths,
+            listen_audio_absolute_paths: self.settings.listen_audio.absolute_paths,
             hashline_absolute_paths: self.settings.edit.absolute_paths,
             write_absolute_paths: self.settings.write.absolute_paths,
             grep_absolute_paths: self.settings.grep.absolute_paths,
@@ -754,6 +770,7 @@ impl ToolRuntime {
         self.disabled_tools = std::sync::Arc::new(std::sync::Mutex::new(disabled));
         self.settings.read.absolute_paths &= ceiling.read_absolute_paths;
         self.settings.view_image.absolute_paths &= ceiling.view_image_absolute_paths;
+        self.settings.listen_audio.absolute_paths &= ceiling.listen_audio_absolute_paths;
         self.settings.edit.absolute_paths &= ceiling.hashline_absolute_paths;
         self.settings.write.absolute_paths &= ceiling.write_absolute_paths;
         self.settings.grep.absolute_paths &= ceiling.grep_absolute_paths;
