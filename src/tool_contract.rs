@@ -153,6 +153,7 @@ pub(crate) mod summary_metadata_label {
 pub(crate) mod tool_name {
     pub(crate) const READ: &str = "read";
     pub(crate) const VIEW_IMAGE: &str = "view_image";
+    pub(crate) const LISTEN_AUDIO: &str = "listen_audio";
     pub(crate) const BASH: &str = "bash";
     pub(crate) const BASH_JOB: &str = "bash_job";
     pub(crate) const EDIT: &str = "edit";

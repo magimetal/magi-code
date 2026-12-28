@@ -285,6 +285,9 @@ impl ToolRuntime {
             disabled.insert(super::contract::tool_name::BASH_JOB.to_string());
         }
         disabled.extend(self.restricted_tools.iter().cloned());
+        if !super::listen_audio::enabled() {
+            disabled.insert(super::contract::tool_name::LISTEN_AUDIO.to_string());
+        }
         if self.inspection {
             disabled.extend(
                 super::MVP_TOOL_CAPABILITIES
@@ -297,6 +300,9 @@ impl ToolRuntime {
     }
 
     pub(crate) fn is_tool_disabled(&self, name: &str) -> bool {
+        if name == super::contract::tool_name::LISTEN_AUDIO && !super::listen_audio::enabled() {
+            return true;
+        }
         if name == super::contract::tool_name::BASH_JOB
             && self.is_tool_disabled(super::contract::tool_name::BASH)
         {

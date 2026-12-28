@@ -15,6 +15,7 @@ mod fs;
 mod grep;
 mod hash_edit;
 mod launch_enables;
+mod listen_audio;
 pub(crate) mod names;
 mod p4ignore;
 pub(crate) mod process;

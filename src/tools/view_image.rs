@@ -365,7 +365,7 @@ impl ViewImageContext<'_> {
     }
 }
 
-fn resolve_openai_codex_view_image_credential(
+pub(super) fn resolve_openai_codex_view_image_credential(
     paths: &crate::config::McPaths,
 ) -> anyhow::Result<ProviderCredential> {
     resolve_openai_codex_view_image_credential_with_exchange(
@@ -532,7 +532,7 @@ where
     ))
 }
 
-fn run_cancellable<T, F>(
+pub(super) fn run_cancellable<T, F>(
     timeout_label: &'static str,
     idle_timeout: Duration,
     cancellation: &AgentCancellation,
@@ -786,7 +786,7 @@ fn parse_responses_response(value: &Value) -> anyhow::Result<String> {
     Ok(text.to_string())
 }
 
-fn parse_codex_sse_response(text: &str) -> anyhow::Result<String> {
+pub(super) fn parse_codex_sse_response(text: &str) -> anyhow::Result<String> {
     let mut parser = StreamParser::default();
     let mut output = String::new();
     for event in parser.push_chunk_outcome(text)?.events {

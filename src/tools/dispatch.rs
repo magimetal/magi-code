@@ -134,6 +134,12 @@ impl ToolRuntime {
                     .validate()?,
                 &context.cancellation,
             ),
+            ToolCapability::ListenAudio => super::listen_audio::review(
+                self.path_context(),
+                self.view_image_context().credential_paths.as_ref(),
+                self.parse_tool_arguments(tool, arguments)?,
+                &context.cancellation,
+            ),
             ToolCapability::ViewImage => self.view_image_context().view_image(
                 self.parse_tool_arguments::<ViewImageArgs>(tool, arguments)?
                     .validate()?,
@@ -216,6 +222,13 @@ impl ToolRuntime {
         };
         match tool {
             ToolCapability::Read => self.touched_read_paths(result),
+            ToolCapability::ListenAudio if result.success => result
+                .metadata
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| self.touched_existing_path(path, TouchedPathKind::Read, false))
+                .into_iter()
+                .collect(),
             ToolCapability::ViewImage if result.success => result
                 .metadata
                 .get("path")
