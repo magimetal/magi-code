@@ -56,13 +56,16 @@ From the clean candidate, confirm `VERSION` equals the Cargo package version and
 
 ```sh
 test -s "$NOTES_FILE"
-cargo publish --dry-run --locked
-# Cargo 1.98+ writes target/package/tmp-crate/; older Cargo writes target/package/.
-ARCHIVE="$(find target/package -name "${CRATE}-${VERSION}.crate" -print -quit)"
+# A separate target directory keeps later `cargo build` runs from reusing the packaged copy.
+cargo publish --dry-run --locked --target-dir target/publish
+# Cargo 1.98+ writes target/publish/package/tmp-crate/; older Cargo writes target/publish/package/.
+ARCHIVE="$(find target/publish/package -name "${CRATE}-${VERSION}.crate" -print -quit)"
 test -s "$ARCHIVE"
 tar -tzf "$ARCHIVE"
 tar -xOf "$ARCHIVE" "${CRATE}-${VERSION}/${NOTES_FILE}" | cmp - "$NOTES_FILE"
 ```
+
+Always pass `--target-dir target/publish` to `cargo publish` and `cargo package`. In the default target directory, Cargo's verification build shares build records with normal builds. Later `cargo build` runs can then report success, ignore source changes, and leave an old binary. To recover, run `cargo clean -p magi-code`.
 
 The dry-run packages and verifies the crate. Check its file list for required source/runtime inputs, `LICENSE`, README, prompts, feature docs, and applicable assets, with no unexpected private files or artifacts. The comparison confirms that the approved exact-version notes are bundled. Do not separately rebuild with `cargo package`, extract every file, calculate an archive hash, or install twice by default.
 
@@ -83,7 +86,7 @@ Add checks for a specific changed behavior or risk, not as a standing release ch
 Recheck clean `HEAD == COMMIT` and version/tag availability. With publication authorized and verification passed:
 
 ```sh
-cargo publish --locked
+cargo publish --locked --target-dir target/publish
 ```
 
 Confirm crates.io reports the exact version and provides its downloadable archive. A successful upload message alone is not the final acceptance check. A routine second install and repeated ownership/license-page audit are not required.

@@ -42,9 +42,10 @@ cargo clippy --locked --all-targets --all-features -- -D warnings
 Then, from the clean candidate:
 
 ```sh
-cargo publish --dry-run --locked
-# Cargo 1.98+ writes target/package/tmp-crate/; older Cargo writes target/package/.
-ARCHIVE="$(find target/package -name "${CRATE}-${VERSION}.crate" -print -quit)"
+# A separate target directory keeps later `cargo build` runs from reusing the packaged copy.
+cargo publish --dry-run --locked --target-dir target/publish
+# Cargo 1.98+ writes target/publish/package/tmp-crate/; older Cargo writes target/publish/package/.
+ARCHIVE="$(find target/publish/package -name "${CRATE}-${VERSION}.crate" -print -quit)"
 test -s "$ARCHIVE"
 tar -tzf "$ARCHIVE"
 tar -xOf "$ARCHIVE" "${CRATE}-${VERSION}/${NOTES_FILE}" | cmp - "$NOTES_FILE"
@@ -59,7 +60,7 @@ Run deeper checks only for a concrete risk: an isolated release-profile install 
 Recheck the clean candidate and version/tag availability, then run the authorized publication:
 
 ```sh
-cargo publish --locked
+cargo publish --locked --target-dir target/publish
 ```
 
 Verify that crates.io accepted the exact version and serves its archive. After rejection or timeout, establish exact-version acceptance before doing anything else. If accepted, verify the archive's commit and notes match the candidate, then continue without republishing. Retry only after confirmed non-acceptance and fixing the cause, within the authorized scope; uncertainty stops the release.
