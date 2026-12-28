@@ -335,6 +335,12 @@ pub(crate) fn tool_summary_metadata(call: &ToolCall, result: &ToolResult) -> Vec
             );
             push_summary_meta(
                 &mut metadata,
+                meta::AUDIO_BYTES,
+                &result.metadata,
+                meta::AUDIO_BYTES,
+            );
+            push_summary_meta(
+                &mut metadata,
                 meta::TRUNCATED,
                 &result.metadata,
                 meta::TRUNCATED,

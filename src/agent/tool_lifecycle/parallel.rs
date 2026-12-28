@@ -23,6 +23,7 @@ pub(in crate::agent) fn eligible_call(
                     | ToolCapability::Grep
                     | ToolCapability::Web
                     | ToolCapability::ViewImage
+                    | ToolCapability::ListenAudio
             )
         )
 }

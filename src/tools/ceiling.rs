@@ -16,6 +16,9 @@ pub(crate) struct ToolCeiling {
     pub(super) client_tools: std::collections::BTreeMap<String, String>,
     pub(super) read_absolute_paths: bool,
     pub(super) view_image_absolute_paths: bool,
+    /// Missing in ceilings saved before listen_audio existed; those stay denied.
+    #[serde(default)]
+    pub(super) listen_audio_absolute_paths: bool,
     pub(super) hashline_absolute_paths: bool,
     pub(super) write_absolute_paths: bool,
     pub(super) grep_absolute_paths: bool,

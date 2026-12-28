@@ -37,7 +37,7 @@ CATEGORIES: list[tuple[str, list[str]]] = [
         "instructions-prompts-skills-and-agents", "parallel-subagents",
     ]),
     ("Tools and integrations", [
-        "tools-and-safety", "code-mode", "mcp-stdio-tools",
+        "tools-and-safety", "listen-audio", "code-mode", "mcp-stdio-tools",
         "tool-call-hooks", "jev-and-internal-tooling",
     ]),
     ("Local clients", [

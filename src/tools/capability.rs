@@ -127,7 +127,7 @@ impl ToolCapability {
                 "**Tool Name**: `read`\nRead ordered local files and skills. Prefer focused local-file reads with line selectors instead of reading an entire file. Skills and skill references always load in full and reject line selectors. Local files without a selector return up to 400 lines. Large local files support bounded raw line ranges without edit anchors. Use web open for HTTP(S) URLs. Local files return `<File path=\"PATH\" tag=\"TAG\">` wrappers with 1-based `LINE:TEXT` anchors by default; `TAG` covers the whole file. Raw reads omit tag and line numbers, not the File wrapper. Attribute values are XML-escaped. For `edit`, form `[PATH#TAG]` from a non-raw read's decoded path and tag attributes. Follow truncation and omission notices."
             }
             Self::ListenAudio => {
-                "**Tool Name**: `listen_audio`\nSend a user-authorized project WAV or MP3 (up to 5 MiB) to the configured audio model for a text review. May incur charges. Never send private recordings without consent."
+                "**Tool Name**: `listen_audio`\nSend one user-authorized local WAV or MP3 to the configured audio model for a text review. May incur charges. Never send private recordings without consent."
             }
             Self::ViewImage => {
                 "**Tool Name**: `view_image`\nInspect one local image with the configured vision model; provide an absolute path and specific visual details to report."
@@ -184,7 +184,7 @@ impl ToolCapability {
             Self::ListenAudio => json!({
                 "type": "object",
                 "properties": {
-                    (arg_key::PATH): {"type":"string","minLength":1,"description":"One regular WAV or MP3 inside the working directory."},
+                    (arg_key::PATH): {"type":"string","minLength":1,"description":"Path to one existing regular local WAV or MP3 file. Relative paths resolve from the working directory."},
                     (arg_key::PROMPT): {"type":"string","minLength":1,"maxLength":4000,"description":"What to assess. Include expected visual beats in milliseconds for sync review."}
                 },
                 "required": [arg_key::PATH, arg_key::PROMPT],
@@ -475,7 +475,6 @@ fn build_tool_definitions_json(include_subagents: bool, disabled_tools: &HashSet
             .filter(|tool| {
                 (include_subagents || **tool != ToolCapability::Subagents)
                     && !disabled_tools.contains(tool.canonical_name())
-                    && (**tool != ToolCapability::ListenAudio || super::listen_audio::enabled())
                     && (**tool != ToolCapability::BashJob
                         || !disabled_tools.contains(tool_name::BASH))
             })

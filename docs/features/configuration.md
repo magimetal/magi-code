@@ -59,9 +59,9 @@ Saving updates future actions and affected Mission Control views. Active work ke
 
 **Use automatic startup selection** clears the scoped provider/model with null overrides. This uses built-in provider/model defaults and the active-provider fallback described below; it does not reuse the current conversation model. Reasoning `default` sends no explicit effort; unsupported levels resolve to `default`.
 
-New session defaults, Compaction, Side agent, Summary, Session titles, and Images use paired provider/model pickers. Choices include unsaved availability edits. Enter accepts; Esc cancels. Stored disabled or missing selections still display but cannot be newly selected. Opening a picker never refreshes catalogs.
+New session defaults, Compaction, Side agent, Summary, Session titles, Images, and Audio use paired provider/model pickers. Choices include unsaved availability edits. Enter accepts; Esc cancels. Stored disabled or missing selections still display but cannot be newly selected. Opening a picker never refreshes catalogs.
 
-Compaction and Summary offer **Use active conversation model**; Side agent offers **Use primary provider/model**; Images offers **No image model override**. Clear the title selection only while title generation is disabled. Clearing writes null overrides; Ctrl-R instead removes scoped overrides to inherit defaults. **Subagent auto compact limit** accepts blank for 4 or 0 for no count cap.
+Compaction and Summary offer **Use active conversation model**; Side agent offers **Use primary provider/model**; Images offers **No image model override**; Audio offers **No audio model (listen_audio off)** and lists only providers that can accept audio. Clear the title selection only while title generation is disabled. Clearing writes null overrides; Ctrl-R instead removes scoped overrides to inherit defaults. **Subagent auto compact limit** accepts blank for 4 or 0 for no count cap.
 
 The [side agent](side-agent.md#provider-and-model) uses `agent.side.provider` and `agent.side.model`: configure both or neither. Unset values inherit the primary selection at side creation. Restart after changing these defaults; `/reset` recreates the side conversation from the process's loaded defaults.
 
@@ -351,7 +351,7 @@ Code Mode is enabled by default. Set `capabilities.tools.code_mode.enabled` to `
 
 ### File paths and shell commands
 
-`capabilities.tools.<tool>.absolute_paths` defaults to `true` for `read`, `view_image`, `edit`, `write`, `grep`, `bash`, and `subagents`. Relative paths cannot escape the working directory. Set the flag to `false` to keep absolute paths within it too. Skills, MCP arguments, and other resource schemes use separate checks.
+`capabilities.tools.<tool>.absolute_paths` defaults to `true` for `read`, `view_image`, `edit`, `write`, `grep`, `bash`, and `subagents`, and to `false` for `listen_audio`. Relative paths cannot escape the working directory. Set the flag to `false` to keep absolute paths within it too. Skills, MCP arguments, and other resource schemes use separate checks.
 
 `capabilities.tools.bash.shell_expansion` defaults true, allowing `$VAR`, `~`, command substitution, and brace expansion. False rejects `$`, `~`, backticks, `{`, and `}` during preflight. Bash still runs through the host shell: neither this setting nor `absolute_paths` provides an OS sandbox.
 
@@ -366,6 +366,8 @@ For image inspection, configure a vision model and optional byte limit:
   } } }
 }
 ```
+
+`capabilities.tools.listen_audio` takes `audio_model`, `absolute_paths`, and `max_audio_bytes`. The tool is off until you set `audio_model`. See [Listen to audio](listen-audio.md).
 
 ### Web research
 

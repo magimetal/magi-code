@@ -14,10 +14,25 @@ use super::{
     json::{remove_path, set_path, value_at_path},
     persistence::{parse_settings_document, read_settings},
     tools::{
+        validate_listen_audio_max_audio_bytes, validate_listen_audio_model,
         validate_model_identifier, validate_view_image_identifier,
         validate_view_image_max_image_bytes,
     },
 };
+
+/// Optional provider/model selections that clear as one null group, not as two null leaves.
+pub(crate) const OPTIONAL_MODEL_GROUPS: [&str; 2] = [
+    "capabilities.tools.view_image.vision_model",
+    "capabilities.tools.listen_audio.audio_model",
+];
+
+/// The optional selection that owns this provider/model leaf.
+pub(crate) fn optional_model_group(path: &str) -> Option<&'static str> {
+    OPTIONAL_MODEL_GROUPS.into_iter().find(|group| {
+        path.strip_prefix(*group)
+            .is_some_and(|rest| rest.starts_with('.'))
+    })
+}
 
 /// Canonical leaf paths accepted by the settings modal. No credential or arbitrary JSON writes.
 pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
@@ -54,6 +69,11 @@ pub(crate) const EDITABLE_SETTINGS_PATHS: &[&str] = &[
     "capabilities.tools.view_image.vision_model",
     "capabilities.tools.view_image.vision_model.provider",
     "capabilities.tools.view_image.vision_model.model",
+    "capabilities.tools.listen_audio.absolute_paths",
+    "capabilities.tools.listen_audio.max_audio_bytes",
+    "capabilities.tools.listen_audio.audio_model",
+    "capabilities.tools.listen_audio.audio_model.provider",
+    "capabilities.tools.listen_audio.audio_model.model",
     "capabilities.tools.magi_control.compact",
     "capabilities.tools.code_mode.enabled",
     "capabilities.tools.code_mode.code_mode_only",
@@ -148,12 +168,10 @@ pub(crate) fn load_settings_editor_snapshot(
         .copied()
         .filter(|path| {
             value_at_path(&raw, &path.split('.').collect::<Vec<_>>()).is_some()
-                || (path.starts_with("capabilities.tools.view_image.vision_model.")
-                    && value_at_path(
-                        &raw,
-                        &["capabilities", "tools", "view_image", "vision_model"],
-                    )
-                    .is_some_and(Value::is_null))
+                || optional_model_group(path).is_some_and(|group| {
+                    value_at_path(&raw, &group.split('.').collect::<Vec<_>>())
+                        .is_some_and(Value::is_null)
+                })
         })
         .collect();
     Ok(SettingsEditorSnapshot {
@@ -186,7 +204,7 @@ pub(crate) fn load_settings_editor(
 /// Values use canonical settings JSON types; null clears optional selections. Send related
 /// changes (such as a new image provider and model) together. Project values are explicitly
 /// pinned even when equal to inherited values. Returns the validated effective settings.
-/// The `vision_model` group accepts only null to clear the optional image selection;
+/// Each `OPTIONAL_MODEL_GROUPS` path accepts only null to clear the optional selection;
 /// configure it through its provider/model leaves to preserve unknown nested fields.
 pub(crate) fn save_settings_editor(
     paths: &McPaths,
@@ -198,10 +216,10 @@ pub(crate) fn save_settings_editor(
             EDITABLE_SETTINGS_PATHS.contains(path),
             "setting is not editable: {path}"
         );
-        if *path == "capabilities.tools.view_image.vision_model" {
+        if OPTIONAL_MODEL_GROUPS.contains(path) {
             anyhow::ensure!(
                 value.is_null(),
-                "set image provider/model fields together, or use null to clear the selection"
+                "set provider/model fields together, or use null to clear the selection"
             );
         }
     }
@@ -237,10 +255,10 @@ pub(crate) fn save_settings_editor_draft(
         );
     }
     for (path, value) in changes {
-        if *path == "capabilities.tools.view_image.vision_model" {
+        if OPTIONAL_MODEL_GROUPS.contains(path) {
             anyhow::ensure!(
                 value.is_null(),
-                "set image provider/model fields together, or use null to clear the selection"
+                "set provider/model fields together, or use null to clear the selection"
             );
         }
     }
@@ -342,6 +360,11 @@ fn validate_editor_settings(settings: &Settings) -> anyhow::Result<()> {
     if let Some(model) = &image.vision_model {
         validate_view_image_identifier("provider", &model.provider)?;
         validate_view_image_identifier("model", &model.model)?;
+    }
+    let audio = &settings.tools.listen_audio;
+    validate_listen_audio_max_audio_bytes(audio.max_audio_bytes)?;
+    if let Some(selection) = &audio.audio_model {
+        validate_listen_audio_model(selection)?;
     }
     anyhow::ensure!(
         settings.tools.subagents.max_depth

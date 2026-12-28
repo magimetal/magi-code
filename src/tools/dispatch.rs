@@ -98,6 +98,10 @@ impl ToolRuntime {
             );
         }
         anyhow::ensure!(
+            name != super::contract::tool_name::LISTEN_AUDIO || self.listen_audio_configured(),
+            super::listen_audio::MISSING_MODEL
+        );
+        anyhow::ensure!(
             !self.is_tool_disabled(name),
             "tool disabled for this session: {name}"
         );
@@ -135,8 +139,8 @@ impl ToolRuntime {
                 &context.cancellation,
             ),
             ToolCapability::ListenAudio => super::listen_audio::review(
-                self.path_context(),
-                self.view_image_context().credential_paths.as_ref(),
+                &self.view_image_context(),
+                self.listen_audio_settings(),
                 self.parse_tool_arguments(tool, arguments)?,
                 &context.cancellation,
             ),

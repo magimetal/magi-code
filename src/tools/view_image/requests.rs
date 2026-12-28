@@ -250,7 +250,7 @@ fn push_json_string_unescaped(body: &mut String, value: &str) {
     body.push('"');
 }
 
-pub(super) fn json_headers() -> BTreeMap<String, String> {
+pub(in crate::tools) fn json_headers() -> BTreeMap<String, String> {
     BTreeMap::from([
         ("accept".to_string(), "application/json".to_string()),
         ("content-type".to_string(), "application/json".to_string()),

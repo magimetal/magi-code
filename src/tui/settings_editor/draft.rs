@@ -182,13 +182,33 @@ impl SettingsEditor {
 
     /// Tool that --enable-tool turns on for this launch. The app computes the set from effective
     /// settings and capability ceilings; checkboxes stay tied to the draft.
-    pub(super) fn availability_launch_enabled(&self, kind: Availability, name: &str) -> bool {
+    fn availability_launch_enabled(&self, kind: Availability, name: &str) -> bool {
         let enabled = match kind {
             Availability::Tools => &self.launch_tool_enables.direct,
             Availability::CodeMode => &self.launch_tool_enables.code_mode,
             Availability::Skills | Availability::Subagents => return false,
         };
         crate::tools::names::canonical_disabled_key(name).is_ok_and(|key| enabled.contains(&key))
+    }
+
+    fn audio_model_missing(&self) -> bool {
+        self.fields
+            .iter()
+            .any(|field| field.path == model_picker::AUDIO_MODEL_PATH && field.value.is_null())
+    }
+
+    /// Why a checked or launch-enabled tool can still be unavailable, or how it was enabled.
+    pub(super) fn availability_note(&self, kind: Availability, name: &str) -> &'static str {
+        if matches!(kind, Availability::Tools | Availability::CodeMode)
+            && name == crate::tools::contract::tool_name::LISTEN_AUDIO
+            && self.audio_model_missing()
+        {
+            " (off: choose an audio model under Audio)"
+        } else if self.availability_launch_enabled(kind, name) {
+            " (enabled for this launch by --enable-tool)"
+        } else {
+            ""
+        }
     }
 
     pub(super) fn field_dirty(&self, field: &SettingsField) -> bool {
@@ -331,6 +351,18 @@ impl SettingsEditor {
             && !self.availability_enabled(Availability::CodeMode, "view_image")
         {
             return Some("Inactive: enable view_image in direct tools or Code Mode availability.");
+        }
+        if path.starts_with("capabilities.tools.listen_audio.") {
+            if !self.availability_enabled(Availability::Tools, "listen_audio")
+                && !self.availability_enabled(Availability::CodeMode, "listen_audio")
+            {
+                return Some(
+                    "Inactive: enable listen_audio in direct tools or Code Mode availability.",
+                );
+            }
+            if path != model_picker::AUDIO_MODEL_PATH && self.audio_model_missing() {
+                return Some("Inactive: choose an audio model first.");
+            }
         }
         if path.starts_with("capabilities.tools.code_mode.")
             && path != "capabilities.tools.code_mode.enabled"

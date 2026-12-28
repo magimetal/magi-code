@@ -13,6 +13,7 @@ Choose a tool below, then check its path, output, and credential limits before u
 | `write` | Create or replace a UTF-8 file, up to 1 MiB. Creates parent directories and rejects final symlink targets. |
 | `grep` | Search file contents with regex or literal patterns, ranked or raw results, and pagination. |
 | `view_image` | Send one local PNG, JPEG, GIF, or WebP image to the configured vision model. |
+| `listen_audio` | Send one local WAV or MP3 recording to the configured audio model. Off until you choose a model. See [Listen to audio](listen-audio.md). |
 | `subagents` | Delegate independent tasks to bounded parallel child sessions. See [Parallel subagents](parallel-subagents.md). |
 | `web` | Search public sources or open a public URL. Does not control a browser. |
 | `code_mode` | Run synchronous JavaScript that calls permitted tools and returns selected results. Enabled by default. See [Code Mode](code-mode.md). |
@@ -25,7 +26,7 @@ Every direct built-in and MCP tool call requires a top-level `intent`: a nonblan
 
 ## Concurrent calls
 
-Consecutive direct calls to `read`, `grep`, `web`, and `view_image` from one provider response run with at most four scoped workers. Code Mode's synchronous `tools.callAll([{name, args}, ...])` uses the same worker path and returns results in input order (at most 32 entries). Calls outside this list, unavailable or rejected calls, and mutation tools form barriers: earlier calls finish before the barrier runs, and later reads observe its changes. Individual `tools.call` calls remain sequential. MCP and client tools do not run in this parallel path.
+Consecutive direct calls to `read`, `grep`, `web`, `view_image`, and `listen_audio` from one provider response run with at most four scoped workers. Code Mode's synchronous `tools.callAll([{name, args}, ...])` uses the same worker path and returns results in input order (at most 32 entries). Calls outside this list, unavailable or rejected calls, and mutation tools form barriers: earlier calls finish before the barrier runs, and later reads observe its changes. Individual `tools.call` calls remain sequential. MCP and client tools do not run in this parallel path.
 
 Any configured hook keeps the response sequential, including hooks for other phases and disabled hook configurations. Tool permissions, inspection ceilings, per-surface exclusions, and argument validation still apply through normal dispatch.
 
@@ -193,7 +194,7 @@ Rules:
 ## Safety boundaries
 
 - Tool calls and effects are represented in the session transcript.
-- Relative paths resolve from the active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent, default-allow absolute-path settings; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior.
+- Relative paths resolve from the active working directory and cannot escape it. Built-ins accepting caller-controlled OS paths have independent absolute-path settings, which allow by default except for `listen_audio`; see the authoritative [Configuration](configuration.md) matrix for keys, aliases, exceptions, and opt-out behavior.
 - `bash` / `shell` allows shell expansion by default. Set `capabilities.tools.bash.shell_expansion: false` to reject `$`, `~`, backticks, `{`, and `}` in bash commands during preflight.
 - Bash preflight rejects any command text with a `..` path component, including text in quoted strings, heredoc bodies and `cd` targets. When `capabilities.tools.bash.absolute_paths` is `false`, it also rejects `cd` to any target other than `.` and every absolute path. Each rejection quotes the matched text (up to 120 characters), so you can fix that text without rewriting the whole command.
 - Decision (#968): preflight does not resolve `..` paths to check if they stay inside the working directory. Preflight only scans text: it does not track the directory after `cd`, symlinks or variables, and a heredoc passed to an interpreter can still open paths. A resolved-path check would allow commands it cannot prove safe. Use paths inside the working directory, or absolute paths when `absolute_paths` is `true`. Revisit only with a real shell parser and a security review.

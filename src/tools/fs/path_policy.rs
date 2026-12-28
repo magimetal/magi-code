@@ -23,6 +23,13 @@ impl ExistingPathPolicy {
         }
     }
 
+    pub(in crate::tools) fn listen_audio(allow_absolute_paths: bool) -> Self {
+        Self {
+            allow_absolute_paths,
+            setting_name: "tools.listen_audio.absolute_paths",
+        }
+    }
+
     pub(in crate::tools) fn edit(allow_absolute_paths: bool) -> Self {
         Self {
             allow_absolute_paths,

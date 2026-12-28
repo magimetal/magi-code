@@ -68,7 +68,7 @@ return tools.callAll([
 ]);
 ```
 
-Consecutive eligible `read`, `grep`, `web` and `view_image` calls share the same four-worker path as direct calls. Other tools (including MCP and client tools) and unavailable entries form barriers. Earlier work finishes before each barrier; later reads see its changes. Any configured hook keeps the batch sequential. Use separate `tools.call` calls when later arguments depend on earlier results.
+Consecutive eligible `read`, `grep`, `web`, `view_image` and `listen_audio` calls share the same four-worker path as direct calls. Other tools (including MCP and client tools) and unavailable entries form barriers. Earlier work finishes before each barrier; later reads see its changes. Any configured hook keeps the batch sequential. Use separate `tools.call` calls when later arguments depend on earlier results.
 
 More than 32 entries, entries without a string `name`, or a batch exceeding the remaining inner-call allowance are rejected before any dispatch. An entry with invalid arguments returns its own failed result, as with `tools.call`; other entries still run. Each entry counts as one call; memory, individual/aggregate result bytes, history headroom, permissions and protected-result assessment retain their normal limits. An empty batch returns `[]` and consumes no calls. Check every result, not just the array. `tools.call` runs as a one-entry batch, so it has the same persistence, recovery and limits.
 

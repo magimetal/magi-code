@@ -88,6 +88,7 @@ pub(crate) mod display_label {
     pub(crate) const MODEL: &str = "MODEL";
     pub(crate) const MEDIA_TYPE: &str = "MEDIA_TYPE";
     pub(crate) const IMAGE_BYTES: &str = "IMAGE_BYTES";
+    pub(crate) const AUDIO_BYTES: &str = "AUDIO_BYTES";
 }
 
 pub(crate) mod metadata_key {
@@ -103,6 +104,7 @@ pub(crate) mod metadata_key {
     pub(crate) const MODEL: &str = "model";
     pub(crate) const MEDIA_TYPE: &str = "media_type";
     pub(crate) const IMAGE_BYTES: &str = "image_bytes";
+    pub(crate) const AUDIO_BYTES: &str = "audio_bytes";
     pub(crate) const PROMPT_CHARS: &str = "prompt_chars";
     pub(crate) const TOTAL_LINES: &str = "total_lines";
     pub(crate) const BYTES: &str = "bytes";

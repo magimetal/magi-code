@@ -25,6 +25,7 @@ pub(crate) use core::{
     PromptInjectionProtectionSettings, Settings, SkillSuggestionSettings, TextVerbosity,
 };
 pub(crate) use core::{SettingsListKind, SettingsScope};
+pub(crate) use editor::{OPTIONAL_MODEL_GROUPS, optional_model_group};
 pub(crate) use editor::{
     SettingsDraftRejected, SettingsEditorSnapshot, load_settings_editor_snapshot,
     save_settings_editor_draft,
@@ -36,8 +37,9 @@ pub(crate) use services::{
     McpHttpServerConfig, McpOAuthConfig, McpServerConfig, McpServersSettings, McpStdioServerConfig,
 };
 pub(crate) use tools::{
-    BashToolSettings, CodeModeToolSettings, EditToolSettings, GrepToolSettings, ReadToolSettings,
-    ToolSettings, ViewImageToolSettings, ViewImageVisionModelSettings, WriteToolSettings,
+    BashToolSettings, CodeModeToolSettings, EditToolSettings, GrepToolSettings,
+    ListenAudioToolSettings, ReadToolSettings, ToolSettings, ViewImageToolSettings,
+    ViewImageVisionModelSettings, WriteToolSettings,
 };
 pub(crate) use tools::{DEFAULT_VIEW_IMAGE_MAX_IMAGE_BYTES, MAX_VIEW_IMAGE_MAX_IMAGE_BYTES};
 
@@ -56,7 +58,11 @@ pub(crate) use mutations::{
 pub(crate) use persistence::profiling_support;
 pub(crate) use persistence::{load_startup_config_with_settings, read_settings};
 pub(crate) use tools::{
-    clamp_subagent_max_depth, validate_view_image_identifier, validate_view_image_max_image_bytes,
+    clamp_subagent_max_depth, provider_accepts_audio, validate_listen_audio_max_audio_bytes,
+    validate_listen_audio_model, validate_view_image_identifier,
+    validate_view_image_max_image_bytes,
 };
-pub(crate) use validation::{validate_mcp_http_url_field, validate_mcp_server_name};
+pub(crate) use validation::{
+    is_loopback_http_host, validate_mcp_http_url_field, validate_mcp_server_name,
+};
 pub(crate) use wire::validate_settings_schema_version;

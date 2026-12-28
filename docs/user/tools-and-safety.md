@@ -12,6 +12,7 @@ Magi-code uses tools to inspect repositories, edit files, run commands, research
 | `bash` | Run shell commands. |
 | `bash_job` | Read, inspect, stop, or list background shell jobs. |
 | `view_image` | Inspect a local image with a vision model. |
+| `listen_audio` | Review a local recording with an audio model. Off until you choose a model. |
 | `web` | Search public sources or read a public page. |
 | `subagents` | Delegate independent work. |
 | `code_mode` | Batch tool calls with JavaScript. |
@@ -52,7 +53,7 @@ These entries are inferences. They never count as confirmed edits and do not sup
 
 ## Control path access
 
-Relative paths stay inside the launch directory. Absolute paths are allowed by default for tools with an absolute-path setting; disable them per tool when needed. These checks are not an operating-system sandbox.
+Relative paths stay inside the launch directory. Absolute paths are allowed by default for tools with an absolute-path setting, except `listen_audio`; change this per tool when needed. These checks are not an operating-system sandbox.
 
 ## Images
 
@@ -71,6 +72,10 @@ The `view_image` tool sends a local image to the vision model configured in sett
 ```
 
 Kitty, Ghostty, and Herdr can also show local image previews in the transcript. Displaying a preview does not call a provider. Unsupported terminals keep text-only cards.
+
+## Audio
+
+The `listen_audio` tool sends a local WAV or MP3 recording to an audio model and returns a text review. To turn it on, choose an **Audio model** in `/settings` → **Control tools and access** → **Audio**. After that, the agent can send recordings from the project without asking for each one. See [Listen to audio](../features/listen-audio.md).
 
 ## Web research
 

@@ -267,6 +267,7 @@ pub(crate) fn should_show_pending_tool(call: &ToolCall) -> bool {
             ToolCapability::Write
                 | ToolCapability::HashEdit
                 | ToolCapability::ViewImage
+                | ToolCapability::ListenAudio
                 | ToolCapability::Web,
         )
     )

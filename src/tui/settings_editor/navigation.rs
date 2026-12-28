@@ -11,7 +11,7 @@ pub(super) const TASKS: &[(&str, &str)] = &[
     ),
     (
         "Control tools and access",
-        "Tools, Code Mode, images, and MCP approvals",
+        "Tools, Code Mode, images, audio, and MCP approvals",
     ),
     (
         "Manage sessions and context",
@@ -180,6 +180,9 @@ pub(super) fn field_location(path: &str) -> (usize, &'static str) {
     if path.starts_with("capabilities.tools.view_image.") {
         return (2, "Images");
     }
+    if path.starts_with("capabilities.tools.listen_audio.") {
+        return (2, "Audio");
+    }
     (2, "Tool availability and MCP approvals")
 }
 
@@ -304,9 +307,9 @@ impl SettingsEditor {
         {
             paths = vec![pair.0, pair.1];
         }
-        if path.starts_with("capabilities.tools.view_image.vision_model.") {
+        if let Some(group) = crate::config::optional_model_group(path) {
             // Remove the optional selection as a group, not a pair of null leaves.
-            paths = vec!["capabilities.tools.view_image.vision_model"];
+            paths = vec![group];
         }
         for path in paths {
             for field in &mut self.fields {

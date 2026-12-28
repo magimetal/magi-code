@@ -40,6 +40,7 @@ pub(crate) use hash_edit::{
     HashEditOperationSummary, operation_summaries as hash_edit_operation_summaries,
 };
 pub(crate) use launch_enables::LaunchToolEnables;
+pub(crate) use listen_audio::MISSING_MODEL as LISTEN_AUDIO_MISSING_MODEL;
 pub use result::{ToolResult, ToolResultDisplay};
 pub use runtime::ToolRuntime;
 pub(crate) use view_image::{is_local_image_reference, read_local_preview_image};
