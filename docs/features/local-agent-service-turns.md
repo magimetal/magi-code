@@ -29,7 +29,7 @@ This page describes revision 1. Without negotiation, both methods return `unsupp
 {"protocol":"magi-code.local-agent","version":1,"type":"response","instance_id":"<child>","seq":4,"id":"s1","result":{"accepted":true,"duplicate":false,"attempt_key":"nightly-0001","work_session_id":"<work>","run_id":"<run>","provider":"configured-provider","model":"cached-model","notices":[]}}
 ```
 
-`accepted:true` means the attempt record is durable and the run was admitted. It does not mean that input was saved or that work succeeded. The usual [run events](local-agent-protocol.md#turns-approvals-and-events) follow, with the work context in `session_id`.
+`accepted:true` means the attempt record is [confirmed on disk](#what-survives-a-failure) and the run was admitted. It does not mean that input was saved or that work succeeded. The usual [run events](local-agent-protocol.md#turns-approvals-and-events) follow, with the work context in `session_id`.
 
 No attached conversation is required. An attached one, saved or unsaved, keeps its handle, selection revision, history revision and background jobs. A work context always uses the provider, model and effort selected when the child started. `selection.set` does not apply to it.
 
@@ -47,9 +47,23 @@ No attached conversation is required. An attached one, saved or unsaved, keeps i
 
 Input is saved with `origin:"service"`. The model receives it in the user role, after a fixed `[Host service input]` notice which says that the client started the work, that no person typed or approved it, and that it grants no permission. The saved text includes the notice, so replay keeps it. Host text never enters system or developer instructions.
 
-Host input is not treated as the user clarifying a delegated task. It does not expand context commands such as `#git-status`, request a skill suggestion, or generate a session title. Compaction is told to keep the attribution, and automatic continuation after compaction is also marked as host work. A model writes the compaction summary, so its wording is not guaranteed.
+magi-code also writes messages of its own during this work: automatic continuations, completion-review corrections and delegated task prompts. They are saved with `origin:"automatic_continuation"` and start with `[magi-code automatic message]`. That notice says that no person or client typed the message and that it grants no permission.
+
+Origin comes from the saved field, never from the text. A person who types either header in an ordinary conversation is still recorded and reviewed as a person. Optional completion and tool-output reviews name the client application, not the user, as the requester.
+
+Host input is not treated as the user clarifying a delegated task. It does not expand context commands such as `#git-status`, request a skill suggestion, or generate a session title. Compaction is told to keep the attribution and the notes about unfinished work. A model writes the compaction summary, so its wording is not guaranteed.
 
 Tool policy, hooks, approvals and MCP rules are unchanged. An approval still needs an answer, expires after 60 seconds and is denied by default.
+
+## Continue after unfinished work
+
+Work can stop without a complete answer: it was cancelled, it failed, or the process died. The next turn in that context then sends the model the old input, the saved tool calls with their results, and one automatic note. The note:
+
+- says how the work ended, or that no record of finishing was saved;
+- says that the old input is history, not a new request;
+- lists each call without a saved result as one that may have run fully, partly or not at all.
+
+No result is invented. If the saved history is too large to send, the note lists the omitted results instead. The note informs the model but does not control it, so check external effects yourself.
 
 ## Recover a lost reply
 
@@ -72,7 +86,7 @@ The lookup only reads. It creates, repairs and locks nothing.
 
 `effects` is `none` only when the record proves that no model task request or tool ran. Otherwise it is `unknown`, **including for a completed run**. A finished run does not prove that an external change succeeded, so check the external system.
 
-`owner` is `live`, `none` or `unconfirmed`. `unconfirmed` occurs on macOS and Linux when a process with the recorded ID exists but stopped renewing its lock. The owner may be suspended, or another program may have reused the ID.
+`owner` is `live`, `none` or `unconfirmed`. On macOS and Linux, `unconfirmed` means that a process with the recorded ID exists but stopped renewing its lock. The owner may be suspended, or another program may have reused the ID. On other systems the operating system holds the lock, so a suspended owner stays `live`. A suspended owner is never treated as gone, and a second process cannot take over its attempt.
 
 A repeated `service.turn.start` with the same key, input and `work_session_id` never runs again, in any state. It returns the lookup result:
 
@@ -86,11 +100,19 @@ Repeat the original parameters exactly: if the first request omitted `work_sessi
 
 A key belongs to one storage home and one canonical workspace. Records are files in `sessions/service/attempts/`. They hold hashes, IDs and the outcome, not the key or input. Compaction does not change them. magi-code never deletes work contexts or attempt records, and `/prune-sessions` does not cover them. If you delete a record, its key becomes `not_found` and can run again.
 
-If the final record cannot be saved, `run.finished` reports `persistence:"degraded"` and a later lookup reports `interrupted`.
+### What survives a failure
+
+A saved record survives a crash or restart of magi-code. Surviving a power loss or storage failure also needs a confirmed disk sync. magi-code confirms the first record before it accepts the start, and the `running` record before any model task request or tool. If either cannot be confirmed, no work runs.
+
+On macOS and Linux, the sync covers the file and its directory. On other systems it covers only the file, so a power loss can still remove a recent record. Its key would then be `not_found` and could run again.
+
+`run.finished` and a later lookup report the same `persistence`, unless the final record cannot be written at all. The event then reports `degraded`, and the lookup reports `interrupted`, or `not_started` if no work ran. After a power loss, a lookup can show an older state than the event did.
+
+`durable` means that the run history was saved and a final record was confirmed. `degraded` means that at least one of these is not known. It does not mean that the work failed.
 
 ## Errors
 
-Shared startup, workspace and history errors still apply. Errors leave the connection usable, and a rejected start leaves no record.
+Shared startup, workspace and history errors still apply. Errors leave the connection usable. A rejected start normally leaves no record. After `persistence_failed`, a record can remain: no work ran, but the key is used.
 
 | Code | Meaning |
 | --- | --- |

@@ -218,6 +218,7 @@ impl ChildRunSetup<'_> {
             semantic_progress_timeout: config.semantic_progress_timeout,
             schema_validation_max_retries: config.schema_validation_max_retries,
             compaction: run.compaction.clone(),
+            service_work: config.service_work,
         };
         let tools = tools.with_subagents(move |arguments, context| {
             let mut config = child_config.clone();

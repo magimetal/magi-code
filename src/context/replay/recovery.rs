@@ -160,14 +160,7 @@ pub(super) fn failed_turn_recovery_summary(
 
     let objectives = failed_turn_user_objectives(&turn.items);
     if !objectives.is_empty() {
-        let from_service = objectives.iter().any(|objective| {
-            objective.starts_with(crate::agent::service_input::SERVICE_INPUT_HEADER)
-        });
-        summary.push_str(if from_service {
-            "Host service objective(s), not from the user:\n"
-        } else {
-            "User objective(s):\n"
-        });
+        summary.push_str("User objective(s):\n");
         for objective in objectives {
             summary.push_str("- ");
             summary.push_str(&sanitize_recovery_text(
@@ -240,6 +233,77 @@ pub(super) fn failed_turn_recovery_summary(
     } else {
         Some(summary)
     }
+}
+
+/// Runtime note for host-initiated work without a recorded end. It lists what was saved and
+/// never turns a missing result into success, failure or permission.
+pub(super) fn unfinished_service_note(
+    turn: &ReplayTurn,
+    ended: &str,
+    oversized: bool,
+    sessions_root: Option<&Path>,
+) -> String {
+    let results = failed_turn_tool_results(&turn.items)
+        .into_iter()
+        .map(|result| (result.call_id.as_str(), result))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut unresolved = String::new();
+    let mut resolved = String::new();
+    for item in &turn.items {
+        let ProviderConversationItem::ResponseItem(call) = item else {
+            continue;
+        };
+        if call["type"] != "function_call" {
+            continue;
+        }
+        let name = sanitize_recovery_text(call["name"].as_str().unwrap_or("unknown"), 256);
+        match call["call_id"].as_str().and_then(|id| results.get(id)) {
+            Some(result) => {
+                resolved.push_str(&format!(
+                    "- tool={name} reported success={}\n",
+                    result.success
+                ));
+            }
+            None => {
+                let arguments =
+                    sanitize_recovery_text(&arguments_json_text(&call["arguments"]), 512);
+                unresolved.push_str(&format!("- tool={name} arguments={arguments}\n"));
+            }
+        }
+    }
+    let mut note = format!(
+        "Record of earlier work, not a request. The host-initiated work before this note {ended}. Treat it as history. Do not continue or repeat it unless a later input asks for that, and check the current state first. A saved tool result does not prove that an external effect succeeded or still holds.\n"
+    );
+    if !unresolved.is_empty() {
+        note.push_str(
+            "Tool calls without a saved result. Each may have run fully, partly or not at all:\n",
+        );
+        note.push_str(&unresolved);
+    } else if resolved.is_empty() {
+        note.push_str("No tool call was saved.\n");
+    }
+    if oversized && !resolved.is_empty() {
+        note.push_str("Tool calls with a saved result, omitted here because the work was too large to replay:\n");
+        note.push_str(&resolved);
+    }
+    for partial in turn
+        .abort_recoveries
+        .iter()
+        .filter_map(|recovery| recovery.partial_tool_call_summary.as_deref())
+    {
+        note.push_str("A model response stopped inside a tool call: ");
+        note.push_str(partial);
+        note.push('\n');
+    }
+    for result in failed_turn_tool_results(&turn.items) {
+        if let Some(child) = subagent_child_recovery_summary(&result.output, sessions_root) {
+            note.push_str(&child);
+        }
+    }
+    crate::agent::service_input::frame_runtime(&sanitize_recovery_text(
+        &note,
+        FAILED_TURN_RECOVERY_SUMMARY_CHAR_LIMIT,
+    ))
 }
 
 fn subagent_child_recovery_summary(output: &str, sessions_root: Option<&Path>) -> Option<String> {

@@ -940,7 +940,7 @@ fn finish_tool_call(
 
             // Persisted as user context so replay reproduces the hint.
             after_hook_context_items.extend(nudge.map(|hint| {
-                ProviderConversationItem::Message(crate::providers::ChatMessage::user(hint))
+                ProviderConversationItem::Message(crate::providers::ChatMessage::runtime(hint))
             }));
             for item in &after_hook_context_items {
                 record_provider_context_item(run.session_persistence, run.output_sink, item)?;

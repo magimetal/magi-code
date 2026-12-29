@@ -16,6 +16,8 @@ pub(super) struct ConversationReplayBuilder {
 #[derive(Default)]
 pub(super) struct ReplayTurn {
     pub(super) items: Vec<ProviderConversationItem>,
+    /// Host-initiated work, taken from the recorded origin.
+    service: bool,
     saw_completed_assistant: bool,
     saw_provider_success_completion: bool,
     saw_provider_failure_diagnostic: bool,
@@ -44,7 +46,7 @@ pub(super) struct AbortRecovery {
 
 impl ConversationReplayBuilder {
     pub(super) fn push_compaction_summary(&mut self, summary: &str) {
-        self.items.push(ProviderConversationItem::Message(ChatMessage::user(
+        self.items.push(ProviderConversationItem::Message(ChatMessage::runtime(
             format!("Session compaction summary. Earlier session events are represented only by this summary:\n\n{summary}"),
         )));
     }
@@ -80,7 +82,9 @@ impl ConversationReplayBuilder {
                 if self.user_input_continues_active_turn(event) {
                     self.start_assistant_segment();
                     if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
-                        self.push_message(ChatMessage::user(text));
+                        self.push_message(
+                            ChatMessage::user(text).with_origin(recorded_origin(event)),
+                        );
                     } else {
                         self.push_legacy_note(event);
                     }
@@ -89,6 +93,7 @@ impl ConversationReplayBuilder {
                 self.finalize_active_turn(false);
                 self.active_turn = Some(ReplayTurn {
                     cwd: Some(event.cwd.clone()),
+                    service: is_service_work(event),
                     ..ReplayTurn::default()
                 });
                 if let Some(selection) =
@@ -97,7 +102,7 @@ impl ConversationReplayBuilder {
                     self.push_replay_item(selection);
                 }
                 if let Some(text) = event.payload.get("text").and_then(Value::as_str) {
-                    self.push_message(ChatMessage::user(text));
+                    self.push_message(ChatMessage::user(text).with_origin(recorded_origin(event)));
                 } else {
                     self.push_legacy_note(event);
                 }
@@ -157,7 +162,7 @@ impl ConversationReplayBuilder {
             Some(SessionEventKind::Rewind) => {
                 self.flush_assistant_chunks();
                 if let Some(content) = crate::checkpoints::replay_rewind_context(&event.payload) {
-                    self.push_message(ChatMessage::user(content));
+                    self.push_message(ChatMessage::runtime(content));
                 } else {
                     self.push_legacy_note(event);
                 }
@@ -174,7 +179,7 @@ impl ConversationReplayBuilder {
                     && let Some(hint) = event.payload.get("hint").and_then(Value::as_str)
                     && !hint.trim().is_empty()
                 {
-                    self.push_message(ChatMessage::user(hint));
+                    self.push_message(ChatMessage::runtime(hint));
                 }
             }
             Some(SessionEventKind::TurnStatus) => {
@@ -241,8 +246,10 @@ impl ConversationReplayBuilder {
         if !(is_steering || auto_recovery_continue(event)) {
             return false;
         }
+        let service = is_service_work(event);
         self.active_turn.as_ref().is_some_and(|turn| {
-            turn.provider_activity_after_user
+            // A host turn that continued is not an unfinished one, even with nothing saved yet.
+            (turn.provider_activity_after_user || (turn.service && service))
                 && (is_steering || !turn.saw_completed_assistant)
                 && !turn.saw_provider_success_completion
                 && !turn.saw_provider_failure_diagnostic
@@ -271,6 +278,10 @@ impl ConversationReplayBuilder {
             || turn.saw_turn_complete_marker;
         let oversized =
             turn.original_provider_visible_chars > UNCOMMITTED_TURN_PROVIDER_VISIBLE_CHAR_LIMIT;
+        if turn.service && !turn.saw_completed_assistant && !turn.saw_turn_complete_marker {
+            self.replay_unfinished_service_turn(&turn, oversized);
+            return;
+        }
         let unsafe_tool_call_repair_failure = turn_has_unsafe_tool_call_progress(&turn);
         let nested_recovery = turn
             .code_mode
@@ -299,7 +310,7 @@ impl ConversationReplayBuilder {
                 {
                     let summary_chars = summary.chars().count();
                     self.items
-                        .push(ProviderConversationItem::Message(ChatMessage::user(
+                        .push(ProviderConversationItem::Message(ChatMessage::runtime(
                             summary,
                         )));
                     self.replay_diagnostics.push(format!(
@@ -322,7 +333,7 @@ impl ConversationReplayBuilder {
                 {
                     let summary_chars = summary.chars().count();
                     self.items
-                        .push(ProviderConversationItem::Message(ChatMessage::user(
+                        .push(ProviderConversationItem::Message(ChatMessage::runtime(
                             summary,
                         )));
                     self.replay_diagnostics.push(format!(
@@ -379,7 +390,7 @@ impl ConversationReplayBuilder {
                 failed_turn_recovery_summary(&turn, oversized, self.sessions_root.as_deref())
             {
                 self.items
-                    .push(ProviderConversationItem::Message(ChatMessage::user(
+                    .push(ProviderConversationItem::Message(ChatMessage::runtime(
                         summary,
                     )));
                 self.replay_diagnostics.push(format!(
@@ -399,6 +410,48 @@ impl ConversationReplayBuilder {
             self.items.extend(turn.items);
         }
         self.items.extend(nested_recovery);
+    }
+
+    /// Keeps the saved evidence of host work that has no recorded end, and says so. Without this,
+    /// its instruction would read as new work, or its effects would disappear from history.
+    fn replay_unfinished_service_turn(&mut self, turn: &ReplayTurn, oversized: bool) {
+        if oversized {
+            self.items.extend(
+                turn.items
+                    .iter()
+                    .filter(|item| match item {
+                        ProviderConversationItem::Message(message) => {
+                            message.origin == MessageOrigin::Service
+                        }
+                        item => matches!(item, ProviderConversationItem::ReasoningSelection { .. }),
+                    })
+                    .cloned(),
+            );
+        } else {
+            self.items
+                .extend(safe_durable_pre_failure_items(&turn.items));
+        }
+        self.items.extend(turn.code_mode.pending_items(!oversized));
+        let ended = if turn.saw_turn_cancelled_marker {
+            "was cancelled"
+        } else if turn.saw_turn_failed_marker {
+            "failed"
+        } else if turn.saw_turn_compaction_marker {
+            "paused for compaction and has no saved record of finishing"
+        } else {
+            "has no saved record of finishing"
+        };
+        let note = unfinished_service_note(turn, ended, oversized, self.sessions_root.as_deref());
+        self.items
+            .push(ProviderConversationItem::Message(ChatMessage::runtime(
+                note,
+            )));
+        self.replay_diagnostics.push(format!(
+            "replayed_unfinished_service_turn cancelled={} failed={} oversized={oversized} chars={}",
+            turn.saw_turn_cancelled_marker,
+            turn.saw_turn_failed_marker,
+            turn.original_provider_visible_chars
+        ));
     }
 
     fn push_message(&mut self, message: ChatMessage) {
@@ -621,7 +674,7 @@ impl ConversationReplayBuilder {
             return;
         };
         match role {
-            Some("user") => self.push_message(ChatMessage::user(content)),
+            Some("user") => self.push_message(ChatMessage::runtime(content)),
             _ => self.push_legacy_note(event),
         }
     }

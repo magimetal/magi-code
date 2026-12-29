@@ -268,15 +268,21 @@ impl AgentSession {
                 .session_persistence
                 .warn_once(&mut run.output_sink, &error)?;
         }
-        state.turn_state.append_auto_continue(prompt);
+        // Host-initiated work must not gain a message that reads as a person's.
+        let service = run.prompt_origin.is_service_work();
+        let prompt = if service {
+            service_input::frame_runtime(prompt)
+        } else {
+            prompt.to_string()
+        };
+        state.turn_state.append_auto_continue(&prompt);
         if persist_prompt {
             let mut payload = json!({
                 "text": prompt,
                 "auto_recovery": true,
                 "reason": reason
             });
-            // Without an origin this prompt would read as human input in a host-initiated run.
-            if run.prompt_origin == crate::output::UserPromptOrigin::Service {
+            if service {
                 payload["origin"] = "automatic_continuation".into();
             }
             state
@@ -296,14 +302,10 @@ impl AgentSession {
             )?;
         }
         if let Some(sink) = run.output_sink.as_deref_mut() {
-            let event = if persist_prompt {
-                OutputEvent::UserPrompt {
-                    text: prompt.to_string(),
-                }
+            let event = if persist_prompt && !service {
+                OutputEvent::UserPrompt { text: prompt }
             } else {
-                OutputEvent::AutomaticUserPrompt {
-                    text: prompt.to_string(),
-                }
+                OutputEvent::AutomaticUserPrompt { text: prompt }
             };
             sink.output_event(event)?;
             sink.output_event(OutputEvent::Diagnostic {

@@ -165,7 +165,7 @@ pub(crate) fn hydrate_session_history(
                             .payload
                             .get("origin")
                             .and_then(serde_json::Value::as_str),
-                        Some("automatic_compaction" | "service")
+                        Some("automatic_compaction" | "automatic_continuation" | "service")
                     ) {
                         OutputEvent::AutomaticUserPrompt {
                             text: text.to_string(),

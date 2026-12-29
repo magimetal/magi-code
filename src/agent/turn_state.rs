@@ -101,7 +101,9 @@ impl AgentTurnState {
 
     pub(super) fn append_auto_continue(&mut self, prompt: &str) {
         self.flush_pending_assistant_replay();
-        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::user(prompt)));
+        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::runtime(
+            prompt,
+        )));
     }
 
     pub(super) fn finish_dangling_tool_intent_recovery(&mut self) {
@@ -110,7 +112,9 @@ impl AgentTurnState {
 
     pub(super) fn append_skill_suggestion_hint(&mut self, hint: String) {
         self.flush_pending_assistant_replay();
-        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::user(hint)));
+        self.push_conversation_item(ProviderConversationItem::Message(ChatMessage::runtime(
+            hint,
+        )));
     }
 
     pub(super) fn append_provider_context_items(

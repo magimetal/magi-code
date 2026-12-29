@@ -88,21 +88,18 @@ impl SessionManager {
     ) -> Result<(Vec<Session>, [u8; 32]), &'static str> {
         super::store::validate_session_root(&self.root).map_err(|_| "discovery_unavailable")?;
         let mut files = BTreeMap::new();
-        for (index, entry) in std::fs::read_dir(&self.root)
-            .map_err(|_| "discovery_unavailable")?
-            .enumerate()
-        {
+        for entry in std::fs::read_dir(&self.root).map_err(|_| "discovery_unavailable")? {
             cancellation.check().map_err(|_| "operation_cancelled")?;
             if std::time::Instant::now() >= deadline {
                 return Err("discovery_limit");
             }
-            if index == 4096 {
-                return Err("discovery_limit");
-            }
             let entry = entry.map_err(|_| "discovery_unavailable")?;
-            // Hidden work contexts must not change or invalidate conversation discovery.
+            // Hidden work contexts must not change, invalidate or use up conversation discovery.
             if entry.file_name() == super::SERVICE_SESSIONS_DIR {
                 continue;
+            }
+            if files.len() == 4096 {
+                return Err("discovery_limit");
             }
             files.insert(entry.file_name(), discovery_signature(&entry.path())?);
         }

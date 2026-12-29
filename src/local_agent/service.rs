@@ -1,8 +1,8 @@
 //! Host-initiated turns in backend-owned work contexts, with durable at-most-once attempts.
-use super::{sessions::Attachment, startup::RuntimeContext};
+use super::{discovery::incremental::Scan, sessions::Attachment, startup::RuntimeContext};
 use crate::{
     cancellation::AgentCancellation,
-    persistence::{CrossProcessFileLock, LockHolder},
+    persistence::{AtomicWriteCommittedButUndurable, LockHolder, OwnerLock},
     sessions::{SERVICE_ATTEMPTS_DIR, SERVICE_SESSIONS_DIR, SESSION_FILE_MODE, SessionManager},
 };
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,7 @@ pub(super) const CAPABILITY: &str = "service.turns";
 const INPUT_BYTES: usize = 16_384;
 const RECORD_BYTES: u64 = 4096;
 const RECORD_VERSION: u32 = 1;
+const WRITE_ATTEMPTS: usize = 3;
 
 pub(super) fn descriptor() -> Value {
     json!({
@@ -82,6 +83,14 @@ struct Finished {
     error_code: Option<String>,
 }
 
+/// The new record is visible in both cases. Only a confirmed one is known to survive a machine or
+/// storage failure.
+#[derive(PartialEq, Eq)]
+enum Saved {
+    Confirmed,
+    Unconfirmed,
+}
+
 impl Record {
     fn read(path: &Path) -> Result<Option<Self>, &'static str> {
         let file = match crate::persistence::open_regular_file(path, false) {
@@ -97,10 +106,50 @@ impl Record {
         }
         Ok(Some(record))
     }
-    fn write(&self, path: &Path) -> Result<(), &'static str> {
-        let bytes = serde_json::to_vec(self).map_err(|_| "persistence_failed")?;
-        crate::persistence::atomic_write_with_permissions(path, &bytes, Some(SESSION_FILE_MODE))
-            .map_err(|_| "persistence_failed")
+    fn bytes(&self) -> Result<Vec<u8>, &'static str> {
+        serde_json::to_vec(self).map_err(|_| "persistence_failed")
+    }
+    /// Returns false if the key already has a record. An admission that was suspended after its
+    /// checks therefore cannot replace a newer one.
+    fn create(&self, path: &Path) -> Result<bool, &'static str> {
+        match crate::persistence::atomic_create_private(path, &self.bytes()?) {
+            Ok(created) => Ok(created),
+            Err(error) if error.is::<AtomicWriteCommittedButUndurable>() => {
+                self.replace_confirmed(path).map(|()| true)
+            }
+            Err(_) => Err("persistence_failed"),
+        }
+    }
+    /// Replaces this run's own record. An error means that the previous record is still visible.
+    fn replace(&self, path: &Path) -> Result<Saved, &'static str> {
+        let bytes = self.bytes()?;
+        let mut saved = Err("persistence_failed");
+        // A failed directory sync needs a new write: a second sync alone can report success
+        // without covering the first failure.
+        for _ in 0..WRITE_ATTEMPTS {
+            // Never touch a record that another run now owns.
+            if !matches!(Self::read(path), Ok(Some(current)) if current.run_id == self.run_id) {
+                return saved;
+            }
+            match crate::persistence::atomic_write_with_permissions(
+                path,
+                &bytes,
+                Some(SESSION_FILE_MODE),
+            ) {
+                Ok(()) => return Ok(Saved::Confirmed),
+                Err(error) if error.is::<AtomicWriteCommittedButUndurable>() => {
+                    saved = Ok(Saved::Unconfirmed);
+                }
+                Err(_) => {}
+            }
+        }
+        saved
+    }
+    fn replace_confirmed(&self, path: &Path) -> Result<(), &'static str> {
+        match self.replace(path)? {
+            Saved::Confirmed => Ok(()),
+            Saved::Unconfirmed => Err("persistence_failed"),
+        }
     }
     fn describe(&self, key: &str, holder: LockHolder) -> Value {
         let owner = match holder {
@@ -136,28 +185,49 @@ impl Record {
 pub(super) struct Attempt {
     path: PathBuf,
     record: Record,
-    _lock: CrossProcessFileLock,
+    _lock: OwnerLock,
 }
 impl Attempt {
+    /// An error stops the run before any task request or tool, whichever record is visible.
     pub(super) fn started(&mut self) -> Result<(), &'static str> {
         let mut record = self.record.clone();
         record.started = true;
-        record.write(&self.path)?;
+        record.replace_confirmed(&self.path)?;
         self.record = record;
         Ok(())
     }
+    /// Returns the persistence for the terminal event, never more or less than a lookup will show
+    /// while this record stays readable.
     pub(super) fn finished(
         &mut self,
         outcome: &str,
-        persistence: &str,
+        persistence: &'static str,
         error_code: Option<&str>,
-    ) -> Result<(), &'static str> {
-        self.record.finished = Some(Finished {
+    ) -> &'static str {
+        // Saved without the durable claim first. The claim is added only to a confirmed record, so
+        // whichever version survives a failure is true.
+        let claimed = if persistence == "durable" {
+            "degraded"
+        } else {
+            persistence
+        };
+        let mut finished = Finished {
             outcome: outcome.to_owned(),
-            persistence: persistence.to_owned(),
+            persistence: claimed.to_owned(),
             error_code: error_code.map(str::to_owned),
-        });
-        self.record.write(&self.path)
+        };
+        self.record.finished = Some(finished.clone());
+        match self.record.replace(&self.path) {
+            Ok(Saved::Confirmed) if claimed != persistence => {}
+            Ok(_) => return claimed,
+            Err(_) => return "degraded",
+        }
+        finished.persistence = persistence.to_owned();
+        self.record.finished = Some(finished);
+        match self.record.replace(&self.path) {
+            Ok(_) => persistence,
+            Err(_) => claimed,
+        }
     }
 }
 
@@ -237,14 +307,19 @@ impl RuntimeContext {
         let path = self.attempt_path(&params.attempt_key)?;
         let root = self.service_root();
         let attempts = root.join(SERVICE_ATTEMPTS_DIR);
-        for directory in [&root, &attempts] {
-            crate::sessions::prepare_session_root(directory).map_err(|_| "persistence_failed")?;
-            if let Some(parent) = directory.parent() {
-                crate::persistence::sync_parent_dir(parent).map_err(|_| "persistence_failed")?;
+        let sessions = &self.launch.config.paths.sessions;
+        Scan::keep_current(self.incremental_discovery.as_mut(), sessions, || {
+            for directory in [&root, &attempts] {
+                crate::sessions::prepare_session_root(directory)?;
+                if let Some(parent) = directory.parent() {
+                    crate::persistence::sync_parent_dir(parent)?;
+                }
             }
-        }
+            anyhow::Ok(())
+        })
+        .map_err(|_| "persistence_failed")?;
         let request = digest(&(&params.work_session_id, &params.input))?;
-        let lock = CrossProcessFileLock::try_acquire(&path).map_err(|_| "attempt_unavailable")?;
+        let lock = OwnerLock::try_acquire(&path).map_err(|_| "attempt_unavailable")?;
         if let Some(record) = Record::read(&path)? {
             if record.request != request {
                 return Err("attempt_conflict");
@@ -287,7 +362,9 @@ impl RuntimeContext {
             finished: None,
         };
         // Durable before any provider or tool work. A lost reply can now be looked up.
-        record.write(&path)?;
+        if !record.create(&path)? {
+            return Err("busy");
+        }
         let selected =
             crate::providers::ProviderSelection::from_config_without_auth(&attachment.config);
         let result = json!({

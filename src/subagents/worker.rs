@@ -171,8 +171,18 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
     let mut attempt = 0_u64;
     let mut provider_retry_attempt = 0_u64;
     let mut auto_compaction_state = ChildAutoCompactionState::default();
-    let mut prompt = prompt;
-    let mut prompt_origin = crate::output::UserPromptOrigin::User;
+    // Delegated prompts are generated, so host-initiated work must not record them as a person's.
+    let generated = |text: String| {
+        if config.service_work {
+            (
+                crate::agent::service_input::frame_runtime(&text),
+                crate::output::UserPromptOrigin::ServiceContinuation,
+            )
+        } else {
+            (text, crate::output::UserPromptOrigin::User)
+        }
+    };
+    let (mut prompt, mut prompt_origin) = generated(prompt);
     let mut steering_reservation = None;
     let mut result = loop {
         let run_result = run_child_turn_with_auto_compaction(ChildTurnRun {
@@ -181,6 +191,7 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
             provider: child_run.provider.as_ref(),
             prompt: &prompt,
             prompt_origin,
+            service_work: config.service_work,
             steering: steering.clone(),
             tools: &tools,
             hooks: child_hooks.as_ref(),
@@ -227,12 +238,11 @@ pub(super) fn run_one_subagent(input: SubagentRunInput<'_>) -> SubagentTaskResul
                         }
                         Err(errors) if attempt < max_schema_retries => {
                             attempt = attempt.saturating_add(1);
-                            prompt_origin = crate::output::UserPromptOrigin::User;
-                            prompt = schema_validation_feedback_prompt(
+                            (prompt, prompt_origin) = generated(schema_validation_feedback_prompt(
                                 attempt,
                                 max_schema_retries,
                                 &errors,
-                            );
+                            ));
                             continue;
                         }
                         Err(errors) => {

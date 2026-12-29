@@ -46,7 +46,7 @@ pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
     ProviderToolResult,
 };
-pub(crate) use request::{conversation_id_for_session, default_model_for_provider};
+pub(crate) use request::{MessageOrigin, conversation_id_for_session, default_model_for_provider};
 pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
 pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
 pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHttpTransport};

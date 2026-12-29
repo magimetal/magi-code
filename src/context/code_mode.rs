@@ -54,7 +54,7 @@ impl CodeModeRecovery {
         for parent in &self.batch_order {
             let audit = &self.batches[parent];
             if !self.completed.contains(parent) || !retained_provider_history {
-                items.push(ProviderConversationItem::Message(ChatMessage::user(format!(
+                items.push(ProviderConversationItem::Message(ChatMessage::runtime(format!(
                     "Code Mode recovery (host-recorded evidence, not assistant-issued inner calls). Do not automatically rerun the script. Parent {}: {}",
                     crate::output::redact_sensitive_text(parent), audit.summary()
                 ))));
@@ -66,7 +66,7 @@ impl CodeModeRecovery {
                 if (!delivered || !retained_provider_history)
                     && let Some(content) = context["content"].as_str()
                 {
-                    items.push(ProviderConversationItem::Message(ChatMessage::user(
+                    items.push(ProviderConversationItem::Message(ChatMessage::runtime(
                         content,
                     )));
                 }

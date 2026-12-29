@@ -117,12 +117,13 @@ impl AgentSession {
     pub(super) fn project_prompt_for_preflight(
         &self,
         prompt: &str,
+        origin: MessageOrigin,
         session: &Session,
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<PreflightRequestProjection> {
         let scoped_tools = self.tools_for_task_scope(Some(session), tools)?;
         let tools = scoped_tools.as_ref().or(tools);
-        let initial = self.build_initial_conversation(prompt, Some(session), tools)?;
+        let initial = self.build_initial_conversation(prompt, origin, Some(session), tools)?;
         let request = self.request_from_shared_conversation(
             Arc::from(initial.conversation),
             &[],
@@ -149,7 +150,9 @@ impl AgentSession {
     ) -> anyhow::Result<ContextTokenCount> {
         let scoped_tools = self.tools_for_task_scope(session, tools)?;
         let tools = scoped_tools.as_ref().or(tools);
-        let conversation = self.build_initial_conversation(prompt, session, tools)?;
+        // Origin is local metadata and does not change the token count.
+        let conversation =
+            self.build_initial_conversation(prompt, MessageOrigin::default(), session, tools)?;
         let request = self.request_from_conversation(conversation.conversation, None, None, tools);
         Ok(project_provider_request_input_tokens(
             &self.provider_id,
@@ -270,6 +273,7 @@ impl AgentSession {
     pub(super) fn build_initial_conversation(
         &self,
         prompt: &str,
+        origin: MessageOrigin,
         session: Option<&Session>,
         tools: Option<&ToolRuntime>,
     ) -> anyhow::Result<InitialConversation> {
@@ -291,9 +295,10 @@ impl AgentSession {
             conversation.push(ProviderConversationItem::Message(ChatMessage::system(
                 crate::sessions::task_scope::SCOPE_RULES,
             )));
-            conversation.push(ProviderConversationItem::Message(ChatMessage::user(
-                scope.provider_note()?,
-            )));
+            // Follows the run: in host-initiated work, no person asked for the delegated task.
+            conversation.push(ProviderConversationItem::Message(
+                ChatMessage::user(scope.provider_note()?).with_origin(origin),
+            ));
         } else if tools.is_some_and(ToolRuntime::is_subagent)
             || session.is_some_and(|session| {
                 session
@@ -315,9 +320,9 @@ impl AgentSession {
                 effort: self.thinking_level,
             });
         }
-        conversation.push(ProviderConversationItem::Message(ChatMessage::user(
-            prompt.to_string(),
-        )));
+        conversation.push(ProviderConversationItem::Message(
+            ChatMessage::user(prompt).with_origin(origin),
+        ));
         Ok(InitialConversation {
             conversation,
             session_read_diagnostics: replay.session_read_diagnostics,

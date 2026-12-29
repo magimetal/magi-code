@@ -89,7 +89,8 @@ use crate::{
         InvocationMode, OutputEvent,
     },
     providers::{
-        ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
+        ChatMessage, MessageOrigin, Provider, ProviderConversationItem, ProviderRequest, ToolCall,
+        Usage,
     },
     sessions::{Session, SessionEventKind, SessionReadDiagnostic, TurnStatus},
     skills::SkillDiscovery,

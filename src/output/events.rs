@@ -114,6 +114,8 @@ pub(crate) enum UserPromptOrigin {
     User,
     /// A local-agent host started this work. Never human speech, clarification or approval.
     Service,
+    /// magi-code continues host-initiated work after compaction.
+    ServiceContinuation,
     Steering,
     AutomaticCompaction,
 }
@@ -123,8 +125,22 @@ impl UserPromptOrigin {
         match self {
             Self::User => "user",
             Self::Service => "service",
+            Self::ServiceContinuation => "automatic_continuation",
             Self::Steering => "steering",
             Self::AutomaticCompaction => "automatic_compaction",
+        }
+    }
+
+    pub(crate) const fn is_service_work(self) -> bool {
+        matches!(self, Self::Service | Self::ServiceContinuation)
+    }
+
+    pub(crate) const fn message_origin(self) -> crate::providers::MessageOrigin {
+        use crate::providers::MessageOrigin;
+        match self {
+            Self::User | Self::Steering => MessageOrigin::User,
+            Self::Service => MessageOrigin::Service,
+            Self::ServiceContinuation | Self::AutomaticCompaction => MessageOrigin::Runtime,
         }
     }
 }

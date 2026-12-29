@@ -147,7 +147,7 @@ pub(super) fn discover_and_record_subdir_context_items(
                 path.display(),
                 instruction.content
             );
-            let provider_item = ProviderConversationItem::Message(ChatMessage::user(rendered));
+            let provider_item = ProviderConversationItem::Message(ChatMessage::runtime(rendered));
             record_subdir_provider_context_item(
                 session_persistence,
                 output_sink,

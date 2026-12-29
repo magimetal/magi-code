@@ -41,7 +41,11 @@ impl AgentSession {
         let mut prepared = self.prepare_initial_run(&run, request_tools, preflight_projection)?;
         self.record_initial_user_input(&mut prepared, &mut run)?;
         let mut tool_execution_expectation = ToolExecutionExpectation::from_request(
-            super::service_input::unframe(run.prompt),
+            if run.prompt_origin.is_service_work() {
+                super::service_input::unframe(run.prompt)
+            } else {
+                run.prompt
+            },
             run.tools.is_some(),
             &prepared.tool_request_configuration.advertised_tool_names,
         );

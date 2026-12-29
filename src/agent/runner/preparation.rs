@@ -409,6 +409,7 @@ fn prepare_with_codex_auth<'config>(
             config.clone(),
             settings.clone(),
         )),
+        service_work: options.prompt_origin.is_service_work(),
     };
     let tools = base_tools.with_subagents(move |arguments, context| {
         let mut config = subagent_config.clone();

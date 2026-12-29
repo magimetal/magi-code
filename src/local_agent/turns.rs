@@ -204,9 +204,7 @@ impl TurnWorker {
                 }
                 if let Some(mut attempt) = sink.attempt.take() {
                     // Recorded before the terminal event, so a lost event can still be looked up.
-                    if attempt.finished(outcome, persistence, error_code).is_err() {
-                        persistence = "degraded";
-                    }
+                    persistence = attempt.finished(outcome, persistence, error_code);
                 }
                 if let Some(foreground) = foreground.take() {
                     runtime.leave_service(foreground);

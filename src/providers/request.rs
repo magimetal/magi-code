@@ -71,32 +71,56 @@ impl MessageRole {
     }
 }
 
+/// Who produced a message. Set from trusted run state or the recorded event, never from its text,
+/// and never sent to a provider: the wire role stays the same.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum MessageOrigin {
+    /// A person, or a model message or history written before origins were recorded.
+    #[default]
+    User,
+    /// A local-agent host.
+    Service,
+    /// magi-code itself: continuations, notes, summaries and injected context.
+    Runtime,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChatMessage {
     pub role: MessageRole,
     pub content: String,
+    #[serde(skip)]
+    pub(crate) origin: MessageOrigin,
 }
 
 impl ChatMessage {
-    pub fn system(content: impl Into<String>) -> Self {
+    fn new(role: MessageRole, content: String) -> Self {
         Self {
-            role: MessageRole::System,
-            content: content.into(),
+            role,
+            content,
+            origin: MessageOrigin::User,
         }
+    }
+
+    pub fn system(content: impl Into<String>) -> Self {
+        Self::new(MessageRole::System, content.into())
     }
 
     pub fn user(content: impl Into<String>) -> Self {
-        Self {
-            role: MessageRole::User,
-            content: content.into(),
-        }
+        Self::new(MessageRole::User, content.into())
+    }
+
+    /// User-role text that magi-code generated.
+    pub(crate) fn runtime(content: impl Into<String>) -> Self {
+        Self::user(content).with_origin(MessageOrigin::Runtime)
+    }
+
+    pub(crate) fn with_origin(mut self, origin: MessageOrigin) -> Self {
+        self.origin = origin;
+        self
     }
 
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self {
-            role: MessageRole::Assistant,
-            content: content.into(),
-        }
+        Self::new(MessageRole::Assistant, content.into())
     }
 }
 

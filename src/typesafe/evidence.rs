@@ -1,4 +1,4 @@
-use crate::providers::{MessageRole, ProviderConversationItem};
+use crate::providers::{MessageOrigin, MessageRole, ProviderConversationItem};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -51,9 +51,10 @@ pub(crate) fn conversation_evidence<'a>(
             {
                 (
                     json!({
-                        "kind": match message.role {
-                            MessageRole::User if message.content.starts_with(crate::agent::service_input::SERVICE_INPUT_HEADER) => "service_request",
-                            MessageRole::User => "user_request",
+                        "kind": match (&message.role, message.origin) {
+                            (MessageRole::User, MessageOrigin::User) => "user_request",
+                            (MessageRole::User, MessageOrigin::Service) => "service_request",
+                            (MessageRole::User, MessageOrigin::Runtime) => "runtime_message",
                             _ => "assistant_statement",
                         },
                         "text": excerpt(&message.content, text_limit),

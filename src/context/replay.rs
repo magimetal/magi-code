@@ -9,6 +9,7 @@ use recovery::pending_user_only_items;
 use recovery::safe_durable_pre_failure_items;
 use recovery::turn_has_unsafe_tool_call_progress;
 use recovery::turn_needs_recovery_summary;
+use recovery::unfinished_service_note;
 
 use recovery::sanitize_recovery_text;
 
@@ -18,7 +19,7 @@ use crate::{
         steering::STEERING_HEADER,
     },
     output::redact_sensitive_text,
-    providers::{ChatMessage, ProviderConversationItem, ProviderToolResult},
+    providers::{ChatMessage, MessageOrigin, ProviderConversationItem, ProviderToolResult},
     sessions::{
         BoundedReadError, Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
         SessionReadStats, TurnStatus, latest_valid_compaction_checkpoint_for_replay,
@@ -257,7 +258,9 @@ fn build_conversation_replay_from_events_with_diagnostics(
         {
             builder
                 .items
-                .push(ProviderConversationItem::Message(ChatMessage::user(note)));
+                .push(ProviderConversationItem::Message(ChatMessage::runtime(
+                    note,
+                )));
         }
     }
     let assessments = crate::protection::prompt_injection::RecordedAssessments::new(events);
@@ -277,17 +280,40 @@ fn build_conversation_replay_from_events_with_diagnostics(
     }
 }
 
+/// The recorded origin. History from before origins were saved counts as a person's.
+fn recorded_origin(event: &SessionEvent) -> MessageOrigin {
+    match event.payload["origin"].as_str() {
+        Some("service") => MessageOrigin::Service,
+        Some("automatic_compaction" | "automatic_continuation") => MessageOrigin::Runtime,
+        _ if event.payload["auto_recovery"] == true => MessageOrigin::Runtime,
+        _ => MessageOrigin::User,
+    }
+}
+
+/// Host input, or a continuation that magi-code sent for host-initiated work.
+fn is_service_work(event: &SessionEvent) -> bool {
+    matches!(
+        event.payload["origin"].as_str(),
+        Some("service" | "automatic_continuation")
+    )
+}
+
 fn auto_recovery_continue(event: &SessionEvent) -> bool {
     if event.payload.get("auto_recovery").and_then(Value::as_bool) != Some(true) {
         return false;
     }
+    // Continuations of host-initiated work are saved inside a runtime notice.
+    let service = is_service_work(event);
+    let text = event.payload.get("text").and_then(Value::as_str);
+    let text = if service {
+        text.map(crate::agent::service_input::unframe)
+    } else {
+        text
+    };
     match event.payload.get("reason").and_then(Value::as_str) {
-        Some("incomplete_semantic_progress_timeout") => {
-            event.payload.get("text").and_then(Value::as_str) == Some("Continue")
-        }
-        Some(DANGLING_TOOL_INTENT_REASON) => {
-            event.payload.get("text").and_then(Value::as_str) == Some(DANGLING_TOOL_INTENT_PROMPT)
-        }
+        Some("incomplete_semantic_progress_timeout") => text == Some("Continue"),
+        Some("reasoning_only_no_output") => service && text == Some("Continue"),
+        Some(DANGLING_TOOL_INTENT_REASON) => text == Some(DANGLING_TOOL_INTENT_PROMPT),
         _ => false,
     }
 }

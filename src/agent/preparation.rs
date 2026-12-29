@@ -21,7 +21,12 @@ impl AgentSession {
             conversation,
             session_read_diagnostics,
             replay_warnings,
-        } = self.build_initial_conversation(&provider_prompt, run.session, run.tools)?;
+        } = self.build_initial_conversation(
+            &provider_prompt,
+            run.prompt_origin.message_origin(),
+            run.session,
+            run.tools,
+        )?;
         let base_conversation = Arc::<[ProviderConversationItem]>::from(conversation);
         let prompt_cache_key = prompt_cache_key_for_run(run, &self.provider_id, &self.model);
         let conversation_id = run
@@ -73,6 +78,7 @@ impl AgentSession {
             run.prompt_origin,
             crate::output::UserPromptOrigin::AutomaticCompaction
                 | crate::output::UserPromptOrigin::Service
+                | crate::output::UserPromptOrigin::ServiceContinuation
         ) {
             return None;
         }
@@ -207,7 +213,7 @@ impl AgentSession {
     ) -> TitleGenerationGuard {
         let mut title_handle = None;
         // A title names the user's request; host-initiated work has none.
-        if run.prompt_origin != crate::output::UserPromptOrigin::Service
+        if !run.prompt_origin.is_service_work()
             && let (Some(session), Some(mut job)) = (run.session, run.session_title_job.take())
             && let Ok(metadata) =
                 crate::session_titles::should_start_title_generation_metadata(session)
@@ -243,9 +249,12 @@ impl AgentSession {
         if let Some(sink) = run.output_sink.as_deref_mut() {
             let event = match run.prompt_origin {
                 crate::output::UserPromptOrigin::AutomaticCompaction
-                | crate::output::UserPromptOrigin::Service => OutputEvent::AutomaticUserPrompt {
-                    text: provider_prompt,
-                },
+                | crate::output::UserPromptOrigin::Service
+                | crate::output::UserPromptOrigin::ServiceContinuation => {
+                    OutputEvent::AutomaticUserPrompt {
+                        text: provider_prompt,
+                    }
+                }
                 crate::output::UserPromptOrigin::Steering => OutputEvent::SteeringInjected {
                     text: provider_prompt,
                 },
