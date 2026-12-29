@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second review follow-up](#second-review-follow-up) describes a later commit.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up) and [third](#third-review-follow-up) review follow-ups describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -61,8 +61,30 @@ Distinct IDs were sent unchanged, and the eleven ordinary model requests were ag
 
 After a kill, an Antigravity work context received only the new input. This used the fake `agy` program, not Antigravity itself.
 
+## Third review follow-up
+
+A third independent review, of commit `5e55b36fde121753cab2a1208ad98b00ad38e0c9`, reported two more problems. Both were reproduced on that commit and fixed in `090747fa461a5b680544276801701135433c73b4`, debug executable SHA-256 `cd72b1a34081861f837580a4372625f7fc95ff3f83a4266cd4d1dc781dc91564`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| A provider ID equal to an ID that magi-code made for another call | With IDs A, A, then the made ID, Chat Completions requests held the third call without its result. Responses and Anthropic requests held neither. The same happened when the provider's ID came first. The saved session had every result. | Every answered call was sent once with its own arguments and result, under an ID of its own. |
+| A competing start that reads "no record", then waits while another process runs the same key | While the competitor held the lock, `degraded`, `interrupted` and `not_started` attempts looked `running`, and `durable` ones had a `live` owner. | Lookups and duplicates gave the settled answer in every phase, with owner `none`. |
+
+Call IDs were checked in the bodies of Chat Completions, Responses and Anthropic requests, in host and ordinary conversations, live and after a restart. The 15 ID patterns included chains of made IDs, provider IDs before and after the made one, parallel calls, 64-character IDs, rejected duplicates, and kills before a result. Two more, for Chat Completions, had no provider IDs. IDs already sent did not change as a conversation grew, and saved history kept the provider's IDs. Completion review had the right pairs, as it did on the reviewed code.
+
+The competing start was stopped with signals before its lock and while it held it. Five kinds of ended attempt were used, each with a matching and a conflicting competitor. Other runs stopped or killed a process during admission, directly after its record appeared, and between the final writes. An active owner stayed visible beside a competitor. In 40 unsynchronized races of four starts and two lookups, each key ran once.
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| Call IDs | 150 of 418 | 482 passed |
+| Call IDs with completion review | 48 of 144 | 144 passed |
+| Admission, macOS ownership code | 10 of 43 | 44 passed |
+| Admission, non-Unix ownership code on macOS | 10 of 43 | 44 passed |
+
+These four sets ran on copies with loopback addresses, stop points and fault injection. 328 of the call ID checks also passed on the executable above. All earlier checks passed again on the new code: 66, 86, 40 and 32, then 71, 95 and 39. The eleven ordinary model requests were again identical. The totals differ because the client stopped some conversations early on the reviewed code, when a call was missing from the request or IDs repeated, and because one admission check was added later.
+
 ## Platforms and limits
 
-Other platforms: the full source of both commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. On Windows, only the lock and record code of both commits was checked, with strict Clippy in a separate crate. Nothing ran on Windows.
+Other platforms: the full source of the three commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
 
 Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing. Reused IDs were not run through the Codex or Claude subscription providers, which build their requests with the same Responses and Anthropic code.

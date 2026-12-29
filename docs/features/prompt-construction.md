@@ -169,7 +169,7 @@ Only later occurrences change, keeping retained request prefixes stable. Shared 
 
 ### Reused tool call IDs
 
-Some providers restart their tool call IDs in each response, or send none. When an answered ID comes back in a later turn, the provider request gives the later call and its result a new ID, derived from the original ID and its count. The first call keeps its ID, and requests without reuse do not change. Saved history keeps the provider's IDs.
+Some providers restart their tool call IDs in each response, or send none. In a provider request, each answered call and its result have an ID that no other call has. A call keeps the provider's ID unless an earlier call already uses it, including under an ID that magi-code made. It then gets a new ID, derived from the original one. IDs are chosen in call order from earlier items only, so a growing conversation keeps the IDs it already sent. Requests without a clash do not change. Saved history keeps the provider's IDs.
 
 Within one turn, a repeated ID still counts as a duplicate: the second call does not run and is left out of later requests.
 

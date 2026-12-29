@@ -102,9 +102,9 @@ The lookup only reads. It creates, repairs and locks nothing.
 
 `effects` is `none` only when the record proves that no model task request or tool ran. Otherwise it is `unknown`, **including for a completed run**. A finished run does not prove that an external change succeeded, so check the external system.
 
-`owner` is `live`, `none` or `unconfirmed`. On macOS and Linux, `unconfirmed` means that a process with the recorded ID exists but stopped renewing its lock. The owner may be suspended, or another program may have reused the ID. On other systems the operating system holds the lock, so a suspended owner stays `live`. A suspended owner is never treated as gone, and a second process cannot take over its attempt.
+`owner` is `live`, `none` or `unconfirmed`. On macOS and Linux, `unconfirmed` means that a process with the recorded ID exists but stopped renewing its lock. The owner may be suspended, or another program may have reused the ID. On other systems the operating system holds the lock, so a suspended owner stays `live`. A suspended owner is never treated as gone, and a second process cannot take over its attempt. A process that only checks the same key is never reported as the owner.
 
-If the owner dies while it saves the final record, the lookup reports what was saved: `finished` with `degraded` or `durable`, or `interrupted` if no final record was written. If another program has reused the process ID, the attempt can stay `running` with owner `unconfirmed` until that program exits.
+If the owner dies while it saves the final record, the lookup reports what was saved: `finished` with `degraded` or `durable`, or `interrupted` if no final record was written. If another program has reused the process ID, the attempt can stay `running` with owner `unconfirmed` until that program exits. If the process died before it saved a record, the key can stay `busy` in the same way.
 
 A repeated `service.turn.start` with the same key, input and `work_session_id` never runs again, in any state. It returns the lookup result:
 
