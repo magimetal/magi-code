@@ -210,8 +210,10 @@ pub(crate) struct RetainedWriter {
 
 #[cfg(any(unix, windows))]
 impl RetainedWriter {
-    pub(crate) fn is_held(&self) -> bool {
-        self.writer.strong_count() > 0
+    /// Keeps one entry per session and only writers that are still held, so the list stays short.
+    pub(crate) fn add_to(self, retained: &mut Vec<Self>) {
+        retained.retain(|other| other.writer.strong_count() > 0 && other.path != self.path);
+        retained.push(self);
     }
 }
 

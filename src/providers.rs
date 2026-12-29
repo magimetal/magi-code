@@ -1,5 +1,6 @@
 mod anthropic;
 pub(crate) mod antigravity_subscription;
+pub(crate) mod call_occurrences;
 mod claude_admission;
 pub(crate) mod claude_inert;
 mod claude_projection;

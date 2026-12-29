@@ -191,6 +191,19 @@ impl ProviderConversation {
         };
         base.iter().chain(turn.iter())
     }
+
+    /// Replacements for the provider-visible view. Skill markers name call IDs, so they are made
+    /// from the IDs that are sent.
+    fn overlay(&self) -> BTreeMap<usize, ProviderConversationItem> {
+        let mut overlay = super::call_occurrences::distinct_ids(self.iter());
+        let markers = super::skill_projection::project(
+            self.iter()
+                .enumerate()
+                .map(|(index, raw)| overlay.get(&index).unwrap_or(raw)),
+        );
+        overlay.extend(markers);
+        overlay
+    }
 }
 
 pub(crate) fn conversation_id_for_session(session_id: &str) -> String {
@@ -211,7 +224,7 @@ pub struct ProviderRequest {
     pub model: String,
     conversation_items: ProviderConversation,
     // Deterministic, request-local replacements; conversation_items always retains raw bodies.
-    skill_projection: BTreeMap<usize, ProviderConversationItem>,
+    overlay: BTreeMap<usize, ProviderConversationItem>,
     pub stream: bool,
     pub tool_mode: ProviderToolMode,
     pub thinking_level: ThinkingLevel,
@@ -274,7 +287,7 @@ impl ProviderRequest {
             self.conversation_items
                 .iter()
                 .enumerate()
-                .map(|(index, raw)| self.skill_projection.get(&index).unwrap_or(raw)),
+                .map(|(index, raw)| self.overlay.get(&index).unwrap_or(raw)),
         )
     }
 
@@ -289,11 +302,11 @@ impl ProviderRequest {
         }
         let mut request = self.clone();
         request.conversation_items = candidate.conversation_items.clone();
-        request.skill_projection = candidate.skill_projection.clone();
+        request.overlay = candidate.overlay.clone();
         Some(request)
     }
 
-    /// A final user instruction adds no skill witnesses; retain the exact existing overlay.
+    /// A final user instruction adds no calls or skill witnesses; retain the exact existing overlay.
     pub(crate) fn with_appended_user_message(mut self, message: String) -> Self {
         let item = ProviderConversationItem::Message(ChatMessage::user(message));
         match &mut self.conversation_items {
@@ -365,7 +378,7 @@ impl ProviderRequest {
             self.thinking_level = baseline;
         }
         self.conversation_items = ProviderConversation::Owned(items);
-        self.refresh_skill_projection();
+        self.overlay = self.conversation_items.overlay();
         self
     }
 
@@ -503,11 +516,11 @@ impl ProviderRequest {
         conversation_items: ProviderConversation,
         tool_mode: ProviderToolMode,
     ) -> Self {
-        let skill_projection = super::skill_projection::project(conversation_items.iter());
+        let overlay = conversation_items.overlay();
         Self {
             model: model.into(),
             conversation_items,
-            skill_projection,
+            overlay,
             stream: true,
             tool_mode,
             thinking_level: ThinkingLevel::Default,
@@ -522,10 +535,6 @@ impl ProviderRequest {
             disabled_tool_names: Arc::from(Vec::<String>::new().into_boxed_slice()),
             resolved_tool_catalog: None,
         }
-    }
-
-    fn refresh_skill_projection(&mut self) {
-        self.skill_projection = super::skill_projection::project(self.conversation_items.iter());
     }
 }
 

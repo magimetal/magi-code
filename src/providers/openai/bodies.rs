@@ -430,6 +430,7 @@ pub(crate) fn response_instructions(request: &ProviderRequest) -> String {
 #[derive(Debug, Default)]
 struct ResponseInputBuildState {
     input: Vec<Value>,
+    seen_tool_calls: HashSet<String>,
     seen_tool_results: HashSet<String>,
     pending_tool_call_ids: HashSet<String>,
     deferred_items: Vec<Value>,
@@ -466,15 +467,13 @@ impl ResponseInputBuildState {
             ProviderConversationItem::ResponseItem(item) => {
                 match item.get("type").and_then(Value::as_str) {
                     Some("function_call") => {
-                        let item = sanitize(item);
-                        let call_id = item
-                            .get("call_id")
-                            .and_then(Value::as_str)
-                            .map(ToString::to_string);
-                        self.input.push(item);
-                        if let Some(call_id) = call_id {
-                            self.pending_tool_call_ids.insert(call_id);
+                        if let Some(call_id) = item.get("call_id").and_then(Value::as_str) {
+                            if !self.seen_tool_calls.insert(call_id.to_string()) {
+                                return;
+                            }
+                            self.pending_tool_call_ids.insert(call_id.to_string());
                         }
+                        self.input.push(sanitize(item));
                     }
                     Some("function_call_output") => {
                         let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {

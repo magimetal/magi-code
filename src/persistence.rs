@@ -238,6 +238,19 @@ pub(crate) fn lock_holder(target: &Path) -> anyhow::Result<LockHolder> {
     }
 }
 
+/// Removes the lock file of a dead owner without taking the lock, so that a later process with the
+/// same PID is not mistaken for that owner.
+#[cfg(unix)]
+pub(crate) fn clear_dead_owner(target: &Path) -> anyhow::Result<()> {
+    recover_stale_lock(&lock_path(target)).map(|_| ())
+}
+
+/// The OS already released the lock, and its file must stay.
+#[cfg(not(unix))]
+pub(crate) fn clear_dead_owner(_target: &Path) -> anyhow::Result<()> {
+    Ok(())
+}
+
 #[cfg(unix)]
 fn recover_stale_lock(path: &Path) -> anyhow::Result<bool> {
     let Some(observed) = LockSnapshot::read(path)? else {

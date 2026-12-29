@@ -151,6 +151,32 @@ impl Record {
             Saved::Unconfirmed => Err("persistence_failed"),
         }
     }
+    /// The record with its owner. Creates, repairs and locks nothing.
+    fn observe(path: &Path) -> Result<Option<(Self, LockHolder)>, &'static str> {
+        // An unchanged record on both sides of the probe rules out a start or finish between reads.
+        let mut before = Self::read(path)?;
+        for _ in 0..3 {
+            let holder =
+                crate::persistence::lock_holder(path).map_err(|_| "attempt_unavailable")?;
+            let after = Self::read(path)?;
+            if before == after {
+                return match after {
+                    // The owner takes the lock first, so its record may be about to appear.
+                    None if holder != LockHolder::Gone => Err("busy"),
+                    record => Ok(record.map(|record| (record, holder))),
+                };
+            }
+            before = after;
+        }
+        Err("busy")
+    }
+    /// The end of the run, once it can no longer change. An owner writes `degraded` first and may
+    /// still replace it with `durable`, so that value is final only after the owner is gone.
+    fn settled(&self, holder: LockHolder) -> Option<&Finished> {
+        self.finished
+            .as_ref()
+            .filter(|f| holder == LockHolder::Gone || f.persistence != "degraded")
+    }
     fn describe(&self, key: &str, holder: LockHolder) -> Value {
         let owner = match holder {
             LockHolder::Live => "live",
@@ -158,7 +184,8 @@ impl Record {
             LockHolder::Unconfirmed => "unconfirmed",
             LockHolder::Gone => "none",
         };
-        let state = match (&self.finished, holder) {
+        let finished = self.settled(holder);
+        let state = match (finished, holder) {
             (Some(_), _) => "finished",
             (None, LockHolder::Gone) if self.started => "interrupted",
             (None, LockHolder::Gone) => "not_started",
@@ -173,9 +200,9 @@ impl Record {
         json!({
             "attempt_key": key, "state": state, "owner": owner, "effects": effects,
             "work_session_id": self.work_session_id, "run_id": self.run_id,
-            "outcome": self.finished.as_ref().map(|f| &f.outcome),
-            "persistence": self.finished.as_ref().map(|f| &f.persistence),
-            "error_code": self.finished.as_ref().and_then(|f| f.error_code.as_ref()),
+            "outcome": finished.map(|f| &f.outcome),
+            "persistence": finished.map(|f| &f.persistence),
+            "error_code": finished.and_then(|f| f.error_code.as_ref()),
         })
     }
 }
@@ -280,23 +307,10 @@ impl RuntimeContext {
                 Err(_) => return Err("attempt_unavailable"),
             }
         }
-        // An unchanged record on both sides of the probe rules out a start or finish between reads.
-        let mut before = Record::read(&path)?;
-        for _ in 0..3 {
-            let holder =
-                crate::persistence::lock_holder(&path).map_err(|_| "attempt_unavailable")?;
-            let after = Record::read(&path)?;
-            if before == after {
-                return Ok(match after {
-                    Some(record) => record.describe(&key, holder),
-                    // The owner takes the lock first, so its record may be about to appear.
-                    None if holder != LockHolder::Gone => return Err("busy"),
-                    None => json!({"attempt_key": key, "state": "not_found"}),
-                });
-            }
-            before = after;
-        }
-        Err("busy")
+        Ok(match Record::observe(&path)? {
+            Some((record, holder)) => record.describe(&key, holder),
+            None => json!({"attempt_key": key, "state": "not_found"}),
+        })
     }
 
     pub(super) fn prepare_service_turn(
@@ -319,19 +333,23 @@ impl RuntimeContext {
         })
         .map_err(|_| "persistence_failed")?;
         let request = digest(&(&params.work_session_id, &params.input))?;
-        let lock = OwnerLock::try_acquire(&path).map_err(|_| "attempt_unavailable")?;
-        if let Some(record) = Record::read(&path)? {
+        // Only a new key takes the lock. A check of a known key must not look like an owner.
+        let mut known = Record::read(&path)?;
+        let mut lock = None;
+        if known.is_none() {
+            lock = OwnerLock::try_acquire(&path).map_err(|_| "attempt_unavailable")?;
+            known = Record::read(&path)?;
+        }
+        if let Some(record) = known {
+            drop(lock);
             if record.request != request {
                 return Err("attempt_conflict");
             }
-            let holder = match &lock {
-                Some(_) => LockHolder::Gone,
-                None => {
-                    crate::persistence::lock_holder(&path).map_err(|_| "attempt_unavailable")?
-                }
-            };
-            // The owner may have finished between the first read and the probe.
-            let record = Record::read(&path)?.unwrap_or(record);
+            let (record, holder) = Record::observe(&path)?.ok_or("attempt_unavailable")?;
+            if holder == LockHolder::Gone {
+                // Cleanup only: the answer above does not depend on it.
+                let _ = crate::persistence::clear_dead_owner(&path);
+            }
             return Ok(json!({
                 "accepted": false, "duplicate": true,
                 "attempt": record.describe(&params.attempt_key, holder),
@@ -342,7 +360,6 @@ impl RuntimeContext {
         let (session, durable) = match &params.work_session_id {
             None => (manager.create().map_err(|_| "session_invalid")?, false),
             Some(id) => {
-                self.work_writers.retain(|writer| writer.is_held());
                 let session = super::sessions::open_saved(&manager, id)?;
                 (session.reuse_writer(&self.work_writers), true)
             }
@@ -402,7 +419,7 @@ impl RuntimeContext {
         if let Some(work) = self.attachment.take()
             && let Some(writer) = work.session.retained_writer()
         {
-            self.work_writers.push(writer);
+            writer.add_to(&mut self.work_writers);
         }
         self.attachment = foreground.attachment;
         self.selection_revision = foreground.selection_revision;

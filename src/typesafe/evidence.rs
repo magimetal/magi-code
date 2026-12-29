@@ -1,4 +1,6 @@
-use crate::providers::{MessageOrigin, MessageRole, ProviderConversationItem};
+use crate::providers::{
+    MessageOrigin, MessageRole, ProviderConversationItem, call_occurrences::CallOccurrences,
+};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -29,22 +31,42 @@ pub(crate) fn conversation_evidence<'a>(
     max_bytes: usize,
 ) -> Value {
     let items = items.into_iter().collect::<Vec<_>>();
-    let calls = items
-        .iter()
-        .filter_map(|item| match item {
-            ProviderConversationItem::ResponseItem(value)
-                if value["type"].as_str() == Some("function_call") =>
-            {
-                Some((value["call_id"].as_str()?, value))
+    let mut occurrences = CallOccurrences::default();
+    let mut calls = HashMap::new();
+    // The call that each receipt answers, by receipt position. IDs can recur in later turns.
+    let mut answered = HashMap::new();
+    for (index, item) in items.iter().enumerate() {
+        match item {
+            ProviderConversationItem::Message(message) => occurrences.message(message),
+            ProviderConversationItem::ResponseItem(value) => {
+                let Some(id) = value["call_id"].as_str() else {
+                    continue;
+                };
+                match value["type"].as_str() {
+                    Some("function_call") => {
+                        // A rejected duplicate can follow the call that ran.
+                        calls.entry((id, occurrences.call(id))).or_insert(value);
+                    }
+                    Some("function_call_output") => {
+                        occurrences.result(id);
+                    }
+                    _ => {}
+                }
             }
-            _ => None,
-        })
-        .collect::<HashMap<_, _>>();
+            ProviderConversationItem::ToolResult(result) => {
+                let id = result.call_id.as_str();
+                if let Some(call) = calls.get(&(id, occurrences.result(id))) {
+                    answered.insert(index, *call);
+                }
+            }
+            _ => {}
+        }
+    }
     let text_limit = (max_bytes / 4).clamp(128, 4096);
     let mut records = Vec::new();
     let mut omitted = 0;
     let mut truncated = 0;
-    for item in items.iter().rev() {
+    for (index, item) in items.iter().enumerate().rev() {
         let (record, was_truncated) = match item {
             ProviderConversationItem::Message(message)
                 if matches!(message.role, MessageRole::User | MessageRole::Assistant) =>
@@ -64,7 +86,7 @@ pub(crate) fn conversation_evidence<'a>(
                 )
             }
             ProviderConversationItem::ToolResult(result) => {
-                let call = calls.get(result.call_id.as_str());
+                let call = answered.get(&index);
                 let arguments = call.map(|value| match &value["arguments"] {
                     Value::String(text) => text.clone(),
                     value => value.to_string(),

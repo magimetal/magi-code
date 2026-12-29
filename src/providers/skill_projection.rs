@@ -57,8 +57,8 @@ pub(super) fn project<'a>(
         return BTreeMap::new();
     }
 
-    // Count the whole assembled request, including later duplicates: serializers keep
-    // the first output for a call ID, which might not contain a usable full body.
+    // Count the whole assembled request, including later duplicates: serializers keep the
+    // first output for a call ID (reused IDs are distinct here), which might lack a full body.
     for (index, item) in items.clone().enumerate() {
         match item {
             ProviderConversationItem::ToolResult(result) => {
