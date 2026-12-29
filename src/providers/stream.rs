@@ -600,7 +600,7 @@ fn arguments_as_text(arguments: &Value) -> String {
     }
 }
 
-fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
+pub(crate) fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
     if text.trim().is_empty() {
         return Ok(Value::Object(Default::default()));
     }

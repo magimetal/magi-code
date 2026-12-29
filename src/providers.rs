@@ -49,7 +49,7 @@ pub use request::{
 };
 pub(crate) use request::{MessageOrigin, conversation_id_for_session, default_model_for_provider};
 pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
-pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
+pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence, parse_arguments_text};
 pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHttpTransport};
 
 pub(crate) use crate::provider_ids::{

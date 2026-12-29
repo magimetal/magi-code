@@ -253,6 +253,10 @@ pub(super) fn unfinished_service_note(
     for name in turn.calls.not_run() {
         not_run.push_str(&format!("{}\n", line(name)));
     }
+    let mut unclear = String::new();
+    for name in turn.calls.unclear() {
+        unclear.push_str(&format!("{}\n", line(name)));
+    }
     // Each saved result speaks for itself. A provider proposal never lends it a name.
     let mut resolved = String::new();
     for result in failed_turn_tool_results(&turn.items) {
@@ -278,6 +282,12 @@ pub(super) fn unfinished_service_note(
             "Proposed tool calls that did not run, because another call already had their ID:\n",
         );
         note.push_str(&not_run);
+    }
+    if !unclear.is_empty() {
+        note.push_str(
+            "Proposed tool calls with the ID and name of a call that started. Redaction hides whether each is that call:\n",
+        );
+        note.push_str(&unclear);
     }
     if oversized && !resolved.is_empty() {
         note.push_str("Tool calls with a saved result, omitted here because the work was too large to replay:\n");

@@ -59,4 +59,4 @@ pub(crate) use store::{SERVICE_ATTEMPTS_DIR, SERVICE_SESSIONS_DIR, validate_sess
 pub(crate) use store::{SESSION_FILE_MODE, prepare_session_root};
 #[cfg(unix)]
 pub(crate) use store::{apply_repair_plan, discover_repair_plan};
-pub(crate) use write::{CompactionRotationError, sanitize_compaction_summary};
+pub(crate) use write::{CompactionRotationError, redact_json_value, sanitize_compaction_summary};

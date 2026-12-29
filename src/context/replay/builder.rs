@@ -36,6 +36,29 @@ pub(super) struct ReplayTurn {
     code_mode: super::code_mode::CodeModeRecovery,
     /// Kept for host-initiated work only.
     pub(super) calls: SavedCalls,
+    /// Started calls of host-initiated work that no saved item is known to be, with their position.
+    /// Used only if the work did not finish, so other replay and its size do not change.
+    unmatched: Vec<(usize, ProviderConversationItem)>,
+}
+
+impl ReplayTurn {
+    /// The items without proposals that are not known to have started. Such a proposal could take
+    /// the result of another call with its ID.
+    fn known_items(&self) -> Vec<ProviderConversationItem> {
+        let mut unmatched = self.unmatched.iter().peekable();
+        let mut known = Vec::with_capacity(self.items.len());
+        for place in 0..=self.items.len() {
+            while let Some((_, call)) = unmatched.next_if(|(at, _)| *at == place) {
+                known.push(call.clone());
+            }
+            if let Some(item) = self.items.get(place)
+                && !self.calls.is_only_proposed(place)
+            {
+                known.push(item.clone());
+            }
+        }
+        known
+    }
 }
 
 #[derive(Default)]
@@ -120,7 +143,7 @@ impl ConversationReplayBuilder {
                     if let Some(turn) = self.active_turn.as_mut()
                         && turn.service
                     {
-                        turn.calls.proposed(&item);
+                        turn.calls.proposed(&item, turn.items.len());
                     }
                     let item_type = item.get("type").and_then(Value::as_str);
                     if item_type == Some("function_call")
@@ -155,11 +178,6 @@ impl ConversationReplayBuilder {
             }
             Some(SessionEventKind::ToolCall) => {
                 self.flush_assistant_chunks();
-                if let Some(turn) = self.active_turn.as_mut()
-                    && turn.service
-                {
-                    turn.calls.started(&event.payload);
-                }
                 self.push_tool_call(event);
             }
             Some(SessionEventKind::ToolResult) => {
@@ -441,7 +459,7 @@ impl ConversationReplayBuilder {
             );
         } else {
             self.items
-                .extend(safe_durable_pre_failure_items(&turn.items));
+                .extend(safe_durable_pre_failure_items(&turn.known_items()));
         }
         self.items.extend(turn.code_mode.pending_items(!oversized));
         let ended = if turn.saw_turn_cancelled_marker {
@@ -560,11 +578,16 @@ impl ConversationReplayBuilder {
     }
 
     fn push_tool_call(&mut self, event: &SessionEvent) {
+        let matched = match self.active_turn.as_mut() {
+            Some(turn) if turn.service => turn.calls.started(&event.payload),
+            _ => true,
+        };
         let Some(call_id) = event.payload.get("id").and_then(Value::as_str) else {
             self.push_legacy_note(event);
             return;
         };
-        if call_id.trim().is_empty() || self.exact_provider_call_ids.contains(call_id) {
+        let has_item = self.exact_provider_call_ids.contains(call_id);
+        if call_id.trim().is_empty() || (has_item && matched) {
             return;
         }
         let Some(name) = event.payload.get("name").and_then(Value::as_str) else {
@@ -576,14 +599,21 @@ impl ConversationReplayBuilder {
             .get("arguments")
             .cloned()
             .unwrap_or(Value::Null);
-        self.register_tool_call_id(call_id);
-        self.push_replay_item(ProviderConversationItem::ResponseItem(json!({
+        let item = ProviderConversationItem::ResponseItem(json!({
             "type": "function_call",
             "call_id": call_id,
             "name": name,
             "arguments": arguments_json_text(&arguments),
             "status": "completed",
-        })));
+        }));
+        if has_item {
+            if let Some(turn) = self.active_turn.as_mut() {
+                turn.unmatched.push((turn.items.len(), item));
+            }
+            return;
+        }
+        self.register_tool_call_id(call_id);
+        self.push_replay_item(item);
     }
 
     fn push_tool_result(&mut self, event: &SessionEvent, assessment: &Value) {
