@@ -133,7 +133,7 @@ impl ConversationReplayBuilder {
                             self.push_legacy_note(event);
                             return;
                         };
-                        if !self.pending_tool_call_ids.remove(call_id) {
+                        if !is_usable_id(call_id) || !self.pending_tool_call_ids.remove(call_id) {
                             self.replay_diagnostics.push(format!(
                                 "downgraded_orphan_provider_tool_result call_id={}",
                                 sanitize_recovery_text(call_id, 256)
@@ -563,7 +563,7 @@ impl ConversationReplayBuilder {
             self.push_legacy_note(event);
             return;
         };
-        if is_blank(call_id) || self.exact_provider_call_ids.contains(call_id) {
+        if !is_usable_id(call_id) || self.exact_provider_call_ids.contains(call_id) {
             return;
         }
         let Some(name) = event.payload.get("name").and_then(Value::as_str) else {
@@ -586,20 +586,18 @@ impl ConversationReplayBuilder {
     }
 
     fn push_tool_result(&mut self, event: &SessionEvent, assessment: &Value) {
-        let Some(call_id) = event.payload.get("call_id").and_then(Value::as_str) else {
-            self.push_legacy_note(event);
-            return;
-        };
-        let blank = is_blank(call_id);
-        if blank && !self.active_turn.as_ref().is_some_and(|turn| turn.service) {
-            self.push_legacy_note(event);
-            return;
-        }
-        if !blank && !self.pending_tool_call_ids.remove(call_id) {
+        let call_id = event.payload["call_id"].as_str().unwrap_or_default();
+        let usable = is_usable_id(call_id);
+        let answers_pending_call = usable && self.pending_tool_call_ids.remove(call_id);
+        if usable && !answers_pending_call {
             self.replay_diagnostics.push(format!(
                 "downgraded_orphan_session_tool_result call_id={}",
                 sanitize_recovery_text(call_id, 256)
             ));
+        }
+        // Host work accounts for every saved result, also when its ID names no single call.
+        let service = self.active_turn.as_ref().is_some_and(|turn| turn.service);
+        if !answers_pending_call && !service {
             self.push_legacy_note(event);
             return;
         }
@@ -679,10 +677,10 @@ impl ConversationReplayBuilder {
         {
             turn.calls.answered(result.clone(), turn.items.len());
         }
-        if blank {
-            self.push_legacy_note(event);
-        } else {
+        if answers_pending_call {
             self.push_tool_result_item(result, original_chars);
+        } else {
+            self.push_legacy_note(event);
         }
     }
 

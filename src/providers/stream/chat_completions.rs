@@ -66,30 +66,19 @@ impl StreamParser {
         let call_id = function_call
             .get("id")
             .or_else(|| function_call.get("call_id"))
-            .and_then(Value::as_str)
-            .unwrap_or("call_legacy_function_call");
+            .and_then(Value::as_str);
         let name = function_call.get("name").and_then(Value::as_str);
         let raw_arguments = function_call.get("arguments");
 
         let pending_created = !self.tool_calls.contains_key(key);
         let pending = self.pending_for_key(key, None, ToolCallSource::ChatCompletions);
+        pending.fallback_id = Some("call_legacy_function_call");
         let mut semantic_progress = pending_created;
-        if pending.call_id.as_deref() != Some(call_id) {
-            pending.call_id = Some(call_id.to_string());
-            semantic_progress = true;
+        if let Some(call_id) = call_id {
+            semantic_progress |= pending.set_id(key, call_id)?;
         }
         if let Some(name) = name {
-            if let Some(existing) = &pending.name
-                && existing != name
-            {
-                anyhow::bail!(
-                    "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
-                );
-            }
-            if pending.name.as_deref() != Some(name) {
-                pending.name = Some(name.to_string());
-                semantic_progress = true;
-            }
+            semantic_progress |= pending.set_name(key, name)?;
         }
         if let Some(arguments) = raw_arguments {
             let arguments_text = arguments_as_text(arguments);
@@ -225,34 +214,13 @@ impl StreamParser {
                 self.pending_for_key(&key, provider_index, ToolCallSource::ChatCompletions);
             semantic_progress |= pending_created;
             if let Some(call_id) = call_id {
-                if let Some(existing) = &pending.call_id
-                    && existing != call_id
-                {
-                    anyhow::bail!(
-                        "conflicting duplicate provider tool call id for {key}: {existing} vs {call_id}"
-                    );
-                }
-                if pending.call_id.as_deref() != Some(call_id) {
-                    pending.call_id = Some(call_id.to_string());
-                    semantic_progress = true;
-                }
+                semantic_progress |= pending.set_id(&key, call_id)?;
             }
             if pending.call_id.is_none() && (item_id.is_some() || key.starts_with("call_")) {
-                pending.call_id = Some(key.to_string());
-                semantic_progress = true;
+                semantic_progress |= pending.set_id(&key, &key)?;
             }
             if let Some(name) = name {
-                if let Some(existing) = &pending.name
-                    && existing != name
-                {
-                    anyhow::bail!(
-                        "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
-                    );
-                }
-                if pending.name.as_deref() != Some(name) {
-                    pending.name = Some(name.to_string());
-                    semantic_progress = true;
-                }
+                semantic_progress |= pending.set_name(&key, name)?;
             }
             if let Some(arguments) = raw_arguments {
                 let arguments_text = arguments_as_text(arguments);

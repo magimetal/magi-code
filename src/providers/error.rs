@@ -89,12 +89,18 @@ pub(crate) struct ToolArgumentWhitespaceRunaway {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProviderErrorKind {
-    HttpStatus { status: u16 },
+    HttpStatus {
+        status: u16,
+    },
     PromptTooLong,
-    StreamTransient { status: u16 },
+    StreamTransient {
+        status: u16,
+    },
     Transport,
     StreamTerminal,
     StreamFailedIncomplete,
+    /// The provider answered, but its answer breaks the protocol. Asking again cannot repair it.
+    InvalidResponse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +162,15 @@ impl ProviderError {
         }
     }
 
+    pub(crate) fn invalid_response(message: impl Into<String>) -> Self {
+        Self {
+            kind: ProviderErrorKind::InvalidResponse,
+            message: message.into(),
+            stream_trace: None,
+            retry_after: None,
+        }
+    }
+
     pub(crate) fn stream_transient(status: u16, message: impl Into<String>) -> Self {
         Self {
             kind: ProviderErrorKind::StreamTransient { status },
@@ -202,7 +217,8 @@ impl ProviderError {
             | ProviderErrorKind::PromptTooLong
             | ProviderErrorKind::StreamTerminal
             | ProviderErrorKind::StreamTransient { .. }
-            | ProviderErrorKind::StreamFailedIncomplete => None,
+            | ProviderErrorKind::StreamFailedIncomplete
+            | ProviderErrorKind::InvalidResponse => None,
         }
     }
 
@@ -214,7 +230,7 @@ impl ProviderError {
 
     pub(crate) fn is_retryable(&self) -> bool {
         match self.kind {
-            ProviderErrorKind::PromptTooLong => false,
+            ProviderErrorKind::PromptTooLong | ProviderErrorKind::InvalidResponse => false,
             ProviderErrorKind::HttpStatus { status } => {
                 matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504 | 529)
             }
@@ -239,6 +255,14 @@ pub(crate) fn retryable_provider_error(error: &anyhow::Error) -> bool {
         cause
             .downcast_ref::<ProviderError>()
             .is_some_and(ProviderError::is_retryable)
+    })
+}
+
+pub(crate) fn invalid_response_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<ProviderError>()
+            .is_some_and(|error| error.kind == ProviderErrorKind::InvalidResponse)
     })
 }
 

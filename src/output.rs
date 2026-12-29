@@ -14,8 +14,8 @@ pub use tool_result::{ToolResult, ToolResultDisplay};
 
 pub(crate) use events::*;
 pub(crate) use redaction::{
-    StreamingRedactor, is_credential_like_key, redact_sensitive_text, sanitize_display_controls,
-    sanitize_display_text,
+    REDACTION_MARKER, StreamingRedactor, is_credential_like_key, redact_sensitive_text,
+    sanitize_display_controls, sanitize_display_text,
 };
 pub(crate) use terminal_warnings::{
     emit_terminal_warning, hold_terminal_warnings, release_terminal_warnings,

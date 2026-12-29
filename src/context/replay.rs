@@ -11,7 +11,7 @@ use recovery::safe_durable_pre_failure_items;
 use recovery::turn_has_unsafe_tool_call_progress;
 use recovery::turn_needs_recovery_summary;
 use recovery::unfinished_service_note;
-use saved_calls::{SavedCalls, is_blank};
+use saved_calls::SavedCalls;
 
 use recovery::sanitize_recovery_text;
 
@@ -21,7 +21,10 @@ use crate::{
         steering::STEERING_HEADER,
     },
     output::redact_sensitive_text,
-    providers::{ChatMessage, MessageOrigin, ProviderConversationItem, ProviderToolResult},
+    providers::{
+        ChatMessage, MessageOrigin, ProviderConversationItem, ProviderToolResult,
+        call_occurrences::is_usable_id,
+    },
     sessions::{
         BoundedReadError, Session, SessionEvent, SessionEventKind, SessionReadDiagnostic,
         SessionReadStats, TurnStatus, latest_valid_compaction_checkpoint_for_replay,

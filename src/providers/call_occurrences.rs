@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{ChatMessage, MessageOrigin, MessageRole, ProviderConversationItem};
+use crate::output::REDACTION_MARKER;
 
 struct Latest {
     number: usize,
@@ -55,11 +56,17 @@ impl<'a> CallOccurrences<'a> {
     }
 }
 
-/// The ID of a saved call, unless it is missing or blank. No result can name such a call, so the
+/// Whether an ID can tell its call from every other call. A blank ID cannot. Neither can one that
+/// redaction changed in saved history, because different IDs can then look the same.
+pub(crate) fn is_usable_id(id: &str) -> bool {
+    !id.trim().is_empty() && !id.contains(REDACTION_MARKER)
+}
+
+/// The ID of a saved call, unless it is missing or unusable. No result can name such a call, so the
 /// serializers leave it out: providers refuse a call without a result. Its saved result is sent as
 /// a note.
 pub(super) fn usable_id(id: &Value) -> Option<&str> {
-    id.as_str().filter(|id| !id.trim().is_empty())
+    id.as_str().filter(|id| is_usable_id(id))
 }
 
 /// Picks an ID that no earlier call has and reserves it. A call keeps the provider's ID unless that

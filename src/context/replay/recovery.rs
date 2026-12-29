@@ -294,7 +294,7 @@ pub(super) fn unfinished_service_note(
     }
     if !unmatched.is_empty() {
         note.push_str(
-            "Tool calls and saved results that cannot be matched, because the calls had no usable ID:\n",
+            "Tool calls and saved results that cannot be matched, because the saved IDs do not tell the calls apart:\n",
         );
         note.push_str(&unmatched);
     }

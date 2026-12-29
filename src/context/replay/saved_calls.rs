@@ -8,11 +8,16 @@ use serde_json::{Value, json};
 
 use super::arguments_json_text;
 use crate::{
-    providers::{MessageRole, ProviderConversationItem, ProviderToolResult, parse_arguments_text},
+    output::{REDACTION_MARKER as REDACTED, is_credential_like_key},
+    providers::{
+        MessageRole, ProviderConversationItem, ProviderToolResult, call_occurrences::is_usable_id,
+        parse_arguments_text,
+    },
     sessions::redact_json_value,
 };
 
-const REDACTED: &str = "<redacted";
+/// Stands in for proposal arguments that cannot be rebuilt field by field.
+const WITHHELD: &str = "[withheld, because they may contain secrets]";
 
 struct Proposal {
     id: String,
@@ -33,12 +38,14 @@ impl Proposal {
             .filter_map(|value| serde_json::from_str(&redact_json_value(value).to_string()).ok())
     }
 
-    /// The arguments for the note, redacted by field like an event where they can be read.
+    /// The arguments for the note. Items are redacted as text, which leaves some secret fields
+    /// readable and can move a value under another key. So the arguments are shown only if that
+    /// changed nothing and their fields can still be read and hidden one by one.
     fn shown_arguments(&self) -> String {
-        self.readings().next().map_or_else(
-            || self.arguments.clone(),
-            |value| arguments_json_text(&value),
-        )
+        self.readings()
+            .next()
+            .filter(|_| !self.arguments.contains(REDACTED))
+            .map_or_else(|| WITHHELD.to_owned(), |value| safe_arguments(&value))
     }
 
     fn equals(&self, call: &StartedCall) -> bool {
@@ -56,6 +63,42 @@ impl Proposal {
         }
         let mut readings = self.readings().peekable();
         readings.peek().is_none() || readings.any(|arguments| agree(&arguments, &call.arguments))
+    }
+}
+
+/// Arguments that may be sent again. Saved events hide only text under secret-like keys. This also
+/// hides other values there, and looks inside JSON text.
+fn safe_arguments(arguments: &Value) -> String {
+    arguments_json_text(&hide_secrets(arguments))
+}
+
+fn hide_secrets(value: &Value) -> Value {
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| {
+                let value = if is_credential_like_key(key) && !value.is_null() {
+                    json!("<redacted>")
+                } else {
+                    hide_secrets(value)
+                };
+                (key.clone(), value)
+            })
+            .collect(),
+        Value::Array(items) => items.iter().map(hide_secrets).collect(),
+        Value::String(text) => match serde_json::from_str::<Value>(text) {
+            Ok(inner) if inner.is_object() || inner.is_array() => {
+                let safe = hide_secrets(&inner);
+                // Text without a secret keeps its own spacing and number format.
+                if safe == inner {
+                    value.clone()
+                } else {
+                    json!(safe.to_string())
+                }
+            }
+            _ => value.clone(),
+        },
+        _ => value.clone(),
     }
 }
 
@@ -167,7 +210,8 @@ impl SavedCalls {
     }
 
     /// Gives a result to the one call that can own it. Usable IDs are unique among the calls that
-    /// started. Older versions also ran calls with a blank ID, and those can share it.
+    /// started. Several calls can share an unusable one: redaction can save different IDs as the
+    /// same text, and older versions also ran calls with a blank ID.
     pub(super) fn answered(&mut self, result: ProviderToolResult, place: usize) {
         let mut owners: Vec<_> = self
             .started
@@ -178,7 +222,9 @@ impl SavedCalls {
             owners.retain(|call| call.name == result.tool_name);
         }
         match owners.as_mut_slice() {
-            [call] => call.outcome = Outcome::Saved(place, result),
+            [call] if is_usable_id(&call.id) || call.name == result.tool_name => {
+                call.outcome = Outcome::Saved(place, result);
+            }
             calls => {
                 for call in calls {
                     call.outcome = Outcome::Unclear;
@@ -212,7 +258,7 @@ impl SavedCalls {
                 continue;
             };
             let mut result = result.clone();
-            if is_blank(&call.id) {
+            if !is_usable_id(&call.id) {
                 result.call_id = (1..)
                     .map(|number| format!("call_saved_{number}"))
                     .find(|id| ids.insert(id.clone()))
@@ -231,7 +277,7 @@ impl SavedCalls {
             "type": "function_call",
             "call_id": id,
             "name": call.name,
-            "arguments": arguments_json_text(&call.arguments),
+            "arguments": safe_arguments(&call.arguments),
             "status": "completed",
         });
         // Claude needs the name that it used, also for a call that magi-code rejected.
@@ -252,13 +298,13 @@ impl SavedCalls {
             .started
             .iter()
             .filter(|call| matches!(call.outcome, Outcome::NotSaved))
-            .map(|call| (call.name.as_str(), arguments_json_text(&call.arguments)));
+            .map(|call| (call.name.as_str(), safe_arguments(&call.arguments)));
         let mut seen = HashSet::new();
         let proposed = self
             .with_fate(Fate::Unknown)
             // A response can hold the same call more than once.
             .filter(move |call| {
-                is_blank(&call.id) || seen.insert((&call.id, &call.name, &call.arguments))
+                !is_usable_id(&call.id) || seen.insert((&call.id, &call.name, &call.arguments))
             })
             .map(|call| (call.name.as_str(), call.shown_arguments()));
         started.chain(proposed)
@@ -279,7 +325,7 @@ impl SavedCalls {
         self.started
             .iter()
             .filter(|call| matches!(call.outcome, Outcome::Unclear))
-            .map(|call| (call.name.as_str(), arguments_json_text(&call.arguments)))
+            .map(|call| (call.name.as_str(), safe_arguments(&call.arguments)))
     }
 
     pub(super) fn unmatched_results(&self) -> impl Iterator<Item = &ProviderToolResult> {
@@ -313,28 +359,31 @@ impl SavedCalls {
                 .iter()
                 .filter(|other| other.may_be(call))
                 .collect();
-            // Different calls can look alike once they are redacted. Copies are one call.
-            let one_call = candidates.len() == 1
-                || !call.arguments.to_string().contains(REDACTED)
-                || candidates.iter().all(|other| {
-                    other.arguments == proposal.arguments && !other.arguments.contains(REDACTED)
-                });
+            // Different calls can look alike once they are redacted. Copies are one call, unless
+            // their ID is unusable: then each copy needs a started call of its own.
+            let one_call = if is_usable_id(&call.id) {
+                candidates.len() == 1
+                    || !call.arguments.to_string().contains(REDACTED)
+                    || candidates.iter().all(|other| {
+                        other.arguments == proposal.arguments && !other.arguments.contains(REDACTED)
+                    })
+            } else {
+                let starts = self.started.iter().filter(|call| proposal.may_be(call));
+                candidates.len() <= starts.count()
+            };
             if one_call && candidates.iter().all(|other| other.equals(call)) {
                 Fate::Started
             } else {
                 Fate::Unclear
             }
-        } else if !is_blank(&proposal.id) && self.started.iter().any(|call| call.id == proposal.id)
+        } else if is_usable_id(&proposal.id)
+            && self.started.iter().any(|call| call.id == proposal.id)
         {
             Fate::Refused
         } else {
             Fate::Unknown
         }
     }
-}
-
-pub(super) fn is_blank(id: &str) -> bool {
-    id.trim().is_empty()
 }
 
 fn text(value: &Value) -> &str {

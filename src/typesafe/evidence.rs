@@ -1,5 +1,6 @@
 use crate::providers::{
-    MessageOrigin, MessageRole, ProviderConversationItem, call_occurrences::CallOccurrences,
+    MessageOrigin, MessageRole, ProviderConversationItem,
+    call_occurrences::{CallOccurrences, is_usable_id},
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -39,7 +40,7 @@ pub(crate) fn conversation_evidence<'a>(
         match item {
             ProviderConversationItem::Message(message) => occurrences.message(message),
             ProviderConversationItem::ResponseItem(value) => {
-                let Some(id) = value["call_id"].as_str() else {
+                let Some(id) = value["call_id"].as_str().filter(|id| is_usable_id(id)) else {
                     continue;
                 };
                 match value["type"].as_str() {

@@ -3,8 +3,8 @@ use crate::{
     providers::{
         HttpRequest, HttpTransport, ProviderEvent,
         error::{
-            ProviderError, ToolArgumentWhitespaceRunaway, provider_stream_trace_from_error,
-            retryable_provider_error,
+            ProviderError, ToolArgumentWhitespaceRunaway, invalid_response_error,
+            provider_stream_trace_from_error, retryable_provider_error,
         },
         transport::provider_stream_deadline_after,
     },
@@ -62,6 +62,11 @@ impl ProviderStreamParser for crate::providers::stream::StreamParser {
     fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         self.finish()
     }
+
+    fn take_pending_error(&mut self) -> Option<anyhow::Error> {
+        self.take_pending_error()
+    }
+
     fn response_model(&self) -> Option<String> {
         crate::providers::stream::StreamParser::response_model(self)
     }
@@ -502,6 +507,7 @@ fn incomplete_stream_error(
     if !made_semantic_progress
         || is_run_canceled(&error)
         || contains_actionable_provider_error(&error)
+        || invalid_response_error(&error)
     {
         return error;
     }

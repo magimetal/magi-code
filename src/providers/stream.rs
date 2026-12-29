@@ -2,6 +2,7 @@
 mod profiling_support;
 
 use crate::providers::{
+    call_occurrences::is_usable_id,
     error::ProviderError,
     sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
 };
@@ -151,10 +152,14 @@ pub(crate) struct StreamParser {
     gemma_inline_tool_call_counter: u64,
     response_model: Option<String>,
     returned_service_tier: Option<String>,
+    pending_error: Option<anyhow::Error>,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct PendingToolCall {
+    /// Only an ID that the provider sent.
     call_id: Option<String>,
+    /// Used if the provider never sends an ID.
+    fallback_id: Option<&'static str>,
     name: Option<String>,
     arguments_text: String,
     argument_whitespace: ToolArgumentWhitespaceState,
@@ -165,23 +170,55 @@ struct PendingToolCall {
 }
 
 impl PendingToolCall {
-    /// Returns the call once, when its ID and name are known. A result finds its call only by ID,
-    /// so a blank ID fails the response before any of its calls can run. A missing ID is not
-    /// blank: the parsers have fallbacks for it.
+    /// A result finds its call only by ID, so an unusable ID fails the response as soon as it is
+    /// seen, before any of its calls can run. A missing ID is not an unusable one.
+    fn set_id(&mut self, key: &str, id: &str) -> anyhow::Result<bool> {
+        if !is_usable_id(id) {
+            return Err(ProviderError::invalid_response(
+                "provider tool call has a blank or redacted ID; no tool of this response was run",
+            )
+            .into());
+        }
+        set_once(&mut self.call_id, id, "id", key)
+    }
+
+    fn set_name(&mut self, key: &str, name: &str) -> anyhow::Result<bool> {
+        set_once(&mut self.name, name, "name", key)
+    }
+
+    /// Returns the call once, when its ID and name are known.
     fn complete(&mut self) -> anyhow::Result<Option<ToolCall>> {
-        let (false, Some(id), Some(name)) = (self.emitted, &self.call_id, &self.name) else {
+        let id = self.call_id.as_deref().or(self.fallback_id);
+        let (false, Some(id), Some(name)) = (self.emitted, id, &self.name) else {
             return Ok(None);
         };
-        if id.trim().is_empty() {
-            anyhow::bail!("provider tool call has a blank ID; no tool of this response was run");
-        }
         let call = ToolCall {
-            id: id.clone(),
+            id: id.to_owned(),
             name: name.clone(),
             arguments: parse_arguments_text(&self.arguments_text)?,
         };
         self.emitted = true;
         Ok(Some(call))
+    }
+}
+
+/// Returns whether the value is new. A call cannot change its identity.
+fn set_once(
+    field: &mut Option<String>,
+    value: &str,
+    what: &str,
+    key: &str,
+) -> anyhow::Result<bool> {
+    match field {
+        Some(existing) if existing == value => Ok(false),
+        Some(existing) => Err(ProviderError::invalid_response(format!(
+            "conflicting duplicate provider tool call {what} for {key}: {existing} vs {value}"
+        ))
+        .into()),
+        None => {
+            *field = Some(value.to_owned());
+            Ok(true)
+        }
     }
 }
 
@@ -207,7 +244,15 @@ impl StreamParser {
         }
     }
 
+    /// The error of an event whose chunk also held accepted progress.
+    pub(crate) fn take_pending_error(&mut self) -> Option<anyhow::Error> {
+        self.pending_error.take()
+    }
+
     pub(crate) fn push_chunk_outcome(&mut self, chunk: &str) -> anyhow::Result<StreamParseOutcome> {
+        if let Some(error) = self.take_pending_error() {
+            return Err(error);
+        }
         self.event_buffer.push_str(chunk);
         let mut buffer = std::mem::take(&mut self.event_buffer);
         let mut events = Vec::new();
@@ -219,6 +264,13 @@ impl StreamParser {
             if let Some(parsed) = parsed {
                 let parsed = match parsed {
                     Ok(parsed) => parsed,
+                    Err(error) if semantic_progress => {
+                        // Deliver accepted progress first, so that the outcome does not depend
+                        // on how the transport splits the stream.
+                        self.pending_error = Some(error);
+                        buffer.clear();
+                        break;
+                    }
                     Err(error) => {
                         self.event_buffer = buffer;
                         return Err(error);
@@ -240,6 +292,9 @@ impl StreamParser {
     }
 
     pub(crate) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+        if let Some(error) = self.take_pending_error() {
+            return Err(error);
+        }
         if !self.event_buffer.trim().is_empty() {
             let raw_event = std::mem::take(&mut self.event_buffer);
             if let Some(data) = sse_data(&raw_event)
@@ -571,25 +626,11 @@ fn merge_pending_tool_call(
     source: PendingToolCall,
     key: &str,
 ) -> anyhow::Result<()> {
-    if let Some(call_id) = source.call_id {
-        if let Some(existing) = &target.call_id
-            && existing != &call_id
-        {
-            anyhow::bail!(
-                "conflicting duplicate provider tool call id for {key}: {existing} vs {call_id}"
-            );
-        }
-        target.call_id = Some(call_id);
+    if let Some(call_id) = &source.call_id {
+        target.set_id(key, call_id)?;
     }
-    if let Some(name) = source.name {
-        if let Some(existing) = &target.name
-            && existing != &name
-        {
-            anyhow::bail!(
-                "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
-            );
-        }
-        target.name = Some(name);
+    if let Some(name) = &source.name {
+        target.set_name(key, name)?;
     }
     if !source.arguments_text.is_empty() {
         let target_arguments = std::mem::take(&mut target.arguments_text);

@@ -1,5 +1,6 @@
 use crate::providers::{
     ProviderEvent, ToolCall, Usage,
+    call_occurrences::is_usable_id,
     error::{
         ProviderError, ProviderStreamTrace, ProviderStreamTraceEvent,
         ProviderStreamTracePendingTool, ProviderStreamTraceUsage,
@@ -195,10 +196,10 @@ impl AnthropicStreamParser {
                             .pointer("/content_block/id")
                             .and_then(Value::as_str)
                             .map(str::trim)
-                            .filter(|value| !value.is_empty())
+                            .filter(|value| is_usable_id(value))
                             .ok_or_else(|| {
-                                anyhow::anyhow!(
-                                    "anthropic provider tool_use content block missing non-empty id"
+                                ProviderError::invalid_response(
+                                    "anthropic provider tool_use content block missing usable id",
                                 )
                             })?
                             .to_string();
@@ -208,7 +209,7 @@ impl AnthropicStreamParser {
                             .map(str::trim)
                             .filter(|value| !value.is_empty())
                             .ok_or_else(|| {
-                                anyhow::anyhow!(
+                                ProviderError::invalid_response(
                                     "anthropic provider tool_use content block missing non-empty name"
                                 )
                             })?
