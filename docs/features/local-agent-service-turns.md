@@ -77,9 +77,12 @@ Work can stop without a complete answer: it was cancelled, it failed, or the pro
 - says that the old input is history, not a new request;
 - lists each call that may have run without a saved result as one that may have run fully, partly or not at all;
 - names each proposed call that did not run because another call in the same work already had its ID;
-- names each proposed call that may be a call that started, if hidden secrets make that impossible to tell.
+- names each proposed call that may be a call that started, if hidden secrets make that impossible to tell;
+- lists calls and saved results that cannot be matched, because an older version ran several calls without a usable ID.
 
-Only calls that are known to have started are sent with a result. They are recognized by ID, name and arguments, not by their order in the model's response. If no saved proposal is known to be the call that started, its own record is sent instead.
+Only calls that are known to have started are sent with a result. magi-code records each call before it runs, and it sends that record, never the model's proposal. Secrets stay hidden in it. Proposals only explain the note: they are compared by ID, name and arguments, not by their order in the model's response.
+
+A result finds its call only by ID. If a model response contains a call with a blank ID, the run fails before any tool of that response runs.
 
 No result is invented. If the saved history is too large to send, the note lists the omitted results instead, each with the tool that produced it and whether that tool reported success. The note informs the model but does not control it, so check external effects yourself.
 

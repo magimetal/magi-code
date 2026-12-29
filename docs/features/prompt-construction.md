@@ -173,6 +173,12 @@ Some providers restart their tool call IDs in each response, or send none. In a 
 
 Within one turn, a repeated ID still counts as a duplicate: the second call does not run and is left out of later requests.
 
+A call with a blank ID fails the response before any of its tools run, because no result could name it. Calls with a missing or blank ID in older sessions are left out of requests, and their saved results are sent as notes.
+
+### Parallel tool calls
+
+In Chat Completions requests, calls that follow each other without a result between them share one assistant message, and their results come directly after it. Context that was saved between those results is sent after the last one. In Anthropic requests, tool results come before other content in the same user message.
+
 ## Customization points
 
 - Edit `$MC_HOME/AGENTS.md` for user-wide behavior.

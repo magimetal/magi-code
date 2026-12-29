@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up) and [fifth](#fifth-review-follow-up) review follow-ups describe later commits.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up) and [sixth](#sixth-review-follow-up) review follow-ups describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -123,8 +123,37 @@ These checks ran on the executable above. In each case one call ran, on either v
 
 In 24 pairs of ordinary conversations with these streams, the next model request was identical on both versions apart from session IDs and the cache keys made from them. An ordinary conversation therefore still pairs the result with the first saved call that has its ID. Four sessions saved by the reviewed code were replayed correctly by the fixed code. All earlier checks passed again, including 692 from the fourth follow-up.
 
+## Sixth review follow-up
+
+A sixth independent review, of commit `09ea3dbd47da620228e1022d3a8f6ed35f794d1d`, confirmed the fifth fix and reported three more problems. All were reproduced on that code and fixed in `7438839aac7369c6f772fbb0c57579420610bc7d`, debug executable SHA-256 `55552144759fcb43f09a6a2ab3a20e146c6d0f01e231ea37707ec6aae4ac486f`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| Two proposals with the same ID differed only in a hidden secret | The result could be sent with the refused proposal, and raw `workspace_token` values from saved proposals reached the next request. | The recorded call is always sent, with its secrets hidden. The note says that both proposals may be the call that started. |
+| Several calls of one response had different IDs | A Chat Completions request held one assistant message per call, so a strict server refused every later turn. | The calls share one assistant message, followed directly by their results. |
+| A provider sent blank call IDs | The tools ran, but their saved results were reported as missing. | The response fails before any of its tools run. Results that older versions saved are recovered if only one call can own them, and listed as unmatched otherwise. |
+
+The checks ran on a copy of the code with loopback addresses, against servers that refuse requests outside the Chat Completions, Responses or Anthropic rules.
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| Same ID with hidden or repaired arguments, Responses | 113 of 1062 | 1062 passed |
+| The same, Anthropic | 6 of 54 | 54 passed |
+| Parallel calls, host work, three request formats | 99 of 1109 | 1109 passed |
+| Parallel calls, ordinary conversations | 36 of 378 | 378 passed |
+| Blank and missing IDs | 106 of 522 | 522 passed |
+| Blank IDs in later parts of a Chat Completions call | 3 of 6 | 6 passed |
+
+Sessions saved by the reviewed code were also continued by the fixed code. All checks passed except 22 that look at the requests of the first run, which the reviewed code itself had sent. In 16 further checks, finished turns with blank IDs that a tolerant server had accepted were continued on a strict server. The fixed code passed all of them.
+
+Ordinary conversations change where the old request was invalid. Of 171 pairs of requests, 145 were identical and 26 differed, and in all 26 the reviewed code had sent an invalid request. Such requests also occurred without any interruption, when instructions from a subdirectory arrived between the results of parallel calls.
+
+All earlier checks passed again. One expectation from the fifth follow-up changed: if a response repeats a call that contains a secret, both copies are now reported as possibly started, because hiding the secret also hides whether they were equal.
+
+Saved proposals are redacted as text, so values under keys such as `workspace_token` can stay readable in session files. Finished turns and ordinary conversations still send those proposals to the provider. This is older behavior and was not changed.
+
 ## Platforms and limits
 
-Other platforms: the full source of the first three fix commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. The fourth and fifth were not checked on Linux or Windows; they have no platform-specific code. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
+Other platforms: the full source of the first three fix commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. The later fixes were not checked on Linux or Windows; they have no platform-specific code. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
 
-Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing. Reused IDs were not run through the Codex or Claude subscription providers, which build their requests with the same Responses and Anthropic code.
+Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing. Reused IDs, parallel calls and blank IDs were not run through the Codex or Claude subscription providers, which build their requests with the same Responses and Anthropic code.
