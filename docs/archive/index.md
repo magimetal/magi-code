@@ -16,7 +16,7 @@ These records preserve old ADRs, PRDs, plans, measurements, acceptance results, 
 - [Tool-card projection observations for #863, 6 October 2026](tool-card-projection-863-observations.md)
 - [Psychoscript Code Mode runtime spike for #961, 6 December 2026](code-mode-psychoscript-spike-961.md)
 - [Claude subscription observations](claude-subscription-observations.md)
-- [Local-client handoff](local-agent-handoff.md), [discovery](local-agent-discovery-handoff.md), [selection](local-agent-selection-handoff.md), [tool cards](local-agent-tool-cards-handoff.md), and [extensions](local-agent-extension-observations.md)
+- [Local-client handoff](local-agent-handoff.md), [discovery](local-agent-discovery-handoff.md), [selection](local-agent-selection-handoff.md), [tool cards](local-agent-tool-cards-handoff.md), [extensions](local-agent-extension-observations.md), and [host-initiated turns](local-agent-service-turns-observations.md)
 - [CPU observations](cpu-hotspot-observations.md), [repeated setup](repeated-setup-observations.md), [session replay](session-replay-observations.md), and [duplicate cleanup](duplicate-detection-observations.md)
 - [Website verification observations](website-verification-observations.md)
 

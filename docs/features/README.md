@@ -60,6 +60,7 @@ This reference defines exact settings, limits, storage behavior, integration con
 - [Display tool cards](local-agent-tool-cards-handoff.md): integrate live and saved tool activity.
 - [Tool-card schema](local-agent-tool-cards.md): negotiated display-only fields.
 - [Client-provided tools](local-agent-client-tools.md): register client-executed tools with bounded calls and scoped replies.
+- [Host-initiated turns](local-agent-service-turns.md): run client-started work outside the user's conversation and recover lost replies.
 
 ## Tool-card contracts
 

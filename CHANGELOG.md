@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Local clients of `magi-code serve --stdio` can now start work that no person typed, such as a timer or an external event. The optional `service.turns` capability runs it in a separate saved work context, so the open conversation, its model selection and the session list do not change. The model and saved history see the input as host-started, never as something the user said or approved. Clients give each attempt a key: a repeated key never runs twice, and a lookup shows what is known after a crash or lost reply. Clients that do not request the capability see no change (#992).
+
 ## [0.121.0] - 2026-12-28
 
 ### Added
