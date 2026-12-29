@@ -156,12 +156,16 @@ impl Record {
         // An unchanged record on both sides of the probe rules out a start or finish between reads.
         let mut before = Self::read(path)?;
         for _ in 0..3 {
+            let lock = match before {
+                Some(_) => path,
+                None => &admission_path(path),
+            };
             let holder =
-                crate::persistence::lock_holder(path).map_err(|_| "attempt_unavailable")?;
+                crate::persistence::lock_holder(lock).map_err(|_| "attempt_unavailable")?;
             let after = Self::read(path)?;
             if before == after {
                 return match after {
-                    // The owner takes the lock first, so its record may be about to appear.
+                    // An admission is in progress, so a record may be about to appear.
                     None if holder != LockHolder::Gone => Err("busy"),
                     record => Ok(record.map(|record| (record, holder))),
                 };
@@ -207,8 +211,9 @@ impl Record {
     }
 }
 
-/// The lock is held from before the first record write until after the last one. An unfinished
-/// record without a holder therefore belongs to a process that is gone.
+/// Only the process that creates the record takes this lock. It holds it from before the first record
+/// write until after the last one, so an unfinished record without a holder belongs to a process
+/// that is gone.
 pub(super) struct Attempt {
     path: PathBuf,
     record: Record,
@@ -273,6 +278,12 @@ pub(super) struct Foreground {
     selection_details: Value,
 }
 
+/// Held while a process checks a key and creates its record. It is apart from the owner's lock, so
+/// that a late competitor for a known key never looks like the owner.
+fn admission_path(record: &Path) -> PathBuf {
+    record.with_extension("admission")
+}
+
 fn digest(value: &impl Serialize) -> Result<String, &'static str> {
     let bytes = serde_json::to_vec(value).map_err(|_| "invalid_params")?;
     Ok(crate::support::hex::lower_hex(Sha256::digest(bytes)))
@@ -333,29 +344,35 @@ impl RuntimeContext {
         })
         .map_err(|_| "persistence_failed")?;
         let request = digest(&(&params.work_session_id, &params.input))?;
-        // Only a new key takes the lock. A check of a known key must not look like an owner.
+        // A known key takes no lock at all.
         let mut known = Record::read(&path)?;
-        let mut lock = None;
+        let mut admission = None;
         if known.is_none() {
-            lock = OwnerLock::try_acquire(&path).map_err(|_| "attempt_unavailable")?;
+            admission = OwnerLock::try_acquire(&admission_path(&path))
+                .map_err(|_| "attempt_unavailable")?;
             known = Record::read(&path)?;
         }
         if let Some(record) = known {
-            drop(lock);
             if record.request != request {
                 return Err("attempt_conflict");
             }
             let (record, holder) = Record::observe(&path)?.ok_or("attempt_unavailable")?;
             if holder == LockHolder::Gone {
                 // Cleanup only: the answer above does not depend on it.
-                let _ = crate::persistence::clear_dead_owner(&path);
+                for lock in [&path, &admission_path(&path)] {
+                    let _ = crate::persistence::clear_dead_owner(lock);
+                }
             }
             return Ok(json!({
                 "accepted": false, "duplicate": true,
                 "attempt": record.describe(&params.attempt_key, holder),
             }));
         }
-        let lock = lock.ok_or("busy")?;
+        // Kept until the record exists. After that, every later admission stops at the check above.
+        let _admission = admission.ok_or("busy")?;
+        let lock = OwnerLock::try_acquire(&path)
+            .map_err(|_| "attempt_unavailable")?
+            .ok_or("busy")?;
         let manager = SessionManager::new(root);
         let (session, durable) = match &params.work_session_id {
             None => (manager.create().map_err(|_| "session_invalid")?, false),
