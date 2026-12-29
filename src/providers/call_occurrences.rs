@@ -55,6 +55,13 @@ impl<'a> CallOccurrences<'a> {
     }
 }
 
+/// The ID of a saved call, unless it is missing or blank. No result can name such a call, so the
+/// serializers leave it out: providers refuse a call without a result. Its saved result is sent as
+/// a note.
+pub(super) fn usable_id(id: &Value) -> Option<&str> {
+    id.as_str().filter(|id| !id.trim().is_empty())
+}
+
 /// Picks an ID that no earlier call has and reserves it. A call keeps the provider's ID unless that
 /// is taken, also by an ID made here. The choice depends only on earlier items, so a growing
 /// conversation keeps its sent prefix. ASCII and short, as the Anthropic and OpenAI APIs need.

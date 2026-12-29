@@ -243,29 +243,32 @@ pub(super) fn unfinished_service_note(
     oversized: bool,
     sessions_root: Option<&Path>,
 ) -> String {
-    let line = |name: &str| format!("- tool={}", sanitize_recovery_text(name, 256));
-    let mut unresolved = String::new();
-    for (name, arguments) in turn.calls.unresolved() {
-        let arguments = sanitize_recovery_text(arguments, 512);
-        unresolved.push_str(&format!("{} arguments={arguments}\n", line(name)));
-    }
-    let mut not_run = String::new();
-    for name in turn.calls.not_run() {
-        not_run.push_str(&format!("{}\n", line(name)));
-    }
-    let mut unclear = String::new();
-    for name in turn.calls.unclear() {
-        unclear.push_str(&format!("{}\n", line(name)));
-    }
+    let calls = &turn.calls;
+    let line = |name: &str| format!("- tool={}\n", sanitize_recovery_text(name, 256));
+    let call_line = |(name, arguments): (&str, String)| {
+        format!(
+            "- tool={} arguments={}\n",
+            sanitize_recovery_text(name, 256),
+            sanitize_recovery_text(&arguments, 512)
+        )
+    };
     // Each saved result speaks for itself. A provider proposal never lends it a name.
-    let mut resolved = String::new();
-    for result in failed_turn_tool_results(&turn.items) {
-        resolved.push_str(&format!(
-            "{} reported success={}\n",
-            line(&result.tool_name),
+    let result_line = |result: &ProviderToolResult| {
+        format!(
+            "- tool={} reported success={}\n",
+            sanitize_recovery_text(&result.tool_name, 256),
             result.success
-        ));
-    }
+        )
+    };
+    let unresolved: String = calls.unresolved().map(call_line).collect();
+    let not_run: String = calls.refused().map(line).collect();
+    let unclear: String = calls.unclear().map(line).collect();
+    let resolved: String = calls.matched_results().map(result_line).collect();
+    let unmatched: String = calls
+        .unmatched_calls()
+        .map(call_line)
+        .chain(calls.unmatched_results().map(result_line))
+        .collect();
     let mut note = format!(
         "Record of earlier work, not a request. The host-initiated work before this note {ended}. Treat it as history. Do not continue or repeat it unless a later input asks for that, and check the current state first. A saved tool result does not prove that an external effect succeeded or still holds.\n"
     );
@@ -274,7 +277,7 @@ pub(super) fn unfinished_service_note(
             "Tool calls without a saved result. Each may have run fully, partly or not at all:\n",
         );
         note.push_str(&unresolved);
-    } else if resolved.is_empty() && not_run.is_empty() {
+    } else if resolved.is_empty() && not_run.is_empty() && unmatched.is_empty() {
         note.push_str("No tool call was saved.\n");
     }
     if !not_run.is_empty() {
@@ -289,6 +292,12 @@ pub(super) fn unfinished_service_note(
         );
         note.push_str(&unclear);
     }
+    if !unmatched.is_empty() {
+        note.push_str(
+            "Tool calls and saved results that cannot be matched, because the calls had no usable ID:\n",
+        );
+        note.push_str(&unmatched);
+    }
     if oversized && !resolved.is_empty() {
         note.push_str("Tool calls with a saved result, omitted here because the work was too large to replay:\n");
         note.push_str(&resolved);
@@ -302,7 +311,7 @@ pub(super) fn unfinished_service_note(
         note.push_str(partial);
         note.push('\n');
     }
-    for result in failed_turn_tool_results(&turn.items) {
+    for result in calls.matched_results().chain(calls.unmatched_results()) {
         if let Some(child) = subagent_child_recovery_summary(&result.output, sessions_root) {
             note.push_str(&child);
         }

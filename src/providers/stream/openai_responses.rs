@@ -229,18 +229,9 @@ impl StreamParser {
             }
             let is_complete =
                 event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
-            if is_complete
-                && !pending.emitted
-                && let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone())
-            {
-                let arguments = parse_arguments_text(&pending.arguments_text)?;
-                pending.emitted = true;
+            if is_complete && let Some(call) = pending.complete()? {
                 semantic_progress = true;
-                calls.push(ToolCall {
-                    id: call_id,
-                    name,
-                    arguments,
-                });
+                calls.push(call);
             }
         }
         Ok(semantic_progress)

@@ -33,15 +33,9 @@ impl StreamParser {
             let Some(pending) = self.tool_calls.get_mut(&key) else {
                 continue;
             };
-            if let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone()) {
-                let arguments = parse_arguments_text(&pending.arguments_text)?;
-                pending.emitted = true;
+            if let Some(call) = pending.complete()? {
                 semantic_progress = true;
-                calls.push(ToolCall {
-                    id: call_id,
-                    name,
-                    arguments,
-                });
+                calls.push(call);
             }
         }
         Ok((calls, semantic_progress))
@@ -109,18 +103,9 @@ impl StreamParser {
         }
         let is_complete =
             event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
-        if is_complete
-            && !pending.emitted
-            && let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone())
-        {
-            let arguments = parse_arguments_text(&pending.arguments_text)?;
-            pending.emitted = true;
+        if is_complete && let Some(call) = pending.complete()? {
             semantic_progress = true;
-            calls.push(ToolCall {
-                id: call_id,
-                name,
-                arguments,
-            });
+            calls.push(call);
         }
         Ok(semantic_progress)
     }
@@ -171,16 +156,23 @@ impl StreamParser {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let function = value.get("function");
+        let provider_index = value.get("index").and_then(Value::as_u64);
+        let index_key = provider_index.map(|index| format!("chat_index:{index}"));
+        // Some servers repeat the ID and name as blank text in later chunks of a call.
+        let is_known = index_key
+            .as_ref()
+            .is_some_and(|index| self.chat_tool_call_indices.contains_key(index));
+        let is_new_value = |text: &&str| !(is_known && text.trim().is_empty());
         let item_id = value
             .get("item_id")
             .or_else(|| value.get("id"))
-            .and_then(Value::as_str);
+            .and_then(Value::as_str)
+            .filter(is_new_value);
         let call_id = value
             .get("call_id")
             .or_else(|| function.and_then(|function| function.get("call_id")))
-            .and_then(Value::as_str);
-        let provider_index = value.get("index").and_then(Value::as_u64);
-        let index_key = provider_index.map(|index| format!("chat_index:{index}"));
+            .and_then(Value::as_str)
+            .filter(is_new_value);
         let key = item_id
             .map(ToString::to_string)
             .or_else(|| call_id.map(ToString::to_string))
@@ -208,7 +200,8 @@ impl StreamParser {
         let name = value
             .get("name")
             .or_else(|| function.and_then(|function| function.get("name")))
-            .and_then(Value::as_str);
+            .and_then(Value::as_str)
+            .filter(is_new_value);
         let raw_arguments = value
             .get("arguments")
             .or_else(|| function.and_then(|function| function.get("arguments")));
@@ -273,18 +266,9 @@ impl StreamParser {
             }
             let is_complete =
                 event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
-            if is_complete
-                && !pending.emitted
-                && let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone())
-            {
-                let arguments = parse_arguments_text(&pending.arguments_text)?;
-                pending.emitted = true;
+            if is_complete && let Some(call) = pending.complete()? {
                 semantic_progress = true;
-                calls.push(ToolCall {
-                    id: call_id,
-                    name,
-                    arguments,
-                });
+                calls.push(call);
             }
         }
         Ok(semantic_progress)

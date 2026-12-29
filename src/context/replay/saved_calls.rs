@@ -1,174 +1,346 @@
-//! What the saved events of one turn prove about each tool call. A provider item is only a proposal.
-//! The `tool_call` event is saved before dispatch, so it shows which call could have run.
+//! What the saved events of one turn prove about its tool calls. A `tool_call` event is saved before
+//! dispatch, so only that event shows that a call could have run, and with which arguments. A
+//! provider item is a proposal. It explains the note, but it never stands in for a call that ran.
 
-use serde_json::Value;
+use std::collections::HashSet;
+
+use serde_json::{Value, json};
 
 use super::arguments_json_text;
-use crate::{providers::parse_arguments_text, sessions::redact_json_value};
+use crate::{
+    providers::{MessageRole, ProviderConversationItem, ProviderToolResult, parse_arguments_text},
+    sessions::redact_json_value,
+};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Progress {
-    Proposed,
-    /// A call with this ID and name started. Redaction hides whether it was this proposal.
-    Unclear,
-    Started,
-    Answered,
-}
+const REDACTED: &str = "<redacted";
 
-struct SavedCall {
+struct Proposal {
     id: String,
     name: String,
     arguments: String,
-    progress: Progress,
-    /// Positions of its own `function_call` items in the turn. Chat calls have none.
-    places: Vec<usize>,
+    claude_tool_name: Value,
 }
 
-impl SavedCall {
-    /// Compares with the arguments of a `tool_call` event. Items are redacted as text and events by
-    /// field, and only some providers repair arguments, so both readings of the item count.
-    fn has_arguments(&self, event: &Value) -> bool {
-        let same = |arguments: Value| {
-            // Read back once, like the event, so that long decimals round the same way.
-            serde_json::from_str::<Value>(&redact_json_value(arguments).to_string())
-                .is_ok_and(|arguments| arguments == *event)
-        };
-        serde_json::from_str(&self.arguments).is_ok_and(same)
-            || parse_arguments_text(&self.arguments).is_ok_and(same)
+impl Proposal {
+    /// The arguments as an event would show them. Only some providers repair arguments, so both
+    /// readings count. They are read back once, like the event, so that long decimals round alike.
+    fn readings(&self) -> impl Iterator<Item = Value> {
+        let plain = serde_json::from_str(&self.arguments).ok();
+        let repaired = parse_arguments_text(&self.arguments).ok();
+        [plain, repaired]
+            .into_iter()
+            .flatten()
+            .filter_map(|value| serde_json::from_str(&redact_json_value(value).to_string()).ok())
     }
 
-    /// Redaction can change an item so that it no longer equals its own call.
-    fn is_redacted(&self) -> bool {
-        self.arguments.contains("<redacted>")
+    /// The arguments for the note, redacted by field like an event where they can be read.
+    fn shown_arguments(&self) -> String {
+        self.readings().next().map_or_else(
+            || self.arguments.clone(),
+            |value| arguments_json_text(&value),
+        )
     }
 
-    fn did_not_start(&self) -> bool {
-        matches!(self.progress, Progress::Proposed | Progress::Unclear)
+    fn equals(&self, call: &StartedCall) -> bool {
+        self.readings().any(|arguments| arguments == call.arguments)
     }
+
+    /// Items are redacted as text and events by field, so the two can hide different parts of the
+    /// same call. A redacted proposal is ruled out only by what both still show.
+    fn may_be(&self, call: &StartedCall) -> bool {
+        if self.id != call.id || self.name != call.name {
+            return false;
+        }
+        if !self.arguments.contains(REDACTED) {
+            return self.equals(call);
+        }
+        let mut readings = self.readings().peekable();
+        readings.peek().is_none() || readings.any(|arguments| agree(&arguments, &call.arguments))
+    }
+}
+
+/// Whether two redacted forms can come from the same value.
+fn agree(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::String(a), Value::String(b)) => {
+            let ((a_start, a_end), (b_start, b_end)) = match (visible_ends(a), visible_ends(b)) {
+                (None, None) => return a == b,
+                (a_ends, b_ends) => (a_ends.unwrap_or((a, a)), b_ends.unwrap_or((b, b))),
+            };
+            (a_start.starts_with(b_start) || b_start.starts_with(a_start))
+                && (a_end.ends_with(b_end) || b_end.ends_with(a_end))
+        }
+        // Text redaction can swallow the border between two fields. Then nothing can be compared.
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() != b.len() || a.iter().zip(b).all(|(a, b)| agree(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() != b.len()
+                || a.keys().any(|key| !b.contains_key(key))
+                || a.iter().all(|(key, a)| agree(a, &b[key]))
+        }
+        _ => a == b,
+    }
+}
+
+/// The text before the first and after the last redaction.
+fn visible_ends(text: &str) -> Option<(&str, &str)> {
+    let last = text.rfind(REDACTED)?;
+    let end = last + text[last..].find('>')? + 1;
+    Some((&text[..text.find(REDACTED)?], &text[end..]))
+}
+
+enum Outcome {
+    NotSaved,
+    /// The result and its position in the turn.
+    Saved(usize, ProviderToolResult),
+    /// A saved result belongs to this call or to another one with the same unusable ID.
+    Unclear,
+}
+
+struct StartedCall {
+    id: String,
+    name: String,
+    arguments: Value,
+    /// Number of proposals saved before it started. A later proposal cannot be this call.
+    proposals: usize,
+    /// Where the call stands in the turn: after the response that proposed it.
+    place: usize,
+    outcome: Outcome,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// No event shows whether it started.
+    Unknown,
+    Started,
+    /// Another call has its ID.
+    Refused,
+    /// Saved redaction hides whether it is the call that started.
+    Unclear,
 }
 
 #[derive(Default)]
-pub(super) struct SavedCalls(Vec<SavedCall>);
+pub(super) struct SavedCalls {
+    proposals: Vec<Proposal>,
+    started: Vec<StartedCall>,
+    /// Results that several calls could own.
+    unmatched: Vec<ProviderToolResult>,
+    /// End of the latest proposed calls. All calls of one response start there.
+    batch_end: Option<usize>,
+}
 
 impl SavedCalls {
-    /// Reads a Responses-style call item or the calls of a Chat assistant message. `place` is the
-    /// position of the item in the turn.
+    /// Reads a Responses-style call item or the calls of a Chat assistant message.
     pub(super) fn proposed(&mut self, item: &Value, place: usize) {
+        let before = self.proposals.len();
+        let mut push = |id: &Value, call: &Value| {
+            self.proposals.push(Proposal {
+                id: text(id).to_owned(),
+                name: name(call),
+                arguments: arguments_json_text(&call["arguments"]),
+                claude_tool_name: item["claude_tool_name"].clone(),
+            });
+        };
         if item["type"] == "function_call" {
-            self.push(&item["call_id"], item, Progress::Proposed, vec![place]);
+            push(&item["call_id"], item);
         } else if item["role"] == "assistant" {
             for call in item["tool_calls"].as_array().into_iter().flatten() {
-                self.push(&call["id"], &call["function"], Progress::Proposed, vec![]);
+                push(&call["id"], &call["function"]);
+            }
+        }
+        self.batch_end = (self.proposals.len() > before).then_some(place + 1);
+    }
+
+    pub(super) fn started(&mut self, event: &Value, place: usize) {
+        let id = text(&event["id"]);
+        // Some responses save no proposal for their calls.
+        let proposed = self.proposals.iter().any(|proposal| proposal.id == id);
+        self.started.push(StartedCall {
+            id: id.to_owned(),
+            name: name(event),
+            arguments: event["arguments"].clone(),
+            proposals: self.proposals.len(),
+            place: self.batch_end.filter(|_| proposed).unwrap_or(place),
+            outcome: Outcome::NotSaved,
+        });
+    }
+
+    /// Gives a result to the one call that can own it. Usable IDs are unique among the calls that
+    /// started. Older versions also ran calls with a blank ID, and those can share it.
+    pub(super) fn answered(&mut self, result: ProviderToolResult, place: usize) {
+        let mut owners: Vec<_> = self
+            .started
+            .iter_mut()
+            .filter(|call| call.id == result.call_id && !matches!(call.outcome, Outcome::Saved(..)))
+            .collect();
+        if owners.iter().any(|call| call.name == result.tool_name) {
+            owners.retain(|call| call.name == result.tool_name);
+        }
+        match owners.as_mut_slice() {
+            [call] => call.outcome = Outcome::Saved(place, result),
+            calls => {
+                for call in calls {
+                    call.outcome = Outcome::Unclear;
+                }
+                self.unmatched.push(result);
             }
         }
     }
 
-    /// Finds the proposal that started by ID, name and arguments. Order proves nothing, because
-    /// calls start when their arguments are complete and items are saved when they are complete.
-    /// Returns false if no item of the turn is known to be this call.
-    pub(super) fn started(&mut self, event: &Value) -> bool {
-        let (id, name) = (text(&event["id"]), text(&event["name"]));
-        let is_open = |call: &SavedCall| {
-            call.progress == Progress::Proposed && call.id == id && call.name == name
-        };
-        if let Some(call) = self
-            .0
-            .iter_mut()
-            .find(|call| is_open(call) && call.has_arguments(&event["arguments"]))
-        {
-            call.arguments = arguments_json_text(&event["arguments"]);
-            call.progress = Progress::Started;
-            return !call.places.is_empty();
-        }
-        // The others are readable and different, so they are not this call.
-        for call in &mut self.0 {
-            if is_open(call) && call.is_redacted() {
-                call.progress = Progress::Unclear;
-            }
-        }
-        self.push(&event["id"], event, Progress::Started, vec![]);
-        false
-    }
-
-    pub(super) fn answered(&mut self, id: &str) {
-        if let Some(call) = self
-            .0
-            .iter_mut()
-            .rfind(|call| call.progress == Progress::Started && call.id == id)
-        {
-            call.progress = Progress::Answered;
-        }
-    }
-
-    /// Whether the item at this position is a proposal that is not known to have started.
-    pub(super) fn is_only_proposed(&self, place: usize) -> bool {
-        self.0
+    /// The turn as it is known to have happened: its messages, and each recorded call that has a
+    /// saved result. Proposals and unanswered calls are left out.
+    pub(super) fn history(
+        &self,
+        items: &[ProviderConversationItem],
+    ) -> Vec<ProviderConversationItem> {
+        let mut ids: HashSet<_> = self.started.iter().map(|call| call.id.clone()).collect();
+        let mut history: Vec<_> = items
             .iter()
-            .any(|call| call.did_not_start() && call.places.contains(&place))
+            .enumerate()
+            .filter(|(_, item)| match item {
+                ProviderConversationItem::ReasoningSelection { .. } => true,
+                ProviderConversationItem::Message(message) => {
+                    matches!(message.role, MessageRole::User | MessageRole::Assistant)
+                }
+                _ => false,
+            })
+            .map(|(place, item)| (place, true, item.clone()))
+            .collect();
+        for call in &self.started {
+            let Outcome::Saved(place, result) = &call.outcome else {
+                continue;
+            };
+            let mut result = result.clone();
+            if is_blank(&call.id) {
+                result.call_id = (1..)
+                    .map(|number| format!("call_saved_{number}"))
+                    .find(|id| ids.insert(id.clone()))
+                    .expect("an unused ID exists");
+            }
+            history.push((call.place, false, self.call_item(call, &result.call_id)));
+            history.push((*place, true, ProviderConversationItem::ToolResult(result)));
+        }
+        // Calls come before the item that follows their response.
+        history.sort_by_key(|(place, after_calls, _)| (*place, *after_calls));
+        history.into_iter().map(|(_, _, item)| item).collect()
+    }
+
+    fn call_item(&self, call: &StartedCall, id: &str) -> ProviderConversationItem {
+        let mut item = json!({
+            "type": "function_call",
+            "call_id": id,
+            "name": call.name,
+            "arguments": arguments_json_text(&call.arguments),
+            "status": "completed",
+        });
+        // Claude needs the name that it used, also for a call that magi-code rejected.
+        if let Some(proposal) = self.proposals.iter().find(|proposal| {
+            proposal.id == call.id
+                && proposal.name == call.name
+                && !proposal.claude_tool_name.is_null()
+        }) {
+            item["claude_tool_name"] = proposal.claude_tool_name.clone();
+        }
+        ProviderConversationItem::ResponseItem(item)
     }
 
     /// Name and arguments of each call that may have run without a saved result. A proposal without
-    /// any `tool_call` event for its ID stays here, because nothing shows that it was refused.
-    pub(super) fn unresolved(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0
+    /// any event for its ID is listed too, because nothing shows that it was refused.
+    pub(super) fn unresolved(&self) -> impl Iterator<Item = (&str, String)> {
+        let started = self
+            .started
             .iter()
-            .filter(|call| match call.progress {
-                Progress::Proposed => !self.id_was_used(call),
-                Progress::Started => true,
-                Progress::Unclear | Progress::Answered => false,
+            .filter(|call| matches!(call.outcome, Outcome::NotSaved))
+            .map(|call| (call.name.as_str(), arguments_json_text(&call.arguments)));
+        let mut seen = HashSet::new();
+        let proposed = self
+            .with_fate(Fate::Unknown)
+            // A response can hold the same call more than once.
+            .filter(move |call| {
+                is_blank(&call.id) || seen.insert((&call.id, &call.name, &call.arguments))
             })
-            .map(|call| (call.name.as_str(), call.arguments.as_str()))
+            .map(|call| (call.name.as_str(), call.shown_arguments()));
+        started.chain(proposed)
     }
 
     /// Names of proposals that did not run, because another call of the turn has their ID.
-    pub(super) fn not_run(&self) -> impl Iterator<Item = &str> {
-        self.0
-            .iter()
-            .filter(|call| call.progress == Progress::Proposed && self.id_was_used(call))
-            .map(|call| call.name.as_str())
+    pub(super) fn refused(&self) -> impl Iterator<Item = &str> {
+        self.with_fate(Fate::Refused).map(|call| call.name.as_str())
     }
 
-    /// Names of proposals that may be a call that started. The call itself is listed by its event.
+    /// Names of proposals that may be a call that started. The call itself is known by its event.
     pub(super) fn unclear(&self) -> impl Iterator<Item = &str> {
-        self.0
+        self.with_fate(Fate::Unclear).map(|call| call.name.as_str())
+    }
+
+    /// Calls that may own an unmatched result.
+    pub(super) fn unmatched_calls(&self) -> impl Iterator<Item = (&str, String)> {
+        self.started
             .iter()
-            .filter(|call| call.progress == Progress::Unclear)
-            .map(|call| call.name.as_str())
+            .filter(|call| matches!(call.outcome, Outcome::Unclear))
+            .map(|call| (call.name.as_str(), arguments_json_text(&call.arguments)))
     }
 
-    fn id_was_used(&self, proposal: &SavedCall) -> bool {
-        !proposal.id.trim().is_empty()
-            && self
-                .0
+    pub(super) fn unmatched_results(&self) -> impl Iterator<Item = &ProviderToolResult> {
+        self.unmatched.iter()
+    }
+
+    pub(super) fn matched_results(&self) -> impl Iterator<Item = &ProviderToolResult> {
+        self.started.iter().filter_map(|call| match &call.outcome {
+            Outcome::Saved(_, result) => Some(result),
+            _ => None,
+        })
+    }
+
+    fn with_fate(&self, fate: Fate) -> impl Iterator<Item = &Proposal> {
+        self.proposals
+            .iter()
+            .enumerate()
+            .filter(move |(index, proposal)| self.fate(*index, proposal) == fate)
+            .map(|(_, proposal)| proposal)
+    }
+
+    /// Compares by ID, name and arguments. The order inside a response proves nothing, because
+    /// calls start when their arguments are complete and items are saved when they are complete.
+    fn fate(&self, index: usize, proposal: &Proposal) -> Fate {
+        let started = self
+            .started
+            .iter()
+            .find(|call| index < call.proposals && proposal.may_be(call));
+        if let Some(call) = started {
+            let candidates: Vec<_> = self.proposals[..call.proposals]
                 .iter()
-                .any(|call| !call.did_not_start() && call.id == proposal.id)
-    }
-
-    fn push(&mut self, id: &Value, call: &Value, progress: Progress, places: Vec<usize>) {
-        let call = SavedCall {
-            id: text(id).to_owned(),
-            name: call["name"].as_str().unwrap_or("unknown").to_owned(),
-            arguments: arguments_json_text(&call["arguments"]),
-            progress,
-            places,
-        };
-        // A response can hold the same call more than once. Until one starts, it is one call.
-        // Redacted copies stay apart, because the original calls can differ.
-        let copy = self.0.iter_mut().find(|other| {
-            !call.id.trim().is_empty()
-                && !call.is_redacted()
-                && other.progress == call.progress
-                && other.id == call.id
-                && other.name == call.name
-                && other.arguments == call.arguments
-        });
-        match copy {
-            Some(copy) => copy.places.extend(call.places),
-            None => self.0.push(call),
+                .filter(|other| other.may_be(call))
+                .collect();
+            // Different calls can look alike once they are redacted. Copies are one call.
+            let one_call = candidates.len() == 1
+                || !call.arguments.to_string().contains(REDACTED)
+                || candidates.iter().all(|other| {
+                    other.arguments == proposal.arguments && !other.arguments.contains(REDACTED)
+                });
+            if one_call && candidates.iter().all(|other| other.equals(call)) {
+                Fate::Started
+            } else {
+                Fate::Unclear
+            }
+        } else if !is_blank(&proposal.id) && self.started.iter().any(|call| call.id == proposal.id)
+        {
+            Fate::Refused
+        } else {
+            Fate::Unknown
         }
     }
+}
+
+pub(super) fn is_blank(id: &str) -> bool {
+    id.trim().is_empty()
 }
 
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
+}
+
+fn name(call: &Value) -> String {
+    call["name"].as_str().unwrap_or("unknown").to_owned()
 }

@@ -164,6 +164,27 @@ struct PendingToolCall {
     source: ToolCallSource,
 }
 
+impl PendingToolCall {
+    /// Returns the call once, when its ID and name are known. A result finds its call only by ID,
+    /// so a blank ID fails the response before any of its calls can run. A missing ID is not
+    /// blank: the parsers have fallbacks for it.
+    fn complete(&mut self) -> anyhow::Result<Option<ToolCall>> {
+        let (false, Some(id), Some(name)) = (self.emitted, &self.call_id, &self.name) else {
+            return Ok(None);
+        };
+        if id.trim().is_empty() {
+            anyhow::bail!("provider tool call has a blank ID; no tool of this response was run");
+        }
+        let call = ToolCall {
+            id: id.clone(),
+            name: name.clone(),
+            arguments: parse_arguments_text(&self.arguments_text)?,
+        };
+        self.emitted = true;
+        Ok(Some(call))
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum ToolCallSource {
     #[default]

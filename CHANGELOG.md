@@ -13,6 +13,9 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Fixed
 
 - Tool results are no longer lost when a provider reuses tool call IDs in later turns or sends none. Before, later requests could leave out the newer result, or both the call and its result. Completion reviews could also match a result with the wrong arguments. Saved sessions already contain the results, so existing conversations recover on their next turn (#992).
+- Chat Completions requests now keep parallel tool calls in one assistant message, with their results directly after it. Before, project instructions that arrived between the results, or an interrupted turn, could make strict servers refuse the request and every later one (#992).
+- Chat Completions servers that repeat a tool call's ID or name as blank text in later chunks now work. Before, the tool could run with empty arguments or the turn could fail (#992).
+- A provider response that contains a tool call with a blank ID now fails before any of its tools run. Before, the tools ran, but later requests could not match their results. Conversations that already contain such calls can continue (#992).
 
 ## [0.121.0] - 2026-12-28
 

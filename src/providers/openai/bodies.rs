@@ -1,6 +1,6 @@
 use crate::providers::{
-    ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderToolResult,
-    replay_trace::ReplayDropTrace,
+    ChatMessage, MessageOrigin, MessageRole, ProviderConversationItem, ProviderRequest,
+    ProviderToolResult, call_occurrences::usable_id, replay_trace::ReplayDropTrace,
 };
 use crate::tools::mvp_tool_definitions_json_with_subagents;
 use serde_json::{Value, json};
@@ -78,6 +78,7 @@ pub(crate) fn openai_compatible_chat_completions_body(
     for item in request.conversation_items_iter() {
         state.append_conversation_item(item);
     }
+    state.end_batch();
     state.trace_dropped_replay_items();
     let mut body = json!({
         "model": model,
@@ -136,6 +137,10 @@ struct ChatBodyBuildState {
     messages: Vec<Value>,
     seen_tool_calls: HashSet<String>,
     seen_tool_results: HashSet<String>,
+    /// Calls of the last assistant message that have no result yet.
+    open_calls: HashSet<String>,
+    /// Messages that arrived between a call and its result.
+    deferred: Vec<Value>,
     replay_drop_trace: ReplayDropTrace,
 }
 
@@ -145,6 +150,8 @@ impl Default for ChatBodyBuildState {
             messages: Vec::new(),
             seen_tool_calls: HashSet::new(),
             seen_tool_results: HashSet::new(),
+            open_calls: HashSet::new(),
+            deferred: Vec::new(),
             replay_drop_trace: ReplayDropTrace::new("openai_chat_completions"),
         }
     }
@@ -155,19 +162,21 @@ impl ChatBodyBuildState {
         match item {
             ProviderConversationItem::ReasoningSelection { .. } => {}
             ProviderConversationItem::Message(message) => {
-                self.messages.push(chat_completion_message_json(message))
+                // New input never waits for a call. Only injected context can arrive before a result.
+                if message.role == MessageRole::User && message.origin != MessageOrigin::Runtime {
+                    self.end_batch();
+                }
+                self.push_message(chat_completion_message_json(message));
             }
             ProviderConversationItem::ResponseItem(item) => self.append_response_item(item),
             ProviderConversationItem::ToolResult(result) => {
-                if self.seen_tool_results.insert(result.call_id.clone()) {
-                    self.messages.push(chat_tool_result_message(result));
-                }
+                self.push_result(&result.call_id, chat_tool_result_message(result));
             }
             ProviderConversationItem::LegacyReplayNote {
                 event_type,
                 content,
             } => {
-                self.messages.push(json!({
+                self.push_message(json!({
                     "role": "user",
                     "content": ProviderConversationItem::legacy_note_text(event_type, content),
                 }));
@@ -175,9 +184,53 @@ impl ChatBodyBuildState {
         }
     }
 
+    /// Chat Completions needs the results of one assistant message directly after it, so other
+    /// messages wait until its calls are answered.
+    fn push_message(&mut self, message: Value) {
+        if self.open_calls.is_empty() {
+            self.messages.push(message);
+        } else {
+            self.deferred.push(message);
+        }
+    }
+
+    /// Parallel calls belong to one assistant message. Calls that follow each other without a
+    /// result between them are such a batch, also if they were saved one by one.
+    fn push_call(&mut self, id: &str, call: Value) {
+        if let Some(calls) = self
+            .messages
+            .last_mut()
+            .and_then(|message| message.get_mut("tool_calls"))
+            .and_then(Value::as_array_mut)
+        {
+            calls.push(call);
+        } else {
+            self.end_batch();
+            self.messages
+                .push(json!({"role": "assistant", "content": " ", "tool_calls": [call]}));
+        }
+        self.open_calls.insert(id.to_string());
+    }
+
+    fn push_result(&mut self, id: &str, message: Value) {
+        if !self.seen_tool_results.insert(id.to_string()) {
+            return;
+        }
+        self.messages.push(message);
+        self.open_calls.remove(id);
+        if self.open_calls.is_empty() {
+            self.end_batch();
+        }
+    }
+
+    fn end_batch(&mut self) {
+        self.open_calls.clear();
+        self.messages.append(&mut self.deferred);
+    }
+
     fn append_response_item(&mut self, item: &Value) {
         if item.get("type").and_then(Value::as_str) == Some("function_call") {
-            let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+            let Some(call_id) = usable_id(&item["call_id"]) else {
                 self.drop_replay_item("function_call_missing_call_id");
                 return;
             };
@@ -188,18 +241,17 @@ impl ChatBodyBuildState {
             if !self.seen_tool_calls.insert(call_id.to_string()) {
                 return;
             }
-            self.messages.push(json!({
-                "role": "assistant",
-                "content": " ",
-                "tool_calls": [{
+            self.push_call(
+                call_id,
+                json!({
                     "id": call_id,
                     "type": "function",
                     "function": {
                         "name": name,
                         "arguments": chat_tool_arguments_text(item.get("arguments").unwrap_or(&Value::Null)),
                     }
-                }],
-            }));
+                }),
+            );
             return;
         }
 
@@ -208,14 +260,14 @@ impl ChatBodyBuildState {
                 self.drop_replay_item("function_call_output_missing_call_id");
                 return;
             };
-            if !self.seen_tool_results.insert(call_id.to_string()) {
-                return;
-            }
-            self.messages.push(json!({
-                "role": "tool",
-                "tool_call_id": call_id,
-                "content": chat_content_value(item.get("output")),
-            }));
+            self.push_result(
+                call_id,
+                json!({
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": chat_content_value(item.get("output")),
+                }),
+            );
             return;
         }
 
@@ -232,17 +284,25 @@ impl ChatBodyBuildState {
             "content": chat_content_value(item.get("content")),
         });
         if role == "assistant" {
-            if let Some(tool_calls) = item.get("tool_calls") {
-                message["tool_calls"] = sanitize_chat_tool_calls(tool_calls);
-                record_chat_tool_call_ids(&mut self.seen_tool_calls, &message["tool_calls"]);
+            let tool_calls = sanitize_chat_tool_calls(&item["tool_calls"]);
+            let ids = chat_tool_call_ids(&tool_calls);
+            // The API refuses an empty list.
+            if !ids.is_empty() {
+                message["tool_calls"] = tool_calls;
+                self.end_batch();
+                self.messages.push(message);
+                self.seen_tool_calls.extend(ids.iter().cloned());
+                self.open_calls.extend(ids);
+                return;
             }
         } else if role == "tool"
             && let Some(tool_call_id) = item.get("tool_call_id").and_then(Value::as_str)
         {
             message["tool_call_id"] = json!(tool_call_id);
-            self.seen_tool_results.insert(tool_call_id.to_string());
+            self.push_result(tool_call_id, message);
+            return;
         }
-        self.messages.push(message);
+        self.push_message(message);
     }
 
     fn drop_replay_item(&mut self, reason: &str) {
@@ -334,7 +394,7 @@ fn sanitize_chat_tool_calls(tool_calls: &Value) -> Value {
         .into_iter()
         .flatten()
         .filter_map(|call| {
-            let id = call.get("id")?.as_str()?;
+            let id = usable_id(&call["id"])?;
             let function = call.get("function")?;
             let name = function.get("name")?.as_str()?;
             Some(json!({
@@ -350,12 +410,13 @@ fn sanitize_chat_tool_calls(tool_calls: &Value) -> Value {
     Value::Array(calls)
 }
 
-fn record_chat_tool_call_ids(seen_tool_calls: &mut HashSet<String>, tool_calls: &Value) {
-    for call in tool_calls.as_array().into_iter().flatten() {
-        if let Some(id) = call.get("id").and_then(Value::as_str) {
-            seen_tool_calls.insert(id.to_string());
-        }
-    }
+fn chat_tool_call_ids(tool_calls: &Value) -> Vec<String> {
+    tool_calls
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|call| call["id"].as_str().map(ToString::to_string))
+        .collect()
 }
 
 fn chat_tool_arguments_text(arguments: &Value) -> String {
@@ -467,12 +528,13 @@ impl ResponseInputBuildState {
             ProviderConversationItem::ResponseItem(item) => {
                 match item.get("type").and_then(Value::as_str) {
                     Some("function_call") => {
-                        if let Some(call_id) = item.get("call_id").and_then(Value::as_str) {
-                            if !self.seen_tool_calls.insert(call_id.to_string()) {
-                                return;
-                            }
-                            self.pending_tool_call_ids.insert(call_id.to_string());
+                        let Some(call_id) = usable_id(&item["call_id"]) else {
+                            return;
+                        };
+                        if !self.seen_tool_calls.insert(call_id.to_string()) {
+                            return;
                         }
+                        self.pending_tool_call_ids.insert(call_id.to_string());
                         self.input.push(sanitize(item));
                     }
                     Some("function_call_output") => {
