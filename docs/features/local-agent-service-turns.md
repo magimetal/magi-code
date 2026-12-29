@@ -78,11 +78,11 @@ Work can stop without a complete answer: it was cancelled, it failed, or the pro
 - lists each call that may have run without a saved result as one that may have run fully, partly or not at all;
 - names each proposed call that did not run because another call in the same work already had its ID;
 - names each proposed call that may be a call that started, if hidden secrets make that impossible to tell;
-- lists calls and saved results that cannot be matched, because an older version ran several calls without a usable ID.
+- lists calls and saved results that cannot be matched, because their saved IDs do not tell the calls apart. This happens when IDs look like secrets and are hidden, or when an older version ran calls with blank IDs.
 
-Only calls that are known to have started are sent with a result. magi-code records each call before it runs, and it sends that record, never the model's proposal. Secrets stay hidden in it. Proposals only explain the note: they are compared by ID, name and arguments, not by their order in the model's response.
+Only calls that are known to have started are sent with a result. magi-code records each call before it runs, and it sends that record, never the model's proposal. Secrets stay hidden in it. Proposals only explain the note: they are compared by ID, name and arguments, not by their order in the model's response. The note shows a proposal's arguments only if their secrets can be hidden field by field. Otherwise it shows a fixed text in their place.
 
-A result finds its call only by ID. If a model response contains a call with a blank ID, the run fails before any tool of that response runs.
+A result finds its call only by ID. If a model response contains a call with a blank ID, or changes the ID or name of a call, the run fails before any tool of that response runs. It is not retried or continued automatically. A hidden ID is never sent to a provider: its result is sent under a new ID if only one call can own it, and is listed in the note otherwise.
 
 No result is invented. If the saved history is too large to send, the note lists the omitted results instead, each with the tool that produced it and whether that tool reported success. The note informs the model but does not control it, so check external effects yourself.
 

@@ -173,7 +173,7 @@ Some providers restart their tool call IDs in each response, or send none. In a 
 
 Within one turn, a repeated ID still counts as a duplicate: the second call does not run and is left out of later requests.
 
-A call with a blank ID fails the response before any of its tools run, because no result could name it. Calls with a missing or blank ID in older sessions are left out of requests, and their saved results are sent as notes.
+A call with a blank ID fails the response before any of its tools run, because no result could name it. So does a call whose ID or name changes within the response. The response is not requested again automatically, however the stream was split. Saved calls with a missing or blank ID, or with an ID that was hidden because it looks like a secret, are left out of requests, and their saved results are sent as notes. [Unfinished host work](local-agent-service-turns.md#continue-after-unfinished-work) can still pair such a result if only one call can own it.
 
 ### Parallel tool calls
 

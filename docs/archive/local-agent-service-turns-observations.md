@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up) and [sixth](#sixth-review-follow-up) review follow-ups describe later commits.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up) and [seventh](#seventh-review-follow-up) review follow-ups describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -152,8 +152,37 @@ All earlier checks passed again. One expectation from the fifth follow-up change
 
 Saved proposals are redacted as text, so values under keys such as `workspace_token` can stay readable in session files. Finished turns and ordinary conversations still send those proposals to the provider. This is older behavior and was not changed.
 
+## Seventh review follow-up
+
+A seventh independent review, of commit `cfadda271d8579dd01fa7a308cd7f4ab80fdd2b3`, reopened the blank ID problem and reported two more. All were reproduced on that code and fixed in `fc684e60a2439fe8f111cccedeee1c8d56724c4b`, debug executable SHA-256 `363a7d62dfd9a0299b88d25fa32f4ffc40edc601e45ebc480baa4d311d069bae`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| Blank call IDs in a stream that arrives in parts | The error could look like a broken stream. The turn then continued automatically and ran tools of a new response. | The ID is checked when it is first seen. The run fails with an error that is never retried or continued. |
+| The note about unfinished work and secrets | If hiding a `password` made saved arguments unreadable as JSON, the note showed them as they were, with the raw `workspace_token`. | The note shows arguments only if it can hide secrets field by field, and a fixed text otherwise. |
+| Call IDs that look like secrets | Different calls were saved with the same hidden ID. One result was lost, and the placeholder was sent as a call ID. | A hidden ID is never sent. A result is paired if one call can own it. Every other result is listed as unmatched. |
+
+The checks ran on a copy of the code with loopback addresses, against strict servers, with Chat Completions, Responses and Anthropic streams.
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| Invalid IDs and names, each stream sent in four ways | 1026 of 2196 | 2196 passed |
+| The same after a finished call, and in ordinary conversations | 116 of 384 | 384 passed |
+| Valid streams, each sent in four ways | 0 of 136 | 136 passed |
+| Streams that really stop, and blank IDs before the stop | 8 of 48 | 48 passed |
+| Secrets in proposals, complete requests searched | 92 of 1029 | 1029 passed |
+| Streams that stop inside a call with secrets | 0 of 72 | 72 passed |
+| Hidden IDs, unfinished host work | 690 of 3222 | 3222 passed |
+| Hidden IDs, ordinary conversations | 456 of 912 | 912 passed |
+| Hidden IDs, finished host work | 228 of 456 | 456 passed |
+| Hidden IDs of Code Mode calls | 57 of 324 | 324 passed |
+
+The four ways are: the whole stream at once, a pause of 180 ms before or after the invalid part, one event at a time, and cuts inside events. Sessions saved by the reviewed code were also continued by the fixed code: all 6015 checks of the secret and hidden ID groups passed.
+
+In ordinary conversations, 171 of 171 compared requests were identical on both versions. Requests change only if a saved ID was hidden; the old request then held the placeholder. All earlier checks passed again, except three in one run of the reused ID checks. A new turn was refused there, and the client did not record the error code. The cause was not found. That set then passed in six of six runs. The reviewed code failed one check of the same kind in one of six runs.
+
 ## Platforms and limits
 
 Other platforms: the full source of the first three fix commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. The later fixes were not checked on Linux or Windows; they have no platform-specific code. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
 
-Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing. Reused IDs, parallel calls and blank IDs were not run through the Codex or Claude subscription providers, which build their requests with the same Responses and Anthropic code.
+Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing. Reused, blank and hidden IDs, and parallel calls, were not run through the Codex or Claude subscription providers, which build their requests with the same Responses and Anthropic code.
