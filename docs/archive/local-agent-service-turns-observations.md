@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up) and [fourth](#fourth-review-follow-up) review follow-ups describe later commits.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up) and [fifth](#fifth-review-follow-up) review follow-ups describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -103,8 +103,28 @@ These sets ran on copies with loopback addresses. The Responses and Chat Complet
 
 A new key sent to the same context directly after a run was sometimes refused with `session_busy`, then accepted within 50 ms, although no other process used that context. This happened in 1 of 120 tries on the fixed code, 3 of 120 on the reviewed code and 0 of 120 on `5e55b36f`. The samples are too small to say when it began. The cause was not traced and the behavior was not changed; the contract now mentions it.
 
+## Fifth review follow-up
+
+A fifth independent review, of commit `b0428afc66c20b812c144aaee39b60acc1b12a71`, reported one more problem. It was reproduced on that code and fixed in `51b7ac22ea978cdeb0b03acc8c27e1877bae1987`, debug executable SHA-256 `3f02db996a70c6030515b325d56aa0ecef4b5f93b84cb583d752f815b1e0fc10`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| One Responses stream held two calls with the same call ID, and their arguments finished in another order than their items | `client__share` ran and `write` was refused. At ordinary size, the next request held `write` with the result of `client__share`, and the note said that `client__share` did not run. Oversized, the note listed `client__share` as both successful and not run, and left out `write`. With two `client__share` calls, the result was sent with the arguments of the refused one. | The next request held the call that ran, with its own arguments and result. The note named the refused call as not run. |
+
+The checks read the saved events, the next model request and the dispatch counts. They covered both event orders, both index orders, other names, the same name with other arguments, successful and failed results, kills before a result, repeated items, a third call that never started, and arguments with secrets. Each was run at ordinary size and oversized. Cases with a result ran in the same child and after a restart, except the repeated items and the third call, which ran only after a restart.
+
+| Event order | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| Reversed | 187 | 0 |
+| Matching | 46, all in cases with secrets | 0 |
+| All checks | 233 of 2140 | 2140 passed |
+
+These checks ran on the executable above. In each case one call ran, on either version. Secrets are hidden differently in saved proposals and in the record of the call, so a proposal can differ from its own call. The note then says that the proposal may be the call that started. The reviewed code has no such text, so it could not pass those cases.
+
+In 24 pairs of ordinary conversations with these streams, the next model request was identical on both versions apart from session IDs and the cache keys made from them. An ordinary conversation therefore still pairs the result with the first saved call that has its ID. Four sessions saved by the reviewed code were replayed correctly by the fixed code. All earlier checks passed again, including 692 from the fourth follow-up.
+
 ## Platforms and limits
 
-Other platforms: the full source of the first three fix commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. The fourth was not checked on Linux or Windows; it has no platform-specific code. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
+Other platforms: the full source of the first three fix commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. The fourth and fifth were not checked on Linux or Windows; they have no platform-specific code. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
 
 Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing. Reused IDs were not run through the Codex or Claude subscription providers, which build their requests with the same Responses and Anthropic code.

@@ -76,7 +76,10 @@ Work can stop without a complete answer: it was cancelled, it failed, or the pro
 - says how the work ended, or that no record of finishing was saved;
 - says that the old input is history, not a new request;
 - lists each call that may have run without a saved result as one that may have run fully, partly or not at all;
-- names each proposed call that did not run because another call in the same work already had its ID.
+- names each proposed call that did not run because another call in the same work already had its ID;
+- names each proposed call that may be a call that started, if hidden secrets make that impossible to tell.
+
+Only calls that are known to have started are sent with a result. They are recognized by ID, name and arguments, not by their order in the model's response. If no saved proposal is known to be the call that started, its own record is sent instead.
 
 No result is invented. If the saved history is too large to send, the note lists the omitted results instead, each with the tool that produced it and whether that tool reported success. The note informs the model but does not control it, so check external effects yourself.
 
