@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up) and [third](#third-review-follow-up) review follow-ups describe later commits.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up) and [fourth](#fourth-review-follow-up) review follow-ups describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -83,8 +83,28 @@ The competing start was stopped with signals before its lock and while it held i
 
 These four sets ran on copies with loopback addresses, stop points and fault injection. 328 of the call ID checks also passed on the executable above. All earlier checks passed again on the new code: 66, 86, 40 and 32, then 71, 95 and 39. The eleven ordinary model requests were again identical. The totals differ because the client stopped some conversations early on the reviewed code, when a call was missing from the request or IDs repeated, and because one admission check was added later.
 
+## Fourth review follow-up
+
+A fourth independent review, of commit `83aab93bb6900db66da436d1f6390cca5d82c565`, reported one more problem. It was reproduced on that commit and fixed in `10572c79ddc382bf6b40cdd1bd27c1599ca1392a`, debug executable SHA-256 `64581a80c183990a552c4c0a36ded445779dda86365b06ced76e031124b4200b`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| The note about oversized unfinished work gave a refused call the result of another call | `client__share` ran and succeeded. The model then proposed `write` with the same ID, which was refused. In Responses and Anthropic requests the next note said that both reported success. In Chat Completions requests it did not mention `write`. | The note listed the `client__share` result once and named `write` as not run. |
+
+Fourteen cases were run oversized and at ordinary size, in the same child and after a restart. They covered refused calls with another name or other arguments, failed and missing results, several results, and one call sent more than once in a response. Chat Completions skipped the cases that its format or the scripted server could not express. No refused call ran, and no attempt key ran twice, on either version.
+
+| Request format | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| Responses | 44 of 292 | 292 passed |
+| Chat Completions | 22 of 142 | 142 passed |
+| Anthropic | 40 of 258 | 258 passed |
+
+These sets ran on copies with loopback addresses. The Responses and Chat Completions sets also passed on the executable above. Four sessions saved by the reviewed code were described correctly when the fixed code continued them. In 36 pairs of ordinary conversations with the same failures, the next model request was identical on both versions apart from session IDs and the cache keys made from them. All earlier checks passed again.
+
+A new key sent to the same context directly after a run was sometimes refused with `session_busy`, then accepted within 50 ms, although no other process used that context. This happened in 1 of 120 tries on the fixed code, 3 of 120 on the reviewed code and 0 of 120 on `5e55b36f`. The samples are too small to say when it began. The cause was not traced and the behavior was not changed; the contract now mentions it.
+
 ## Platforms and limits
 
-Other platforms: the full source of the three commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
+Other platforms: the full source of the first three fix commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. The fourth was not checked on Linux or Windows; it has no platform-specific code. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
 
 Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing. Reused IDs were not run through the Codex or Claude subscription providers, which build their requests with the same Responses and Anthropic code.

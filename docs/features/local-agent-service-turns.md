@@ -75,9 +75,10 @@ Work can stop without a complete answer: it was cancelled, it failed, or the pro
 
 - says how the work ended, or that no record of finishing was saved;
 - says that the old input is history, not a new request;
-- lists each call without a saved result as one that may have run fully, partly or not at all.
+- lists each call that may have run without a saved result as one that may have run fully, partly or not at all;
+- names each proposed call that did not run because another call in the same work already had its ID.
 
-No result is invented. If the saved history is too large to send, the note lists the omitted results instead. The note informs the model but does not control it, so check external effects yourself.
+No result is invented. If the saved history is too large to send, the note lists the omitted results instead, each with the tool that produced it and whether that tool reported success. The note informs the model but does not control it, so check external effects yourself.
 
 This does not apply to an Antigravity model. magi-code resumes the linked native session and sends only the new input, without old input, saved results or a note. What the model knows about the unfinished work depends on Antigravity.
 
@@ -136,7 +137,7 @@ Shared startup, workspace and history errors still apply. Errors leave the conne
 | --- | --- |
 | `invalid_params` | Bad key, blank or oversized input, bad ID, or unknown field. |
 | `busy` | This child has an active run or operation, or another process is admitting the same key. Applies to both methods, so use `status.service_run` during a run. |
-| `session_busy` | Another process owns the work context. |
+| `session_busy` | Another process owns the work context. It can also appear briefly directly after a run in the same context. No record is left, so you can send the same request again. |
 | `session_missing` | No such work context. |
 | `attempt_conflict` | The key was used with different parameters. |
 | `attempt_unavailable` | The record is unreadable or unsafe. The outcome is unknown. Do not repeat the work. |
