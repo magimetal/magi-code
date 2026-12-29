@@ -34,6 +34,8 @@ pub(super) struct ReplayTurn {
     pub(super) cwd: Option<PathBuf>,
     tool_call_ids: std::collections::HashSet<String>,
     code_mode: super::code_mode::CodeModeRecovery,
+    /// Kept for host-initiated work only.
+    pub(super) calls: SavedCalls,
 }
 
 #[derive(Default)]
@@ -115,6 +117,11 @@ impl ConversationReplayBuilder {
                     .cloned()
                     .map(sanitize_provider_response_item)
                 {
+                    if let Some(turn) = self.active_turn.as_mut()
+                        && turn.service
+                    {
+                        turn.calls.proposed(&item);
+                    }
                     let item_type = item.get("type").and_then(Value::as_str);
                     if item_type == Some("function_call")
                         && let Some(call_id) = item.get("call_id").and_then(Value::as_str)
@@ -148,6 +155,11 @@ impl ConversationReplayBuilder {
             }
             Some(SessionEventKind::ToolCall) => {
                 self.flush_assistant_chunks();
+                if let Some(turn) = self.active_turn.as_mut()
+                    && turn.service
+                {
+                    turn.calls.started(&event.payload);
+                }
                 self.push_tool_call(event);
             }
             Some(SessionEventKind::ToolResult) => {
@@ -682,6 +694,9 @@ impl ConversationReplayBuilder {
     fn push_tool_result_item(&mut self, result: ProviderToolResult, original_chars: usize) {
         let item = ProviderConversationItem::ToolResult(result);
         if let Some(turn) = self.active_turn.as_mut() {
+            if let ProviderConversationItem::ToolResult(result) = &item {
+                turn.calls.answered(&result.call_id);
+            }
             turn.provider_activity_after_user = true;
             turn.provider_visible_chars = turn
                 .provider_visible_chars

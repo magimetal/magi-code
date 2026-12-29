@@ -243,33 +243,24 @@ pub(super) fn unfinished_service_note(
     oversized: bool,
     sessions_root: Option<&Path>,
 ) -> String {
-    let results = failed_turn_tool_results(&turn.items)
-        .into_iter()
-        .map(|result| (result.call_id.as_str(), result))
-        .collect::<std::collections::HashMap<_, _>>();
+    let line = |name: &str| format!("- tool={}", sanitize_recovery_text(name, 256));
     let mut unresolved = String::new();
+    for (name, arguments) in turn.calls.unresolved() {
+        let arguments = sanitize_recovery_text(arguments, 512);
+        unresolved.push_str(&format!("{} arguments={arguments}\n", line(name)));
+    }
+    let mut not_run = String::new();
+    for name in turn.calls.not_run() {
+        not_run.push_str(&format!("{}\n", line(name)));
+    }
+    // Each saved result speaks for itself. A provider proposal never lends it a name.
     let mut resolved = String::new();
-    for item in &turn.items {
-        let ProviderConversationItem::ResponseItem(call) = item else {
-            continue;
-        };
-        if call["type"] != "function_call" {
-            continue;
-        }
-        let name = sanitize_recovery_text(call["name"].as_str().unwrap_or("unknown"), 256);
-        match call["call_id"].as_str().and_then(|id| results.get(id)) {
-            Some(result) => {
-                resolved.push_str(&format!(
-                    "- tool={name} reported success={}\n",
-                    result.success
-                ));
-            }
-            None => {
-                let arguments =
-                    sanitize_recovery_text(&arguments_json_text(&call["arguments"]), 512);
-                unresolved.push_str(&format!("- tool={name} arguments={arguments}\n"));
-            }
-        }
+    for result in failed_turn_tool_results(&turn.items) {
+        resolved.push_str(&format!(
+            "{} reported success={}\n",
+            line(&result.tool_name),
+            result.success
+        ));
     }
     let mut note = format!(
         "Record of earlier work, not a request. The host-initiated work before this note {ended}. Treat it as history. Do not continue or repeat it unless a later input asks for that, and check the current state first. A saved tool result does not prove that an external effect succeeded or still holds.\n"
@@ -279,8 +270,14 @@ pub(super) fn unfinished_service_note(
             "Tool calls without a saved result. Each may have run fully, partly or not at all:\n",
         );
         note.push_str(&unresolved);
-    } else if resolved.is_empty() {
+    } else if resolved.is_empty() && not_run.is_empty() {
         note.push_str("No tool call was saved.\n");
+    }
+    if !not_run.is_empty() {
+        note.push_str(
+            "Proposed tool calls that did not run, because another call already had their ID:\n",
+        );
+        note.push_str(&not_run);
     }
     if oversized && !resolved.is_empty() {
         note.push_str("Tool calls with a saved result, omitted here because the work was too large to replay:\n");

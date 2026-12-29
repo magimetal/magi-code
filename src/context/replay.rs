@@ -1,5 +1,6 @@
 mod builder;
 mod recovery;
+mod saved_calls;
 use builder::AbortRecovery;
 use builder::ConversationReplayBuilder;
 use builder::ReplayTurn;
@@ -10,6 +11,7 @@ use recovery::safe_durable_pre_failure_items;
 use recovery::turn_has_unsafe_tool_call_progress;
 use recovery::turn_needs_recovery_summary;
 use recovery::unfinished_service_note;
+use saved_calls::SavedCalls;
 
 use recovery::sanitize_recovery_text;
 
