@@ -211,7 +211,7 @@ impl Projection {
                 || (!self.has_output
                     && self.messages[self.turn_start..]
                         .iter()
-                        .any(|m| m.kind == "user" || m.kind == "assistant")))
+                        .any(|m| matches!(m.kind, "user" | "service" | "assistant"))))
         {
             self.incomplete = true;
             self.turn_partial = true;
@@ -278,7 +278,12 @@ pub(crate) fn project(events: &[SessionEvent]) -> Result<(Vec<ChatMessage>, bool
                     text("origin"),
                     "automatic_compaction" | "automatic_continuation" | "provider_only"
                 ) {
-                    projection.push("user", required_text("text")?, false)?;
+                    let kind = if text("origin") == "service" {
+                        "service"
+                    } else {
+                        "user"
+                    };
+                    projection.push(kind, required_text("text")?, false)?;
                 }
             }
             Some(SessionEventKind::AssistantChunk) => {

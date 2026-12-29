@@ -163,6 +163,47 @@ pub(crate) fn lock_mutex_until<'a, T>(
         }
     }
 }
+
+/// Read-only view of a lock holder. Never recovers, removes or renews a lock file.
+#[cfg(any(unix, windows))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockHolder {
+    Live,
+    /// A process with the recorded PID exists, but its lease is old: suspended, or a reused PID.
+    #[cfg(unix)]
+    Unconfirmed,
+    Gone,
+}
+
+/// Do not ask about a lock this process holds: its own PID means an earlier process reused it.
+#[cfg(any(unix, windows))]
+pub(crate) fn lock_holder(target: &Path) -> anyhow::Result<LockHolder> {
+    let Some(observed) = LockSnapshot::read(&lock_path(target))? else {
+        return Ok(LockHolder::Gone);
+    };
+    let expired = observed.is_older_than(STALE_LOCK_MAX_AGE);
+    #[cfg(unix)]
+    {
+        let own_pid = std::str::from_utf8(&observed.contents)
+            .ok()
+            .and_then(|contents| contents.lines().find_map(parse_lock_pid))
+            == Some(std::process::id());
+        Ok(match lock_pid_from_contents(&observed.contents) {
+            _ if own_pid => LockHolder::Gone,
+            LockPid::Dead => LockHolder::Gone,
+            LockPid::Alive if expired => LockHolder::Unconfirmed,
+            LockPid::MissingOrCorrupt if expired => LockHolder::Gone,
+            LockPid::Alive | LockPid::MissingOrCorrupt => LockHolder::Live,
+        })
+    }
+    #[cfg(not(unix))]
+    Ok(if expired {
+        LockHolder::Gone
+    } else {
+        LockHolder::Live
+    })
+}
+
 #[cfg(unix)]
 fn recover_stale_lock(path: &Path) -> anyhow::Result<bool> {
     let Some(observed) = LockSnapshot::read(path)? else {

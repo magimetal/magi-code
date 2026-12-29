@@ -270,14 +270,18 @@ impl AgentSession {
         }
         state.turn_state.append_auto_continue(prompt);
         if persist_prompt {
-            state.session_persistence.record_required(
-                SessionEventKind::UserInput,
-                json!({
-                    "text": prompt,
-                    "auto_recovery": true,
-                    "reason": reason
-                }),
-            )?;
+            let mut payload = json!({
+                "text": prompt,
+                "auto_recovery": true,
+                "reason": reason
+            });
+            // Without an origin this prompt would read as human input in a host-initiated run.
+            if run.prompt_origin == crate::output::UserPromptOrigin::Service {
+                payload["origin"] = "automatic_continuation".into();
+            }
+            state
+                .session_persistence
+                .record_required(SessionEventKind::UserInput, payload)?;
         }
         if persist_diagnostic {
             state.session_persistence.try_record(

@@ -100,6 +100,10 @@ impl SessionManager {
                 return Err("discovery_limit");
             }
             let entry = entry.map_err(|_| "discovery_unavailable")?;
+            // Hidden work contexts must not change or invalidate conversation discovery.
+            if entry.file_name() == super::SERVICE_SESSIONS_DIR {
+                continue;
+            }
             files.insert(entry.file_name(), discovery_signature(&entry.path())?);
         }
         let mut digest = Sha256::new();

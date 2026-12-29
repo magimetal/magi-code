@@ -43,6 +43,8 @@ pub(super) enum Action {
         revision: String,
         cursor: Option<String>,
     },
+    ServiceStart(super::service::StartParams),
+    ServiceLookup(super::service::LookupParams),
 }
 impl Action {
     pub(super) fn parse(
@@ -88,11 +90,17 @@ impl Action {
                     cursor: params.cursor,
                 })
             }
+            "service.turn.start" => Ok(Self::ServiceStart(super::service::StartParams::parse(
+                params,
+            )?)),
+            "service.attempt.get" => Ok(Self::ServiceLookup(super::service::LookupParams::parse(
+                params,
+            )?)),
             _ => Err("invalid_params"),
         }
     }
 }
-fn validate_id(id: &str) -> Result<(), &'static str> {
+pub(super) fn validate_id(id: &str) -> Result<(), &'static str> {
     if id.len() > 64 || crate::sessions::validate_session_id(id.to_owned()).is_err() {
         Err("invalid_params")
     } else {
@@ -148,7 +156,7 @@ impl Snapshot {
         self.entries
             .iter()
             .rev()
-            .find(|e| e.kind == "user")
+            .find(|e| matches!(e.kind, "user" | "service"))
             .map(|e| (e.message_id.as_str(), self.revision.as_str()))
     }
     fn from_events(
@@ -364,7 +372,7 @@ pub(super) struct Attachment {
     // Preserve delegated control and saved preference without rewriting either on attachment.
     pub(super) task_scope: Option<crate::sessions::task_scope::TaskScope>,
     snapshot: Snapshot,
-    notices: Vec<&'static str>,
+    pub(super) notices: Vec<&'static str>,
     durable: bool,
     pub(super) bash_jobs: crate::tools::bash_jobs::BashJobs,
 }
@@ -438,6 +446,8 @@ impl RuntimeContext {
                     .snapshot
                     .page(&attachment.session, &revision, cursor.as_deref())
             }
+            Action::ServiceStart(params) => self.prepare_service_turn(params, cancellation),
+            Action::ServiceLookup(params) => self.lookup_attempt(params),
             Action::Create => {
                 let session = SessionManager::new(self.launch.config.paths.sessions.clone())
                     .create()
@@ -455,15 +465,7 @@ impl RuntimeContext {
                     );
                 }
                 let manager = SessionManager::new(self.launch.config.paths.sessions.clone());
-                let session = manager.open(&id).map_err(|_| "session_invalid")?;
-                match std::fs::symlink_metadata(session.path()) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        return Err("session_missing");
-                    }
-                    Err(_) => return Err("session_invalid"),
-                    Ok(_) => {}
-                }
-                let session = manager.open_existing(id).map_err(|_| "session_invalid")?;
+                let session = open_saved(&manager, &id)?;
                 self.attach(session, true, cancellation)
             }
         }
@@ -475,6 +477,23 @@ impl RuntimeContext {
         durable: bool,
         cancellation: &crate::cancellation::AgentCancellation,
     ) -> Result<Value, &'static str> {
+        let attachment = self.load_attachment(session, durable, cancellation)?;
+        if let Some(previous) = &self.attachment {
+            previous.bash_jobs.shutdown();
+        }
+        let result = attachment.result();
+        self.attachment = Some(attachment);
+        self.refresh_selection_status();
+        Ok(result)
+    }
+
+    /// Admits the writer and validates history, workspace and scope. Attaches nothing.
+    pub(super) fn load_attachment(
+        &self,
+        session: Session,
+        durable: bool,
+        cancellation: &crate::cancellation::AgentCancellation,
+    ) -> Result<Attachment, &'static str> {
         let session = session.admit_standalone_writer().map_err(|error| {
             if error.downcast_ref::<SessionWriterBusy>().is_some() {
                 "session_busy"
@@ -554,10 +573,7 @@ impl RuntimeContext {
             return Err("session_missing");
         }
         cancellation.check().map_err(|_| "operation_cancelled")?;
-        if let Some(previous) = &self.attachment {
-            previous.bash_jobs.shutdown();
-        }
-        let attachment = Attachment {
+        Ok(Attachment {
             session,
             config,
             task_scope,
@@ -565,12 +581,20 @@ impl RuntimeContext {
             notices,
             durable,
             bash_jobs: Default::default(),
-        };
-        let result = attachment.result();
-        self.attachment = Some(attachment);
-        self.refresh_selection_status();
-        Ok(result)
+        })
     }
+}
+
+pub(super) fn open_saved(manager: &SessionManager, id: &str) -> Result<Session, &'static str> {
+    let session = manager.open(id).map_err(|_| "session_invalid")?;
+    match std::fs::symlink_metadata(session.path()) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("session_missing");
+        }
+        Err(_) => return Err("session_invalid"),
+        Ok(_) => {}
+    }
+    manager.open_existing(id).map_err(|_| "session_invalid")
 }
 
 pub(super) fn validate_cwds(

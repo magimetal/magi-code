@@ -24,6 +24,8 @@ mod write;
 mod writer;
 
 pub(crate) use event::SessionEvent;
+#[cfg(any(unix, windows))]
+pub(crate) use manager::RetainedWriter;
 pub(crate) use manager::SessionWriterBusy;
 pub(crate) use manager::{Session, SessionManager};
 pub(crate) use metadata::latest_session_title;
@@ -52,6 +54,8 @@ pub(crate) use read::{MAX_METADATA_VISIT_BYTES, MAX_METADATA_VISIT_LINES, Sessio
 pub(crate) use scope::resolve_session_scope_path;
 #[cfg(unix)]
 pub(crate) use store::SESSION_ROOT_MODE;
+#[cfg(any(unix, windows))]
+pub(crate) use store::{SERVICE_ATTEMPTS_DIR, SERVICE_SESSIONS_DIR, validate_session_root};
 pub(crate) use store::{SESSION_FILE_MODE, prepare_session_root};
 #[cfg(unix)]
 pub(crate) use store::{apply_repair_plan, discover_repair_plan};

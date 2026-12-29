@@ -62,7 +62,7 @@ pub(super) fn run(
     };
     let compaction_limit = auto.compaction_limit();
     let mut prompt = options.prompt.to_string();
-    let mut prompt_origin = UserPromptOrigin::User;
+    let mut prompt_origin = options.prompt_origin;
     let mut effective_prompt: Option<String> = None;
     let mut preflight_projection = None;
     let mut combined = AgentRunOutput::default();
@@ -245,9 +245,16 @@ pub(super) fn run(
                 prompt_origin = UserPromptOrigin::Steering;
             }
             None => {
-                prompt = "continue".to_string();
                 effective_prompt = None;
-                prompt_origin = UserPromptOrigin::AutomaticCompaction;
+                if options.prompt_origin == UserPromptOrigin::Service {
+                    prompt = crate::agent::service_input::frame(
+                        crate::agent::service_input::SERVICE_CONTINUATION,
+                    );
+                    prompt_origin = UserPromptOrigin::Service;
+                } else {
+                    prompt = "continue".to_string();
+                    prompt_origin = UserPromptOrigin::AutomaticCompaction;
+                }
             }
         }
     }
@@ -290,6 +297,15 @@ impl CompactionScope<'_> {
         combined: &mut AgentRunOutput,
         options: &mut ProviderRunOptions<'_, '_>,
     ) -> Result<Option<CompactionResult>> {
+        let additional_instructions = if options.prompt_origin == UserPromptOrigin::Service {
+            let attribution = crate::agent::service_input::SERVICE_COMPACTION_INSTRUCTION;
+            Some(match additional_instructions {
+                Some(instructions) => format!("{attribution}\n\n{instructions}"),
+                None => attribution.to_string(),
+            })
+        } else {
+            additional_instructions
+        };
         compact_accounted(
             crate::compaction::CompactSessionJob {
                 active_config: self.config.clone(),
@@ -320,11 +336,16 @@ impl CompactionScope<'_> {
         let session = options
             .session
             .expect("auto-compaction eligibility requires session");
-        let effective_prompt = AgentSession::effective_prompt_for_projection(
-            prompt,
-            Some(self.tools),
-            options.invocation_mode,
-        );
+        // Host text never triggers context commands such as #diff-changes.
+        let effective_prompt = if options.prompt_origin == UserPromptOrigin::Service {
+            prompt.to_string()
+        } else {
+            AgentSession::effective_prompt_for_projection(
+                prompt,
+                Some(self.tools),
+                options.invocation_mode,
+            )
+        };
         let static_tokens = self
             .agent
             .project_prompt_input_tokens_without_session(&effective_prompt, Some(self.tools))?;

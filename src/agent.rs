@@ -42,6 +42,7 @@ pub(crate) mod prompt_injections;
 pub(crate) mod provider_stream;
 pub(crate) mod recovery;
 pub(crate) mod runner;
+pub(crate) mod service_input;
 mod session_persistence;
 pub(crate) mod skill_suggestion;
 pub(crate) mod steering;

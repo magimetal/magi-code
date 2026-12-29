@@ -1,0 +1,334 @@
+//! Host-initiated turns in backend-owned work contexts, with durable at-most-once attempts.
+use super::{sessions::Attachment, startup::RuntimeContext};
+use crate::{
+    cancellation::AgentCancellation,
+    persistence::{CrossProcessFileLock, LockHolder},
+    sessions::{SERVICE_ATTEMPTS_DIR, SERVICE_SESSIONS_DIR, SESSION_FILE_MODE, SessionManager},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+pub(super) const CAPABILITY: &str = "service.turns";
+const INPUT_BYTES: usize = 16_384;
+const RECORD_BYTES: u64 = 4096;
+const RECORD_VERSION: u32 = 1;
+
+pub(super) fn descriptor() -> Value {
+    json!({
+        "revision": 1, "input_bytes": INPUT_BYTES, "attempt_key_bytes": 64,
+        "attempt_record_bytes": RECORD_BYTES, "attempt_scope": "home_and_workspace",
+        "attempt_retention": "until_deleted", "active_runs": 1,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StartParams {
+    attempt_key: String,
+    #[serde(default)]
+    work_session_id: Option<String>,
+    input: String,
+}
+impl StartParams {
+    pub(super) fn parse(params: &serde_json::value::RawValue) -> Result<Self, &'static str> {
+        let params: Self = super::turns::parse(params)?;
+        if !super::valid_id(&params.attempt_key)
+            || params.input.len() > INPUT_BYTES
+            || params.input.trim().is_empty()
+        {
+            return Err("invalid_params");
+        }
+        if let Some(id) = &params.work_session_id {
+            super::sessions::validate_id(id)?;
+        }
+        Ok(params)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LookupParams {
+    attempt_key: String,
+}
+impl LookupParams {
+    pub(super) fn parse(params: &serde_json::value::RawValue) -> Result<Self, &'static str> {
+        let params: Self = super::turns::parse(params)?;
+        if !super::valid_id(&params.attempt_key) {
+            return Err("invalid_params");
+        }
+        Ok(params)
+    }
+}
+
+/// Kept outside session JSONL so compaction and rotation cannot remove it. Holds no key or input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    version: u32,
+    request: String,
+    work_session_id: String,
+    run_id: String,
+    /// Set durably after the input append and before the first task request or tool.
+    started: bool,
+    finished: Option<Finished>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Finished {
+    outcome: String,
+    persistence: String,
+    error_code: Option<String>,
+}
+
+impl Record {
+    fn read(path: &Path) -> Result<Option<Self>, &'static str> {
+        let file = match crate::persistence::open_regular_file(path, false) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err("attempt_unavailable"),
+        };
+        let bytes = crate::persistence::read_regular_file_bounded(&file, RECORD_BYTES)
+            .map_err(|_| "attempt_unavailable")?;
+        let record: Self = serde_json::from_slice(&bytes).map_err(|_| "attempt_unavailable")?;
+        if record.version != RECORD_VERSION {
+            return Err("attempt_unavailable");
+        }
+        Ok(Some(record))
+    }
+    fn write(&self, path: &Path) -> Result<(), &'static str> {
+        let bytes = serde_json::to_vec(self).map_err(|_| "persistence_failed")?;
+        crate::persistence::atomic_write_with_permissions(path, &bytes, Some(SESSION_FILE_MODE))
+            .map_err(|_| "persistence_failed")
+    }
+    fn describe(&self, key: &str, holder: LockHolder) -> Value {
+        let owner = match holder {
+            LockHolder::Live => "live",
+            #[cfg(unix)]
+            LockHolder::Unconfirmed => "unconfirmed",
+            LockHolder::Gone => "none",
+        };
+        let state = match (&self.finished, holder) {
+            (Some(_), _) => "finished",
+            (None, LockHolder::Gone) if self.started => "interrupted",
+            (None, LockHolder::Gone) => "not_started",
+            (None, _) => "running",
+        };
+        // Finishing says how the run ended, never whether an external effect succeeded.
+        let effects = if !self.started && state != "running" {
+            "none"
+        } else {
+            "unknown"
+        };
+        json!({
+            "attempt_key": key, "state": state, "owner": owner, "effects": effects,
+            "work_session_id": self.work_session_id, "run_id": self.run_id,
+            "outcome": self.finished.as_ref().map(|f| &f.outcome),
+            "persistence": self.finished.as_ref().map(|f| &f.persistence),
+            "error_code": self.finished.as_ref().and_then(|f| f.error_code.as_ref()),
+        })
+    }
+}
+
+/// The lock is held from before the first record write until after the last one. An unfinished
+/// record without a holder therefore belongs to a process that is gone.
+pub(super) struct Attempt {
+    path: PathBuf,
+    record: Record,
+    _lock: CrossProcessFileLock,
+}
+impl Attempt {
+    pub(super) fn started(&mut self) -> Result<(), &'static str> {
+        let mut record = self.record.clone();
+        record.started = true;
+        record.write(&self.path)?;
+        self.record = record;
+        Ok(())
+    }
+    pub(super) fn finished(
+        &mut self,
+        outcome: &str,
+        persistence: &str,
+        error_code: Option<&str>,
+    ) -> Result<(), &'static str> {
+        self.record.finished = Some(Finished {
+            outcome: outcome.to_owned(),
+            persistence: persistence.to_owned(),
+            error_code: error_code.map(str::to_owned),
+        });
+        self.record.write(&self.path)
+    }
+}
+
+pub(super) struct Prepared {
+    pub(super) key: String,
+    pub(super) prompt: String,
+    pub(super) run_id: String,
+    pub(super) attachment: Attachment,
+    attempt: Attempt,
+}
+
+/// The user's attachment and selection, untouched while a work context runs.
+pub(super) struct Foreground {
+    attachment: Option<Attachment>,
+    selection_revision: String,
+    selection_details: Value,
+}
+
+fn digest(value: &impl Serialize) -> Result<String, &'static str> {
+    let bytes = serde_json::to_vec(value).map_err(|_| "invalid_params")?;
+    Ok(crate::support::hex::lower_hex(Sha256::digest(bytes)))
+}
+
+impl RuntimeContext {
+    fn service_root(&self) -> PathBuf {
+        self.launch.config.paths.sessions.join(SERVICE_SESSIONS_DIR)
+    }
+    fn attempt_path(&self, key: &str) -> Result<PathBuf, &'static str> {
+        let name = digest(&(&self.launch.cwd, key))?;
+        Ok(self
+            .service_root()
+            .join(SERVICE_ATTEMPTS_DIR)
+            .join(format!("{name}.json")))
+    }
+
+    /// Creates, repairs and locks nothing.
+    pub(super) fn lookup_attempt(&self, params: LookupParams) -> Result<Value, &'static str> {
+        let key = params.attempt_key;
+        let path = self.attempt_path(&key)?;
+        for directory in [
+            self.service_root(),
+            self.service_root().join(SERVICE_ATTEMPTS_DIR),
+        ] {
+            match std::fs::symlink_metadata(&directory) {
+                Ok(_) => crate::sessions::validate_session_root(&directory)
+                    .map_err(|_| "attempt_unavailable")?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    return Ok(json!({"attempt_key": key, "state": "not_found"}));
+                }
+                Err(_) => return Err("attempt_unavailable"),
+            }
+        }
+        // An unchanged record on both sides of the probe rules out a start or finish between reads.
+        let mut before = Record::read(&path)?;
+        for _ in 0..3 {
+            let holder =
+                crate::persistence::lock_holder(&path).map_err(|_| "attempt_unavailable")?;
+            let after = Record::read(&path)?;
+            if before == after {
+                return Ok(match after {
+                    Some(record) => record.describe(&key, holder),
+                    // The owner takes the lock first, so its record may be about to appear.
+                    None if holder != LockHolder::Gone => return Err("busy"),
+                    None => json!({"attempt_key": key, "state": "not_found"}),
+                });
+            }
+            before = after;
+        }
+        Err("busy")
+    }
+
+    pub(super) fn prepare_service_turn(
+        &mut self,
+        params: StartParams,
+        cancellation: &AgentCancellation,
+    ) -> Result<Value, &'static str> {
+        let path = self.attempt_path(&params.attempt_key)?;
+        let root = self.service_root();
+        let attempts = root.join(SERVICE_ATTEMPTS_DIR);
+        for directory in [&root, &attempts] {
+            crate::sessions::prepare_session_root(directory).map_err(|_| "persistence_failed")?;
+            if let Some(parent) = directory.parent() {
+                crate::persistence::sync_parent_dir(parent).map_err(|_| "persistence_failed")?;
+            }
+        }
+        let request = digest(&(&params.work_session_id, &params.input))?;
+        let lock = CrossProcessFileLock::try_acquire(&path).map_err(|_| "attempt_unavailable")?;
+        if let Some(record) = Record::read(&path)? {
+            if record.request != request {
+                return Err("attempt_conflict");
+            }
+            let holder = match &lock {
+                Some(_) => LockHolder::Gone,
+                None => {
+                    crate::persistence::lock_holder(&path).map_err(|_| "attempt_unavailable")?
+                }
+            };
+            // The owner may have finished between the first read and the probe.
+            let record = Record::read(&path)?.unwrap_or(record);
+            return Ok(json!({
+                "accepted": false, "duplicate": true,
+                "attempt": record.describe(&params.attempt_key, holder),
+            }));
+        }
+        let lock = lock.ok_or("busy")?;
+        let manager = SessionManager::new(root);
+        let (session, durable) = match &params.work_session_id {
+            None => (manager.create().map_err(|_| "session_invalid")?, false),
+            Some(id) => {
+                self.work_writers.retain(|writer| writer.is_held());
+                let session = super::sessions::open_saved(&manager, id)?;
+                (session.reuse_writer(&self.work_writers), true)
+            }
+        };
+        let attachment = self.load_attachment(session, durable, cancellation)?;
+        crate::sessions::session_engine_binding(&attachment.session)
+            .map_err(|_| "session_invalid")?
+            .ensure_provider_can_continue(attachment.config.provider_id())
+            .map_err(|_| "selection_invalid")?;
+        cancellation.check().map_err(|_| "operation_cancelled")?;
+        let record = Record {
+            version: RECORD_VERSION,
+            request,
+            work_session_id: attachment.session.id().to_owned(),
+            run_id: uuid::Uuid::new_v4().to_string(),
+            started: false,
+            finished: None,
+        };
+        // Durable before any provider or tool work. A lost reply can now be looked up.
+        record.write(&path)?;
+        let selected =
+            crate::providers::ProviderSelection::from_config_without_auth(&attachment.config);
+        let result = json!({
+            "accepted": true, "duplicate": false, "attempt_key": params.attempt_key,
+            "work_session_id": record.work_session_id, "run_id": record.run_id,
+            "provider": super::safe_name(&selected.provider),
+            "model": super::safe_name(&selected.model),
+            "notices": attachment.notices,
+        });
+        self.service = Some(Box::new(Prepared {
+            key: params.attempt_key,
+            prompt: crate::agent::service_input::frame(&params.input),
+            run_id: record.run_id.clone(),
+            attachment,
+            attempt: Attempt {
+                path,
+                record,
+                _lock: lock,
+            },
+        }));
+        Ok(result)
+    }
+
+    pub(super) fn enter_service(&mut self, prepared: Prepared) -> (Foreground, Attempt) {
+        let foreground = Foreground {
+            attachment: self.attachment.replace(prepared.attachment),
+            selection_revision: self.selection_revision.clone(),
+            selection_details: self.selection_details.clone(),
+        };
+        self.refresh_selection_status();
+        (foreground, prepared.attempt)
+    }
+
+    pub(super) fn leave_service(&mut self, foreground: Foreground) {
+        if let Some(work) = self.attachment.take()
+            && let Some(writer) = work.session.retained_writer()
+        {
+            self.work_writers.push(writer);
+        }
+        self.attachment = foreground.attachment;
+        self.selection_revision = foreground.selection_revision;
+        self.selection_details = foreground.selection_details;
+    }
+}

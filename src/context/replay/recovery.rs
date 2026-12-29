@@ -160,7 +160,14 @@ pub(super) fn failed_turn_recovery_summary(
 
     let objectives = failed_turn_user_objectives(&turn.items);
     if !objectives.is_empty() {
-        summary.push_str("User objective(s):\n");
+        let from_service = objectives.iter().any(|objective| {
+            objective.starts_with(crate::agent::service_input::SERVICE_INPUT_HEADER)
+        });
+        summary.push_str(if from_service {
+            "Host service objective(s), not from the user:\n"
+        } else {
+            "User objective(s):\n"
+        });
         for objective in objectives {
             summary.push_str("- ");
             summary.push_str(&sanitize_recovery_text(

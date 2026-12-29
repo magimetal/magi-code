@@ -25,6 +25,10 @@ pub(super) struct RuntimeContext {
     pub(super) selection_revision: String,
     pub(super) selection_details: serde_json::Value,
     pub(super) rich_cards: bool,
+    /// A prepared host-initiated turn, waiting for its worker.
+    pub(super) service: Option<Box<super::service::Prepared>>,
+    /// Work contexts whose background summaries may still hold the writer lease.
+    pub(super) work_writers: Vec<crate::sessions::RetainedWriter>,
 }
 
 pub(super) struct StartupResult {
@@ -101,6 +105,8 @@ impl StartupResult {
                 selection_revision,
                 selection_details,
                 rich_cards: false,
+                service: None,
+                work_writers: Vec::new(),
             })
         })();
         loaded.result = result;
@@ -112,6 +118,7 @@ impl RuntimeContext {
     pub(super) fn run_options<'a, 'sink>(
         &'a self,
         prompt: &'a str,
+        prompt_origin: crate::output::UserPromptOrigin,
         session: Option<&'a crate::sessions::Session>,
         output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
         cancel: Arc<AtomicBool>,
@@ -120,6 +127,7 @@ impl RuntimeContext {
         crate::agent::runner::ProviderRunOptions {
             settings: Some(self.launch.settings.clone()),
             prompt,
+            prompt_origin,
             session,
             cwd: &self.launch.cwd,
             output_sink,

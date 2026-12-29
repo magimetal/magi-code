@@ -219,6 +219,10 @@ impl Scan {
             };
             names += 1;
             let item = item.map_err(|_| "discovery_unavailable")?;
+            // Hidden work contexts must not change or invalidate conversation discovery.
+            if item.file_name() == crate::sessions::SERVICE_SESSIONS_DIR {
+                continue;
+            }
             let path = item.path();
             let item_signature = signature(&path)?;
             if let Some(validation) = self.validation.as_mut() {

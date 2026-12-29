@@ -209,6 +209,7 @@ pub(super) struct Sink {
     prior: String,
     content_bytes: usize,
     compaction_id: Option<String>,
+    pub(super) attempt: Option<crate::local_agent::service::Attempt>,
 }
 impl Sink {
     pub(super) fn new(
@@ -238,6 +239,7 @@ impl Sink {
             current: None,
             prior: String::new(),
             content_bytes: 0,
+            attempt: None,
             compaction_id: None,
         }
     }
@@ -309,6 +311,10 @@ impl AgentOutputSink for Sink {
             return Ok(());
         }
         self.persisted = true;
+        // Durable before the first task request: an unstarted attempt proves that none was sent.
+        if let Some(attempt) = &mut self.attempt {
+            attempt.started().map_err(super::RunFailure)?;
+        }
         let snapshot = super::super::sessions::Snapshot::read(&self.session, false)
             .map_err(super::RunFailure)?;
         let (message_id, revision) = snapshot

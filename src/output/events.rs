@@ -112,6 +112,8 @@ impl ProviderContextInjectionDisplay {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UserPromptOrigin {
     User,
+    /// A local-agent host started this work. Never human speech, clarification or approval.
+    Service,
     Steering,
     AutomaticCompaction,
 }
@@ -120,6 +122,7 @@ impl UserPromptOrigin {
     pub(crate) const fn label(self) -> &'static str {
         match self {
             Self::User => "user",
+            Self::Service => "service",
             Self::Steering => "steering",
             Self::AutomaticCompaction => "automatic_compaction",
         }

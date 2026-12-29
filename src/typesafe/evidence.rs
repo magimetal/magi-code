@@ -51,7 +51,11 @@ pub(crate) fn conversation_evidence<'a>(
             {
                 (
                     json!({
-                        "kind": if message.role == MessageRole::User { "user_request" } else { "assistant_statement" },
+                        "kind": match message.role {
+                            MessageRole::User if message.content.starts_with(crate::agent::service_input::SERVICE_INPUT_HEADER) => "service_request",
+                            MessageRole::User => "user_request",
+                            _ => "assistant_statement",
+                        },
                         "text": excerpt(&message.content, text_limit),
                         "truncated": message.content.len() > text_limit,
                     }),
