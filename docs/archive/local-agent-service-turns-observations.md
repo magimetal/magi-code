@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-Implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second review follow-up](#second-review-follow-up) describes a later commit.
 
 The general scenarios made 66 checks and all passed.
 
@@ -19,7 +19,7 @@ The general scenarios made 66 checks and all passed.
 | 24 forced kills, 0–345 ms after sending a start | 2 `not_found`, 3 `not_started`, 3 `interrupted`, 16 `finished`. No model request had been sent for the first two states. No recorded key ran again. No crashed context was discoverable. |
 | Kill after a synthetic write, before the run finished | `interrupted` with `effects:"unknown"`. Repeating the key did not repeat the write. A new key continued the context without a second write. |
 | Input closed during a run | Attempt recorded as `finished`, `cancelled`. |
-| Compaction inside a work context | History rotated and work continued with host origin. Every saved input stayed `service` and both attempts remained readable. |
+| Compaction inside a work context | History rotated and work continued. The two host inputs stayed `service` in the rotated file. The continuation that magi-code wrote after compaction was saved as `automatic_continuation`. Both attempts remained readable. |
 | Permission repair | Accepted the new directories after leftover lock and temporary files were removed. It still refused an unknown file. |
 
 ## Review follow-up
@@ -29,8 +29,8 @@ An independent review of commit `351bcc99a5d3c6b41f22566d0dc61d39e990ea0e` repor
 | Problem | Reviewed code | Fixed code |
 | --- | --- | --- |
 | Later input after interrupted work | After a kill, the next model request held the old instruction without its call, receipt or any sign of interruption. | The request held the call, the receipt and one automatic note before the new input. Kills before a tool call, after a call without a result and after a result were exercised, plus cancellation and a provider error. Calls without a result were named, and no result was invented. |
-| Origin of automatic messages | Continuations and review corrections had no label. A person who typed the host header was classified as the client. | All were labelled as automatic, live and in replay, including delegated tasks. The person stayed a person. |
-| Final record with a failed directory sync | The event said `degraded` and the lookup said `durable`. | Eleven fault cases and two kills around the final writes: event, lookup, restart and duplicate agreed whenever a final record was visible. No known key ran again. |
+| Origin of automatic messages | Continuations and review corrections had no label. A person who typed the host header was classified as the client. | Four kinds of automatic continuation, the review correction and delegated task prompts were labelled in the live request. Later turns repeated only the two continuations that are saved: after a response with only reasoning, and after an announced tool call that was not made. The other two continuations and the review correction were not saved. The copy of its task that a subagent keeps has no label. The person stayed a person. |
+| Final record with a failed directory sync | The event said `degraded` and the lookup said `durable`. | After the run ended, in eleven fault cases and two kills around the final writes: event, lookup, restart and duplicate agreed whenever a final record was visible. No known key ran again. A lookup during the final writes was not exercised here; see the second follow-up. |
 | 4096 conversation entries plus the hidden directory | `discovery_limit`. | Listed. 4095 and 4097 entries behaved the same with and without the directory. |
 | Compaction threshold between the two projected sizes (5690 tokens) | No compaction: the size of a shorter message was checked. | Compacted. The checked and sent messages were the same. |
 | Suspended owner, non-Unix ownership code | Two model runs for one key, or `not_started` while the owner could resume. | One run. A second process got `busy` or a `running` duplicate. macOS ownership behaved the same and reported `unconfirmed`. |
@@ -42,6 +42,27 @@ Two findings during the work:
 - A follow-up turn could return `session_busy` while background summaries for the same work context were finishing. The child now shares its own writer lock for that context. The compaction run above covers it.
 - `sessions repair-permissions` refuses leftover lock files in ordinary sessions too. This change does not alter that.
 
-Other platforms: the full source passed `cargo check` on Linux arm64, but its build ran out of memory, so nothing ran there. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. Nothing ran on Windows.
+## Second review follow-up
 
-Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing.
+A second independent review, of commit `c1f7f1fe50437189c89965360d0551122a1519aa`, reported four more problems. The three in code were reproduced on that commit and fixed in `9c3df13a8190d7f30ce34d536f50e3063cbfe183`, debug executable SHA-256 `81b04fb07386af3e8d31d67cd8e47f41a48ada4e4ddb4ae3673f30d501d0668f`. The fourth was wrong text in the contract and in this log.
+
+New checks: 71 on that executable, 95 on a copy with fault injection and loopback addresses, and 39 on a copy that ran the non-Unix ownership code on macOS. All passed. The reviewed code failed 15 of 69 and 31 of 95 of the same checks. The earlier 66, 86, 40 and 32 checks also passed on the new code.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| Tool call ID used again in a later turn, or no ID from the provider | The next request lost the second result, or the call and its result. Ordinary conversations were affected too. Completion review paired the first result with the second call's arguments. | Every call was sent with its own result. Exercised in Chat Completions, Responses and Anthropic requests, live and after a restart, in host and ordinary conversations, with parallel calls over three turns, and, for Chat Completions, with a kill before and after the second result. |
+| Repeated ID inside one turn | Responses requests kept the rejected call without a result. Completion review could show the rejected call's arguments. | The rejected call did not run and was not sent. The review showed the call that ran. |
+| Lookup between the two final writes | `finished` with `degraded`, then `durable` in the event and later lookups. | `running` until the result was final. Pauses before, between and after the writes were held for 0.3 and 6.5 seconds. Three readers polled through one normal run and six with write or sync faults, and no `finished` answer changed. |
+| Owner killed around the final writes | Already correct in four kill positions. | Unchanged: `interrupted`, `degraded`, `degraded` and `durable`, the same after a restart. |
+| Duplicate checks of a settled attempt | In two runs, 207 and 305 of 1200 concurrent answers reported a `live` owner that did not exist. | None of 1200. |
+| Writers kept in memory | 60 entries after 60 new work contexts. | One. 60 immediate reuses of one context also kept one, and none returned `session_busy`. |
+
+Distinct IDs were sent unchanged, and the eleven ordinary model requests were again identical. A session written by the reviewed code got its lost result back when the fixed code continued it.
+
+After a kill, an Antigravity work context received only the new input. This used the fake `agy` program, not Antigravity itself.
+
+## Platforms and limits
+
+Other platforms: the full source of both commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. On Windows, only the lock and record code of both commits was checked, with strict Clippy in a separate crate. Nothing ran on Windows.
+
+Not exercised: running on Linux or Windows, live providers, Jev Bash approvals, a real power loss or storage failure, and every possible kill timing. Reused IDs were not run through the Codex or Claude subscription providers, which build their requests with the same Responses and Anthropic code.

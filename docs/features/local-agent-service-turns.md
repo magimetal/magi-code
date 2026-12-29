@@ -47,7 +47,21 @@ No attached conversation is required. An attached one, saved or unsaved, keeps i
 
 Input is saved with `origin:"service"`. The model receives it in the user role, after a fixed `[Host service input]` notice which says that the client started the work, that no person typed or approved it, and that it grants no permission. The saved text includes the notice, so replay keeps it. Host text never enters system or developer instructions.
 
-magi-code also writes messages of its own during this work: automatic continuations, completion-review corrections and delegated task prompts. They are saved with `origin:"automatic_continuation"` and start with `[magi-code automatic message]`. That notice says that no person or client typed the message and that it grants no permission.
+magi-code also writes messages of its own during this work. They start with `[magi-code automatic message]`, a notice that no person or client typed the message and that it grants no permission. Not all of them are saved:
+
+| Message | Saved as | Sent again in later turns |
+| --- | --- | --- |
+| Host input | Input with `origin:"service"` | Yes |
+| Continuation after a response with only reasoning, or one that announced a tool call but made none | Input with `origin:"automatic_continuation"` | Yes |
+| Continuation after compaction | Input with `origin:"automatic_continuation"` | Yes |
+| Delegated task prompt | Input with `origin:"automatic_continuation"`, in the subagent's own session | Only in that subagent |
+| Continuation after an incomplete response, or after repeated whitespace in tool arguments | Diagnostic only, not the message | No |
+| Completion-review correction | Diagnostic only, not the message | No |
+| [Note about unfinished work](#continue-after-unfinished-work) | Not saved | Written again from the saved history |
+
+Other context that magi-code adds does not carry this notice: compaction summaries, directory instructions, hook text and the copy of a delegated task that a subagent keeps.
+
+With an Antigravity model, only the host input row applies. Antigravity keeps its own history, so magi-code sends it the current input and nothing else.
 
 Origin comes from the saved field, never from the text. A person who types either header in an ordinary conversation is still recorded and reviewed as a person. Optional completion and tool-output reviews name the client application, not the user, as the requester.
 
@@ -65,6 +79,8 @@ Work can stop without a complete answer: it was cancelled, it failed, or the pro
 
 No result is invented. If the saved history is too large to send, the note lists the omitted results instead. The note informs the model but does not control it, so check external effects yourself.
 
+This does not apply to an Antigravity model. magi-code resumes the linked native session and sends only the new input, without old input, saved results or a note. What the model knows about the unfinished work depends on Antigravity.
+
 ## Recover a lost reply
 
 Look up the key, even if you never received a run ID:
@@ -79,14 +95,16 @@ The lookup only reads. It creates, repairs and locks nothing.
 | `state` | Meaning |
 | --- | --- |
 | `not_found` | No record in this storage home and workspace. Only `attempt_key` and `state` are returned. |
-| `running` | A process still owns the attempt. |
+| `running` | A process still owns the attempt and its result is not final. This includes the short time in which the owner saves the final record. |
 | `not_started` | The owner is gone and no model task request or tool ran. A compaction request may have been sent. |
 | `interrupted` | The owner is gone after work could have started. How far it got is unknown. |
-| `finished` | The run ended. `outcome`, `persistence` and `error_code` match `run.finished`. |
+| `finished` | The run ended and its result no longer changes. `outcome`, `persistence` and `error_code` match `run.finished`. |
 
 `effects` is `none` only when the record proves that no model task request or tool ran. Otherwise it is `unknown`, **including for a completed run**. A finished run does not prove that an external change succeeded, so check the external system.
 
 `owner` is `live`, `none` or `unconfirmed`. On macOS and Linux, `unconfirmed` means that a process with the recorded ID exists but stopped renewing its lock. The owner may be suspended, or another program may have reused the ID. On other systems the operating system holds the lock, so a suspended owner stays `live`. A suspended owner is never treated as gone, and a second process cannot take over its attempt.
+
+If the owner dies while it saves the final record, the lookup reports what was saved: `finished` with `degraded` or `durable`, or `interrupted` if no final record was written. If another program has reused the process ID, the attempt can stay `running` with owner `unconfirmed` until that program exits.
 
 A repeated `service.turn.start` with the same key, input and `work_session_id` never runs again, in any state. It returns the lookup result:
 

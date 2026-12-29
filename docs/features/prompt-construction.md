@@ -167,6 +167,12 @@ Native Chat Completions histories currently retain full bodies: their call repre
 
 Only later occurrences change, keeping retained request prefixes stable. Shared limits are 256 witnesses, 4,096 candidate calls, eight sections per call and 1 MiB of owned replacement payloads; outputs without admitted evidence remain full. Code Mode inner results are not witnesses: its context items currently carry injected instructions or hook text, not structured read bodies. Arbitrary script return values are not parsed as trusted read evidence.
 
+### Reused tool call IDs
+
+Some providers restart their tool call IDs in each response, or send none. When an answered ID comes back in a later turn, the provider request gives the later call and its result a new ID, derived from the original ID and its count. The first call keeps its ID, and requests without reuse do not change. Saved history keeps the provider's IDs.
+
+Within one turn, a repeated ID still counts as a duplicate: the second call does not run and is left out of later requests.
+
 ## Customization points
 
 - Edit `$MC_HOME/AGENTS.md` for user-wide behavior.
