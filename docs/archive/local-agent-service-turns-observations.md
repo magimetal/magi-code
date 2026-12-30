@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up), [seventh](#seventh-review-follow-up), [eighth](#eighth-review-follow-up) and [ninth](#ninth-review-follow-up) review follow-ups, and the [second part of the ninth](#ninth-review-follow-up-second-part), describe later commits.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up), [seventh](#seventh-review-follow-up), [eighth](#eighth-review-follow-up) and [ninth](#ninth-review-follow-up) review follow-ups, the [second part of the ninth](#ninth-review-follow-up-second-part) and the [tenth](#tenth-review-follow-up) describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -291,6 +291,40 @@ In a comparison with sessions saved by the reviewed code, 20 checks of old blank
 The parser change also removed a side effect: before, every chunk or event with an ID was recorded as a possible call, also text, and this counted as tool-call progress. A cut Chat Completions response with only held-back text was then continued with a diagnostic that named tool-call progress, and without its text. Now held-back text counts as parsed text and is kept as partial output, and the diagnostic does not name tool-call progress. From the source, not measured: a Chat Completions stream that breaks before any text, reasoning, call, usage or completion can now be retried, as the rule for retries requires.
 
 In two runs of 120 direct follow-up turns in the same context, one of them on the final code, none was refused with `session_busy`. The cause of the earlier refusals was not traced.
+
+## Tenth review follow-up
+
+The tenth review, of commit `29504a368cf0b363ddd49c178db48639356bedbb`, reported R13 again and three new problems, R20 (four parts) and R22. All were reproduced on that code and fixed in `ac343d0569fd50360196e7c91c4d42fea18af835`. Debug executable SHA-256 `b417c6dc5b8fd9ff833192fab39f20f8ae04f4b0eef04ef90db0e616798f987b`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| R13: an announced Responses call | An announcement (`response.output_item.added`, status `in_progress` or `incomplete`) counted as the item of the call. Argument events and `response.completed` then ran it without a finished item. | Only a finished call item, or a completed item in the final output, finishes a call. An announcement only declares it. |
+| R20A: an empty Chat Completions entry after the end | An entry with only an index, sent before `stop` or `tool_calls`, became a call when a later chunk gave it an ID, a name and arguments. | Such an entry cannot become a call after the end. The response fails. |
+| R20B: an Anthropic cut followed by another stop reason | A later `message_delta` replaced the stop reason, so `max_tokens` or `model_context_window_exceeded` then `tool_use`, or `pause_turn` then `end_turn`, ran the call. | The first cut stop reason is kept, in the live parser and in captured streams. A refusal is kept the same way. |
+| R20C: Gemma inline calls after the end | Text that arrived after `stop` and held an inline call ran it. | Such a call fails the response. Text after the end without a call is kept as before. |
+| R20D: unfinished arguments in a cut response | Partial argument JSON followed by `length` or `content_filter` failed the stream, and magi-code sent an automatic continuation. | The cut response ends without calls and without a further request. A stream that breaks still fails on unfinished arguments. |
+| R22: Gemma inline calls beside structured calls | Inline calls in the text and calls in `tool_calls` or `function_call` of one response both ran. | The response fails before any tool runs, in either order and at any chunk boundary. Inline calls alone, several of them, and inline and structured calls in separate responses still run. |
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| R13: announced calls, with and beside finished calls | 320 of 500 | 500 passed |
+| R13: valid Responses streams | 0 of 660 | 660 passed |
+| R20A: empty entries after the end, and valid data after the end | 256 of 600 | 600 passed |
+| R20B: Anthropic cuts followed by another stop reason, refusals | 44 of 166 | 166 passed |
+| R20C: Gemma inline calls after the end, valid inline calls, text | 212 of 847 | 847 passed |
+| R20D: unfinished arguments in cut responses | 60 of 266 | 266 passed |
+| R22: inline calls beside structured calls | 576 of 900 | 900 passed |
+| R22: one format per response, across responses | 0 of 292 | 292 passed |
+| Ordinary conversations with these streams | 46 of 86 | 86 passed |
+
+Each stream was sent whole, in two parts with a pause, one event per chunk, and in small pieces that split events, where the table rows allow it. These checks ran on a copy of the code with loopback addresses. All parts except R20B also ran on the plain executable and passed. Text that arrives after the end of a Gemma response is kept, as before (2 of 2 on both codes).
+
+Checks of the ninth review that these changes touch passed again on the fixed code: valid Responses streams (560), one call format (320), cut responses (280), older calls without an ID (341) and ordinary conversations (120). So did recovery after a cut Chat Completions stream (22) and 146 valid streams in ordinary conversations. Other suites were not run again in this round.
+
+Two behaviors changed on purpose:
+
+- A cut Chat Completions response with unfinished arguments now ends without calls and without an automatic continuation. Before, it was continued.
+- An Anthropic stream with a refusal followed by another stop reason now ends as a refusal. Before, it ran its calls.
 
 ## Platforms and limits
 
