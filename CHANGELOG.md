@@ -25,6 +25,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - A response that was cut off or filtered (`length`, `content_filter`, Anthropic `max_tokens`) now runs none of its tool calls, also if a later chunk reports another finish reason. A new tool call after the end of a response fails the response. Before, some of these calls ran (#992).
 - Several calls of the older `function_call` field without an ID in one turn now each run once. Each call gets its own generated ID, and so does each Gemma inline tool call. Before, the second call failed the turn as a repeated call (#992).
 - When a Chat Completions response ends early while magi-code still holds back its text to find a reasoning part, the automatic continuation now includes that partial text. Before, the text was lost (#992).
+- Recovery after unfinished host work now withholds more text that may hold a secret. A redaction marker always withholds the text. A secret-like name keeps the text only when it is the whole text. Values next to a secret-like name in a name and value pair (with keys in any case) or an option list are hidden, and so is any value under a key that names a secret. This also applies to nested and repeatedly encoded JSON. Before, text such as a header with a redacted value followed by a comment that ended in `_token` could be sent with the rest of the secret. Some harmless text, such as a sentence about tokens, is now withheld too (#992).
 
 ## [0.121.0] - 2026-12-28
 

@@ -74,8 +74,9 @@ impl Proposal {
 }
 
 /// Arguments that may be sent again. Saved redaction hides one word under some secret-like names, so
-/// more of a secret can be left. Values under such a name are hidden here. Text is sent only if it
-/// is clearly harmless: it holds no redacted part and uses such a name only as a word.
+/// more of a secret can be left. Values under such a name, and values that stand next to one, are
+/// hidden here. Text is sent only if it is clearly harmless: it holds no redacted part and no
+/// secret-like name, unless the whole text is that one name.
 fn safe_arguments(arguments: &Value) -> String {
     arguments_json_text(&hide_secrets(arguments))
 }
@@ -83,13 +84,19 @@ fn safe_arguments(arguments: &Value) -> String {
 fn hide_secrets(value: &Value) -> Value {
     match value {
         Value::Object(fields) => {
-            // {"name": "Authorization", "value": ...}
-            let names_value = fields.values().any(is_secret_name);
+            // {"name": "Authorization", "Value": ...}: the name stays, all other values are hidden.
+            // A key that names a secret never keeps its value, also if the value looks like a name.
+            let name_key = fields
+                .iter()
+                .filter(|(key, value)| !mentions_secret(key) && is_secret_name(value))
+                .map(|(key, _)| key)
+                .min_by_key(|key| !matches!(key.to_ascii_lowercase().as_str(), "name" | "key"));
             fields
                 .iter()
                 .map(|(key, value)| {
-                    let is_secret = is_credential_like_key(key) || (names_value && key == "value");
-                    let value = if is_secret && !value.is_null() {
+                    let value = if Some(key) == name_key {
+                        value.clone()
+                    } else if (name_key.is_some() || mentions_secret(key)) && !value.is_null() {
                         json!(HIDDEN)
                     } else {
                         hide_secrets(value)
@@ -104,13 +111,22 @@ fn hide_secrets(value: &Value) -> Value {
                 .collect()
         }
         Value::Array(items) => {
-            // ["--password", ...]
-            let names_value = items.iter().any(is_secret_name);
+            // ["--password", ...]: the option stays, all other items are hidden, also items that
+            // look like names.
+            let is_option = |item: &Value| {
+                is_secret_name(item) && item.as_str().is_some_and(|text| text.starts_with('-'))
+            };
+            let kept = items
+                .iter()
+                .position(is_option)
+                .or_else(|| items.iter().position(is_secret_name));
             items
                 .iter()
-                .map(|item| match item {
-                    item if names_value && !is_secret_name(item) => json!(HIDDEN),
-                    item => hide_secrets(item),
+                .enumerate()
+                .map(|(place, item)| match kept {
+                    Some(kept) if kept == place => item.clone(),
+                    Some(_) => json!(HIDDEN),
+                    None => hide_secrets(item),
                 })
                 .collect()
         }
@@ -133,60 +149,75 @@ fn hide_secrets(value: &Value) -> Value {
     }
 }
 
-/// Whether a value is only the name of a secret, as in a list of command arguments.
+/// Whether a value is only the name of a secret or of its option, as in a list of command
+/// arguments. Any other character can join the name to a value.
 fn is_secret_name(value: &Value) -> bool {
-    let is_name = |text: &str| is_credential_like_key(text.trim().trim_start_matches('-'));
-    value.as_str().is_some_and(is_name)
+    static NAME: OnceLock<Regex> = OnceLock::new();
+    let name = NAME.get_or_init(|| Regex::new("^-*[A-Za-z0-9_-]+$").unwrap());
+    value
+        .as_str()
+        .is_some_and(|text| name.is_match(text) && mentions_secret(text))
 }
 
 /// Whether text can hold a secret or the rest of one. A redacted part does not show where the
 /// secret ended. A secret-like name can stand next to its value in any notation, so it is harmless
-/// only alone or as a word of a sentence.
+/// only when it is the whole text.
 fn may_hold_secret(text: &str) -> bool {
     static NAME: OnceLock<Regex> = OnceLock::new();
     static ESCAPE: OnceLock<Regex> = OnceLock::new();
-    if text == HIDDEN || is_secret_name(&json!(text)) {
+    if text == HIDDEN {
         return false;
     }
     if text.contains(REDACTED) {
         return true;
     }
+    if is_secret_name(&json!(text)) {
+        return false;
+    }
     let name = NAME.get_or_init(|| Regex::new("[A-Za-z0-9_-]+").unwrap());
-    let escape = ESCAPE.get_or_init(|| Regex::new(r"\\+u00([0-7][0-9A-Fa-f])").unwrap());
-    let plain = escape.replace_all(text, |found: &regex::Captures<'_>| {
-        let code = u8::from_str_radix(&found[1], 16).expect("two hex digits");
-        char::from(code).to_string()
+    let escape =
+        ESCAPE.get_or_init(|| Regex::new(r"\\+(?:u00([0-7][0-9A-Fa-f])|[nrtbf])").unwrap());
+    // Escaped text can join a name to the letter of an escape, so both forms are read.
+    let plain = escape.replace_all(text, |found: &regex::Captures<'_>| match found.get(1) {
+        Some(code) => {
+            let code = u8::from_str_radix(code.as_str(), 16).expect("two hex digits");
+            char::from(code).to_string()
+        }
+        None => " ".to_owned(),
     });
-    name.find_iter(&plain).any(|found| {
-        is_credential_like_key(found.as_str().trim_matches(['-', '_']))
-            && !is_word_of_sentence(
-                &plain[..found.start()],
-                found.as_str(),
-                &plain[found.end()..],
-            )
+    [text, plain.as_ref()].into_iter().any(|form| {
+        name.find_iter(form)
+            .any(|found| mentions_secret(found.as_str()))
     })
 }
 
-/// Whether a name stands between other words or before a punctuation mark, as in "the password
-/// policy". Names such as API_KEY and accessToken are not words.
-fn is_word_of_sentence(before: &str, name: &str, after: &str) -> bool {
-    let is_word = name
-        .chars()
-        .skip(1)
-        .all(|letter| letter.is_ascii_lowercase());
-    let starts = before.is_empty() || before.ends_with([' ', '\n', '(']);
-    let mut next = after.chars();
-    let ends = match next.next() {
-        None => true,
-        Some(' ') => next
-            .next()
-            .is_some_and(|letter| letter.is_alphabetic() || letter == '('),
-        Some('.' | ',' | ';' | '!' | '?' | ')') => next
-            .next()
-            .is_none_or(|letter| letter.is_whitespace() || letter == '.'),
-        _ => false,
-    };
-    is_word && starts && ends
+/// Whether a name holds a secret-like name as a part, as in db_password_hint or dbPassword.
+fn mentions_secret(name: &str) -> bool {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut after_lower = false;
+    for letter in name.chars() {
+        let starts_word = letter.is_ascii_uppercase() && after_lower;
+        if matches!(letter, '_' | '-') || starts_word {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            after_lower = false;
+            if !starts_word {
+                continue;
+            }
+        }
+        after_lower = letter.is_ascii_lowercase() || letter.is_ascii_digit();
+        word.push(letter.to_ascii_lowercase());
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    // The longest secret-like name has four words.
+    (0..words.len()).any(|start| {
+        (start + 1..=words.len().min(start + 4))
+            .any(|end| is_credential_like_key(&words[start..end].join("_")))
+    })
 }
 
 /// Whether two redacted forms can come from the same value.
