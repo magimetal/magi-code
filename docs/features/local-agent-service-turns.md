@@ -82,9 +82,15 @@ Work can stop without a complete answer: it was cancelled, it failed, or the pro
 
 Only calls that are known to have started are sent with a result. magi-code records each call before it runs, and it sends that record, never the model's proposal. Secrets stay hidden in it. Proposals only explain the note: they are compared by ID, name and arguments, not by their order in the model's response. The note shows a proposal's arguments only if their secrets can be hidden field by field. Otherwise it shows a fixed text in their place.
 
-A result finds its call only by ID. If a model response contains a call with a blank ID, or changes the ID or name of a call, the run fails before any tool of that response runs. It is not retried or continued automatically. A hidden ID is never sent to a provider: its result is sent under a new ID if only one call can own it, and is listed in the note otherwise.
+Arguments can hold text with secrets of its own, such as JSON, YAML or a code block. JSON text is rebuilt with its secrets hidden, also if it is encoded several times. Other text that gives a value to a secret field, such as `password: ...`, is replaced as a whole, because the end of the secret is not certain. It stays only if saved history already hid the complete value. This applies to the calls that are sent and to the note, and it can also withhold harmless text such as `token: 5`.
 
-No result is invented. If the saved history is too large to send, the note lists the omitted results instead, each with the tool that produced it and whether that tool reported success. The note informs the model but does not control it, so check external effects yourself.
+A result finds its call only by ID. The run fails before any tool of a model response runs if the response contains a call with a blank ID or without an ID or name, changes the ID or name of a call, uses one ID for two calls, or puts another call in the place of an earlier one. It is not retried or continued automatically. The older `function_call` field of Chat Completions needs no ID. A hidden ID is never sent to a provider: its result is sent under a new ID if only one call can own it, and is listed in the note otherwise.
+
+No result is invented. If the saved history is too large to send, the note lists the omitted results instead, each with the tool that produced it and whether that tool reported success.
+
+The note holds at most 12,000 characters after its heading. If its calls and results do not fit one by one, it gives exact counts by tool and reported outcome instead, still separate for each group above. With very many tools, the least used ones share the line `(other tools)`. Arguments are added only as far as they fit, so they never push out a result.
+
+The note informs the model but does not control it, so check external effects yourself.
 
 This does not apply to an Antigravity model. magi-code resumes the linked native session and sends only the new input, without old input, saved results or a note. What the model knows about the unfinished work depends on Antigravity.
 

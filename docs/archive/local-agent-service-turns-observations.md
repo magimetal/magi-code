@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up) and [seventh](#seventh-review-follow-up) review follow-ups describe later commits.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up), [seventh](#seventh-review-follow-up) and [eighth](#eighth-review-follow-up) review follow-ups describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -180,6 +180,39 @@ The checks ran on a copy of the code with loopback addresses, against strict ser
 The four ways are: the whole stream at once, a pause of 180 ms before or after the invalid part, one event at a time, and cuts inside events. Sessions saved by the reviewed code were also continued by the fixed code: all 6015 checks of the secret and hidden ID groups passed.
 
 In ordinary conversations, 171 of 171 compared requests were identical on both versions. Requests change only if a saved ID was hidden; the old request then held the placeholder. All earlier checks passed again, except three in one run of the reused ID checks. A new turn was refused there, and the client did not record the error code. The cause was not found. That set then passed in six of six runs. The reviewed code failed one check of the same kind in one of six runs.
+
+## Eighth review follow-up
+
+An eighth independent review, of commit `ee10fda58a248b7055d2f19de26bc85175d35a7b`, reported four problems. All were reproduced on that code and fixed in `eb2a2b129b394d09d9718b43036e3e45718258b4`, debug executable SHA-256 `0091319336bd427a1875701a6636e76c134e6a9c1a0f2863cfd3f3815cbd63eb`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| Another call in the place of an earlier one | A new ID at a used position started a second call. Both ran. A valid call also ran if the next one had no name. | The run fails before any tool of that response runs. The same applies to one ID for two calls. |
+| Secrets in text inside arguments | JSON text inside a field could show a `workspace_token` or `password`, in the sent calls and in the note. | JSON text is rebuilt with its secrets hidden. Other text that gives a value to a secret field is withheld. |
+| Long arguments in the note | With 32 parallel reads and hidden IDs, the note listed 27 calls and none of the 32 saved results. | The note counts 32 calls and 32 successful results, in 11,682 characters. |
+| Results with a hidden ID | The raw session event was sent, with internal data and without the size limit. Cancelled ordinary turns lost most of the output. | The output is sent as a note, with the normal protection and size limit. |
+
+For a 680-line file read under a hidden ID, the largest Chat Completions message was 75,108 characters before and 12,519 after. With a visible ID it is 12,351.
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| Changed, missing and shared identities, each stream sent in four ways | 1264 of 2232 | 2232 passed |
+| The same after a finished call, and in ordinary conversations | 748 of 1426 | 1426 passed |
+| Valid streams, each sent in four ways | 16 of 184 | 184 passed |
+| Streams that stop directly after the change | 48 of 126 | 126 passed |
+| Secrets in nested text, complete requests searched | 138 of 606 | 606 passed |
+| Text without secrets stays as it is | 0 of 162 | 162 passed |
+| Counts in long notes | 138 of 558 | 558 passed |
+| Results with hidden IDs, finished and unfinished work, ordinary conversations | 231 of 1227 | 1227 passed |
+| Results with blank IDs, saved by an older version | 16 of 100 | 100 passed |
+
+These checks ran on a copy of the code with loopback addresses. The Chat Completions and Responses parts, without the last row, also ran on the plain executable: 4959 passed. Sessions saved by the reviewed code and continued by the fixed code passed all 2553 checks of the secret, count and hidden ID groups.
+
+The 16 failures of valid streams were refusals of streams that now work: a blank name that arrives later, another item ID for the same Responses call, and blank item IDs for parallel calls.
+
+In ordinary conversations without hidden IDs, 171 of 171 compared requests were identical on both versions. The 8779 checks of the seventh review passed again. Some older checks used one ID for two calls in the same response, which is now refused. They now save that work with the reviewed code and continue it with the fixed code.
+
+One check of the second review failed in two of five parallel runs, because new turns in the same context were refused. In the second of these runs the client recorded the refusals: `session_busy`, with no record of the attempt. The same key was accepted on the first retry, within 132 ms, and its run completed. The reviewed code did the same in one of three runs. In 120 direct follow-up turns, the fixed code refused one and the reviewed code two. The cause was not traced.
 
 ## Platforms and limits
 
