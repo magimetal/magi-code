@@ -274,7 +274,7 @@ The second part of the ninth review, of commit `f8c7e9838c6db8fc2b8feedd0c3ec7f3
 | R14: secrets in text and shapes, complete requests searched | 144 of 900 | 900 passed |
 | Ordinary conversations with these streams | 96 of 120 | 120 passed |
 
-Each stream was sent in several ways: whole, one event per chunk, split inside events, and cut. These checks ran on a copy of the code with loopback addresses. The Chat Completions and Responses parts also ran on the plain executable: 5943 passed. On the plain executable, the 13,426 checks of the ninth review and the 4959 of the eighth passed again too.
+Each stream was sent in four ways: whole, in two parts with a pause, one event per chunk, and in small pieces that split events. These checks ran on a copy of the code with loopback addresses. The Chat Completions and Responses parts also ran on the plain executable: 5943 passed. On the plain executable, the 13,426 checks of the ninth review and the 4959 of the eighth passed again too.
 
 Unfinished work saved by the reviewed code, and by the older commit `ee10fda5`, was continued by the fixed code: 6372 checks passed for each.
 
