@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up), [seventh](#seventh-review-follow-up), [eighth](#eighth-review-follow-up) and [ninth](#ninth-review-follow-up) review follow-ups describe later commits.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up), [seventh](#seventh-review-follow-up), [eighth](#eighth-review-follow-up) and [ninth](#ninth-review-follow-up) review follow-ups, and the [second part of the ninth](#ninth-review-follow-up-second-part), describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -249,6 +249,48 @@ In ordinary conversations, 171 of 171 compared requests were identical on the re
 The finish reason `function_call` now completes a call in the older field. Before, the turn ended without running it, also on `main`.
 
 In 120 direct follow-up turns in the same context, two were refused with `session_busy` and no record of the attempt. The same key was accepted within 64 ms. The cause was not traced.
+
+## Ninth review follow-up, second part
+
+The second part of the ninth review, of commit `f8c7e9838c6db8fc2b8feedd0c3ec7f3d6ed8915` (code `2cb8a1f0`), reported five open problems. All were reproduced on that code. R13, R19, R20 and R21 were fixed in `32f4eec9605c4c22476ac1509aff5b6645a7d7b6`, and R14 in `2d10566bc2d478e5a054d6dc3ba8c479d9f7caad`. Debug executable SHA-256 `2d8f36719967193a4646f3778bf61977f3be9e42c735ab4539552b6d8a5fee0f`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| R13: a Responses call finished by other evidence | A message or reasoning item with the position or ID of a call could finish or replace it, and a call item with the status `incomplete` or `in_progress` ran. Argument events without a call item were ignored. In each case tools of the response ran. | Complete calls wait until the whole response was checked. Only the item of a call finishes it. Items of other types keep their own positions and IDs, and a collision fails the response. Argument events without a call item fail it. |
+| R19: calls in both Chat Completions fields | A response with calls in `tool_calls` and in `function_call` ran one or both of them. | The response fails before any tool runs. A null or empty `function_call` is still no call. |
+| R20: cut or filtered responses | Calls in a whole message, a whole older call, or an Anthropic block stopped by `max_tokens` ran. A later finish reason could make a cut response run its calls. A call declared after the end ran. | A cut response runs none of its calls, also if a later chunk says otherwise. A new call after the end fails the response. Usage, metadata and equal repeats can still follow. |
+| R21: several older calls without an ID | All had the ID `call_legacy_function_call`, so the second in a turn failed as a repeat. | Each gets its own generated ID, and so does each Gemma inline call. Detection of repeated IDs is unchanged. |
+| R14: text and shapes that saved redaction left partly readable | Text that ended in such a name, for example a comment ending in `_token`, counted as a bare name, so a redacted header or an assignment before it was sent. A name used as a word of a sentence, as in `my password is …`, kept the text. Name and value pairs with keys in another case kept the value, and so did option lists whose value looked like a name. | The redaction marker is checked first. Only text that is nothing but one name is kept. Name and value pairs with keys in any case, and option lists, hide every other value. A key that names a secret never keeps its value. |
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| R13: other item types, statuses, argument events | 1280 of 2000 | 2000 passed |
+| R13: valid Responses streams | 0 of 560 | 560 passed |
+| R19: calls in both fields | 680 of 1250 | 1250 passed |
+| R19: one format, null and empty fields | 0 of 320 | 320 passed |
+| R20: cut and filtered responses, three APIs | 80 of 280 | 280 passed |
+| R20: calls after the end, data after the end | 268 of 550 | 550 passed |
+| R21: older calls without an ID in one turn | 94 of 341 | 341 passed |
+| R14: secrets in text and shapes, complete requests searched | 144 of 900 | 900 passed |
+| Ordinary conversations with these streams | 96 of 120 | 120 passed |
+
+Each stream was sent in several ways: whole, one event per chunk, split inside events, and cut. These checks ran on a copy of the code with loopback addresses. The Chat Completions and Responses parts also ran on the plain executable: 5943 passed. On the plain executable, the 13,426 checks of the ninth review and the 4959 of the eighth passed again too.
+
+Unfinished work saved by the reviewed code, and by the older commit `ee10fda5`, was continued by the fixed code: 6372 checks passed for each.
+
+The 14,603 checks of the first part of the ninth review, the 6621 of the eighth and the 8779 of the seventh passed again. So did the older suites. Some expectations changed on purpose:
+
+- 27 checks expected text that names a secret in a sentence, such as `the password policy`, to be sent. They now expect it to be withheld.
+- 16 checks expected each older call without an ID to have the ID `call_legacy_function_call`, and a second such call in one turn to fail as a repeat. They now expect a generated ID for each call, and both calls to run once.
+- One recorded request now contains the text of a Chat Completions response that ended early. Before, the automatic continuation left it out.
+
+In ordinary conversations, 171 of 171 compared requests were identical on the reviewed and the fixed code. Of 146 valid streams, both handled all. In the first part, `ee10fda5` failed 27 of them; `main` at `75690ca6` failed 29 again.
+
+In a comparison with sessions saved by the reviewed code, 20 checks of old blank IDs failed. They failed in the same way when the reviewed code continued its own sessions, because they need an older build that ran calls with blank IDs. With such a build, all 409 checks passed.
+
+The parser change also removed a side effect: before, every chunk or event with an ID was recorded as a possible call, also text, and this counted as tool-call progress. A cut Chat Completions response with only held-back text was then continued with a diagnostic that named tool-call progress, and without its text. Now held-back text counts as parsed text and is kept as partial output, and the diagnostic does not name tool-call progress. From the source, not measured: a Chat Completions stream that breaks before any text, reasoning, call, usage or completion can now be retried, as the rule for retries requires.
+
+In two runs of 120 direct follow-up turns in the same context, one of them on the final code, none was refused with `session_busy`. The cause of the earlier refusals was not traced.
 
 ## Platforms and limits
 
