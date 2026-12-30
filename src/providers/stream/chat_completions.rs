@@ -12,32 +12,20 @@ impl StreamParser {
     pub(super) fn complete_pending_chat_tool_calls(
         &mut self,
     ) -> anyhow::Result<(Vec<ToolCall>, bool)> {
-        let mut pending_keys = self
+        let mut pending: Vec<_> = self
             .tool_calls
-            .iter()
-            .filter(|(_, pending)| {
-                !pending.emitted && pending.source == ToolCallSource::ChatCompletions
-            })
-            .map(|(key, pending)| {
-                (
-                    key.clone(),
-                    pending.provider_index.unwrap_or(u64::MAX),
-                    pending.first_seen_sequence,
-                )
-            })
-            .collect::<Vec<_>>();
-        pending_keys.sort_by_key(|(_, provider_index, sequence)| (*provider_index, *sequence));
-        let mut calls = Vec::new();
-        let mut semantic_progress = false;
-        for (key, _, _) in pending_keys {
-            let Some(pending) = self.tool_calls.get_mut(&key) else {
-                continue;
-            };
-            if let Some(call) = pending.complete()? {
-                semantic_progress = true;
-                calls.push(call);
-            }
+            .iter_mut()
+            .filter(|pending| !pending.emitted && pending.source == ToolCallSource::ChatCompletions)
+            .collect();
+        for call in &pending {
+            call.ensure_identified()?;
         }
+        pending.sort_by_key(|pending| pending.position.unwrap_or(u64::MAX));
+        let mut calls = Vec::new();
+        for pending in pending {
+            calls.extend(pending.complete()?);
+        }
+        let semantic_progress = !calls.is_empty();
         Ok((calls, semantic_progress))
     }
 
@@ -62,23 +50,31 @@ impl StreamParser {
         event_is_complete: bool,
         raw_arguments_can_complete: bool,
     ) -> anyhow::Result<bool> {
-        let key = "chat_legacy_function_call";
         let call_id = function_call
             .get("id")
             .or_else(|| function_call.get("call_id"))
             .and_then(Value::as_str);
-        let name = function_call.get("name").and_then(Value::as_str);
+        let name = function_call
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.trim().is_empty());
         let raw_arguments = function_call.get("arguments");
 
-        let pending_created = !self.tool_calls.contains_key(key);
-        let pending = self.pending_for_key(key, None, ToolCallSource::ChatCompletions);
-        pending.fallback_id = Some("call_legacy_function_call");
-        let mut semantic_progress = pending_created;
+        let known = self
+            .tool_calls
+            .iter()
+            .position(|pending| pending.fallback_id.is_some());
+        let mut semantic_progress = known.is_none();
+        let index = known.unwrap_or_else(|| {
+            self.tool_calls.push(PendingToolCall::legacy_function());
+            self.tool_calls.len() - 1
+        });
+        let pending = &mut self.tool_calls[index];
         if let Some(call_id) = call_id {
-            semantic_progress |= pending.set_id(key, call_id)?;
+            semantic_progress |= pending.set_id(call_id)?;
         }
         if let Some(name) = name {
-            semantic_progress |= pending.set_name(key, name)?;
+            semantic_progress |= pending.set_name(name)?;
         }
         if let Some(arguments) = raw_arguments {
             let arguments_text = arguments_as_text(arguments);
@@ -99,6 +95,17 @@ impl StreamParser {
         Ok(semantic_progress)
     }
 
+    fn collect_chat_tool_call(
+        &mut self,
+        item: &Value,
+        calls: &mut Vec<ToolCall>,
+        is_whole: bool,
+    ) -> anyhow::Result<bool> {
+        let position = item.get("index").and_then(Value::as_u64);
+        let source = ToolCallSource::ChatCompletions;
+        self.collect_tool_call(item, source, position, is_whole, is_whole, calls)
+    }
+
     pub(super) fn parse_chat_tool_calls(
         &mut self,
         value: &Value,
@@ -110,7 +117,7 @@ impl StreamParser {
             .and_then(Value::as_array)
         {
             for item in tool_calls {
-                semantic_progress |= self.collect_chat_tool_call(item, calls, false, false)?;
+                semantic_progress |= self.collect_chat_tool_call(item, calls, false)?;
             }
         }
         if let Some(tool_calls) = value
@@ -118,7 +125,7 @@ impl StreamParser {
             .and_then(Value::as_array)
         {
             for item in tool_calls {
-                semantic_progress |= self.collect_chat_tool_call(item, calls, true, true)?;
+                semantic_progress |= self.collect_chat_tool_call(item, calls, true)?;
             }
         }
         if let Some(function_call) = value.pointer("/choices/0/delta/function_call") {
@@ -128,116 +135,6 @@ impl StreamParser {
         if let Some(function_call) = value.pointer("/choices/0/message/function_call") {
             semantic_progress |=
                 self.collect_legacy_function_call(function_call, calls, true, true)?;
-        }
-        Ok(semantic_progress)
-    }
-
-    pub(super) fn collect_chat_tool_call(
-        &mut self,
-        value: &Value,
-        calls: &mut Vec<ToolCall>,
-        event_is_complete: bool,
-        raw_arguments_can_complete: bool,
-    ) -> anyhow::Result<bool> {
-        let mut semantic_progress = false;
-        let item_type = value
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let function = value.get("function");
-        let provider_index = value.get("index").and_then(Value::as_u64);
-        let index_key = provider_index.map(|index| format!("chat_index:{index}"));
-        // Some servers repeat the ID and name as blank text in later chunks of a call.
-        let is_known = index_key
-            .as_ref()
-            .is_some_and(|index| self.chat_tool_call_indices.contains_key(index));
-        let is_new_value = |text: &&str| !(is_known && text.trim().is_empty());
-        let item_id = value
-            .get("item_id")
-            .or_else(|| value.get("id"))
-            .and_then(Value::as_str)
-            .filter(is_new_value);
-        let call_id = value
-            .get("call_id")
-            .or_else(|| function.and_then(|function| function.get("call_id")))
-            .and_then(Value::as_str)
-            .filter(is_new_value);
-        let key = item_id
-            .map(ToString::to_string)
-            .or_else(|| call_id.map(ToString::to_string))
-            .or_else(|| {
-                index_key
-                    .as_ref()
-                    .and_then(|index| self.chat_tool_call_indices.get(index).cloned())
-            })
-            .or_else(|| index_key.clone());
-        if let (Some(index_key), Some(key)) = (&index_key, &key)
-            && (item_id.is_some() || call_id.is_some())
-        {
-            let index_pending_key = index_key.clone();
-            if index_pending_key != *key && self.tool_calls.contains_key(&index_pending_key) {
-                semantic_progress |= self.migrate_pending_tool_call(&index_pending_key, key)?;
-            }
-            match self.chat_tool_call_indices.entry(index_key.clone()) {
-                Entry::Vacant(entry) => {
-                    entry.insert(key.clone());
-                    semantic_progress = true;
-                }
-                Entry::Occupied(_) => {}
-            }
-        }
-        let name = value
-            .get("name")
-            .or_else(|| function.and_then(|function| function.get("name")))
-            .and_then(Value::as_str)
-            .filter(is_new_value);
-        let raw_arguments = value
-            .get("arguments")
-            .or_else(|| function.and_then(|function| function.get("arguments")));
-
-        if matches!(item_type, "response.function_call_arguments.delta") {
-            if let (Some(key), Some(delta)) = (key, value.get("delta").and_then(Value::as_str)) {
-                let pending_created = !self.tool_calls.contains_key(&key);
-                let pending =
-                    self.pending_for_key(&key, provider_index, ToolCallSource::ChatCompletions);
-                semantic_progress |= pending_created;
-                if Self::push_tool_arguments_delta(pending, delta)? {
-                    semantic_progress = true;
-                }
-            }
-            return Ok(semantic_progress);
-        }
-
-        if let Some(key) = key {
-            let pending_created = !self.tool_calls.contains_key(&key);
-            let pending =
-                self.pending_for_key(&key, provider_index, ToolCallSource::ChatCompletions);
-            semantic_progress |= pending_created;
-            if let Some(call_id) = call_id {
-                semantic_progress |= pending.set_id(&key, call_id)?;
-            }
-            if pending.call_id.is_none() && (item_id.is_some() || key.starts_with("call_")) {
-                semantic_progress |= pending.set_id(&key, &key)?;
-            }
-            if let Some(name) = name {
-                semantic_progress |= pending.set_name(&key, name)?;
-            }
-            if let Some(arguments) = raw_arguments {
-                let arguments_text = arguments_as_text(arguments);
-                if raw_arguments_can_complete {
-                    if Self::set_tool_arguments_text(pending, arguments_text)? {
-                        semantic_progress = true;
-                    }
-                } else if Self::push_tool_arguments_delta(pending, &arguments_text)? {
-                    semantic_progress = true;
-                }
-            }
-            let is_complete =
-                event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
-            if is_complete && let Some(call) = pending.complete()? {
-                semantic_progress = true;
-                calls.push(call);
-            }
         }
         Ok(semantic_progress)
     }

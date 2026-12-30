@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 pub(super) fn safe_durable_pre_failure_items(
     items: &[ProviderConversationItem],
@@ -41,6 +42,12 @@ pub(super) fn safe_durable_pre_failure_items(
             }
             ProviderConversationItem::ToolResult(result)
                 if completed_call_ids.contains(result.call_id.as_str()) =>
+            {
+                Some(item.clone())
+            }
+            // The output of a call that cannot be named stays known, like any other.
+            ProviderConversationItem::LegacyReplayNote { event_type, .. }
+                if event_type == SessionEventKind::ToolResult.as_str() =>
             {
                 Some(item.clone())
             }
@@ -92,8 +99,12 @@ pub(super) fn turn_needs_recovery_summary(turn: &ReplayTurn, sessions_root: Opti
         || failed_turn_tool_results(&turn.items)
             .iter()
             .any(|result| subagent_child_recovery_summary(&result.output, sessions_root).is_some())
-        || !failed_turn_tool_calls_without_results(&turn.items).is_empty()
-        || !failed_turn_legacy_notes(&turn.items).is_empty()
+        || !failed_turn_tool_calls_without_results(turn).is_empty()
+        // Tool results are replayed as notes of their own.
+        || turn.items.iter().any(|item| {
+            matches!(item, ProviderConversationItem::LegacyReplayNote { event_type, .. }
+                if event_type != SessionEventKind::ToolResult.as_str())
+        })
 }
 
 pub(super) fn turn_has_unsafe_tool_call_progress(turn: &ReplayTurn) -> bool {
@@ -201,7 +212,7 @@ pub(super) fn failed_turn_recovery_summary(
             }
         }
     }
-    let tool_calls_without_results = failed_turn_tool_calls_without_results(&turn.items);
+    let tool_calls_without_results = failed_turn_tool_calls_without_results(turn);
     if !tool_calls_without_results.is_empty() {
         summary.push_str("Tool calls without recovered result:\n");
         for name in tool_calls_without_results {
@@ -235,8 +246,82 @@ pub(super) fn failed_turn_recovery_summary(
     }
 }
 
+/// One saved fact of the note: a call, or a result if it has an outcome.
+struct NoteEntry {
+    tool: String,
+    success: Option<bool>,
+    arguments: Option<String>,
+}
+
+impl NoteEntry {
+    fn proposal(name: &str) -> Self {
+        Self {
+            tool: one_line(name, 256),
+            success: None,
+            arguments: None,
+        }
+    }
+
+    fn call((name, arguments): (&str, String)) -> Self {
+        Self {
+            arguments: Some(one_line(&arguments, 512)),
+            ..Self::proposal(name)
+        }
+    }
+
+    /// Each saved result speaks for itself. A provider proposal never lends it a name.
+    fn result(result: &ProviderToolResult) -> Self {
+        Self {
+            success: Some(result.success),
+            ..Self::proposal(&result.tool_name)
+        }
+    }
+
+    fn line(&self) -> String {
+        let mut line = note_line(&self.tool, self.success);
+        if let Some(arguments) = &self.arguments {
+            line.push_str(" arguments=");
+            line.push_str(arguments);
+        }
+        line + "\n"
+    }
+}
+
+fn note_line(tool: &str, success: Option<bool>) -> String {
+    match success {
+        Some(success) => format!("- tool={tool} reported success={success}"),
+        None => format!("- tool={tool}"),
+    }
+}
+
+/// Exact counts by tool and outcome. Only the most used tools are named, the others share a line.
+fn counted_lines(entries: &[NoteEntry], named: usize) -> String {
+    let mut tools = BTreeMap::<&str, usize>::new();
+    for entry in entries {
+        *tools.entry(&entry.tool).or_default() += 1;
+    }
+    let mut tools: Vec<_> = tools.into_iter().collect();
+    tools.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    tools.truncate(named);
+    let mut counts = BTreeMap::<_, usize>::new();
+    for entry in entries {
+        let place = tools.iter().position(|(tool, _)| *tool == entry.tool);
+        *counts
+            .entry((place.unwrap_or(usize::MAX), entry.success))
+            .or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .map(|((place, success), count)| {
+            let tool = tools.get(place).map_or("(other tools)", |(tool, _)| *tool);
+            format!("{} count={count}\n", note_line(tool, success))
+        })
+        .collect()
+}
+
 /// Runtime note for host-initiated work without a recorded end. It lists what was saved and
-/// never turns a missing result into success, failure or permission.
+/// never turns a missing result into success, failure or permission. Every call and every outcome
+/// is in it: if the list is too long, exact counts replace it.
 pub(super) fn unfinished_service_note(
     turn: &ReplayTurn,
     ended: &str,
@@ -244,82 +329,117 @@ pub(super) fn unfinished_service_note(
     sessions_root: Option<&Path>,
 ) -> String {
     let calls = &turn.calls;
-    let line = |name: &str| format!("- tool={}\n", sanitize_recovery_text(name, 256));
-    let call_line = |(name, arguments): (&str, String)| {
-        format!(
-            "- tool={} arguments={}\n",
-            sanitize_recovery_text(name, 256),
-            sanitize_recovery_text(&arguments, 512)
-        )
-    };
-    // Each saved result speaks for itself. A provider proposal never lends it a name.
-    let result_line = |result: &ProviderToolResult| {
-        format!(
-            "- tool={} reported success={}\n",
-            sanitize_recovery_text(&result.tool_name, 256),
-            result.success
-        )
-    };
-    let unresolved: String = calls.unresolved().map(call_line).collect();
-    let not_run: String = calls.refused().map(line).collect();
-    let unclear: String = calls.unclear().map(line).collect();
-    let resolved: String = calls.matched_results().map(result_line).collect();
-    let unmatched: String = calls
+    let unresolved: Vec<_> = calls.unresolved().map(NoteEntry::call).collect();
+    let resolved: Vec<_> = calls.matched_results().map(NoteEntry::result).collect();
+    let unmatched: Vec<_> = calls
         .unmatched_calls()
-        .map(call_line)
-        .chain(calls.unmatched_results().map(result_line))
+        .map(NoteEntry::call)
+        .chain(calls.unmatched_results().map(NoteEntry::result))
         .collect();
-    let mut note = format!(
-        "Record of earlier work, not a request. The host-initiated work before this note {ended}. Treat it as history. Do not continue or repeat it unless a later input asks for that, and check the current state first. A saved tool result does not prove that an external effect succeeded or still holds.\n"
-    );
-    if !unresolved.is_empty() {
-        note.push_str(
+    let refused: Vec<_> = calls.refused().map(NoteEntry::proposal).collect();
+    let no_call =
+        unresolved.is_empty() && resolved.is_empty() && refused.is_empty() && unmatched.is_empty();
+    let sections = [
+        (
             "Tool calls without a saved result. Each may have run fully, partly or not at all:\n",
-        );
-        note.push_str(&unresolved);
-    } else if resolved.is_empty() && not_run.is_empty() && unmatched.is_empty() {
-        note.push_str("No tool call was saved.\n");
-    }
-    if !not_run.is_empty() {
-        note.push_str(
+            unresolved,
+        ),
+        (
             "Proposed tool calls that did not run, because another call already had their ID:\n",
-        );
-        note.push_str(&not_run);
-    }
-    if !unclear.is_empty() {
-        note.push_str(
+            refused,
+        ),
+        (
             "Proposed tool calls with the ID and name of a call that started. Redaction hides whether each is that call:\n",
-        );
-        note.push_str(&unclear);
-    }
-    if !unmatched.is_empty() {
-        note.push_str(
+            calls.unclear().map(NoteEntry::proposal).collect(),
+        ),
+        (
             "Tool calls and saved results that cannot be matched, because the saved IDs do not tell the calls apart:\n",
-        );
-        note.push_str(&unmatched);
-    }
-    if oversized && !resolved.is_empty() {
-        note.push_str("Tool calls with a saved result, omitted here because the work was too large to replay:\n");
-        note.push_str(&resolved);
-    }
-    for partial in turn
+            unmatched,
+        ),
+        (
+            "Tool calls with a saved result, omitted here because the work was too large to replay:\n",
+            if oversized { resolved } else { Vec::new() },
+        ),
+    ];
+    let mut stopped: Vec<_> = turn
         .abort_recoveries
         .iter()
         .filter_map(|recovery| recovery.partial_tool_call_summary.as_deref())
-    {
-        note.push_str("A model response stopped inside a tool call: ");
-        note.push_str(partial);
-        note.push('\n');
+        .collect();
+    stopped.dedup();
+    let facts = |counted: Option<usize>| {
+        let mut note = format!(
+            "Record of earlier work, not a request. The host-initiated work before this note {ended}. Treat it as history. Do not continue or repeat it unless a later input asks for that, and check the current state first. A saved tool result does not prove that an external effect succeeded or still holds.\n"
+        );
+        if counted.is_some() {
+            note.push_str(
+                "There were too many calls to list, so they are counted by tool and outcome.\n",
+            );
+        }
+        if no_call {
+            note.push_str("No tool call was saved.\n");
+        }
+        for (heading, entries) in &sections {
+            if entries.is_empty() {
+                continue;
+            }
+            note.push_str(heading);
+            match counted {
+                Some(named) => note.push_str(&counted_lines(entries, named)),
+                None => note.extend(entries.iter().map(NoteEntry::line)),
+            }
+        }
+        for partial in &stopped {
+            note.push_str("A model response stopped inside a tool call: ");
+            note.push_str(partial);
+            note.push('\n');
+        }
+        note
+    };
+    // Every part is already sanitized and the facts fit, so the final cut can only shorten the
+    // child snapshots at the end.
+    let fits = |note: &str| note.chars().count() <= RECOVERY_NOTE_FACT_CHARS;
+    let mut note = facts(None);
+    if !fits(&note) {
+        note = [usize::MAX, 32, 16, 8, 4]
+            .into_iter()
+            .map(|named| facts(Some(named)))
+            .find(|note| fits(note))
+            .unwrap_or_else(|| facts(Some(0)));
+        push_arguments(&mut note, sections.iter().flat_map(|(_, entries)| entries));
     }
     for result in calls.matched_results().chain(calls.unmatched_results()) {
         if let Some(child) = subagent_child_recovery_summary(&result.output, sessions_root) {
             note.push_str(&child);
         }
     }
-    crate::agent::service_input::frame_runtime(&sanitize_recovery_text(
-        &note,
+    crate::agent::service_input::frame_runtime(&limit_recovery_chars(
+        note.trim_end(),
         FAILED_TURN_RECOVERY_SUMMARY_CHAR_LIMIT,
     ))
+}
+
+/// Adds the arguments of counted calls as far as they fit.
+fn push_arguments<'a>(note: &mut String, entries: impl Iterator<Item = &'a NoteEntry>) {
+    let mut heading = "Arguments of the calls counted above, as far as they fit:\n";
+    let mut room = RECOVERY_NOTE_FACT_CHARS.saturating_sub(note.chars().count());
+    for entry in entries {
+        let Some(arguments) = &entry.arguments else {
+            continue;
+        };
+        let line = format!("{heading}  {} {arguments}\n", entry.tool);
+        let Some(left) = room.checked_sub(line.chars().count()) else {
+            return;
+        };
+        note.push_str(&line);
+        room = left;
+        heading = "";
+    }
+}
+
+/// Saved text on one line, so that it cannot look like another entry.
+fn one_line(text: &str, char_limit: usize) -> String {
+    sanitize_recovery_text(text, char_limit).replace(['\n', '\t'], " ")
 }
 
 fn subagent_child_recovery_summary(output: &str, sessions_root: Option<&Path>) -> Option<String> {
@@ -472,15 +592,18 @@ fn failed_turn_tool_results(items: &[ProviderConversationItem]) -> Vec<&Provider
         .collect()
 }
 
-fn failed_turn_tool_calls_without_results(items: &[ProviderConversationItem]) -> Vec<String> {
-    let result_call_ids = items
+fn failed_turn_tool_calls_without_results(turn: &ReplayTurn) -> Vec<String> {
+    // Results whose IDs are unusable still show how many calls of a tool were answered.
+    let mut answered = turn.unnamed_results.clone();
+    let result_call_ids = turn
+        .items
         .iter()
         .filter_map(|item| match item {
             ProviderConversationItem::ToolResult(result) => Some(result.call_id.as_str()),
             _ => None,
         })
         .collect::<std::collections::HashSet<_>>();
-    items
+    turn.items
         .iter()
         .filter_map(|item| match item {
             ProviderConversationItem::ResponseItem(value)
@@ -490,14 +613,14 @@ fn failed_turn_tool_calls_without_results(items: &[ProviderConversationItem]) ->
                     .get("call_id")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                if result_call_ids.contains(call_id) {
-                    None
-                } else {
-                    value
-                        .get("name")
-                        .and_then(Value::as_str)
-                        .map(ToString::to_string)
+                let name = value.get("name").and_then(Value::as_str)?;
+                if !is_usable_id(call_id)
+                    && let Some(index) = answered.iter().position(|tool| tool == name)
+                {
+                    answered.swap_remove(index);
+                    return None;
                 }
+                (!result_call_ids.contains(call_id)).then(|| name.to_string())
             }
             _ => None,
         })
@@ -542,12 +665,19 @@ pub(super) fn sanitize_recovery_text(text: &str, char_limit: usize) -> String {
     limit_recovery_chars(&redacted, char_limit)
 }
 
-fn limit_recovery_chars(text: &str, char_limit: usize) -> String {
+/// Room for the marker that a cut leaves.
+const RECOVERY_CUT_CHARS: usize = 160;
+
+/// A note up to this length is never cut.
+const RECOVERY_NOTE_FACT_CHARS: usize =
+    FAILED_TURN_RECOVERY_SUMMARY_CHAR_LIMIT - RECOVERY_CUT_CHARS;
+
+pub(super) fn limit_recovery_chars(text: &str, char_limit: usize) -> String {
     let char_count = text.chars().count();
     if char_count <= char_limit {
         return text.to_string();
     }
-    let head = char_limit.saturating_sub(160);
+    let head = char_limit.saturating_sub(RECOVERY_CUT_CHARS);
     let prefix: String = text.chars().take(head).collect();
     format!(
         "{prefix}\n[recovery summary truncated: original_chars={char_count} limit={char_limit}]"

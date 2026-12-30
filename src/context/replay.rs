@@ -13,7 +13,7 @@ use recovery::turn_needs_recovery_summary;
 use recovery::unfinished_service_note;
 use saved_calls::SavedCalls;
 
-use recovery::sanitize_recovery_text;
+use recovery::{limit_recovery_chars, sanitize_recovery_text};
 
 use crate::{
     agent::{
@@ -38,7 +38,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{canonical_json, code_mode, event_line, is_local_only_session_event};
+use super::{canonical_json, code_mode, is_local_only_session_event};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConversationReplay {

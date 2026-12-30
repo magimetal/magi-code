@@ -8,13 +8,14 @@ use crate::providers::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::collections::BTreeMap;
 
 mod chat_completions;
 mod inline_tools;
 mod openai_responses;
 mod reasoning;
 pub(super) mod tool_arguments;
+mod tool_calls;
 
 use tool_arguments::ToolArgumentWhitespaceState;
 
@@ -24,6 +25,7 @@ use openai_responses::{
     is_whole_response_completion, is_whole_response_failure, whole_response_failure_detail,
 };
 use reasoning::reasoning_summary_text;
+use tool_calls::{PendingToolCall, ToolCallSource, arguments_as_text};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
@@ -132,9 +134,8 @@ pub(crate) struct StreamParseOutcome {
 #[derive(Debug, Default)]
 pub(crate) struct StreamParser {
     event_buffer: String,
-    tool_calls: BTreeMap<String, PendingToolCall>,
-    chat_tool_call_indices: BTreeMap<String, String>,
-    emitted_response_item_keys: BTreeSet<String>,
+    /// In the order in which they were first seen.
+    tool_calls: Vec<PendingToolCall>,
     reasoning_summary_text: String,
     saw_raw_reasoning: bool,
     completed_reasoning_summary_text: Option<String>,
@@ -144,7 +145,6 @@ pub(crate) struct StreamParser {
     saw_terminal_completion: bool,
     emitted_done: bool,
     unsafe_chat_tool_call_completion: bool,
-    next_tool_call_sequence: u64,
     content_buffer: String,
     content_search_start: usize,
     thinking_complete: bool,
@@ -154,81 +154,6 @@ pub(crate) struct StreamParser {
     returned_service_tier: Option<String>,
     pending_error: Option<anyhow::Error>,
 }
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct PendingToolCall {
-    /// Only an ID that the provider sent.
-    call_id: Option<String>,
-    /// Used if the provider never sends an ID.
-    fallback_id: Option<&'static str>,
-    name: Option<String>,
-    arguments_text: String,
-    argument_whitespace: ToolArgumentWhitespaceState,
-    emitted: bool,
-    provider_index: Option<u64>,
-    first_seen_sequence: u64,
-    source: ToolCallSource,
-}
-
-impl PendingToolCall {
-    /// A result finds its call only by ID, so an unusable ID fails the response as soon as it is
-    /// seen, before any of its calls can run. A missing ID is not an unusable one.
-    fn set_id(&mut self, key: &str, id: &str) -> anyhow::Result<bool> {
-        if !is_usable_id(id) {
-            return Err(ProviderError::invalid_response(
-                "provider tool call has a blank or redacted ID; no tool of this response was run",
-            )
-            .into());
-        }
-        set_once(&mut self.call_id, id, "id", key)
-    }
-
-    fn set_name(&mut self, key: &str, name: &str) -> anyhow::Result<bool> {
-        set_once(&mut self.name, name, "name", key)
-    }
-
-    /// Returns the call once, when its ID and name are known.
-    fn complete(&mut self) -> anyhow::Result<Option<ToolCall>> {
-        let id = self.call_id.as_deref().or(self.fallback_id);
-        let (false, Some(id), Some(name)) = (self.emitted, id, &self.name) else {
-            return Ok(None);
-        };
-        let call = ToolCall {
-            id: id.to_owned(),
-            name: name.clone(),
-            arguments: parse_arguments_text(&self.arguments_text)?,
-        };
-        self.emitted = true;
-        Ok(Some(call))
-    }
-}
-
-/// Returns whether the value is new. A call cannot change its identity.
-fn set_once(
-    field: &mut Option<String>,
-    value: &str,
-    what: &str,
-    key: &str,
-) -> anyhow::Result<bool> {
-    match field {
-        Some(existing) if existing == value => Ok(false),
-        Some(existing) => Err(ProviderError::invalid_response(format!(
-            "conflicting duplicate provider tool call {what} for {key}: {existing} vs {value}"
-        ))
-        .into()),
-        None => {
-            *field = Some(value.to_owned());
-            Ok(true)
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum ToolCallSource {
-    #[default]
-    Responses,
-    ChatCompletions,
-}
-
 fn gemma_inline_tool_calls_enabled(provider_id: &str, model: &str) -> bool {
     let provider_id = provider_id.to_ascii_lowercase();
     let model = model.to_ascii_lowercase();
@@ -308,11 +233,12 @@ impl StreamParser {
                 diagnostic_snippet(&raw_event)
             );
         }
-        for (key, pending) in &self.tool_calls {
+        for pending in &self.tool_calls {
             if !pending.emitted && !pending.arguments_text.trim().is_empty() {
                 parse_arguments_text(&pending.arguments_text).map_err(|error| {
                     anyhow::anyhow!(
-                        "provider SSE stream ended with incomplete tool call arguments for {key}: {error}: {}",
+                        "provider SSE stream ended with incomplete tool call arguments for {}: {error}: {}",
+                        pending.label(),
                         diagnostic_snippet(&pending.arguments_text)
                     )
                 })?;
@@ -436,6 +362,10 @@ impl StreamParser {
                 events.push(ProviderEvent::TextDelta(delta.to_string()));
             }
         }
+        let (tool_calls, tool_call_progress) = self.parse_tool_calls(&value)?;
+        if is_whole_response_completion(&value, item_type) {
+            self.ensure_response_calls_finished()?;
+        }
         let response_items = self.parse_response_items(&value, item_type);
         for item in response_items {
             if let Some(summary) = reasoning_summary_text(&item) {
@@ -446,7 +376,6 @@ impl StreamParser {
             }
             events.push(ProviderEvent::ResponseItem(item));
         }
-        let (tool_calls, tool_call_progress) = self.parse_tool_calls(&value)?;
         semantic_progress |= tool_call_progress;
         if matches!(chat_finish_reason, Some("tool_calls" | "stop")) {
             self.flush_pending_chat_content(&mut events);
@@ -515,54 +444,6 @@ impl StreamParser {
         Ok((calls, semantic_progress))
     }
 
-    fn pending_for_key(
-        &mut self,
-        key: &str,
-        provider_index: Option<u64>,
-        source: ToolCallSource,
-    ) -> &mut PendingToolCall {
-        match self.tool_calls.entry(key.to_string()) {
-            Entry::Occupied(entry) => {
-                let pending = entry.into_mut();
-                if pending.provider_index.is_none() {
-                    pending.provider_index = provider_index;
-                }
-                if pending.source != source {
-                    pending.source = source;
-                }
-                pending
-            }
-            Entry::Vacant(entry) => {
-                let sequence = self.next_tool_call_sequence;
-                self.next_tool_call_sequence += 1;
-                entry.insert(PendingToolCall {
-                    provider_index,
-                    first_seen_sequence: sequence,
-                    source,
-                    ..PendingToolCall::default()
-                })
-            }
-        }
-    }
-
-    fn migrate_pending_tool_call(&mut self, from_key: &str, to_key: &str) -> anyhow::Result<bool> {
-        if from_key == to_key {
-            return Ok(false);
-        }
-        let Some(from_pending) = self.tool_calls.remove(from_key) else {
-            return Ok(false);
-        };
-        match self.tool_calls.entry(to_key.to_string()) {
-            Entry::Vacant(entry) => {
-                entry.insert(from_pending);
-            }
-            Entry::Occupied(mut entry) => {
-                merge_pending_tool_call(entry.get_mut(), from_pending, to_key)?;
-            }
-        }
-        Ok(true)
-    }
-
     fn ensure_event_buffer_within_limit(&self) -> anyhow::Result<()> {
         if self.event_buffer.len() <= MAX_SSE_EVENT_BUFFER_BYTES {
             return Ok(());
@@ -573,92 +454,8 @@ impl StreamParser {
         .into())
     }
 
-    fn push_tool_arguments_delta(
-        pending: &mut PendingToolCall,
-        delta: &str,
-    ) -> anyhow::Result<bool> {
-        if delta.is_empty() {
-            return Ok(false);
-        }
-        let next_len = pending.arguments_text.len().saturating_add(delta.len());
-        if next_len > MAX_TOOL_ARGUMENT_BYTES {
-            return Err(ProviderError::stream_terminal(format!(
-                "provider tool call arguments exceeded maximum size of {MAX_TOOL_ARGUMENT_BYTES} bytes"
-            ))
-            .into());
-        }
-        let semantic_progress = pending.argument_whitespace.observe(
-            delta,
-            pending.arguments_text.len(),
-            pending.name.as_deref(),
-        )?;
-        pending.arguments_text.push_str(delta);
-        Ok(semantic_progress)
-    }
-
-    fn set_tool_arguments_text(
-        pending: &mut PendingToolCall,
-        arguments_text: String,
-    ) -> anyhow::Result<bool> {
-        if arguments_text.len() > MAX_TOOL_ARGUMENT_BYTES {
-            return Err(ProviderError::stream_terminal(format!(
-                "provider tool call arguments exceeded maximum size of {MAX_TOOL_ARGUMENT_BYTES} bytes"
-            ))
-            .into());
-        }
-        if pending.arguments_text == arguments_text {
-            return Ok(false);
-        }
-        let mut argument_whitespace = ToolArgumentWhitespaceState::default();
-        let semantic_progress =
-            argument_whitespace.observe(&arguments_text, 0, pending.name.as_deref())?;
-        pending.arguments_text = arguments_text;
-        pending.argument_whitespace = argument_whitespace;
-        Ok(semantic_progress)
-    }
     pub(crate) fn response_model(&self) -> Option<String> {
         self.response_model.clone()
-    }
-}
-
-fn merge_pending_tool_call(
-    target: &mut PendingToolCall,
-    source: PendingToolCall,
-    key: &str,
-) -> anyhow::Result<()> {
-    if let Some(call_id) = &source.call_id {
-        target.set_id(key, call_id)?;
-    }
-    if let Some(name) = &source.name {
-        target.set_name(key, name)?;
-    }
-    if !source.arguments_text.is_empty() {
-        let target_arguments = std::mem::take(&mut target.arguments_text);
-        target.arguments_text = source.arguments_text;
-        target.argument_whitespace = source.argument_whitespace;
-        StreamParser::push_tool_arguments_delta(target, &target_arguments)?;
-    }
-    target.emitted |= source.emitted;
-    target.provider_index = target.provider_index.or(source.provider_index);
-    target.first_seen_sequence = target.first_seen_sequence.min(source.first_seen_sequence);
-    target.source = source_priority(target.source, source.source);
-    Ok(())
-}
-
-fn source_priority(left: ToolCallSource, right: ToolCallSource) -> ToolCallSource {
-    if matches!(left, ToolCallSource::ChatCompletions)
-        || matches!(right, ToolCallSource::ChatCompletions)
-    {
-        ToolCallSource::ChatCompletions
-    } else {
-        ToolCallSource::Responses
-    }
-}
-
-fn arguments_as_text(arguments: &Value) -> String {
-    match arguments {
-        Value::String(text) => text.clone(),
-        value => value.to_string(),
     }
 }
 

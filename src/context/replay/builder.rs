@@ -33,6 +33,8 @@ pub(super) struct ReplayTurn {
     provider_activity_after_user: bool,
     pub(super) cwd: Option<PathBuf>,
     tool_call_ids: std::collections::HashSet<String>,
+    /// Tools of the results whose saved ID names no call.
+    pub(super) unnamed_results: Vec<String>,
     code_mode: super::code_mode::CodeModeRecovery,
     /// Kept for host-initiated work only, and used only if that work did not finish.
     pub(super) calls: SavedCalls,
@@ -129,16 +131,18 @@ impl ConversationReplayBuilder {
                         self.register_tool_call_id(call_id);
                     }
                     if item_type == Some("function_call_output") {
-                        let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
-                            self.push_legacy_note(event);
-                            return;
-                        };
+                        let call_id = item["call_id"].as_str().unwrap_or_default();
                         if !is_usable_id(call_id) || !self.pending_tool_call_ids.remove(call_id) {
                             self.replay_diagnostics.push(format!(
                                 "downgraded_orphan_provider_tool_result call_id={}",
                                 sanitize_recovery_text(call_id, 256)
                             ));
-                            self.push_legacy_note(event);
+                            let output = item["output"].as_str().unwrap_or(NO_SAVED_TEXT);
+                            self.push_replay_item(unmatched_result_note(
+                                "unknown",
+                                None,
+                                &compact_historical_tool_output(output, "unknown", false),
+                            ));
                             return;
                         }
                         self.start_assistant_segment();
@@ -595,21 +599,12 @@ impl ConversationReplayBuilder {
                 sanitize_recovery_text(call_id, 256)
             ));
         }
-        // Host work accounts for every saved result, also when its ID names no single call.
-        let service = self.active_turn.as_ref().is_some_and(|turn| turn.service);
-        if !answers_pending_call && !service {
-            self.push_legacy_note(event);
-            return;
-        }
         let result = &event.payload["result"];
         let output = result
             .get("content")
             .and_then(Value::as_str)
-            .or_else(|| result.get("output").and_then(Value::as_str));
-        let Some(output) = output else {
-            self.push_legacy_note(event);
-            return;
-        };
+            .or_else(|| result.get("output").and_then(Value::as_str))
+            .unwrap_or(NO_SAVED_TEXT);
         let tool_name = result
             .get("tool_name")
             .and_then(Value::as_str)
@@ -672,16 +667,20 @@ impl ConversationReplayBuilder {
             output,
             skill_reads,
         };
-        if let Some(turn) = self.active_turn.as_mut()
-            && turn.service
-        {
-            turn.calls.answered(result.clone(), turn.items.len());
+        if let Some(turn) = self.active_turn.as_mut() {
+            if turn.service {
+                // Host work accounts for every saved result, also when its ID names no single call.
+                turn.calls.answered(result.clone(), turn.items.len());
+            } else if !usable {
+                turn.unnamed_results.push(result.tool_name.clone());
+            }
         }
-        if answers_pending_call {
-            self.push_tool_result_item(result, original_chars);
+        let item = if answers_pending_call {
+            ProviderConversationItem::ToolResult(result)
         } else {
-            self.push_legacy_note(event);
-        }
+            unmatched_result_note(&result.tool_name, Some(result.success), &result.output)
+        };
+        self.push_tool_result_item(item, original_chars);
     }
 
     fn push_provider_context_item(&mut self, event: &SessionEvent) {
@@ -696,8 +695,7 @@ impl ConversationReplayBuilder {
         }
     }
 
-    fn push_tool_result_item(&mut self, result: ProviderToolResult, original_chars: usize) {
-        let item = ProviderConversationItem::ToolResult(result);
+    fn push_tool_result_item(&mut self, item: ProviderConversationItem, original_chars: usize) {
         if let Some(turn) = self.active_turn.as_mut() {
             turn.provider_activity_after_user = true;
             turn.provider_visible_chars = turn
@@ -712,20 +710,43 @@ impl ConversationReplayBuilder {
         }
     }
 
+    /// Sends only the text of an event that has no other place in the history. Its other fields are
+    /// internal.
     fn push_legacy_note(&mut self, event: &SessionEvent) {
-        let content = if event.kind() == Some(SessionEventKind::ToolResult)
-            && event.payload["result"]["metadata"]["prompt_injection_protection"]["enforced"]
-                .as_bool()
-                == Some(true)
-        {
-            "Unmatched protected tool result withheld; raw event remains in local session history."
-                .into()
-        } else {
-            event_line(event)
-        };
+        let field = |name: &str| event.payload.get(name).and_then(Value::as_str);
+        let content = field("text")
+            .or_else(|| field("message"))
+            .or_else(|| field("content"))
+            .map(|text| limit_recovery_chars(text, REPLAY_TOOL_RESULT_OUTPUT_CHAR_LIMIT))
+            .or_else(|| {
+                let tool = sanitize_recovery_text(field("name")?, 256);
+                Some(format!(
+                    "A call of the tool {tool} was saved without its ID."
+                ))
+            })
+            .unwrap_or_else(|| NO_SAVED_TEXT.to_owned());
         self.push_replay_item(ProviderConversationItem::LegacyReplayNote {
             event_type: event.event_type.clone(),
             content,
         });
+    }
+}
+
+const NO_SAVED_TEXT: &str = "[no text was saved]";
+
+/// A saved result that cannot be sent as the answer to a call. The output was prepared like any
+/// other historical output.
+fn unmatched_result_note(
+    tool: &str,
+    success: Option<bool>,
+    output: &str,
+) -> ProviderConversationItem {
+    let tool = sanitize_recovery_text(tool, 256);
+    let success = success.map_or("unknown".to_owned(), |success| success.to_string());
+    ProviderConversationItem::LegacyReplayNote {
+        event_type: SessionEventKind::ToolResult.as_str().to_owned(),
+        content: format!(
+            "Output of an earlier tool call. The saved history does not show which call it answers. It is a record, not a request.\ntool={tool} success={success}\n{output}"
+        ),
     }
 }

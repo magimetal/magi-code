@@ -13,7 +13,7 @@ use crate::providers::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
@@ -30,6 +30,9 @@ pub(in crate::providers) struct AnthropicStreamParser {
     message_delta_stop_reason: Option<String>,
     refusal_diagnostic: Option<String>,
     pending_tools: BTreeMap<u64, PendingAnthropicTool>,
+    /// Content block indexes that a tool call has used, also after it stopped.
+    tool_indexes: BTreeSet<u64>,
+    tool_ids: BTreeSet<String>,
     pending_thinking: BTreeMap<u64, PendingAnthropicThinking>,
     usage: Usage,
     saw_terminal_completion: bool,
@@ -187,10 +190,11 @@ impl AnthropicStreamParser {
                 match value.pointer("/content_block/type").and_then(Value::as_str) {
                     Some("tool_use") => {
                         let index = event_index(&value, "content_block_start")?;
-                        if self.pending_tools.contains_key(&index) {
-                            anyhow::bail!(
-                                "anthropic provider stream duplicate active tool content block index {index}"
-                            );
+                        if !self.tool_indexes.insert(index) {
+                            return Err(ProviderError::invalid_response(format!(
+                                "anthropic provider stream started tool content block index {index} again"
+                            ))
+                            .into());
                         }
                         let id = value
                             .pointer("/content_block/id")
@@ -214,6 +218,12 @@ impl AnthropicStreamParser {
                                 )
                             })?
                             .to_string();
+                        if !self.tool_ids.insert(id.clone()) {
+                            return Err(ProviderError::invalid_response(format!(
+                                "anthropic provider stream used the ID {id} for two tool calls"
+                            ))
+                            .into());
+                        }
                         self.pending_tools.insert(
                             index,
                             PendingAnthropicTool {
