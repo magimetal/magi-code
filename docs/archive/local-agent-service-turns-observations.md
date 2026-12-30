@@ -2,7 +2,7 @@
 
 Historical evidence for the [host-initiated turns contract](../features/local-agent-service-turns.md), extension revision 1, prepared for #992.
 
-The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up), [seventh](#seventh-review-follow-up) and [eighth](#eighth-review-follow-up) review follow-ups describe later commits.
+The first two sections describe implementation commit `3f460d99ac5740f4877b45163f6570e1dc0d9f91`, package 0.121.0, macOS 27.0.1 on arm64, rustc 1.99.0. Debug executable SHA-256 `51066c27f37128c72354cef5826af623e5264fb19921e45f3f233107d56cd30d`. A disposable Python client, separate from the backend code, exchanged frames over real pipes. It used an isolated `HOME`, `MC_HOME` and working directory, a scripted loopback model server, and a fake `agy` program for native permission requests. No live credentials or real model providers were used. The client was not kept in the repository. The [second](#second-review-follow-up), [third](#third-review-follow-up), [fourth](#fourth-review-follow-up), [fifth](#fifth-review-follow-up), [sixth](#sixth-review-follow-up), [seventh](#seventh-review-follow-up), [eighth](#eighth-review-follow-up) and [ninth](#ninth-review-follow-up) review follow-ups describe later commits.
 
 The general scenarios made 66 checks and all passed.
 
@@ -213,6 +213,42 @@ The 16 failures of valid streams were refusals of streams that now work: a blank
 In ordinary conversations without hidden IDs, 171 of 171 compared requests were identical on both versions. The 8779 checks of the seventh review passed again. Some older checks used one ID for two calls in the same response, which is now refused. They now save that work with the reviewed code and continue it with the fixed code.
 
 One check of the second review failed in two of five parallel runs, because new turns in the same context were refused. In the second of these runs the client recorded the refusals: `session_busy`, with no record of the attempt. The same key was accepted on the first retry, within 132 ms, and its run completed. The reviewed code did the same in one of three runs. In 120 direct follow-up turns, the fixed code refused one and the reviewed code two. The cause was not traced.
+
+## Ninth review follow-up
+
+A ninth independent review, of commit `6ecee35ee6a870b3447e26e38367b042be9ccd98`, reported four open problems. All were reproduced on that code and fixed in `2cb8a1f04b6e644839edb61b831194a0c467f769`, debug executable SHA-256 `09ea80323b0e4cf65e907c4057cf9c915d4a0acf47e589907ff4c281b6bc24b8`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| Responses calls without a usable ID or name | The call was dropped. The other calls of the response ran. | Every declared call is tracked until the response ends. If one is not identified and finished, the run fails before any tool of that response runs. |
+| Arguments that change after they were complete | The first arguments ran, but saved items and later requests could hold others. | Complete arguments are fixed. Other values fail the response. Saved items are written from the call that runs. |
+| Null `function_call` fields in Chat Completions | A null or empty field counted as a call without a name, so valid text and valid calls failed. | A null field counts as missing. A `function_call` without content is no call. |
+| Text after a hidden secret | Text after a redaction marker and a space was kept, although it could be the rest of the secret. | Text is withheld as a whole if a part of it was hidden. |
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| Unidentified and unfinished calls, each stream sent in four ways | 1560 of 2600 | 2600 passed |
+| The same after a finished call | 294 of 468 | 468 passed |
+| Valid Responses identities | 0 of 1630 | 1630 passed |
+| Contradictory finished arguments, three APIs | 1312 of 2100 | 2100 passed |
+| Valid repeats of arguments, three APIs | 325 of 1960 | 2000 passed |
+| Text with null or empty `function_call` fields | 456 of 744 | 744 passed |
+| Valid calls with such fields, and older calls | 185 of 845 | 1580 passed |
+| Malformed older calls | 14 of 400 | 400 passed |
+| Hidden secrets in text, complete requests searched | 288 of 2811 | 2811 passed |
+| Text without secrets stays as it is | 0 of 270 | 270 passed |
+
+Some totals differ because each saved result found in a request is checked, and failed runs leave fewer results.
+
+These checks ran on a copy of the code with loopback addresses. The Chat Completions and Responses parts also ran on the plain executable: 13,426 passed. Unfinished work saved by the reviewed code, and by the older commit `ee10fda5`, was continued by the fixed code: 5634 checks passed for each.
+
+The 6621 checks of the eighth review and the 8779 of the seventh passed again. In two older suites, 92 checks expected the text around a hidden secret to be sent. They now expect it to be withheld, and both suites pass.
+
+In ordinary conversations, 171 of 171 compared requests were identical on the reviewed and the fixed code. Of 146 valid streams, the fixed code handled all. The reviewed code failed 52, `ee10fda5` 27, and `main` at `75690ca6` 29. With blank `function_call` fields, the last two sent an extra request after a complete answer.
+
+The finish reason `function_call` now completes a call in the older field. Before, the turn ended without running it, also on `main`.
+
+In 120 direct follow-up turns in the same context, two were refused with `session_busy` and no record of the attempt. The same key was accepted within 64 ms. The cause was not traced.
 
 ## Platforms and limits
 
