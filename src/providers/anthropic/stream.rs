@@ -33,6 +33,9 @@ pub(in crate::providers) struct AnthropicStreamParser {
     /// Content block indexes that a tool call has used, also after it stopped.
     tool_indexes: BTreeSet<u64>,
     tool_ids: BTreeSet<String>,
+    /// Complete calls with their history items. finish() releases them, unless the response was
+    /// cut off.
+    ready_tools: Vec<(Value, ToolCall)>,
     pending_thinking: BTreeMap<u64, PendingAnthropicThinking>,
     usage: Usage,
     saw_terminal_completion: bool,
@@ -141,7 +144,23 @@ impl AnthropicStreamParser {
                     .unwrap_or("Anthropic refused this request; no explanation was supplied")
             );
         }
-        Ok(Vec::new())
+        let ready = std::mem::take(&mut self.ready_tools);
+        // A response that was cut off runs none of its calls.
+        if matches!(
+            self.stop_reason(),
+            Some("max_tokens" | "model_context_window_exceeded" | "pause_turn")
+        ) {
+            return Ok(Vec::new());
+        }
+        Ok(ready
+            .into_iter()
+            .flat_map(|(item, call)| {
+                [
+                    ProviderEvent::ResponseItem(item),
+                    ProviderEvent::ToolCall(call),
+                ]
+            })
+            .collect())
     }
 
     fn parse_data_event(&mut self, data: &str) -> anyhow::Result<StreamParseOutcome> {
@@ -192,6 +211,12 @@ impl AnthropicStreamParser {
                 match value.pointer("/content_block/type").and_then(Value::as_str) {
                     Some("tool_use") => {
                         let index = event_index(&value, "content_block_start")?;
+                        if self.saw_terminal_completion {
+                            return Err(ProviderError::invalid_response(
+                                "anthropic provider stream started a tool call after message_stop",
+                            )
+                            .into());
+                        }
                         if !self.tool_indexes.insert(index) {
                             return Err(ProviderError::invalid_response(format!(
                                 "anthropic provider stream started tool content block index {index} again"
@@ -408,12 +433,12 @@ impl AnthropicStreamParser {
                         "arguments": arguments_for_history(&pending.arguments_text, &arguments),
                         "status":"completed",
                     });
-                    events.push(ProviderEvent::ResponseItem(response_item));
-                    events.push(ProviderEvent::ToolCall(ToolCall {
+                    let call = ToolCall {
                         id: pending.id,
                         name: pending.name,
                         arguments,
-                    }));
+                    };
+                    self.ready_tools.push((response_item, call));
                     semantic_progress = true;
                 }
             }

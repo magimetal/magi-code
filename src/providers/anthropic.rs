@@ -7,8 +7,15 @@ pub(super) fn parse_captured_sse(
 ) -> anyhow::Result<Vec<crate::providers::ProviderEvent>> {
     let text = std::str::from_utf8(bytes)?;
     let mut parser = AnthropicStreamParser::default();
-    let events = parser.push_chunk_outcome(text)?.events;
-    parser.finish()?;
+    let mut events = parser.push_chunk_outcome(text)?.events;
+    // Calls are released only after the whole response was checked. They come before its end, as
+    // they do in a live stream.
+    let released = parser.finish()?;
+    let end = events
+        .iter()
+        .position(|event| matches!(event, crate::providers::ProviderEvent::Done))
+        .unwrap_or(events.len());
+    events.splice(end..end, released);
     if !matches!(
         parser.stop_reason(),
         Some("end_turn" | "tool_use" | "max_tokens" | "refusal")

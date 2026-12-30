@@ -8,7 +8,7 @@ use crate::providers::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod chat_completions;
 mod inline_tools;
@@ -19,14 +19,16 @@ mod tool_calls;
 
 use tool_arguments::ToolArgumentWhitespaceState;
 
-use chat_completions::{chat_finish_reason, finishes_chat_calls};
+use chat_completions::{chat_finish_reason, chat_tool_call_response_item, finishes_chat_calls};
 use inline_tools::normalize_extra_quoted_tool_arguments;
 use openai_responses::{
     is_whole_response_completion, is_whole_response_failure, whole_response_failure_detail,
 };
 use reasoning::reasoning_summary_text;
 pub(super) use tool_calls::arguments_for_history;
-use tool_calls::{PendingToolCall, Stage, ToolCallSource, arguments_as_text, is_blank};
+use tool_calls::{
+    PendingToolCall, Stage, ToolCallSource, arguments_as_text, invalid_call, is_blank,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
@@ -137,6 +139,12 @@ pub(crate) struct StreamParser {
     event_buffer: String,
     /// In the order in which they were first seen.
     tool_calls: Vec<PendingToolCall>,
+    /// Complete calls in the order in which they were completed, and whether their history item is
+    /// still to be handed on. Only finish() releases them, after the whole response was checked.
+    ready_tool_calls: Vec<(ToolCall, bool)>,
+    /// Positions and IDs of Responses items that are no calls.
+    other_item_positions: BTreeSet<u64>,
+    other_item_ids: BTreeSet<String>,
     reasoning_summary_text: String,
     saw_raw_reasoning: bool,
     completed_reasoning_summary_text: Option<String>,
@@ -145,12 +153,13 @@ pub(crate) struct StreamParser {
     emitted_text_delta: bool,
     saw_terminal_completion: bool,
     emitted_done: bool,
-    unsafe_chat_tool_call_completion: bool,
+    /// The Chat response was cut off, filtered or ended for another reason. None of its calls runs,
+    /// also if a later finish reason says otherwise.
+    is_cut: bool,
     content_buffer: String,
     content_search_start: usize,
     thinking_complete: bool,
     gemma_inline_tool_calls_enabled: bool,
-    gemma_inline_tool_call_counter: u64,
     response_model: Option<String>,
     returned_service_tier: Option<String>,
     pending_error: Option<anyhow::Error>,
@@ -217,25 +226,32 @@ impl StreamParser {
         })
     }
 
+    /// Text held back while it could still be reasoning. Calls in it are never released by a
+    /// response that ends early.
+    pub(crate) fn take_held_text(&mut self) -> Vec<ProviderEvent> {
+        let mut events = Vec::new();
+        self.flush_pending_chat_content(&mut events);
+        events
+    }
+
     pub(crate) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         if let Some(error) = self.take_pending_error() {
             return Err(error);
         }
+        let mut done = Vec::new();
         if !self.event_buffer.trim().is_empty() {
             let raw_event = std::mem::take(&mut self.event_buffer);
-            if let Some(data) = sse_data(&raw_event)
-                && data == "[DONE]"
-            {
-                self.saw_terminal_completion = true;
-                return self.done_event(true);
+            if sse_data(&raw_event).is_none_or(|data| data != "[DONE]") {
+                anyhow::bail!(
+                    "provider SSE stream ended with incomplete event buffer: {}",
+                    diagnostic_snippet(&raw_event)
+                );
             }
-            anyhow::bail!(
-                "provider SSE stream ended with incomplete event buffer: {}",
-                diagnostic_snippet(&raw_event)
-            );
+            self.saw_terminal_completion = true;
+            done = self.done_event()?;
         }
         for pending in &self.tool_calls {
-            if !pending.emitted && !pending.arguments_text.trim().is_empty() {
+            if !pending.is_complete && !pending.arguments_text.trim().is_empty() {
                 parse_arguments_text(&pending.arguments_text).map_err(|error| {
                     anyhow::anyhow!(
                         "provider SSE stream ended with incomplete tool call arguments for {}: {error}: {}",
@@ -253,7 +269,35 @@ impl StreamParser {
         }
         // A server can still send events after the one that completes the response.
         self.ensure_calls_finished()?;
-        Ok(Vec::new())
+        // Only a whole valid response releases its calls.
+        let mut events = self.release_tool_calls();
+        events.extend(done);
+        Ok(events)
+    }
+
+    /// Hands on the complete calls. A cut response runs none of them.
+    fn release_tool_calls(&mut self) -> Vec<ProviderEvent> {
+        let ready = std::mem::take(&mut self.ready_tool_calls);
+        if self.is_cut {
+            return Vec::new();
+        }
+        let unsaved: Vec<_> = ready
+            .iter()
+            .filter(|(_, needs_item)| *needs_item)
+            .map(|(call, _)| call.clone())
+            .collect();
+        let mut events = Vec::new();
+        if !unsaved.is_empty() {
+            events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
+                &unsaved,
+            )));
+        }
+        events.extend(
+            ready
+                .into_iter()
+                .map(|(call, _)| ProviderEvent::ToolCall(call)),
+        );
+        events
     }
 
     fn parse_data_event(&mut self, data: &str) -> anyhow::Result<StreamParseOutcome> {
@@ -262,7 +306,7 @@ impl StreamParser {
         if data == "[DONE]" {
             semantic_progress |= !self.saw_terminal_completion;
             self.saw_terminal_completion = true;
-            events.extend(self.done_event(true)?);
+            events.extend(self.done_event()?);
             return Ok(StreamParseOutcome {
                 events,
                 semantic_progress,
@@ -320,7 +364,7 @@ impl StreamParser {
             chat_finish_reason,
             Some(reason) if !finishes_chat_calls(reason)
         ) {
-            self.unsafe_chat_tool_call_completion = true;
+            self.is_cut = true;
         }
         let chat_finish_is_terminal = chat_finish_reason.is_some_and(|reason| {
             finishes_chat_calls(reason) || matches!(reason, "length" | "content_filter")
@@ -346,6 +390,8 @@ impl StreamParser {
                 | "response.reasoning_summary_text.done"
         ) {
             if let Some(delta) = self.chat_content_delta_from_event(&value) {
+                // Text held back until the end of a possible reasoning part is parsed text too.
+                semantic_progress |= !delta.is_empty();
                 let (reasoning_delta, text_delta) = self.process_chat_content_delta(delta);
                 if let Some(reasoning_delta) = reasoning_delta {
                     self.reasoning_summary_text.push_str(&reasoning_delta);
@@ -364,11 +410,9 @@ impl StreamParser {
                 events.push(ProviderEvent::TextDelta(delta.to_string()));
             }
         }
-        let mut tool_calls = Vec::new();
         let mut response_items = Vec::new();
-        let mut tool_call_progress =
-            self.parse_response_calls(&value, &mut tool_calls, &mut response_items)?;
-        tool_call_progress |= self.parse_chat_tool_calls(&value, &mut tool_calls)?;
+        let mut tool_call_progress = self.parse_response_calls(&value, &mut response_items)?;
+        tool_call_progress |= self.parse_chat_tool_calls(&value)?;
         for item in response_items {
             if let Some(summary) = reasoning_summary_text(&item) {
                 events.extend(self.reconcile_reasoning_summary_complete(
@@ -381,9 +425,7 @@ impl StreamParser {
         semantic_progress |= tool_call_progress;
         if chat_finish_reason.is_some_and(finishes_chat_calls) {
             self.flush_pending_chat_content(&mut events);
-            self.emit_completed_chat_tool_calls(&mut events)?;
         }
-        events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
         if let Some(parsed_usage) = parse_usage(&value) {
             events.push(ProviderEvent::UsageObserved(UsageObservation {
                 usage: parsed_usage.usage,
@@ -394,7 +436,7 @@ impl StreamParser {
             self.flush_pending_chat_content(&mut events);
             self.saw_terminal_completion = true;
             semantic_progress = true;
-            events.extend(self.done_event(false)?);
+            events.extend(self.done_event()?);
         }
         semantic_progress |= events.iter().any(is_semantic_progress_event);
         Ok(StreamParseOutcome {
@@ -404,11 +446,12 @@ impl StreamParser {
         })
     }
 
-    fn done_event(&mut self, complete_chat_tool_calls: bool) -> anyhow::Result<Vec<ProviderEvent>> {
+    /// Completes the response. Its calls wait for finish().
+    fn done_event(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         let mut events = Vec::new();
         self.flush_pending_chat_content(&mut events);
-        if complete_chat_tool_calls && !self.unsafe_chat_tool_call_completion {
-            self.emit_completed_chat_tool_calls(&mut events)?;
+        if !self.is_cut {
+            self.complete_pending_chat_tool_calls()?;
         }
         self.ensure_calls_finished()?;
         if !self.saw_identified_reasoning_completion

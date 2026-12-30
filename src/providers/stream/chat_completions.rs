@@ -8,13 +8,15 @@ impl StreamParser {
             .and_then(Value::as_str)
     }
 
-    fn complete_pending_chat_tool_calls(&mut self) -> anyhow::Result<Vec<ToolCall>> {
+    /// Completes the open Chat calls in the order of their positions, once the response says that
+    /// they are complete. They wait for the end of the response.
+    pub(super) fn complete_pending_chat_tool_calls(&mut self) -> anyhow::Result<()> {
         let mut pending: Vec<_> = self
             .tool_calls
             .iter_mut()
             .filter(|pending| {
                 pending.is_call
-                    && !pending.emitted
+                    && !pending.is_complete
                     && pending.source == ToolCallSource::ChatCompletions
             })
             .collect();
@@ -25,22 +27,10 @@ impl StreamParser {
         let mut calls = Vec::new();
         for pending in pending {
             pending.complete_arguments()?;
-            calls.extend(pending.emit());
+            calls.extend(pending.complete());
         }
-        Ok(calls)
-    }
-
-    pub(super) fn emit_completed_chat_tool_calls(
-        &mut self,
-        events: &mut Vec<ProviderEvent>,
-    ) -> anyhow::Result<()> {
-        let tool_calls = self.complete_pending_chat_tool_calls()?;
-        if !tool_calls.is_empty() {
-            events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
-                &tool_calls,
-            )));
-            events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
-        }
+        self.ready_tool_calls
+            .extend(calls.into_iter().map(|call| (call, true)));
         Ok(())
     }
 
@@ -49,7 +39,6 @@ impl StreamParser {
     fn collect_legacy_function_call(
         &mut self,
         function_call: &Value,
-        calls: &mut Vec<ToolCall>,
         is_whole: bool,
     ) -> anyhow::Result<bool> {
         let text = |path: &str| sent(function_call, path).and_then(Value::as_str);
@@ -57,15 +46,17 @@ impl StreamParser {
         let name = text("/name").filter(|name| !is_blank(name));
         let arguments = sent(function_call, "/arguments").map(arguments_as_text);
 
-        let known = self
-            .tool_calls
-            .iter()
-            .position(|pending| pending.fallback_id.is_some());
+        let known = self.tool_calls.iter().position(|pending| pending.is_legacy);
         let has_content = name.is_some()
             || call_id.is_some_and(|id| !is_blank(id))
             || arguments.as_ref().is_some_and(|text| !is_blank(text));
         if known.is_none() && !has_content {
             return Ok(false);
+        }
+        if known.is_none() && self.saw_terminal_completion {
+            return Err(invalid_call(format_args!(
+                "of the function_call field was declared after the response was complete"
+            )));
         }
         let mut semantic_progress = known.is_none();
         let index = known.unwrap_or_else(|| {
@@ -85,18 +76,10 @@ impl StreamParser {
         if is_whole {
             pending.complete_arguments()?;
         }
-        if let Some(call) = pending.emit() {
-            semantic_progress = true;
-            calls.push(call);
-        }
         Ok(semantic_progress)
     }
 
-    pub(super) fn parse_chat_tool_calls(
-        &mut self,
-        value: &Value,
-        calls: &mut Vec<ToolCall>,
-    ) -> anyhow::Result<bool> {
+    pub(super) fn parse_chat_tool_calls(&mut self, value: &Value) -> anyhow::Result<bool> {
         let mut semantic_progress = false;
         for (path, stage) in [
             ("/choices/0/delta", Stage::Part),
@@ -108,14 +91,25 @@ impl StreamParser {
             for item in message["tool_calls"].as_array().into_iter().flatten() {
                 let position = item.get("index").and_then(Value::as_u64);
                 let source = ToolCallSource::ChatCompletions;
-                let (_, progress) = self.collect_tool_call(item, source, position, stage, calls)?;
+                let (_, progress) = self.collect_tool_call(item, source, position, stage)?;
                 semantic_progress |= progress;
             }
             if let Some(function_call) = sent(message, "/function_call") {
                 let is_whole = stage == Stage::Whole;
-                semantic_progress |=
-                    self.collect_legacy_function_call(function_call, calls, is_whole)?;
+                semantic_progress |= self.collect_legacy_function_call(function_call, is_whole)?;
             }
+        }
+        // One response uses one format. A call in both could run twice.
+        let has_legacy = self.tool_calls.iter().any(|pending| pending.is_legacy);
+        let has_modern = self.tool_calls.iter().any(|pending| {
+            pending.source == ToolCallSource::ChatCompletions
+                && pending.is_call
+                && !pending.is_legacy
+        });
+        if has_legacy && has_modern {
+            return Err(invalid_call(format_args!(
+                "was sent in both the tool_calls and the function_call field"
+            )));
         }
         Ok(semantic_progress)
     }

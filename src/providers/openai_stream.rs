@@ -46,6 +46,11 @@ pub(super) trait ProviderStreamParser {
         None
     }
 
+    /// Text that is still held back when the response ends early.
+    fn take_held_text(&mut self) -> Vec<ProviderEvent> {
+        Vec::new()
+    }
+
     fn response_model(&self) -> Option<String> {
         None
     }
@@ -65,6 +70,10 @@ impl ProviderStreamParser for crate::providers::stream::StreamParser {
 
     fn take_pending_error(&mut self) -> Option<anyhow::Error> {
         self.take_pending_error()
+    }
+
+    fn take_held_text(&mut self) -> Vec<ProviderEvent> {
+        self.take_held_text()
     }
 
     fn response_model(&self) -> Option<String> {
@@ -313,6 +322,13 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
             made_semantic_progress = true;
             unsafe_recovery_progress = true;
         }
+        forward_held_text(
+            parser,
+            &mut attempt_events,
+            on_event,
+            made_semantic_progress,
+            unsafe_recovery_progress,
+        )?;
         let error =
             incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
         attempt_events.discard();
@@ -341,6 +357,13 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
     let finish_events = match parser.finish() {
         Ok(events) => events,
         Err(error) => {
+            forward_held_text(
+                parser,
+                &mut attempt_events,
+                on_event,
+                made_semantic_progress,
+                unsafe_recovery_progress,
+            )?;
             let error =
                 incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
             attempt_events.discard();
@@ -497,6 +520,33 @@ fn emit_response_identity(
         unsafe_recovery_progress,
         attempts_used: 1,
     })
+}
+
+/// Text that waited for the end of a possible reasoning part was parsed. A response that ends early
+/// shows it as partial output, as its end would have. Calls in it are never released. Without
+/// progress the attempt can be retried, so the text is dropped with it and never shown twice.
+fn forward_held_text<P: ProviderStreamParser>(
+    parser: &mut P,
+    attempt_events: &mut AttemptEventBuffer,
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    made_semantic_progress: bool,
+    unsafe_recovery_progress: bool,
+) -> Result<(), StreamAttemptError> {
+    if !made_semantic_progress {
+        let _ = parser.take_held_text();
+        return Ok(());
+    }
+    for event in parser.take_held_text() {
+        attempt_events
+            .forward(event, on_event)
+            .map_err(|error| StreamAttemptError {
+                error,
+                made_semantic_progress,
+                unsafe_recovery_progress,
+                attempts_used: 1,
+            })?;
+    }
+    Ok(())
 }
 
 fn incomplete_stream_error(

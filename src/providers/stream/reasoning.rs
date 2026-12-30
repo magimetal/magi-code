@@ -1,4 +1,3 @@
-use super::chat_completions::chat_tool_call_response_item;
 use super::*;
 use serde_json::Value;
 
@@ -148,10 +147,9 @@ impl StreamParser {
         if self.gemma_inline_tool_calls_enabled
             && let Some(tool_calls) = self.parse_gemma_inline_tool_calls(&text)
         {
-            events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
-                &tool_calls,
-            )));
-            events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
+            // They wait for the end of the response like every other call.
+            self.ready_tool_calls
+                .extend(tool_calls.into_iter().map(|call| (call, true)));
         } else {
             self.emitted_text_delta = true;
             events.push(ProviderEvent::TextDelta(text));

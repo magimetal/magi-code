@@ -24,7 +24,6 @@ impl StreamParser {
     pub(super) fn parse_response_calls(
         &mut self,
         value: &Value,
-        calls: &mut Vec<ToolCall>,
         items: &mut Vec<Value>,
     ) -> anyhow::Result<bool> {
         let source = ToolCallSource::Responses;
@@ -41,13 +40,13 @@ impl StreamParser {
         let is_whole = is_done || (!is_announcement && sent(item, "/arguments").is_some());
         let stage = if is_whole { Stage::Whole } else { Stage::Part };
         let (index, mut semantic_progress) =
-            self.collect_tool_call(item, source, response_position(value), stage, calls)?;
+            self.collect_tool_call(item, source, response_position(value), stage)?;
         if !is_announcement {
             self.collect_response_item(item, index, items);
         }
         for list in ["/response/output", "/output"] {
             if let Some(output) = value.pointer(list).and_then(Value::as_array) {
-                semantic_progress |= self.collect_final_output(output, calls, items)?;
+                semantic_progress |= self.collect_final_output(output, items)?;
             }
         }
         for item in value
@@ -57,8 +56,7 @@ impl StreamParser {
             .flatten()
         {
             let position = response_position(item);
-            let (_, progress) =
-                self.collect_tool_call(item, source, position, Stage::Whole, calls)?;
+            let (_, progress) = self.collect_tool_call(item, source, position, Stage::Whole)?;
             semantic_progress |= progress;
         }
         Ok(semantic_progress)
@@ -69,7 +67,6 @@ impl StreamParser {
     fn collect_final_output(
         &mut self,
         output: &[Value],
-        calls: &mut Vec<ToolCall>,
         items: &mut Vec<Value>,
     ) -> anyhow::Result<bool> {
         for pending in &mut self.tool_calls {
@@ -91,7 +88,7 @@ impl StreamParser {
         for place in order {
             let source = ToolCallSource::Responses;
             let (index, progress) =
-                self.collect_tool_call(&output[place], source, None, Stage::Final, calls)?;
+                self.collect_tool_call(&output[place], source, None, Stage::Final)?;
             indexes[place] = index;
             semantic_progress |= progress;
         }
