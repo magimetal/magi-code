@@ -1,5 +1,6 @@
 //! Tool calls while their response streams in. One policy for Chat Completions and Responses: a
-//! position in the response and an ID each belong to one call until the response ends.
+//! position in the response and an ID each belong to one call until the response ends. Every
+//! declared call is accounted for until then, and complete arguments cannot change.
 
 use super::*;
 
@@ -8,6 +9,15 @@ pub(super) enum ToolCallSource {
     #[default]
     Responses,
     ChatCompletions,
+}
+
+/// How much of a call a description holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stage {
+    Part,
+    Whole,
+    /// Whole, in the final output, which repeats the streamed calls.
+    Final,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,12 +33,16 @@ pub(super) struct PendingToolCall {
     name: Option<String>,
     pub(super) arguments_text: String,
     argument_whitespace: ToolArgumentWhitespaceState,
+    /// Set when the provider has sent all of them. From then on they cannot change.
+    arguments: Option<Value>,
     pub(super) emitted: bool,
     /// Whether the provider said that this is a function call. Other Responses items are listed
     /// too, because an ID can arrive before the type.
-    is_call: bool,
+    pub(super) is_call: bool,
     /// Whether its item was handed on for the history.
     item_saved: bool,
+    /// Whether the final output has repeated it.
+    pub(super) is_listed: bool,
 }
 
 /// What an event says about the call that it belongs to.
@@ -48,7 +62,7 @@ fn invalid_call(problem: std::fmt::Arguments<'_>) -> anyhow::Error {
     .into()
 }
 
-fn is_blank(text: &str) -> bool {
+pub(super) fn is_blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
@@ -76,27 +90,68 @@ impl PendingToolCall {
         set_once(&mut self.name, name, "name")
     }
 
-    /// Returns the call once, when its ID and name are known.
-    pub(super) fn complete(&mut self) -> anyhow::Result<Option<ToolCall>> {
-        let id = self.call_id.as_deref().or(self.fallback_id);
-        let (false, Some(id), Some(name)) = (self.emitted, id, &self.name) else {
-            return Ok(None);
-        };
+    /// Whether arguments text says nothing else than the complete arguments. Repeats can leave
+    /// them out.
+    fn agrees_with(&self, text: &str) -> bool {
+        is_blank(text)
+            || self.arguments.as_ref().is_none_or(|arguments| {
+                parse_arguments_text(text).is_ok_and(|repeated| repeated == *arguments)
+            })
+    }
+
+    /// Takes the next part of the arguments, or all of them. Returns whether it brought anything
+    /// new.
+    pub(super) fn add_arguments(&mut self, text: &str, is_whole: bool) -> anyhow::Result<bool> {
+        if self.arguments.is_some() {
+            if self.agrees_with(text) {
+                return Ok(false);
+            }
+            return Err(invalid_call(format_args!(
+                "{} changed its arguments after they were complete",
+                self.label()
+            )));
+        }
+        if is_whole {
+            let is_left_out = is_blank(text) && !is_blank(&self.arguments_text);
+            if is_left_out || text == self.arguments_text {
+                return Ok(false);
+            }
+            self.arguments_text.clear();
+            self.argument_whitespace = ToolArgumentWhitespaceState::default();
+        }
+        let known_bytes = self.arguments_text.len();
+        ensure_arguments_within_limit(known_bytes.saturating_add(text.len()))?;
+        let progress = self
+            .argument_whitespace
+            .observe(text, known_bytes, self.name.as_deref())?;
+        self.arguments_text.push_str(text);
+        Ok(progress)
+    }
+
+    pub(super) fn complete_arguments(&mut self) -> anyhow::Result<()> {
+        if self.arguments.is_none() {
+            self.arguments = Some(parse_arguments_text(&self.arguments_text)?);
+        }
+        Ok(())
+    }
+
+    /// Returns the call once, when its ID, name and arguments are known.
+    pub(super) fn emit(&mut self) -> Option<ToolCall> {
+        if self.emitted {
+            return None;
+        }
         let call = ToolCall {
-            id: id.to_owned(),
-            name: name.clone(),
-            arguments: parse_arguments_text(&self.arguments_text)?,
+            id: self.call_id.as_deref().or(self.fallback_id)?.to_owned(),
+            name: self.name.clone()?,
+            arguments: self.arguments.clone()?,
         };
         self.emitted = true;
-        Ok(Some(call))
+        Some(call)
     }
 
     /// At the end of a response, a call without an ID or a name can neither run nor be left out
     /// while the other calls run.
     pub(super) fn ensure_identified(&self) -> anyhow::Result<()> {
-        if !self.is_call {
-            return Ok(());
-        }
         if self.name.is_none() {
             return Err(invalid_call(format_args!("has no name")));
         }
@@ -104,16 +159,6 @@ impl PendingToolCall {
             return Err(invalid_call(format_args!("has no ID")));
         }
         Ok(())
-    }
-
-    /// Whether repeated arguments mean the same. Repeats can leave them out.
-    fn repeats_arguments(&self, arguments: Option<&Value>) -> bool {
-        let text = arguments.map(arguments_as_text).unwrap_or_default();
-        is_blank(&text)
-            || matches!(
-                (parse_arguments_text(&text), parse_arguments_text(&self.arguments_text)),
-                (Ok(new), Ok(known)) if new == known
-            )
     }
 
     pub(super) fn label(&self) -> String {
@@ -143,7 +188,7 @@ fn set_once(field: &mut Option<String>, value: &str, what: &str) -> anyhow::Resu
 }
 
 impl StreamParser {
-    /// The call that an event belongs to, or none if it starts a new one.
+    /// The call that an event belongs to by its position or ID.
     fn find_call(&self, call: CallReference<'_>) -> anyhow::Result<Option<usize>> {
         let find = |is_match: &dyn Fn(&PendingToolCall) -> bool| {
             self.tool_calls
@@ -189,24 +234,50 @@ impl StreamParser {
         }
     }
 
-    /// Takes one description of a call: a chunk, an event or a whole item. Returns whether it
-    /// brought anything new.
+    /// The Responses call that a description without a shared position or ID belongs to: one of
+    /// the two has no ID, and what they say agrees. An announcement always starts a call.
+    fn find_call_by_content(
+        &self,
+        call: CallReference<'_>,
+        name: Option<&str>,
+        arguments: Option<&str>,
+        stage: Stage,
+    ) -> Option<usize> {
+        let has_id = call.item_id.is_some() || call.call_id.is_some();
+        self.tool_calls.iter().position(|pending| {
+            let is_open = if has_id {
+                pending.item_ids.is_empty() && pending.call_id.is_none()
+            } else {
+                name.is_some()
+                    && match stage {
+                        Stage::Part => false,
+                        Stage::Whole => !pending.item_saved,
+                        Stage::Final => !pending.is_listed,
+                    }
+            };
+            is_open
+                && pending.is_call
+                && pending.source == call.source
+                && (pending.position.is_none() || call.position.is_none())
+                && (pending.name.is_none() || name.is_none() || pending.name.as_deref() == name)
+                && arguments.is_none_or(|text| pending.agrees_with(text))
+        })
+    }
+
+    /// Takes one description of a call: a chunk, an event or a whole item. Returns the call that it
+    /// belongs to and whether it brought anything new.
     pub(super) fn collect_tool_call(
         &mut self,
         value: &Value,
         source: ToolCallSource,
         position: Option<u64>,
-        event_is_complete: bool,
-        raw_arguments_can_complete: bool,
+        stage: Stage,
         calls: &mut Vec<ToolCall>,
-    ) -> anyhow::Result<bool> {
-        let item_type = value
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+    ) -> anyhow::Result<(Option<usize>, bool)> {
+        let text = |path: &str| sent(value, path).and_then(Value::as_str);
+        let item_type = text("/type").unwrap_or_default();
         let is_chat = source == ToolCallSource::ChatCompletions;
         let is_arguments = item_type.starts_with("response.function_call_arguments.");
-        let function = value.get("function");
         // Some Chat servers repeat the ID as blank text in later chunks of a call.
         let is_repeat = is_chat
             && position.is_some()
@@ -214,53 +285,54 @@ impl StreamParser {
                 .tool_calls
                 .iter()
                 .any(|pending| pending.source == source && pending.position == position);
-        let item_id = value
-            .get("item_id")
-            .or_else(|| value.get("id"))
-            .and_then(Value::as_str)
+        let item_id = text("/item_id")
+            .or_else(|| text("/id"))
             .filter(|id| !is_blank(id) || (is_chat && !is_repeat));
-        let call_id = value
-            .get("call_id")
-            .or_else(|| function.and_then(|function| function.get("call_id")))
-            .and_then(Value::as_str)
+        let call_id = text("/call_id")
+            .or_else(|| text("/function/call_id"))
             .filter(|id| !(is_repeat && is_blank(id)));
         // A blank name is a missing one: it can still arrive.
-        let name = value
-            .get("name")
-            .or_else(|| function.and_then(|function| function.get("name")))
-            .and_then(Value::as_str)
+        let name = text("/name")
+            .or_else(|| text("/function/name"))
             .filter(|name| !is_blank(name));
-        let raw_arguments = value
-            .get("arguments")
-            .or_else(|| function.and_then(|function| function.get("arguments")));
+        let arguments = sent(value, "/arguments")
+            .or_else(|| sent(value, "/function/arguments"))
+            .map(arguments_as_text);
         let has_id = item_id.is_some() || call_id.is_some();
         let is_call = matches!(item_type, "function_call" | "function")
             || (is_chat
                 && (has_id
                     || name.is_some()
-                    || raw_arguments.is_some_and(|text| !arguments_as_text(text).is_empty())));
+                    || arguments.as_ref().is_some_and(|text| !text.is_empty())));
+        // Arguments at a position belong to a call, also if nothing else ever describes it.
+        let declares_call = is_call || (is_arguments && position.is_some());
 
-        let found = match self.find_call(CallReference {
+        let reference = CallReference {
             source,
             position,
             item_id: item_id.filter(|id| !is_blank(id)),
             call_id,
-        }) {
+        };
+        let mut found = match self.find_call(reference) {
             // Text and other items can point anywhere. They never become a call.
-            Err(_) if !is_call && !is_arguments => return Ok(false),
+            Err(_) if !is_call && !is_arguments => return Ok((None, false)),
             found => found?,
         };
+        let can_name_call = is_call && stage != Stage::Part || is_arguments;
+        if found.is_none() && !is_chat && can_name_call {
+            found = self.find_call_by_content(reference, name, arguments.as_deref(), stage);
+        }
         let mut progress = found.is_none();
         let index = match found {
             Some(index) => index,
-            None if has_id || is_chat && (is_call || position.is_some()) => {
+            None if has_id || declares_call || (is_chat && position.is_some()) => {
                 self.tool_calls.push(PendingToolCall {
                     source,
                     ..PendingToolCall::default()
                 });
                 self.tool_calls.len() - 1
             }
-            None => return Ok(false),
+            None => return Ok((None, false)),
         };
         let new_id = call_id.or(item_id.filter(|id| id.starts_with("call_")));
         if let Some(id) = new_id
@@ -275,7 +347,8 @@ impl StreamParser {
             return Err(invalid_call(format_args!("ID {id} is used by two calls")));
         }
         let pending = &mut self.tool_calls[index];
-        pending.is_call |= is_call;
+        pending.is_call |= declares_call;
+        pending.is_listed |= stage == Stage::Final;
         pending.position = pending.position.or(position);
         if let Some(call_id) = call_id {
             progress |= pending.set_id(call_id)?;
@@ -286,8 +359,7 @@ impl StreamParser {
                 && !is_known
                 && !pending.item_ids.is_empty()
                 && pending.call_id.is_some()
-                && (call_id.is_none()
-                    || pending.emitted && !pending.repeats_arguments(raw_arguments))
+                && call_id.is_none()
             {
                 return Err(invalid_call(format_args!(
                     "{} was replaced by {item_id}",
@@ -306,60 +378,49 @@ impl StreamParser {
             progress |= pending.set_name(name)?;
         }
         if item_type == "response.function_call_arguments.delta" {
-            if let Some(delta) = value.get("delta").and_then(Value::as_str) {
-                progress |= Self::push_tool_arguments_delta(pending, delta)?;
+            if let Some(delta) = text("/delta") {
+                progress |= pending.add_arguments(delta, false)?;
             }
-            return Ok(progress);
+            return Ok((Some(index), progress));
         }
-        if let Some(arguments) = raw_arguments {
-            let text = arguments_as_text(arguments);
-            progress |= if raw_arguments_can_complete {
-                Self::set_tool_arguments_text(pending, text)?
-            } else {
-                Self::push_tool_arguments_delta(pending, &text)?
-            };
+        let is_whole = stage != Stage::Part;
+        if let Some(arguments) = arguments {
+            progress |= pending.add_arguments(&arguments, is_whole)?;
         }
-        let is_complete =
-            event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
-        if is_complete && let Some(call) = pending.complete()? {
+        // Items of other types have no arguments. Some servers leave out the type of a call.
+        let is_identified = pending.call_id.is_some() && pending.name.is_some();
+        if is_whole && (is_call || is_arguments || is_identified) {
+            pending.complete_arguments()?;
+        }
+        if let Some(call) = pending.emit() {
             progress = true;
             calls.push(call);
         }
-        Ok(progress)
+        Ok((Some(index), progress))
     }
 
-    /// Whether a finished Responses call item is the first one of its call. Without a call ID,
-    /// nothing could use it.
-    pub(super) fn is_first_item_of_call(&mut self, item: &Value, position: Option<u64>) -> bool {
-        let text = |field: &str| item.get(field).and_then(Value::as_str);
-        let Some(call_id) = text("call_id").filter(|id| !is_blank(id)) else {
-            return false;
-        };
-        let found = self.find_call(CallReference {
-            source: ToolCallSource::Responses,
-            position,
-            item_id: text("id").filter(|id| !is_blank(id)),
-            call_id: Some(call_id),
-        });
-        match found {
-            Ok(Some(index)) => !std::mem::replace(&mut self.tool_calls[index].item_saved, true),
-            _ => false,
+    /// The first finished item of a Responses call, for the history. It says what the call that
+    /// runs says, also where the provider left something out or its arguments were repaired.
+    pub(super) fn finished_call_item(&mut self, index: usize, item: &Value) -> Option<Value> {
+        let pending = &mut self.tool_calls[index];
+        if !pending.emitted || std::mem::replace(&mut pending.item_saved, true) {
+            return None;
         }
+        let mut item = item.clone();
+        item["call_id"] = pending.call_id.as_deref().into();
+        item["name"] = pending.name.as_deref().into();
+        let text = item["arguments"].as_str().unwrap_or_default();
+        item["arguments"] = arguments_for_history(text, pending.arguments.as_ref()?).into();
+        Some(item)
     }
 
-    /// IDs of the function calls that a Responses stream has announced.
-    pub(super) fn response_call_ids(&self) -> Vec<String> {
-        self.tool_calls
-            .iter()
-            .filter(|pending| pending.source == ToolCallSource::Responses && pending.is_call)
-            .filter_map(|pending| pending.call_id.clone())
-            .collect()
-    }
-
-    /// A completed Responses stream has finished every call that it announced.
-    pub(super) fn ensure_response_calls_finished(&self) -> anyhow::Result<()> {
+    /// A completed response has finished every call that it declared.
+    pub(super) fn ensure_calls_finished(&self) -> anyhow::Result<()> {
         for pending in &self.tool_calls {
-            if pending.source == ToolCallSource::Responses && pending.is_call && !pending.emitted {
+            // A Chat response that was cut off or filtered runs none of its open calls.
+            let is_cut = pending.source == ToolCallSource::ChatCompletions
+                && self.unsafe_chat_tool_call_completion;
+            if pending.is_call && !pending.emitted && !is_cut {
                 pending.ensure_identified()?;
                 return Err(invalid_call(format_args!(
                     "{} was never finished",
@@ -369,39 +430,13 @@ impl StreamParser {
         }
         Ok(())
     }
+}
 
-    pub(super) fn push_tool_arguments_delta(
-        pending: &mut PendingToolCall,
-        delta: &str,
-    ) -> anyhow::Result<bool> {
-        if delta.is_empty() {
-            return Ok(false);
-        }
-        let next_len = pending.arguments_text.len().saturating_add(delta.len());
-        ensure_arguments_within_limit(next_len)?;
-        let semantic_progress = pending.argument_whitespace.observe(
-            delta,
-            pending.arguments_text.len(),
-            pending.name.as_deref(),
-        )?;
-        pending.arguments_text.push_str(delta);
-        Ok(semantic_progress)
-    }
-
-    pub(super) fn set_tool_arguments_text(
-        pending: &mut PendingToolCall,
-        arguments_text: String,
-    ) -> anyhow::Result<bool> {
-        ensure_arguments_within_limit(arguments_text.len())?;
-        if pending.arguments_text == arguments_text {
-            return Ok(false);
-        }
-        let mut argument_whitespace = ToolArgumentWhitespaceState::default();
-        let semantic_progress =
-            argument_whitespace.observe(&arguments_text, 0, pending.name.as_deref())?;
-        pending.arguments_text = arguments_text;
-        pending.argument_whitespace = argument_whitespace;
-        Ok(semantic_progress)
+/// The provider's own text if it says exactly what runs, or else the arguments that run.
+pub(crate) fn arguments_for_history(text: &str, arguments: &Value) -> String {
+    match serde_json::from_str::<Value>(text) {
+        Ok(said) if said == *arguments => text.to_owned(),
+        _ => arguments_as_text(arguments),
     }
 }
 

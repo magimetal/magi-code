@@ -20,8 +20,11 @@ use crate::{
 /// Stands in for proposal arguments that cannot be rebuilt field by field.
 const WITHHELD: &str = "[withheld, because they may contain secrets]";
 
-/// Stands in for text inside the arguments that cannot be rebuilt field by field.
+/// Stands in for text inside the arguments that is not clearly harmless.
 const WITHHELD_TEXT: &str = "[text withheld, because it may contain secrets]";
+
+/// Stands in for one hidden value.
+const HIDDEN: &str = "<redacted>";
 
 struct Proposal {
     id: String,
@@ -70,70 +73,120 @@ impl Proposal {
     }
 }
 
-/// Arguments that may be sent again. Saved events hide only text under secret-like keys. This also
-/// hides other values there, and looks inside text.
+/// Arguments that may be sent again. Saved redaction hides one word under some secret-like names, so
+/// more of a secret can be left. Values under such a name are hidden here. Text is sent only if it
+/// is clearly harmless: it holds no redacted part and uses such a name only as a word.
 fn safe_arguments(arguments: &Value) -> String {
     arguments_json_text(&hide_secrets(arguments))
 }
 
 fn hide_secrets(value: &Value) -> Value {
     match value {
-        Value::Object(fields) => fields
-            .iter()
-            .map(|(key, value)| {
-                let value = if is_credential_like_key(key) && !value.is_null() {
-                    json!("<redacted>")
-                } else {
-                    hide_secrets(value)
-                };
-                (key.clone(), value)
-            })
-            .collect(),
-        Value::Array(items) => items.iter().map(hide_secrets).collect(),
+        Value::Object(fields) => {
+            // {"name": "Authorization", "value": ...}
+            let names_value = fields.values().any(is_secret_name);
+            fields
+                .iter()
+                .map(|(key, value)| {
+                    let is_secret = is_credential_like_key(key) || (names_value && key == "value");
+                    let value = if is_secret && !value.is_null() {
+                        json!(HIDDEN)
+                    } else {
+                        hide_secrets(value)
+                    };
+                    let key = if may_hold_secret(key) {
+                        WITHHELD_TEXT
+                    } else {
+                        key
+                    };
+                    (key.to_owned(), value)
+                })
+                .collect()
+        }
+        Value::Array(items) => {
+            // ["--password", ...]
+            let names_value = items.iter().any(is_secret_name);
+            items
+                .iter()
+                .map(|item| match item {
+                    item if names_value && !is_secret_name(item) => json!(HIDDEN),
+                    item => hide_secrets(item),
+                })
+                .collect()
+        }
         Value::String(text) => match serde_json::from_str::<Value>(text) {
             Ok(inner) if inner.is_object() || inner.is_array() || inner.is_string() => {
                 let safe = hide_secrets(&inner);
                 // Text without a secret keeps its own spacing and number format. Parsing drops
-                // repeated keys, so the text itself has to be free of secret fields too.
-                if safe == inner && !names_secret_field(text) {
+                // repeated keys, so the text itself has to be harmless too.
+                if safe == inner && !may_hold_secret(text) {
                     value.clone()
                 } else {
                     json!(safe.to_string())
                 }
             }
             // The end of a secret is not certain here, so no part of the text is safe to keep.
-            _ if names_secret_field(text) => json!(WITHHELD_TEXT),
+            _ if may_hold_secret(text) => json!(WITHHELD_TEXT),
             _ => value.clone(),
         },
         _ => value.clone(),
     }
 }
 
-/// Whether text assigns a value to a secret-like key, in any notation with ":" or "=".
-fn names_secret_field(text: &str) -> bool {
-    static KEY: OnceLock<Regex> = OnceLock::new();
+/// Whether a value is only the name of a secret, as in a list of command arguments.
+fn is_secret_name(value: &Value) -> bool {
+    let is_name = |text: &str| is_credential_like_key(text.trim().trim_start_matches('-'));
+    value.as_str().is_some_and(is_name)
+}
+
+/// Whether text can hold a secret or the rest of one. A redacted part does not show where the
+/// secret ended. A secret-like name can stand next to its value in any notation, so it is harmless
+/// only alone or as a word of a sentence.
+fn may_hold_secret(text: &str) -> bool {
+    static NAME: OnceLock<Regex> = OnceLock::new();
     static ESCAPE: OnceLock<Regex> = OnceLock::new();
-    let key = KEY.get_or_init(|| Regex::new(r#"([A-Za-z0-9_-]+)[\\"'\s]*[:=]"#).unwrap());
+    if text == HIDDEN || is_secret_name(&json!(text)) {
+        return false;
+    }
+    if text.contains(REDACTED) {
+        return true;
+    }
+    let name = NAME.get_or_init(|| Regex::new("[A-Za-z0-9_-]+").unwrap());
     let escape = ESCAPE.get_or_init(|| Regex::new(r"\\+u00([0-7][0-9A-Fa-f])").unwrap());
     let plain = escape.replace_all(text, |found: &regex::Captures<'_>| {
         let code = u8::from_str_radix(&found[1], 16).expect("two hex digits");
         char::from(code).to_string()
     });
-    // Saved redaction hides one word. That is the whole value only after "=" in text without
-    // quotes and escapes. After ":" the value can go on, as in "Authorization: Basic ...".
-    let is_plain = !plain.contains(['"', '\'', '\\']);
-    key.captures_iter(&plain).any(|found| {
-        let (start, value) = plain.split_at(found.get(0).expect("the whole match").end());
-        let is_hidden = is_plain && start.ends_with('=') && starts_hidden(value);
-        is_credential_like_key(&found[1]) && !is_hidden
+    name.find_iter(&plain).any(|found| {
+        is_credential_like_key(found.as_str().trim_matches(['-', '_']))
+            && !is_word_of_sentence(
+                &plain[..found.start()],
+                found.as_str(),
+                &plain[found.end()..],
+            )
     })
 }
 
-/// Whether text starts with a redacted value and nothing is attached to it.
-fn starts_hidden(text: &str) -> bool {
-    text.strip_prefix(REDACTED)
-        .and_then(|rest| rest.strip_prefix('>'))
-        .is_some_and(|rest| rest.chars().next().is_none_or(char::is_whitespace))
+/// Whether a name stands between other words or before a punctuation mark, as in "the password
+/// policy". Names such as API_KEY and accessToken are not words.
+fn is_word_of_sentence(before: &str, name: &str, after: &str) -> bool {
+    let is_word = name
+        .chars()
+        .skip(1)
+        .all(|letter| letter.is_ascii_lowercase());
+    let starts = before.is_empty() || before.ends_with([' ', '\n', '(']);
+    let mut next = after.chars();
+    let ends = match next.next() {
+        None => true,
+        Some(' ') => next
+            .next()
+            .is_some_and(|letter| letter.is_alphabetic() || letter == '('),
+        Some('.' | ',' | ';' | '!' | '?' | ')') => next
+            .next()
+            .is_none_or(|letter| letter.is_whitespace() || letter == '.'),
+        _ => false,
+    };
+    is_word && starts && ends
 }
 
 /// Whether two redacted forms can come from the same value.

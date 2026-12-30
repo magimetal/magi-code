@@ -3,19 +3,20 @@ use serde_json::Value;
 
 impl StreamParser {
     pub(super) fn chat_content_delta_from_event<'a>(&self, value: &'a Value) -> Option<&'a str> {
-        value
-            .pointer("/choices/0/delta/content")
-            .or_else(|| value.pointer("/choices/0/message/content"))
+        sent(value, "/choices/0/delta/content")
+            .or_else(|| sent(value, "/choices/0/message/content"))
             .and_then(Value::as_str)
     }
 
-    pub(super) fn complete_pending_chat_tool_calls(
-        &mut self,
-    ) -> anyhow::Result<(Vec<ToolCall>, bool)> {
+    fn complete_pending_chat_tool_calls(&mut self) -> anyhow::Result<Vec<ToolCall>> {
         let mut pending: Vec<_> = self
             .tool_calls
             .iter_mut()
-            .filter(|pending| !pending.emitted && pending.source == ToolCallSource::ChatCompletions)
+            .filter(|pending| {
+                pending.is_call
+                    && !pending.emitted
+                    && pending.source == ToolCallSource::ChatCompletions
+            })
             .collect();
         for call in &pending {
             call.ensure_identified()?;
@@ -23,47 +24,49 @@ impl StreamParser {
         pending.sort_by_key(|pending| pending.position.unwrap_or(u64::MAX));
         let mut calls = Vec::new();
         for pending in pending {
-            calls.extend(pending.complete()?);
+            pending.complete_arguments()?;
+            calls.extend(pending.emit());
         }
-        let semantic_progress = !calls.is_empty();
-        Ok((calls, semantic_progress))
+        Ok(calls)
     }
 
     pub(super) fn emit_completed_chat_tool_calls(
         &mut self,
         events: &mut Vec<ProviderEvent>,
-    ) -> anyhow::Result<bool> {
-        let (tool_calls, progress) = self.complete_pending_chat_tool_calls()?;
+    ) -> anyhow::Result<()> {
+        let tool_calls = self.complete_pending_chat_tool_calls()?;
         if !tool_calls.is_empty() {
             events.push(ProviderEvent::ResponseItem(chat_tool_call_response_item(
                 &tool_calls,
             )));
             events.extend(tool_calls.into_iter().map(ProviderEvent::ToolCall));
         }
-        Ok(progress)
+        Ok(())
     }
 
-    pub(super) fn collect_legacy_function_call(
+    /// Takes the older function_call field. Some servers always send it: null, or an object without
+    /// any content, is no call.
+    fn collect_legacy_function_call(
         &mut self,
         function_call: &Value,
         calls: &mut Vec<ToolCall>,
-        event_is_complete: bool,
-        raw_arguments_can_complete: bool,
+        is_whole: bool,
     ) -> anyhow::Result<bool> {
-        let call_id = function_call
-            .get("id")
-            .or_else(|| function_call.get("call_id"))
-            .and_then(Value::as_str);
-        let name = function_call
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|name| !name.trim().is_empty());
-        let raw_arguments = function_call.get("arguments");
+        let text = |path: &str| sent(function_call, path).and_then(Value::as_str);
+        let call_id = text("/id").or_else(|| text("/call_id"));
+        let name = text("/name").filter(|name| !is_blank(name));
+        let arguments = sent(function_call, "/arguments").map(arguments_as_text);
 
         let known = self
             .tool_calls
             .iter()
             .position(|pending| pending.fallback_id.is_some());
+        let has_content = name.is_some()
+            || call_id.is_some_and(|id| !is_blank(id))
+            || arguments.as_ref().is_some_and(|text| !is_blank(text));
+        if known.is_none() && !has_content {
+            return Ok(false);
+        }
         let mut semantic_progress = known.is_none();
         let index = known.unwrap_or_else(|| {
             self.tool_calls.push(PendingToolCall::legacy_function());
@@ -76,34 +79,17 @@ impl StreamParser {
         if let Some(name) = name {
             semantic_progress |= pending.set_name(name)?;
         }
-        if let Some(arguments) = raw_arguments {
-            let arguments_text = arguments_as_text(arguments);
-            if raw_arguments_can_complete {
-                if Self::set_tool_arguments_text(pending, arguments_text)? {
-                    semantic_progress = true;
-                }
-            } else if Self::push_tool_arguments_delta(pending, &arguments_text)? {
-                semantic_progress = true;
-            }
+        if let Some(arguments) = arguments {
+            semantic_progress |= pending.add_arguments(&arguments, is_whole)?;
         }
-        let is_complete =
-            event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
-        if is_complete && let Some(call) = pending.complete()? {
+        if is_whole {
+            pending.complete_arguments()?;
+        }
+        if let Some(call) = pending.emit() {
             semantic_progress = true;
             calls.push(call);
         }
         Ok(semantic_progress)
-    }
-
-    fn collect_chat_tool_call(
-        &mut self,
-        item: &Value,
-        calls: &mut Vec<ToolCall>,
-        is_whole: bool,
-    ) -> anyhow::Result<bool> {
-        let position = item.get("index").and_then(Value::as_u64);
-        let source = ToolCallSource::ChatCompletions;
-        self.collect_tool_call(item, source, position, is_whole, is_whole, calls)
     }
 
     pub(super) fn parse_chat_tool_calls(
@@ -112,32 +98,33 @@ impl StreamParser {
         calls: &mut Vec<ToolCall>,
     ) -> anyhow::Result<bool> {
         let mut semantic_progress = false;
-        if let Some(tool_calls) = value
-            .pointer("/choices/0/delta/tool_calls")
-            .and_then(Value::as_array)
-        {
-            for item in tool_calls {
-                semantic_progress |= self.collect_chat_tool_call(item, calls, false)?;
+        for (path, stage) in [
+            ("/choices/0/delta", Stage::Part),
+            ("/choices/0/message", Stage::Whole),
+        ] {
+            let Some(message) = sent(value, path) else {
+                continue;
+            };
+            for item in message["tool_calls"].as_array().into_iter().flatten() {
+                let position = item.get("index").and_then(Value::as_u64);
+                let source = ToolCallSource::ChatCompletions;
+                let (_, progress) = self.collect_tool_call(item, source, position, stage, calls)?;
+                semantic_progress |= progress;
             }
-        }
-        if let Some(tool_calls) = value
-            .pointer("/choices/0/message/tool_calls")
-            .and_then(Value::as_array)
-        {
-            for item in tool_calls {
-                semantic_progress |= self.collect_chat_tool_call(item, calls, true)?;
+            if let Some(function_call) = sent(message, "/function_call") {
+                let is_whole = stage == Stage::Whole;
+                semantic_progress |=
+                    self.collect_legacy_function_call(function_call, calls, is_whole)?;
             }
-        }
-        if let Some(function_call) = value.pointer("/choices/0/delta/function_call") {
-            semantic_progress |=
-                self.collect_legacy_function_call(function_call, calls, false, false)?;
-        }
-        if let Some(function_call) = value.pointer("/choices/0/message/function_call") {
-            semantic_progress |=
-                self.collect_legacy_function_call(function_call, calls, true, true)?;
         }
         Ok(semantic_progress)
     }
+}
+
+/// Whether the calls of a Chat response are complete with this finish reason. The older
+/// function_call field has a reason of its own.
+pub(super) fn finishes_chat_calls(reason: &str) -> bool {
+    matches!(reason, "stop" | "tool_calls" | "function_call")
 }
 
 pub(super) fn chat_finish_reason(value: &Value) -> Option<&str> {

@@ -19,13 +19,14 @@ mod tool_calls;
 
 use tool_arguments::ToolArgumentWhitespaceState;
 
-use chat_completions::chat_finish_reason;
+use chat_completions::{chat_finish_reason, finishes_chat_calls};
 use inline_tools::normalize_extra_quoted_tool_arguments;
 use openai_responses::{
     is_whole_response_completion, is_whole_response_failure, whole_response_failure_detail,
 };
 use reasoning::reasoning_summary_text;
-use tool_calls::{PendingToolCall, ToolCallSource, arguments_as_text};
+pub(super) use tool_calls::arguments_for_history;
+use tool_calls::{PendingToolCall, Stage, ToolCallSource, arguments_as_text, is_blank};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCall {
@@ -250,6 +251,8 @@ impl StreamParser {
             )
             .into());
         }
+        // A server can still send events after the one that completes the response.
+        self.ensure_calls_finished()?;
         Ok(Vec::new())
     }
 
@@ -315,14 +318,13 @@ impl StreamParser {
         let chat_finish_reason = chat_finish_reason(&value);
         if matches!(
             chat_finish_reason,
-            Some(reason) if !matches!(reason, "stop" | "tool_calls")
+            Some(reason) if !finishes_chat_calls(reason)
         ) {
             self.unsafe_chat_tool_call_completion = true;
         }
-        let chat_finish_is_terminal = matches!(
-            chat_finish_reason,
-            Some("stop" | "tool_calls" | "length" | "content_filter")
-        );
+        let chat_finish_is_terminal = chat_finish_reason.is_some_and(|reason| {
+            finishes_chat_calls(reason) || matches!(reason, "length" | "content_filter")
+        });
         let is_terminal_completion =
             is_whole_response_completion(&value, item_type) || chat_finish_is_terminal;
         if let Some((summary, provider_summary)) =
@@ -362,11 +364,11 @@ impl StreamParser {
                 events.push(ProviderEvent::TextDelta(delta.to_string()));
             }
         }
-        let (tool_calls, tool_call_progress) = self.parse_tool_calls(&value)?;
-        if is_whole_response_completion(&value, item_type) {
-            self.ensure_response_calls_finished()?;
-        }
-        let response_items = self.parse_response_items(&value, item_type);
+        let mut tool_calls = Vec::new();
+        let mut response_items = Vec::new();
+        let mut tool_call_progress =
+            self.parse_response_calls(&value, &mut tool_calls, &mut response_items)?;
+        tool_call_progress |= self.parse_chat_tool_calls(&value, &mut tool_calls)?;
         for item in response_items {
             if let Some(summary) = reasoning_summary_text(&item) {
                 events.extend(self.reconcile_reasoning_summary_complete(
@@ -377,7 +379,7 @@ impl StreamParser {
             events.push(ProviderEvent::ResponseItem(item));
         }
         semantic_progress |= tool_call_progress;
-        if matches!(chat_finish_reason, Some("tool_calls" | "stop")) {
+        if chat_finish_reason.is_some_and(finishes_chat_calls) {
             self.flush_pending_chat_content(&mut events);
             self.emit_completed_chat_tool_calls(&mut events)?;
         }
@@ -408,6 +410,7 @@ impl StreamParser {
         if complete_chat_tool_calls && !self.unsafe_chat_tool_call_completion {
             self.emit_completed_chat_tool_calls(&mut events)?;
         }
+        self.ensure_calls_finished()?;
         if !self.saw_identified_reasoning_completion
             && !self.reasoning_summary_text.trim().is_empty()
             && self.completed_reasoning_summary_text.as_deref()
@@ -436,14 +439,6 @@ impl StreamParser {
         Ok(events)
     }
 
-    fn parse_tool_calls(&mut self, value: &Value) -> anyhow::Result<(Vec<ToolCall>, bool)> {
-        let mut calls = Vec::new();
-        let mut semantic_progress = false;
-        semantic_progress |= self.parse_response_tool_calls(value, &mut calls)?;
-        semantic_progress |= self.parse_chat_tool_calls(value, &mut calls)?;
-        Ok((calls, semantic_progress))
-    }
-
     fn ensure_event_buffer_within_limit(&self) -> anyhow::Result<()> {
         if self.event_buffer.len() <= MAX_SSE_EVENT_BUFFER_BYTES {
             return Ok(());
@@ -457,6 +452,11 @@ impl StreamParser {
     pub(crate) fn response_model(&self) -> Option<String> {
         self.response_model.clone()
     }
+}
+
+/// What the provider sent at a path. Null means the same as a missing field.
+fn sent<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    value.pointer(path).filter(|value| !value.is_null())
 }
 
 pub(crate) fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {

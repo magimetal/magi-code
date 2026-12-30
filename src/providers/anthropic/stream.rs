@@ -7,7 +7,7 @@ use crate::providers::{
     },
     sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
     stream::{
-        ReasoningSummary, StreamParseOutcome, is_semantic_progress_event,
+        ReasoningSummary, StreamParseOutcome, arguments_for_history, is_semantic_progress_event,
         tool_arguments::ToolArgumentWhitespaceState,
     },
 };
@@ -44,6 +44,8 @@ pub(in crate::providers) struct AnthropicStreamParser {
 struct PendingAnthropicTool {
     id: String,
     name: String,
+    /// Arguments that came with the start of the block. Used if no parts follow.
+    input: Option<Value>,
     arguments_text: String,
     argument_whitespace: ToolArgumentWhitespaceState,
 }
@@ -229,6 +231,10 @@ impl AnthropicStreamParser {
                             PendingAnthropicTool {
                                 id,
                                 name,
+                                input: value
+                                    .pointer("/content_block/input")
+                                    .filter(|input| !input.is_null())
+                                    .cloned(),
                                 arguments_text: String::new(),
                                 argument_whitespace: ToolArgumentWhitespaceState::default(),
                             },
@@ -330,8 +336,18 @@ impl AnthropicStreamParser {
                     {
                         unsafe_recovery_progress = true;
                     }
-                    if let Some(delta) =
-                        value.pointer("/delta/partial_json").and_then(Value::as_str)
+                    let delta = value.pointer("/delta/partial_json").and_then(Value::as_str);
+                    if let Some(delta) = delta
+                        && !delta.trim().is_empty()
+                        && self.tool_indexes.contains(&index)
+                        && !self.pending_tools.contains_key(&index)
+                    {
+                        return Err(ProviderError::invalid_response(format!(
+                            "anthropic provider stream changed the arguments of tool content block index {index} after it stopped"
+                        ))
+                        .into());
+                    }
+                    if let Some(delta) = delta
                         && let Some(pending) = self.pending_tools.get_mut(&index)
                     {
                         let next_len = pending.arguments_text.len().saturating_add(delta.len());
@@ -381,12 +397,15 @@ impl AnthropicStreamParser {
                     events.push(ProviderEvent::ResponseItem(response_item));
                     semantic_progress = true;
                 } else if let Some(pending) = self.pending_tools.remove(&index) {
-                    let arguments = parse_arguments_text(&pending.arguments_text)?;
+                    let arguments = match pending.input {
+                        Some(input) if pending.arguments_text.trim().is_empty() => input,
+                        _ => parse_arguments_text(&pending.arguments_text)?,
+                    };
                     let response_item = json!({
                         "type":"function_call",
                         "call_id": pending.id,
                         "name": pending.name,
-                        "arguments": pending.arguments_text,
+                        "arguments": arguments_for_history(&pending.arguments_text, &arguments),
                         "status":"completed",
                     });
                     events.push(ProviderEvent::ResponseItem(response_item));
