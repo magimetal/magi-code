@@ -95,6 +95,12 @@ impl StreamParser {
         &mut self,
         delta: &str,
     ) -> (Option<String>, Option<String>) {
+        // Text after the end of the response waits for the end, so that a call in it fails the
+        // response.
+        if self.content_after_completion && self.gemma_inline_tool_calls_enabled {
+            self.content_buffer.push_str(delta);
+            return (None, None);
+        }
         if self.thinking_complete {
             return (None, (!delta.is_empty()).then(|| delta.to_string()));
         }
@@ -132,9 +138,12 @@ impl StreamParser {
         (None, None)
     }
 
-    pub(super) fn flush_pending_chat_content(&mut self, events: &mut Vec<ProviderEvent>) {
+    pub(super) fn flush_pending_chat_content(
+        &mut self,
+        events: &mut Vec<ProviderEvent>,
+    ) -> anyhow::Result<()> {
         if self.content_buffer.is_empty() {
-            return;
+            return Ok(());
         }
         self.content_search_start = 0;
         let text = std::mem::take(&mut self.content_buffer);
@@ -147,6 +156,13 @@ impl StreamParser {
         if self.gemma_inline_tool_calls_enabled
             && let Some(tool_calls) = self.parse_gemma_inline_tool_calls(&text)
         {
+            if self.content_after_completion {
+                return Err(invalid_call(format_args!(
+                    "in the text was sent after the response was complete"
+                )));
+            }
+            self.has_inline_calls = true;
+            self.ensure_one_call_format()?;
             // They wait for the end of the response like every other call.
             self.ready_tool_calls
                 .extend(tool_calls.into_iter().map(|call| (call, true)));
@@ -154,6 +170,7 @@ impl StreamParser {
             self.emitted_text_delta = true;
             events.push(ProviderEvent::TextDelta(text));
         }
+        Ok(())
     }
 }
 

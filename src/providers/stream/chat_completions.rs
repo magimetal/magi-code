@@ -73,8 +73,8 @@ impl StreamParser {
         if let Some(arguments) = arguments {
             semantic_progress |= pending.add_arguments(&arguments, is_whole)?;
         }
-        if is_whole {
-            pending.complete_arguments()?;
+        if is_whole && !self.is_cut {
+            self.tool_calls[index].complete_arguments()?;
         }
         Ok(semantic_progress)
     }
@@ -99,19 +99,35 @@ impl StreamParser {
                 semantic_progress |= self.collect_legacy_function_call(function_call, is_whole)?;
             }
         }
-        // One response uses one format. A call in both could run twice.
+        self.ensure_one_call_format()?;
+        Ok(semantic_progress)
+    }
+
+    /// One response uses one format: the tool_calls field, the older function_call field or calls
+    /// in its text. A call in two of them could run twice.
+    pub(super) fn ensure_one_call_format(&self) -> anyhow::Result<()> {
         let has_legacy = self.tool_calls.iter().any(|pending| pending.is_legacy);
         let has_modern = self.tool_calls.iter().any(|pending| {
             pending.source == ToolCallSource::ChatCompletions
                 && pending.is_call
                 && !pending.is_legacy
         });
-        if has_legacy && has_modern {
+        let field = match (has_modern, has_legacy) {
+            (true, true) => {
+                return Err(invalid_call(format_args!(
+                    "was sent in both the tool_calls and the function_call field"
+                )));
+            }
+            (true, false) => "tool_calls",
+            (false, true) => "function_call",
+            (false, false) => return Ok(()),
+        };
+        if self.has_inline_calls {
             return Err(invalid_call(format_args!(
-                "was sent in both the tool_calls and the function_call field"
+                "was sent in both the text and the {field} field"
             )));
         }
-        Ok(semantic_progress)
+        Ok(())
     }
 }
 

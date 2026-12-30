@@ -45,7 +45,8 @@ pub(super) struct PendingToolCall {
     pub(super) is_complete: bool,
     /// Whether the provider declared a call here: by an item of a call or by its arguments.
     pub(super) is_call: bool,
-    /// Whether an item of a call described it. Arguments alone never make a call that can run.
+    /// Whether a finished item of a call described it. An announcement of an item and arguments
+    /// alone never make a call that can run.
     has_item: bool,
     /// Whether its item was handed on for the history.
     item_saved: bool,
@@ -404,6 +405,17 @@ impl StreamParser {
         }
         let mut progress = found.is_none();
         let index = match found {
+            // A position that was no call cannot become one after the response was complete.
+            Some(index)
+                if self.saw_terminal_completion
+                    && declares_call
+                    && !self.tool_calls[index].is_call =>
+            {
+                return Err(invalid_call(format_args!(
+                    "{} was declared after the response was complete",
+                    reference.label()
+                )));
+            }
             Some(index) => index,
             None if !(has_id || declares_call || (is_chat && position.is_some())) => {
                 return Ok((None, false));
@@ -436,7 +448,8 @@ impl StreamParser {
         }
         let pending = &mut self.tool_calls[index];
         pending.is_call |= declares_call;
-        pending.has_item |= is_call;
+        // Chat calls are finished by their finish reason, Responses calls by their finished item.
+        pending.has_item |= is_call && (is_chat || stage != Stage::Part);
         pending.is_listed |= stage == Stage::Final;
         pending.position = pending.position.or(position);
         if let Some(call_id) = call_id {
@@ -476,9 +489,11 @@ impl StreamParser {
         if let Some(arguments) = arguments {
             progress |= pending.add_arguments(&arguments, is_whole)?;
         }
-        if is_whole && declares_call {
-            pending.complete_arguments()?;
+        // A cut Chat response runs none of its calls, so their arguments need not be complete.
+        if is_whole && declares_call && !(is_chat && self.is_cut) {
+            self.tool_calls[index].complete_arguments()?;
         }
+        let pending = &mut self.tool_calls[index];
         // Chat calls are complete only when their response says so.
         let completed = if is_chat { None } else { pending.complete() };
         if let Some(call) = completed {

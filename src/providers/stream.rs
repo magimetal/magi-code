@@ -156,6 +156,10 @@ pub(crate) struct StreamParser {
     /// The Chat response was cut off, filtered or ended for another reason. None of its calls runs,
     /// also if a later finish reason says otherwise.
     is_cut: bool,
+    /// Chat content arrived after the response was complete. It cannot hold a call.
+    content_after_completion: bool,
+    /// Calls were found in the text of a Chat response.
+    has_inline_calls: bool,
     content_buffer: String,
     content_search_start: usize,
     thinking_complete: bool,
@@ -230,7 +234,8 @@ impl StreamParser {
     /// response that ends early.
     pub(crate) fn take_held_text(&mut self) -> Vec<ProviderEvent> {
         let mut events = Vec::new();
-        self.flush_pending_chat_content(&mut events);
+        // The response failed already. Calls in its text never run.
+        let _ = self.flush_pending_chat_content(&mut events);
         events
     }
 
@@ -251,7 +256,12 @@ impl StreamParser {
             done = self.done_event()?;
         }
         for pending in &self.tool_calls {
-            if !pending.is_complete && !pending.arguments_text.trim().is_empty() {
+            // A Chat response that was cut off runs none of its calls, also unfinished ones. A
+            // break of the stream still fails on them.
+            let is_cut = pending.source == ToolCallSource::ChatCompletions
+                && self.is_cut
+                && self.saw_terminal_completion;
+            if !pending.is_complete && !is_cut && !pending.arguments_text.trim().is_empty() {
                 parse_arguments_text(&pending.arguments_text).map_err(|error| {
                     anyhow::anyhow!(
                         "provider SSE stream ended with incomplete tool call arguments for {}: {error}: {}",
@@ -269,8 +279,11 @@ impl StreamParser {
         }
         // A server can still send events after the one that completes the response.
         self.ensure_calls_finished()?;
+        // Text that arrived after the response was complete. A call in it fails the response.
+        let mut events = Vec::new();
+        self.flush_pending_chat_content(&mut events)?;
         // Only a whole valid response releases its calls.
-        let mut events = self.release_tool_calls();
+        events.extend(self.release_tool_calls());
         events.extend(done);
         Ok(events)
     }
@@ -392,6 +405,7 @@ impl StreamParser {
             if let Some(delta) = self.chat_content_delta_from_event(&value) {
                 // Text held back until the end of a possible reasoning part is parsed text too.
                 semantic_progress |= !delta.is_empty();
+                self.content_after_completion |= self.saw_terminal_completion && !delta.is_empty();
                 let (reasoning_delta, text_delta) = self.process_chat_content_delta(delta);
                 if let Some(reasoning_delta) = reasoning_delta {
                     self.reasoning_summary_text.push_str(&reasoning_delta);
@@ -424,7 +438,7 @@ impl StreamParser {
         }
         semantic_progress |= tool_call_progress;
         if chat_finish_reason.is_some_and(finishes_chat_calls) {
-            self.flush_pending_chat_content(&mut events);
+            self.flush_pending_chat_content(&mut events)?;
         }
         if let Some(parsed_usage) = parse_usage(&value) {
             events.push(ProviderEvent::UsageObserved(UsageObservation {
@@ -433,7 +447,7 @@ impl StreamParser {
             }));
         }
         if is_terminal_completion {
-            self.flush_pending_chat_content(&mut events);
+            self.flush_pending_chat_content(&mut events)?;
             self.saw_terminal_completion = true;
             semantic_progress = true;
             events.extend(self.done_event()?);
@@ -449,7 +463,7 @@ impl StreamParser {
     /// Completes the response. Its calls wait for finish().
     fn done_event(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         let mut events = Vec::new();
-        self.flush_pending_chat_content(&mut events);
+        self.flush_pending_chat_content(&mut events)?;
         if !self.is_cut {
             self.complete_pending_chat_tool_calls()?;
         }

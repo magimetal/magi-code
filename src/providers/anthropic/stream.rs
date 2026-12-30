@@ -29,6 +29,9 @@ pub(in crate::providers) struct AnthropicStreamParser {
     trace_events: VecDeque<ProviderStreamTraceEvent>,
     message_delta_stop_reason: Option<String>,
     refusal_diagnostic: Option<String>,
+    /// The first stop reason that cut off or paused the response. None of its calls runs, also if
+    /// a later stop reason says otherwise.
+    cut_reason: Option<String>,
     pending_tools: BTreeMap<u64, PendingAnthropicTool>,
     /// Content block indexes that a tool call has used, also after it stopped.
     tool_indexes: BTreeSet<u64>,
@@ -69,8 +72,11 @@ enum AnthropicThinkingBlockType {
 }
 
 impl AnthropicStreamParser {
+    /// A cut is final: a later stop reason cannot take it back.
     pub(super) fn stop_reason(&self) -> Option<&str> {
-        self.message_delta_stop_reason.as_deref()
+        self.cut_reason
+            .as_deref()
+            .or(self.message_delta_stop_reason.as_deref())
     }
     pub(in crate::providers) fn push_chunk_outcome(
         &mut self,
@@ -136,20 +142,13 @@ impl AnthropicStreamParser {
             )
             .into());
         }
-        if self.stop_reason() == Some("refusal") {
-            anyhow::bail!(
-                "{}",
-                self.refusal_diagnostic
-                    .as_deref()
-                    .unwrap_or("Anthropic refused this request; no explanation was supplied")
-            );
+        // A refusal is final, also if a later stop reason says otherwise.
+        if let Some(diagnostic) = &self.refusal_diagnostic {
+            anyhow::bail!("{diagnostic}");
         }
         let ready = std::mem::take(&mut self.ready_tools);
         // A response that was cut off runs none of its calls.
-        if matches!(
-            self.stop_reason(),
-            Some("max_tokens" | "model_context_window_exceeded" | "pause_turn")
-        ) {
+        if self.cut_reason.is_some() {
             return Ok(Vec::new());
         }
         Ok(ready
@@ -566,10 +565,20 @@ impl AnthropicStreamParser {
             .pointer("/delta/stop_reason")
             .and_then(Value::as_str)
             .map(str::to_string);
-        if message_delta_stop_reason.is_some() {
+        if let Some(reason) = message_delta_stop_reason.as_deref() {
+            // A cut or a refusal cannot be taken back by a later stop reason.
+            if self.cut_reason.is_none()
+                && matches!(
+                    reason,
+                    "max_tokens" | "model_context_window_exceeded" | "pause_turn"
+                )
+            {
+                self.cut_reason = Some(reason.to_owned());
+            }
+            if reason == "refusal" && self.refusal_diagnostic.is_none() {
+                self.refusal_diagnostic = Some(refusal_diagnostic(value));
+            }
             self.message_delta_stop_reason = message_delta_stop_reason.clone();
-            self.refusal_diagnostic = (message_delta_stop_reason.as_deref() == Some("refusal"))
-                .then(|| refusal_diagnostic(value));
         }
         let partial_json = value.pointer("/delta/partial_json").and_then(Value::as_str);
         self.trace_events.push_back(ProviderStreamTraceEvent {
