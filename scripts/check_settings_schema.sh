@@ -9,11 +9,17 @@ cargo build --locked --quiet --bin magi-code
 home="$(mktemp -d)"
 trap 'rm -rf "$home"' EXIT
 frame='{"protocol":"magi-code.local-agent","version":1,"id":"%s","method":"%s","params":%s}\n'
-# serve requires pipes on stdin/stdout. Shutdown cancels startup after settings load, so serve
-# may exit nonzero; the generated schema file decides.
-printf "$frame$frame" init initialize '{"required_capabilities":[]}' stop shutdown '{}' |
-    (cd "$home" && env -i PATH="$PATH" HOME="$home" MC_HOME="$home/mc" "$root/target/debug/magi-code" serve --stdio | cat >/dev/null) || true
 generated="$home/mc/state/settings.schema.json"
+# Keep stdin open until startup writes the schema. An immediate shutdown or EOF
+# can cancel the startup worker before it loads settings.
+{
+    printf "$frame" init initialize '{"required_capabilities":[]}'
+    deadline=$((SECONDS + 15))
+    while [ ! -f "$generated" ] && [ "$SECONDS" -lt "$deadline" ]; do
+        sleep 0.1
+    done
+    printf "$frame" stop shutdown '{}'
+} | (cd "$home" && env -i PATH="$PATH" HOME="$home" MC_HOME="$home/mc" "$root/target/debug/magi-code" serve --stdio | cat >/dev/null) || true
 [ -f "$generated" ] || { echo "schema was not generated" >&2; exit 1; }
 if [ "${1:-}" = "--write" ]; then
     cp "$generated" state/settings.schema.json
