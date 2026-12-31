@@ -306,7 +306,8 @@ impl StreamParser {
     /// The Responses call that a description without a shared position or ID belongs to: one of
     /// the two has no ID, and what they say agrees. An announcement always starts a call. A call
     /// with the same arguments comes first. Order never decides between calls that say different
-    /// things: then the response fails before any of its calls runs.
+    /// things: then the response fails before any of its calls runs. This also holds for a
+    /// description without IDs and arguments, if it could finish one of them.
     fn find_call_by_content(
         &self,
         call: CallReference<'_>,
@@ -349,20 +350,27 @@ impl StreamParser {
             return Ok(Some(index));
         }
         // Calls that say the same cannot be told apart. A description without IDs or arguments
-        // binds nothing: each call keeps its own arguments, whichever it finishes.
-        let binds = has_id || described.is_some();
+        // binds nothing to a call that is complete already, so it can repeat any of them. If it
+        // could finish an open call instead, which call runs would depend on order. Equal
+        // evidence is a tie only if nothing later can tell the calls apart: their arguments are
+        // complete, or only the final output is left, which is matched by evidence first. Then
+        // the description finishes an open call: repeating a complete one changes nothing.
+        let is_open = |index: usize| !self.tool_calls[index].is_complete;
+        let is_settled =
+            |index: usize| matches!(self.tool_calls[index].arguments, ArgumentState::Complete(_));
+        let binds = has_id || described.is_some() || candidates.iter().any(|&index| is_open(index));
+        let is_tie = |rest: &[usize], first: usize| {
+            rest.iter().all(|&index| evidence(index) == evidence(first))
+                && (stage == Stage::Final || candidates.iter().all(|&index| is_settled(index)))
+        };
         match candidates.as_slice() {
             [] => Ok(None),
-            [first, rest @ ..]
-                if !binds
-                    || rest
-                        .iter()
-                        .all(|&index| evidence(index) == evidence(*first)) =>
-            {
-                Ok(Some(*first))
+            [first, rest @ ..] if rest.is_empty() || !binds || is_tie(rest, *first) => {
+                let open = candidates.iter().copied().find(|&index| is_open(index));
+                Ok(Some(open.unwrap_or(*first)))
             }
             _ => Err(invalid_call(format_args!(
-                "{} fits several calls with other arguments",
+                "{} fits several calls that order alone would decide between",
                 call.label()
             ))),
         }
@@ -585,6 +593,49 @@ impl StreamParser {
             self.ready_tool_calls.push((call, false));
         }
         Ok((Some(index), progress))
+    }
+
+    /// The order of the calls that the final output completes, for the history and for running
+    /// them. The final output is matched by evidence first and can change the order of its items,
+    /// so neither decides. Streamed calls keep the order of the stream: by position, or else by
+    /// when they were first seen. Calls that only the final output declares follow, in its order.
+    /// Calls that completed before the final output came keep their places in front of these.
+    /// Returns the places of the final output in the order in which their items are saved.
+    pub(super) fn order_final_calls(
+        &mut self,
+        streamed: usize,
+        completed_from: usize,
+        indexes: &[Option<usize>],
+    ) -> Vec<usize> {
+        let tool_calls = &self.tool_calls;
+        let mut calls: Vec<(usize, usize)> = indexes
+            .iter()
+            .enumerate()
+            .filter_map(|(place, index)| Some((place, (*index)?)))
+            .collect();
+        calls.sort_by_key(|&(place, index)| match tool_calls[index].position {
+            _ if index >= streamed => (true, 0, place),
+            position => (false, position.unwrap_or(u64::MAX), index),
+        });
+        let mut completed = self.ready_tool_calls.split_off(completed_from);
+        completed.sort_by_cached_key(|(call, _)| {
+            calls.iter().position(|&(_, index)| {
+                let pending = &tool_calls[index];
+                let id = pending
+                    .call_id
+                    .as_deref()
+                    .or(pending.synthetic_id.as_deref());
+                id == Some(call.id.as_str())
+            })
+        });
+        self.ready_tool_calls.extend(completed);
+        let mut sorted = calls.into_iter().map(|(place, _)| place);
+        (0..indexes.len())
+            .map(|place| match indexes[place] {
+                Some(_) => sorted.next().unwrap_or(place),
+                None => place,
+            })
+            .collect()
     }
 
     /// The first finished item of a Responses call, for the history. It says what the call that

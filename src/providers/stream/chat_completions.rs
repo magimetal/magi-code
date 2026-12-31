@@ -143,10 +143,12 @@ pub(super) fn finishes_chat_calls(reason: &str) -> bool {
     matches!(reason, "stop" | "tool_calls" | "function_call")
 }
 
+/// The finish reason of a Chat chunk. A blank one is a missing one.
 pub(super) fn chat_finish_reason(value: &Value) -> Option<&str> {
     value
         .pointer("/choices/0/finish_reason")
         .and_then(Value::as_str)
+        .filter(|reason| !is_blank(reason))
 }
 
 pub(super) fn chat_tool_call_response_item(tool_calls: &[ToolCall]) -> Value {

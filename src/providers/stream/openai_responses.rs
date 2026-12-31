@@ -63,7 +63,10 @@ impl StreamParser {
     }
 
     /// The final output repeats the streamed calls. Servers can leave items out or change their
-    /// order, so its positions prove nothing. It can add calls, but not in place of a streamed one.
+    /// order, so its positions prove nothing about which call an item is, nor about their order.
+    /// It can add calls, but not in place of a streamed one. All of its items are matched before
+    /// any call is released. Then their order is set apart from the matching: see
+    /// order_final_calls.
     fn collect_final_output(
         &mut self,
         output: &[Value],
@@ -73,6 +76,7 @@ impl StreamParser {
             pending.is_listed = false;
         }
         let streamed = self.tool_calls.len();
+        let completed_from = self.ready_tool_calls.len();
         let mut semantic_progress = false;
         let mut indexes = vec![None; output.len()];
         // An item without an ID can only repeat a call that no other item names. An item without
@@ -95,6 +99,7 @@ impl StreamParser {
             indexes[place] = index;
             semantic_progress |= progress;
         }
+        let order = self.order_final_calls(streamed, completed_from, &indexes);
         let (known, added) = self.tool_calls.split_at(streamed);
         let missing = known.iter().find(|call| {
             call.is_call && !call.is_listed && call.source == ToolCallSource::Responses
@@ -108,8 +113,8 @@ impl StreamParser {
             ))
             .into());
         }
-        for (item, index) in output.iter().zip(indexes) {
-            self.collect_response_item(item, index, items);
+        for place in order {
+            self.collect_response_item(&output[place], indexes[place], items);
         }
         Ok(semantic_progress)
     }

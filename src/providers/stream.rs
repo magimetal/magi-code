@@ -144,7 +144,8 @@ pub(crate) struct StreamParser {
     /// In the order in which they were first seen.
     tool_calls: Vec<PendingToolCall>,
     /// Complete calls in the order in which they were completed, and whether their history item is
-    /// still to be handed on. Only finish() releases them, after the whole response was checked.
+    /// still to be handed on. Their history items are handed on in the same order. Only finish()
+    /// releases them, after the whole response was checked.
     ready_tool_calls: Vec<(ToolCall, bool)>,
     /// Positions and IDs of Responses items that are no calls.
     other_item_positions: BTreeSet<u64>,
@@ -301,7 +302,8 @@ impl StreamParser {
         Ok(events)
     }
 
-    /// Hands on the complete calls. A cut response runs none of them.
+    /// Hands on the complete calls in the order of their history items. A cut response runs none
+    /// of them.
     fn release_tool_calls(&mut self) -> Vec<ProviderEvent> {
         let ready = std::mem::take(&mut self.ready_tool_calls);
         if self.is_cut {
@@ -385,18 +387,15 @@ impl StreamParser {
             };
             return Err(ProviderError::stream_failed_incomplete(message).into());
         }
+        // An explicit finish reason completes the Chat response. Every reason that does not
+        // finish its calls cuts it off: none of its calls runs, also if a later reason or a broken
+        // stream says otherwise.
         let chat_finish_reason = chat_finish_reason(&value);
-        if matches!(
-            chat_finish_reason,
-            Some(reason) if !finishes_chat_calls(reason)
-        ) {
+        if chat_finish_reason.is_some_and(|reason| !finishes_chat_calls(reason)) {
             self.is_cut = true;
         }
-        let chat_finish_is_terminal = chat_finish_reason.is_some_and(|reason| {
-            finishes_chat_calls(reason) || matches!(reason, "length" | "content_filter")
-        });
         let is_terminal_completion =
-            is_whole_response_completion(&value, item_type) || chat_finish_is_terminal;
+            is_whole_response_completion(&value, item_type) || chat_finish_reason.is_some();
         if let Some((summary, provider_summary)) =
             self.reasoning_summary_delta_from_event(&value, item_type)
         {

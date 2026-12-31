@@ -146,7 +146,7 @@ impl AnthropicStreamParser {
         if self.cut_reason.is_some() && self.saw_terminal_completion {
             return Ok(vec![ProviderEvent::Cutoff]);
         }
-        self.ensure_no_pending_tools("stream finish")?;
+        self.ensure_no_pending_tools("stream finish", false)?;
         self.ensure_no_pending_thinking("stream finish")?;
         if !self.saw_terminal_completion {
             return Err(ProviderError::stream_terminal(
@@ -454,17 +454,15 @@ impl AnthropicStreamParser {
             }
             "message_stop" => {
                 // A refused or cut response runs none of its calls, also unfinished ones. finish()
-                // reports the refusal or the cut.
+                // reports the refusal or the cut. Any other response is complete now: malformed
+                // arguments and an unfinished tool block are its own answer, not a broken stream,
+                // so they fail it without a retry or a continuation.
                 if self.refusal_diagnostic.is_none() && self.cut_reason.is_none() {
-                    self.ensure_no_pending_tools("message_stop")?;
+                    if let Some(error) = self.malformed_tool_arguments.take() {
+                        return Err(error);
+                    }
+                    self.ensure_no_pending_tools("message_stop", true)?;
                     self.ensure_no_pending_thinking("message_stop")?;
-                }
-                // Now the stop reason is known. A cut or refused response runs no call anyway.
-                if self.cut_reason.is_none()
-                    && self.refusal_diagnostic.is_none()
-                    && let Some(error) = self.malformed_tool_arguments.take()
-                {
-                    return Err(error);
                 }
                 self.saw_terminal_completion = true;
                 semantic_progress = true;
@@ -542,7 +540,9 @@ impl AnthropicStreamParser {
         .into())
     }
 
-    fn ensure_no_pending_tools(&self, context: &str) -> anyhow::Result<()> {
+    /// Unfinished tool blocks. In a response that completed they make it invalid. Else the stream
+    /// broke, which can be continued.
+    fn ensure_no_pending_tools(&self, context: &str, completed: bool) -> anyhow::Result<()> {
         if self.pending_tools.is_empty() {
             return Ok(());
         }
@@ -571,11 +571,17 @@ impl AnthropicStreamParser {
             })
             .collect::<Vec<_>>()
             .join("; ");
-        Err(ProviderError::stream_terminal(format!(
+        let message = format!(
             "anthropic provider stream {context} with incomplete tool_use content block index(es): {indexes}; recent events: {recent_events}; pending tools: {pending_tools}"
-        ))
-        .with_stream_trace(self.provider_stream_trace(context))
-        .into())
+        );
+        let error = if completed {
+            ProviderError::invalid_response(format!("{message}; no tool of this response was run"))
+        } else {
+            ProviderError::stream_terminal(message)
+        };
+        Err(error
+            .with_stream_trace(self.provider_stream_trace(context))
+            .into())
     }
 
     fn record_trace_event(&mut self, value: &Value, event_type: &str) {
