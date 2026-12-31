@@ -44,6 +44,8 @@ A completed tool-use response may end the one-turn CLI with `error_max_turns` an
 
 An upstream `refusal` fails the turn without releasing tools, also unfinished ones, and also if a later stop reason says otherwise or no `message_stop` follows. The error identifies Anthropic as the source, includes its refusal category and explanation when supplied, and takes precedence over the CLI's subsequent retry errors. Missing explanations are reported explicitly. Category and explanation are redacted, stripped of terminal controls, normalized to one line, and capped at 128 and 1,024 characters respectively. Magi-code does not retry or continue refusals or change models automatically; the relay still blocks every additional request.
 
+A captured stream accepts only the stop reasons `end_turn`, `tool_use`, `max_tokens` and `refusal`. Other stop reasons, such as `pause_turn` and `model_context_window_exceeded`, fail with `Claude upstream missing supported stop reason`. A `max_tokens` response with an unfinished tool block at `message_stop` ends as a cut without tools.
+
 Native lines are capped at 1 MiB and cross a bounded 16-message channel. Startup allows five minutes; configured semantic inactivity applies after progress. Upstream completion starts one fixed finalization grace interval. Each generation has a 30-minute overall limit. Diagnostics exclude raw prompts, authorization headers and native stderr.
 
 ## Context capacity

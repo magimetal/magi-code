@@ -364,6 +364,37 @@ Two behaviors changed on purpose:
 
 Not changed: a Responses `response.incomplete` event still takes the broken-stream path. Completion review, which is off by default, was not changed for cut responses. The R17 checks and other earlier suites were not run again in this round.
 
+### Late stream errors, Jev review and call identity
+
+The next review, of `ac453defbb98da8445d445320d795b7e3fc8714d`, reported R23 again (parallel calls), late stream errors after a cut or refusal (R20E/R20F), Jev completion review after a cut (R20E), and R24. All were reproduced on that code and fixed in `a24f029beaf4f8576ee4e0086eeb2cf506af527e`. Debug executable SHA-256 `5ceabf2a9a960214945915fcfa6667a516d3f999bd94b84291ca974e1d4e96c6`; copy with loopback addresses `f0e93ebc86ac9517f953bb47582cc43ce736561801122c072e5d35c92f6daebc`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| R23: two open calls without IDs, final output in another order | An item without IDs took the first open call with the same name. With one argument set left out, both items bound to the same call: one call ran twice, the other never ran. | The item first takes the open call whose arguments it repeats. Final items with arguments are matched before items without them. If calls with different arguments still fit, the response fails before any tool runs. Calls with equal arguments stay interchangeable. |
+| R20E/R20F: a broken stream or stream error after a cut or refusal | The late error replaced the decision. It became a broken stream, so the runner continued it, and the tools of the second response ran. | Parsers report the cut or refusal they saw. After a late error, a cut ends cleanly with its text, no tools and no automatic request. A refusal replaces the error, so it is neither retried nor continued. Cancellation and invalid responses still win. |
+| R20E: Jev completion review after a cut | An enforced failing review sent a corrective request, and its tools ran. | Completion review is skipped for a cut response. Explicit steering is unchanged. |
+| R24: complete Anthropic arguments that are not valid JSON | An untyped error, treated as a broken stream and continued. | A typed invalid response. The run fails with one request. |
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| R23: reviewer case and variants, partial and equal arguments, shared IDs, two ambiguous cases, earlier single-call cases; service and ordinary conversations | 56 of 642 (reviewer case ran `tool1` twice) | 675 passed; each case ran `tool0` and `tool1` once, ambiguous cases failed with one request |
+| Chat Completions: `length`/`content_filter` after reasoning with an unfinished call or after intent text, then lost connection, malformed frame, or `[DONE]` and lost connection | 102 of 174 (3 requests, 1 tool) | 174 passed; 1 request, 0 tools |
+| Anthropic: three cut stop reasons, then lost connection (with and without `message_stop`) or an `error` event; `max_tokens` with an unfinished block; refusal variants | 117 of 195 | 195 passed; cut runs complete with 1 request, refusals fail with 1 request |
+| Jev review enforced, observation only and off; cut and uncut | 8 of 32 | 32 passed; enforced cut: 1 request, 0 tools; enforced uncut fail: continued once |
+| R24: `{` and an unclosed object, `tool_use` and `end_turn`, with and without text | 80 of 254 | 254 passed; 1 request, run fails; `{}` and blank arguments still run |
+| Controls: broken streams, uncut intent text, `response.incomplete`, valid calls | 0 of 108 | 108 passed |
+
+A first version added the refusal to the late error as context. The cause of the error stayed in the chain, so the Anthropic refusal cases still continued (40 of 195 failed). The refusal now replaces the error.
+
+Changed on purpose:
+
+- A cut Anthropic response with an unfinished block at `message_stop` now ends cleanly. Before, it was a broken stream and was continued. A captured Claude subscription stream with `max_tokens` and an unfinished block now ends as a cut too; this was not run.
+- A final Responses item without IDs that could finish several open calls with different arguments now fails the response.
+- Completion review does not run for a cut response.
+- Malformed complete Anthropic arguments now fail the run without continuation.
+
+Not changed: a Responses `response.incomplete` event is still continued once. The earlier suites were not run again in this round.
+
 
 ## Platforms and limits
 
