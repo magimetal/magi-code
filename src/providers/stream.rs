@@ -95,6 +95,9 @@ pub enum ProviderEvent {
     /// Local-only metadata observation; never persist or replay this event.
     ServiceTier(String),
     Done,
+    /// The provider ended the response early: cut off, filtered or paused. None of its calls
+    /// runs, and the turn ends without an automatic request. Comes before Done.
+    Cutoff,
     ResponseIdentity(crate::providers::error::ResponseAttemptIdentity),
 }
 pub(crate) fn is_semantic_progress_event(event: &ProviderEvent) -> bool {
@@ -108,7 +111,8 @@ pub(crate) fn is_semantic_progress_event(event: &ProviderEvent) -> bool {
         | ProviderEvent::Usage(_)
         | ProviderEvent::UsagePartial(_)
         | ProviderEvent::UsageObserved(_)
-        | ProviderEvent::Done => true,
+        | ProviderEvent::Done
+        | ProviderEvent::Cutoff => true,
         ProviderEvent::ResponseItem(item) => {
             matches!(
                 item.get("type").and_then(Value::as_str),
@@ -284,6 +288,9 @@ impl StreamParser {
         self.flush_pending_chat_content(&mut events)?;
         // Only a whole valid response releases its calls.
         events.extend(self.release_tool_calls());
+        if self.is_cut {
+            events.push(ProviderEvent::Cutoff);
+        }
         events.extend(done);
         Ok(events)
     }

@@ -101,6 +101,9 @@ pub(crate) enum ProviderErrorKind {
     StreamFailedIncomplete,
     /// The provider answered, but its answer breaks the protocol. Asking again cannot repair it.
     InvalidResponse,
+    /// The provider refused the request. The refusal is its answer: neither asking again nor
+    /// continuing can change it.
+    Refused,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,6 +174,15 @@ impl ProviderError {
         }
     }
 
+    pub(crate) fn refused(message: impl Into<String>) -> Self {
+        Self {
+            kind: ProviderErrorKind::Refused,
+            message: message.into(),
+            stream_trace: None,
+            retry_after: None,
+        }
+    }
+
     pub(crate) fn stream_transient(status: u16, message: impl Into<String>) -> Self {
         Self {
             kind: ProviderErrorKind::StreamTransient { status },
@@ -218,7 +230,8 @@ impl ProviderError {
             | ProviderErrorKind::StreamTerminal
             | ProviderErrorKind::StreamTransient { .. }
             | ProviderErrorKind::StreamFailedIncomplete
-            | ProviderErrorKind::InvalidResponse => None,
+            | ProviderErrorKind::InvalidResponse
+            | ProviderErrorKind::Refused => None,
         }
     }
 
@@ -230,7 +243,9 @@ impl ProviderError {
 
     pub(crate) fn is_retryable(&self) -> bool {
         match self.kind {
-            ProviderErrorKind::PromptTooLong | ProviderErrorKind::InvalidResponse => false,
+            ProviderErrorKind::PromptTooLong
+            | ProviderErrorKind::InvalidResponse
+            | ProviderErrorKind::Refused => false,
             ProviderErrorKind::HttpStatus { status } => {
                 matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504 | 529)
             }
@@ -263,6 +278,14 @@ pub(crate) fn invalid_response_error(error: &anyhow::Error) -> bool {
         cause
             .downcast_ref::<ProviderError>()
             .is_some_and(|error| error.kind == ProviderErrorKind::InvalidResponse)
+    })
+}
+
+pub(crate) fn refused_error(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<ProviderError>()
+            .is_some_and(|error| error.kind == ProviderErrorKind::Refused)
     })
 }
 

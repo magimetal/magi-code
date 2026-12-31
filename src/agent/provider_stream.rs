@@ -60,6 +60,9 @@ pub(super) struct ProviderStreamResult {
     pub(super) tool_calls: Vec<PendingToolCall>,
     pub(super) reasoning_summaries: Vec<String>,
     pub(super) provider_input_tokens: Option<usize>,
+    /// The provider ended this response at a cut (length, filter or pause).
+    /// The runner must not send an automatic follow-up request for it.
+    pub(super) cut_off: bool,
 }
 
 pub(super) struct ProviderStreamFailure {
@@ -412,6 +415,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
     let mut reasoning_preview = String::new();
     let mut provider_input_tokens = None;
     let mut returned_service_tier = None;
+    let mut cut_off = false;
 
     let mut latest_usage: Option<(Usage, crate::providers::UsagePresence)> = None;
     let mut projection_tracker = ContextProjectionTracker::new(
@@ -600,6 +604,9 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
                 ProviderEvent::ServiceTier(tier) => {
                     returned_service_tier = Some(tier);
                 }
+                ProviderEvent::Cutoff => {
+                    cut_off = true;
+                }
                 ProviderEvent::Done => {
                     if let Some((mut usage, presence)) = latest_usage.clone() {
                         if !presence.total {
@@ -727,6 +734,7 @@ pub(super) fn collect_provider_events<P: Provider + ?Sized>(
         tool_calls,
         reasoning_summaries,
         provider_input_tokens,
+        cut_off,
     })
 }
 

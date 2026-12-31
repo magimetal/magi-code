@@ -39,12 +39,8 @@ pub(super) struct PendingToolCall {
     name: Option<String>,
     pub(super) arguments_text: String,
     argument_whitespace: ToolArgumentWhitespaceState,
-    /// Set when the provider has sent all of them. From then on they cannot change.
-    arguments: Option<Value>,
-    /// Set when a whole description gave all arguments. From then on they cannot change, also if
-    /// they are not valid JSON. Whether such arguments fail the response is decided at its end: a
-    /// cut response runs none of its calls.
-    arguments_closed: bool,
+    /// Open until the provider has sent all of them. From then on they cannot change.
+    arguments: ArgumentState,
     /// Set when the call is fully known. It is released only when the whole response is valid.
     pub(super) is_complete: bool,
     /// Whether the provider declared a call here: by an item of a call or by its arguments.
@@ -56,6 +52,20 @@ pub(super) struct PendingToolCall {
     item_saved: bool,
     /// Whether the final output has repeated it.
     pub(super) is_listed: bool,
+}
+
+/// What is known about the arguments of a call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum ArgumentState {
+    /// More of them can still arrive, and a whole description can still replace them.
+    #[default]
+    Open,
+    /// The provider has sent all of them, as valid JSON. From then on they cannot change.
+    Complete(Value),
+    /// A whole Chat description gave all of them, but they are no valid JSON. They cannot change
+    /// either. Whether they fail the response is decided at its end: a cut response runs none of
+    /// its calls.
+    Malformed,
 }
 
 /// What an event says about the call that it belongs to.
@@ -115,22 +125,24 @@ impl PendingToolCall {
         set_once(&mut self.name, name, "name")
     }
 
-    /// Whether arguments text says nothing else than the complete arguments. Repeats can leave
-    /// them out.
+    /// Whether arguments text says nothing else than the arguments that can no longer change.
+    /// Repeats can leave them out. Open arguments agree with any text, because it can still
+    /// replace them.
     fn agrees_with(&self, text: &str) -> bool {
         is_blank(text)
             || match &self.arguments {
-                Some(arguments) => {
+                ArgumentState::Open => true,
+                ArgumentState::Complete(arguments) => {
                     parse_arguments_text(text).is_ok_and(|repeated| repeated == *arguments)
                 }
-                None => text == self.arguments_text,
+                ArgumentState::Malformed => text == self.arguments_text,
             }
     }
 
     /// Takes the next part of the arguments, or all of them. Returns whether it brought anything
     /// new.
     pub(super) fn add_arguments(&mut self, text: &str, is_whole: bool) -> anyhow::Result<bool> {
-        if self.arguments.is_some() || self.arguments_closed {
+        if self.arguments != ArgumentState::Open {
             if self.agrees_with(text) {
                 return Ok(false);
             }
@@ -157,8 +169,8 @@ impl PendingToolCall {
     }
 
     pub(super) fn complete_arguments(&mut self) -> anyhow::Result<()> {
-        if self.arguments.is_none() {
-            self.arguments = Some(parse_arguments_text(&self.arguments_text)?);
+        if !matches!(self.arguments, ArgumentState::Complete(_)) {
+            self.arguments = ArgumentState::Complete(parse_arguments_text(&self.arguments_text)?);
         }
         Ok(())
     }
@@ -166,10 +178,12 @@ impl PendingToolCall {
     /// A whole Chat description gave all arguments. Malformed ones fail the response only when it
     /// completes without a cut, which can still arrive in a later chunk.
     pub(super) fn close_arguments(&mut self) {
-        if self.arguments.is_none() {
-            self.arguments = parse_arguments_text(&self.arguments_text).ok();
+        if self.arguments == ArgumentState::Open {
+            self.arguments = match parse_arguments_text(&self.arguments_text) {
+                Ok(arguments) => ArgumentState::Complete(arguments),
+                Err(_) => ArgumentState::Malformed,
+            };
         }
-        self.arguments_closed = true;
     }
 
     /// Returns the call once, when an item of a call, its ID, its name and its arguments are
@@ -179,10 +193,13 @@ impl PendingToolCall {
             return None;
         }
         let id = self.call_id.as_deref().or(self.synthetic_id.as_deref())?;
+        let ArgumentState::Complete(arguments) = &self.arguments else {
+            return None;
+        };
         let call = ToolCall {
             id: id.to_owned(),
             name: self.name.clone()?,
-            arguments: self.arguments.clone()?,
+            arguments: arguments.clone(),
         };
         self.is_complete = true;
         Some(call)
@@ -533,7 +550,10 @@ impl StreamParser {
         item["call_id"] = pending.call_id.as_deref().into();
         item["name"] = pending.name.as_deref().into();
         let text = item["arguments"].as_str().unwrap_or_default();
-        item["arguments"] = arguments_for_history(text, pending.arguments.as_ref()?).into();
+        let ArgumentState::Complete(arguments) = &pending.arguments else {
+            return None;
+        };
+        item["arguments"] = arguments_for_history(text, arguments).into();
         Some(item)
     }
 

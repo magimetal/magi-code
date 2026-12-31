@@ -4,7 +4,7 @@ use crate::{
         HttpRequest, HttpTransport, ProviderEvent,
         error::{
             ProviderError, ToolArgumentWhitespaceRunaway, invalid_response_error,
-            provider_stream_trace_from_error, retryable_provider_error,
+            provider_stream_trace_from_error, refused_error, retryable_provider_error,
         },
         transport::provider_stream_deadline_after,
     },
@@ -554,10 +554,12 @@ fn incomplete_stream_error(
     made_semantic_progress: bool,
     unsafe_recovery_progress: bool,
 ) -> anyhow::Error {
+    // A refusal and an invalid answer are the provider's own answer, not a broken stream.
     if !made_semantic_progress
         || is_run_canceled(&error)
         || contains_actionable_provider_error(&error)
         || invalid_response_error(&error)
+        || refused_error(&error)
     {
         return error;
     }

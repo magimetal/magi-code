@@ -127,6 +127,11 @@ impl AnthropicStreamParser {
     }
 
     pub(super) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+        // A refusal is final, also if a later stop reason says otherwise or no message_stop
+        // follows. It is no broken stream, so it is neither retried nor continued.
+        if let Some(diagnostic) = &self.refusal_diagnostic {
+            return Err(ProviderError::refused(diagnostic.clone()).into());
+        }
         if let Some(error) = self.pending_error.take() {
             return Err(error);
         }
@@ -145,14 +150,11 @@ impl AnthropicStreamParser {
             )
             .into());
         }
-        // A refusal is final, also if a later stop reason says otherwise.
-        if let Some(diagnostic) = &self.refusal_diagnostic {
-            anyhow::bail!("{diagnostic}");
-        }
         let ready = std::mem::take(&mut self.ready_tools);
-        // A response that was cut off runs none of its calls.
+        // A response that was cut off runs none of its calls, and the turn ends without an
+        // automatic request.
         if self.cut_reason.is_some() {
-            return Ok(Vec::new());
+            return Ok(vec![ProviderEvent::Cutoff]);
         }
         Ok(ready
             .into_iter()
@@ -452,8 +454,12 @@ impl AnthropicStreamParser {
                 }
             }
             "message_stop" => {
-                self.ensure_no_pending_tools("message_stop")?;
-                self.ensure_no_pending_thinking("message_stop")?;
+                // A refused response runs none of its calls, also unfinished ones. finish()
+                // reports the refusal.
+                if self.refusal_diagnostic.is_none() {
+                    self.ensure_no_pending_tools("message_stop")?;
+                    self.ensure_no_pending_thinking("message_stop")?;
+                }
                 // Now the stop reason is known. A cut or refused response runs no call anyway.
                 if self.cut_reason.is_none()
                     && self.refusal_diagnostic.is_none()

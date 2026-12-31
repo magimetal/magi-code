@@ -249,7 +249,8 @@ impl AgentSession {
                     tool_execution_expectation.invalidate();
                     continue;
                 }
-                if steering_batch.is_none() && !auto_continue_used {
+                // A cut response ends the turn: no automatic request.
+                if steering_batch.is_none() && !auto_continue_used && !stream_result.cut_off {
                     terminal_try!(
                         self.auto_continue_after_reasoning_only_turn(&mut state, &mut run)
                     );
@@ -260,6 +261,7 @@ impl AgentSession {
             }
             if stream_result.tool_calls.is_empty()
                 && !auto_continue_used
+                && !stream_result.cut_off
                 && !state.turn_state.has_tool_protocol_activity()
                 && completion_needs_tool_recovery_for_expectation(
                     &tool_execution_expectation,
