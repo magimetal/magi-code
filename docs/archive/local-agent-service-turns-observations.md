@@ -326,6 +326,17 @@ Two behaviors changed on purpose:
 - A cut Chat Completions response with unfinished arguments now ends without calls and without an automatic continuation. Before, it was continued.
 - An Anthropic stream with a refusal followed by another stop reason now ends as a refusal. Before, it ran its calls.
 
+### Delayed cutoffs with unfinished arguments
+
+The next review, of `43d6d13c67c95b700b36ce4847dac989cc6b29be`, found that R20D still failed when the cut came after the arguments: a whole Chat Completions message (or older `function_call`) with unfinished JSON and no finish reason, then `length` or `content_filter` in a later chunk; or an Anthropic tool block with unfinished JSON, stopped, then `max_tokens`, `model_context_window_exceeded` or `pause_turn`. The arguments were parsed when the message or block arrived, before the stop reason was known. Fixed in `5611d84841353cbca0910e87f9a11931c45e57a5`: a whole Chat description now closes its arguments without deciding on them, and the Chat calls fail on malformed arguments only when the response completes without a cut. An Anthropic block with malformed arguments is held until `message_stop`, and fails the response there only if it was not cut or refused.
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| Cut after unfinished arguments, Chat Completions and Anthropic, with controls: no call runs, exactly one request | 33 of 51 cut runs (12 failed, 21 sent a second request) | 51 passed |
+| All checks of these cases, including valid calls | 21 of 403 | 403 passed |
+
+Malformed arguments in a whole Chat Completions message that then completes with `stop`, `tool_calls` or `function_call` still fail the run with one request. One case changed: a stream that breaks after a whole Chat message with malformed arguments is now continued, as a break after partial argument deltas already was; before, it failed without a second request. No call from the broken response runs. An Anthropic response with malformed arguments that ends with `tool_use` or `end_turn` is still continued without running the call, as before. The checks of R17 (4100) and of invalid older calls (400) passed again. Nothing else was run again.
+
 ## Platforms and limits
 
 Other platforms: the full source of the first three fix commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. The later fixes were not checked on Linux or Windows; they have no platform-specific code. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
