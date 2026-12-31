@@ -142,6 +142,10 @@ impl AnthropicStreamParser {
                 diagnostic_snippet(&raw_event)
             );
         }
+        // A cut response that completed runs none of its calls, also unfinished ones.
+        if self.cut_reason.is_some() && self.saw_terminal_completion {
+            return Ok(vec![ProviderEvent::Cutoff]);
+        }
         self.ensure_no_pending_tools("stream finish")?;
         self.ensure_no_pending_thinking("stream finish")?;
         if !self.saw_terminal_completion {
@@ -151,11 +155,6 @@ impl AnthropicStreamParser {
             .into());
         }
         let ready = std::mem::take(&mut self.ready_tools);
-        // A response that was cut off runs none of its calls, and the turn ends without an
-        // automatic request.
-        if self.cut_reason.is_some() {
-            return Ok(vec![ProviderEvent::Cutoff]);
-        }
         Ok(ready
             .into_iter()
             .flat_map(|(item, call)| {
@@ -454,9 +453,9 @@ impl AnthropicStreamParser {
                 }
             }
             "message_stop" => {
-                // A refused response runs none of its calls, also unfinished ones. finish()
-                // reports the refusal.
-                if self.refusal_diagnostic.is_none() {
+                // A refused or cut response runs none of its calls, also unfinished ones. finish()
+                // reports the refusal or the cut.
+                if self.refusal_diagnostic.is_none() && self.cut_reason.is_none() {
                     self.ensure_no_pending_tools("message_stop")?;
                     self.ensure_no_pending_thinking("message_stop")?;
                 }
@@ -674,6 +673,16 @@ impl crate::providers::openai_stream::ProviderStreamParser for AnthropicStreamPa
     fn take_pending_error(&mut self) -> Option<anyhow::Error> {
         self.pending_error.take()
     }
+
+    fn terminal_decision(&self) -> Option<crate::providers::openai_stream::TerminalDecision> {
+        use crate::providers::openai_stream::TerminalDecision;
+        if let Some(diagnostic) = &self.refusal_diagnostic {
+            return Some(TerminalDecision::Refused(diagnostic.clone()));
+        }
+        self.cut_reason
+            .is_some()
+            .then_some(TerminalDecision::Cutoff)
+    }
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -686,15 +695,17 @@ fn event_index(value: &Value, event_context: &str) -> anyhow::Result<u64> {
     })
 }
 
+/// Complete arguments that are no valid JSON are the provider's own answer, not a broken stream.
 fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
     if text.trim().is_empty() {
         return Ok(json!({}));
     }
     serde_json::from_str(text).map_err(|error| {
-        anyhow::anyhow!(
-            "malformed non-empty provider tool call arguments: {error}: {}",
+        ProviderError::invalid_response(format!(
+            "malformed non-empty provider tool call arguments: {error}: {}; no tool of this response was run",
             diagnostic_snippet(text)
-        )
+        ))
+        .into()
     })
 }
 

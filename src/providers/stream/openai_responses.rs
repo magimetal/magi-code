@@ -75,7 +75,8 @@ impl StreamParser {
         let streamed = self.tool_calls.len();
         let mut semantic_progress = false;
         let mut indexes = vec![None; output.len()];
-        // An item without an ID can only repeat a call that no other item names.
+        // An item without an ID can only repeat a call that no other item names. An item without
+        // arguments can only repeat a call that no item with arguments repeats.
         let mut order: Vec<_> = (0..output.len()).collect();
         order.sort_by_key(|&place| {
             let is_named = |path| {
@@ -83,7 +84,9 @@ impl StreamParser {
                     .and_then(Value::as_str)
                     .is_some_and(|id| !is_blank(id))
             };
-            !(is_named("/call_id") || is_named("/id"))
+            let has_arguments = sent(&output[place], "/arguments")
+                .is_some_and(|arguments| arguments.as_str().is_none_or(|text| !is_blank(text)));
+            (!(is_named("/call_id") || is_named("/id")), !has_arguments)
         });
         for place in order {
             let source = ToolCallSource::Responses;

@@ -139,6 +139,19 @@ impl PendingToolCall {
             }
     }
 
+    /// What the call says about its arguments so far, if anything: valid JSON, or the text that
+    /// is not valid yet.
+    fn argument_evidence(&self) -> Option<Result<Value, &str>> {
+        match &self.arguments {
+            ArgumentState::Complete(arguments) => Some(Ok(arguments.clone())),
+            _ if is_blank(&self.arguments_text) => None,
+            _ => Some(
+                parse_arguments_text(&self.arguments_text)
+                    .map_err(|_| self.arguments_text.as_str()),
+            ),
+        }
+    }
+
     /// Takes the next part of the arguments, or all of them. Returns whether it brought anything
     /// new.
     pub(super) fn add_arguments(&mut self, text: &str, is_whole: bool) -> anyhow::Result<bool> {
@@ -291,33 +304,68 @@ impl StreamParser {
     }
 
     /// The Responses call that a description without a shared position or ID belongs to: one of
-    /// the two has no ID, and what they say agrees. An announcement always starts a call.
+    /// the two has no ID, and what they say agrees. An announcement always starts a call. A call
+    /// with the same arguments comes first. Order never decides between calls that say different
+    /// things: then the response fails before any of its calls runs.
     fn find_call_by_content(
         &self,
         call: CallReference<'_>,
         name: Option<&str>,
         arguments: Option<&str>,
         stage: Stage,
-    ) -> Option<usize> {
+    ) -> anyhow::Result<Option<usize>> {
         let has_id = call.item_id.is_some() || call.call_id.is_some();
-        self.tool_calls.iter().position(|pending| {
-            let is_open = if has_id {
-                pending.item_ids.is_empty() && pending.call_id.is_none()
-            } else {
-                name.is_some()
-                    && match stage {
-                        Stage::Part => false,
-                        Stage::Whole => !pending.item_saved,
-                        Stage::Final => !pending.is_listed,
-                    }
-            };
-            is_open
-                && pending.is_call
-                && pending.source == call.source
-                && (pending.position.is_none() || call.position.is_none())
-                && (pending.name.is_none() || name.is_none() || pending.name.as_deref() == name)
-                && arguments.is_none_or(|text| pending.agrees_with(text))
-        })
+        let candidates: Vec<usize> = (0..self.tool_calls.len())
+            .filter(|&index| {
+                let pending = &self.tool_calls[index];
+                let is_open = if has_id {
+                    pending.item_ids.is_empty() && pending.call_id.is_none()
+                } else {
+                    name.is_some()
+                        && match stage {
+                            Stage::Part => false,
+                            Stage::Whole => !pending.item_saved,
+                            Stage::Final => !pending.is_listed,
+                        }
+                };
+                is_open
+                    && pending.is_call
+                    && pending.source == call.source
+                    && (pending.position.is_none() || call.position.is_none())
+                    && (pending.name.is_none() || name.is_none() || pending.name.as_deref() == name)
+                    && arguments.is_none_or(|text| pending.agrees_with(text))
+            })
+            .collect();
+        let evidence = |index: usize| self.tool_calls[index].argument_evidence();
+        let described = arguments
+            .filter(|text| !is_blank(text))
+            .map(|text| parse_arguments_text(text).map_err(|_| text));
+        // The call whose arguments the description repeats.
+        if described.is_some()
+            && let Some(&index) = candidates
+                .iter()
+                .find(|&&index| evidence(index) == described)
+        {
+            return Ok(Some(index));
+        }
+        // Calls that say the same cannot be told apart. A description without IDs or arguments
+        // binds nothing: each call keeps its own arguments, whichever it finishes.
+        let binds = has_id || described.is_some();
+        match candidates.as_slice() {
+            [] => Ok(None),
+            [first, rest @ ..]
+                if !binds
+                    || rest
+                        .iter()
+                        .all(|&index| evidence(index) == evidence(*first)) =>
+            {
+                Ok(Some(*first))
+            }
+            _ => Err(invalid_call(format_args!(
+                "{} fits several calls with other arguments",
+                call.label()
+            ))),
+        }
     }
 
     /// A Responses item of another type, such as a message or reasoning. It owns its position
@@ -434,7 +482,7 @@ impl StreamParser {
         }
         let can_name_call = is_call && stage != Stage::Part || is_arguments;
         if found.is_none() && !is_chat && can_name_call {
-            found = self.find_call_by_content(reference, name, arguments.as_deref(), stage);
+            found = self.find_call_by_content(reference, name, arguments.as_deref(), stage)?;
         }
         let mut progress = found.is_none();
         let index = match found {

@@ -282,6 +282,7 @@ impl AgentSession {
                     &turn_steering,
                     steering_batch,
                     &mut tool_execution_expectation,
+                    stream_result.cut_off,
                 )) {
                     TurnLoopStep::Continue => continue,
                     TurnLoopStep::Break => break,
@@ -391,7 +392,9 @@ impl AgentSession {
     }
 
     /// Completes a response with no tool calls, continuing only for queued
-    /// steering or completion verification.
+    /// steering or completion verification. A cut response is not verified: a
+    /// failed check would continue it with an automatic request.
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn finish_turn_without_tool_calls(
         &self,
         state: &mut PrintTurnState<'_>,
@@ -400,6 +403,7 @@ impl AgentSession {
         steering: &TurnSteering<'_>,
         steering_batch: Option<SteeringBatch>,
         tool_execution_expectation: &mut ToolExecutionExpectation,
+        cut_off: bool,
     ) -> anyhow::Result<TurnLoopStep> {
         if state.turn_state.assistant_segment().trim().is_empty()
             && let Some(batch) = steering_batch
@@ -421,7 +425,7 @@ impl AgentSession {
             return Ok(TurnLoopStep::Continue);
         }
 
-        if self.verify_or_continue_terminal_completion(state, run, cancellation)? {
+        if !cut_off && self.verify_or_continue_terminal_completion(state, run, cancellation)? {
             return Ok(TurnLoopStep::Continue);
         }
         self.complete_assistant_turn_without_tools(state, run, cancellation)?;

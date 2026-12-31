@@ -234,6 +234,12 @@ impl StreamParser {
         })
     }
 
+    /// The Chat response completed with a finish reason that cuts it off. A later stream failure
+    /// cannot take the cut back.
+    pub(crate) fn is_cut_off(&self) -> bool {
+        self.is_cut && self.saw_terminal_completion
+    }
+
     /// Text held back while it could still be reasoning. Calls in it are never released by a
     /// response that ends early.
     pub(crate) fn take_held_text(&mut self) -> Vec<ProviderEvent> {
