@@ -26,7 +26,13 @@ impl StreamParser {
         pending.sort_by_key(|pending| pending.position.unwrap_or(u64::MAX));
         let mut calls = Vec::new();
         for pending in pending {
-            pending.complete_arguments()?;
+            // The response completed without a cut, so its arguments are final.
+            pending.complete_arguments().map_err(|error| {
+                invalid_call(format_args!(
+                    "{} has malformed arguments: {error}",
+                    pending.label()
+                ))
+            })?;
             calls.extend(pending.complete());
         }
         self.ready_tool_calls
@@ -73,8 +79,8 @@ impl StreamParser {
         if let Some(arguments) = arguments {
             semantic_progress |= pending.add_arguments(&arguments, is_whole)?;
         }
-        if is_whole && !self.is_cut {
-            self.tool_calls[index].complete_arguments()?;
+        if is_whole {
+            self.tool_calls[index].close_arguments();
         }
         Ok(semantic_progress)
     }

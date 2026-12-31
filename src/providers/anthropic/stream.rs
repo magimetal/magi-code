@@ -32,6 +32,9 @@ pub(in crate::providers) struct AnthropicStreamParser {
     /// The first stop reason that cut off or paused the response. None of its calls runs, also if
     /// a later stop reason says otherwise.
     cut_reason: Option<String>,
+    /// Arguments of a stopped tool block that are no valid JSON. They fail the response at its
+    /// end, unless it was cut off: the stop reason comes after the block.
+    malformed_tool_arguments: Option<anyhow::Error>,
     pending_tools: BTreeMap<u64, PendingAnthropicTool>,
     /// Content block indexes that a tool call has used, also after it stopped.
     tool_indexes: BTreeSet<u64>,
@@ -421,29 +424,43 @@ impl AnthropicStreamParser {
                     events.push(ProviderEvent::ResponseItem(response_item));
                     semantic_progress = true;
                 } else if let Some(pending) = self.pending_tools.remove(&index) {
-                    let arguments = match pending.input {
-                        Some(input) if pending.arguments_text.trim().is_empty() => input,
-                        _ => parse_arguments_text(&pending.arguments_text)?,
-                    };
-                    let response_item = json!({
-                        "type":"function_call",
-                        "call_id": pending.id,
-                        "name": pending.name,
-                        "arguments": arguments_for_history(&pending.arguments_text, &arguments),
-                        "status":"completed",
-                    });
-                    let call = ToolCall {
-                        id: pending.id,
-                        name: pending.name,
-                        arguments,
-                    };
-                    self.ready_tools.push((response_item, call));
                     semantic_progress = true;
+                    let arguments = match pending.input {
+                        Some(input) if pending.arguments_text.trim().is_empty() => Ok(input),
+                        _ => parse_arguments_text(&pending.arguments_text),
+                    };
+                    match arguments {
+                        Ok(arguments) => {
+                            let response_item = json!({
+                                "type":"function_call",
+                                "call_id": pending.id,
+                                "name": pending.name,
+                                "arguments": arguments_for_history(&pending.arguments_text, &arguments),
+                                "status":"completed",
+                            });
+                            let call = ToolCall {
+                                id: pending.id,
+                                name: pending.name,
+                                arguments,
+                            };
+                            self.ready_tools.push((response_item, call));
+                        }
+                        Err(error) => {
+                            self.malformed_tool_arguments.get_or_insert(error);
+                        }
+                    }
                 }
             }
             "message_stop" => {
                 self.ensure_no_pending_tools("message_stop")?;
                 self.ensure_no_pending_thinking("message_stop")?;
+                // Now the stop reason is known. A cut or refused response runs no call anyway.
+                if self.cut_reason.is_none()
+                    && self.refusal_diagnostic.is_none()
+                    && let Some(error) = self.malformed_tool_arguments.take()
+                {
+                    return Err(error);
+                }
                 self.saw_terminal_completion = true;
                 semantic_progress = true;
                 if !self.emitted_done {

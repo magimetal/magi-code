@@ -41,6 +41,10 @@ pub(super) struct PendingToolCall {
     argument_whitespace: ToolArgumentWhitespaceState,
     /// Set when the provider has sent all of them. From then on they cannot change.
     arguments: Option<Value>,
+    /// Set when a whole description gave all arguments. From then on they cannot change, also if
+    /// they are not valid JSON. Whether such arguments fail the response is decided at its end: a
+    /// cut response runs none of its calls.
+    arguments_closed: bool,
     /// Set when the call is fully known. It is released only when the whole response is valid.
     pub(super) is_complete: bool,
     /// Whether the provider declared a call here: by an item of a call or by its arguments.
@@ -115,15 +119,18 @@ impl PendingToolCall {
     /// them out.
     fn agrees_with(&self, text: &str) -> bool {
         is_blank(text)
-            || self.arguments.as_ref().is_none_or(|arguments| {
-                parse_arguments_text(text).is_ok_and(|repeated| repeated == *arguments)
-            })
+            || match &self.arguments {
+                Some(arguments) => {
+                    parse_arguments_text(text).is_ok_and(|repeated| repeated == *arguments)
+                }
+                None => text == self.arguments_text,
+            }
     }
 
     /// Takes the next part of the arguments, or all of them. Returns whether it brought anything
     /// new.
     pub(super) fn add_arguments(&mut self, text: &str, is_whole: bool) -> anyhow::Result<bool> {
-        if self.arguments.is_some() {
+        if self.arguments.is_some() || self.arguments_closed {
             if self.agrees_with(text) {
                 return Ok(false);
             }
@@ -154,6 +161,15 @@ impl PendingToolCall {
             self.arguments = Some(parse_arguments_text(&self.arguments_text)?);
         }
         Ok(())
+    }
+
+    /// A whole Chat description gave all arguments. Malformed ones fail the response only when it
+    /// completes without a cut, which can still arrive in a later chunk.
+    pub(super) fn close_arguments(&mut self) {
+        if self.arguments.is_none() {
+            self.arguments = parse_arguments_text(&self.arguments_text).ok();
+        }
+        self.arguments_closed = true;
     }
 
     /// Returns the call once, when an item of a call, its ID, its name and its arguments are
@@ -489,9 +505,12 @@ impl StreamParser {
         if let Some(arguments) = arguments {
             progress |= pending.add_arguments(&arguments, is_whole)?;
         }
-        // A cut Chat response runs none of its calls, so their arguments need not be complete.
-        if is_whole && declares_call && !(is_chat && self.is_cut) {
-            self.tool_calls[index].complete_arguments()?;
+        if is_whole && declares_call {
+            if is_chat {
+                self.tool_calls[index].close_arguments();
+            } else {
+                self.tool_calls[index].complete_arguments()?;
+            }
         }
         let pending = &mut self.tool_calls[index];
         // Chat calls are complete only when their response says so.
