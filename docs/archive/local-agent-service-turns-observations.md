@@ -337,6 +337,34 @@ The next review, of `43d6d13c67c95b700b36ce4847dac989cc6b29be`, found that R20D 
 
 Malformed arguments in a whole Chat Completions message that then completes with `stop`, `tool_calls` or `function_call` still fail the run with one request. One case changed: a stream that breaks after a whole Chat message with malformed arguments is now continued, as a break after partial argument deltas already was; before, it failed without a second request. No call from the broken response runs. An Anthropic response with malformed arguments that ends with `tool_use` or `end_turn` is still continued without running the call, as before. The checks of R17 (4100) and of invalid older calls (400) passed again. Nothing else was run again.
 
+### Cut responses, refusals and open Responses calls
+
+The next review, of `944dc42b7709861f825af9838e1b331d06adb257`, confirmed R20D and reported R20E, R20F and R23. All three were reproduced on that code and fixed in `6de8920f8124798f051c30f83a5048e02784e55d`. Debug executable SHA-256 `b14c5409c22c25c2de1ddc7c2a6296af47e590bb1b56067bbe7335d79a6c25de`; copy with loopback addresses `8c72e5563d782d69bf1b0983d709069edeeff4371feb0f5f44bb2ef04ddfc5fd`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| R20E: a cut response with reasoning or intent text | The parser dropped the calls of the cut response. The runner then saw only reasoning, or text that said a tool would be used, and sent an automatic request. The tools of that second response ran. | The Chat Completions and Anthropic parsers report the cut to the runner. The runner then skips both automatic continuations, and the turn ends as it would without calls. |
+| R20F: an Anthropic refusal after text or part of a call | The refusal was an untyped error. After text or part of a call, the stream code treated it as a broken stream, so the runner continued it and the run could complete. | A refusal is its own error kind. It is not retried, not treated as a broken stream and not continued. It is checked before any other end state, so a later stop reason, an unfinished block or a missing `message_stop` cannot replace it. |
+| R23: a Responses call announced without IDs | Since `5611d848`, an announced call whose arguments were not finished accepted only the same text. The completed item in `response.completed` then failed the response. | Arguments have an explicit state: open, complete, or malformed (a whole Chat description only). Open arguments accept the completed item again, as before `5611d848`. Complete and malformed arguments still cannot change. |
+
+| Checks | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| R23: calls announced or finished without IDs, with controls and invalid streams, service and ordinary conversations | 33 of 456 (every valid case without shared IDs) | 561 passed |
+| R20E Chat Completions: reasoning or intent text, then a cut whole message, delta call or no call, `length` and `content_filter` | 80 of 240 (60 runs sent a second request, 20 ordinary conversations) | 240 passed |
+| R20E Anthropic: thinking or text, then a cut `tool_use` block or no block, three cut stop reasons | 36 of 108 | 108 passed |
+| R20F: refusal after part of a call, a complete call, text or thinking; refusal then `tool_use` or `end_turn`; no `message_stop` | 72 of 120 (6 of 8 cases completed after an automatic request) | 120 passed; the run fails with one request, and `run.finished` and the attempt record agree |
+| Controls: uncut reasoning only, uncut intent text, broken streams, earlier cut cases, valid calls | 0 of 123 | 123 passed |
+
+The fixed code reports a refusal as `execution_failed` in `run.finished` and in the attempt record. The higher fixed count for R23 is because the valid cases on the reviewed code stopped before their later checks.
+
+Two behaviors changed on purpose:
+
+- A cut response that holds only reasoning, or text that says a tool will be used, now ends the turn without an automatic request. Uncut, both are still continued once.
+- An Anthropic refusal after text or part of a call now fails the run. Before, it was continued, and the run could complete.
+
+Not changed: a Responses `response.incomplete` event still takes the broken-stream path. Completion review, which is off by default, was not changed for cut responses. The R17 checks and other earlier suites were not run again in this round.
+
+
 ## Platforms and limits
 
 Other platforms: the full source of the first three fix commits passed `cargo check` on Linux arm64, but each build ran out of memory, so nothing ran there. The later fixes were not checked on Linux or Windows; they have no platform-specific code. On Windows, only the lock and record code was checked, with strict Clippy in a separate crate. That check does not cover the admission steps. Nothing ran on Windows.
