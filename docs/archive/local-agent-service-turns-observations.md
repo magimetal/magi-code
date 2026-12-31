@@ -395,6 +395,37 @@ Changed on purpose:
 
 Not changed: a Responses `response.incomplete` event is still continued once. The earlier suites were not run again in this round.
 
+### Call order, unresolved ambiguity and unfinished blocks
+
+The next review, of `60616e6980450bf7bd693f2af9317b578c37ee8d`, reported R25 (a regression from `a24f029b`), R23 again, R24 again and R20E for other Chat finish reasons. All were reproduced on that code and fixed in `485754fa978a963bf16b4d86f0d7a9d18a7e2d67`. Debug executable SHA-256 `3236d32bb68bcb1b5e797feeabc780518d9e0c7a29d504cbe9242e643e0530a6`; copy with loopback addresses `919212b45e01b8294578540dbf89178f64115eb7a2f8fbb23b1e1460565b4f5f`.
+
+| Problem | Reviewed code | Fixed code |
+| --- | --- | --- |
+| R25: the final output completes two streamed calls, one item leaves out its arguments or the order is reversed | The final output is matched by evidence first. Calls were released in that order, so the call without arguments ran last. The history kept the order of the final output. Dispatch and history could disagree. | Matching only decides which call an item is. After all items are matched and checked, the calls run, and their items are saved, in stream order: by position, else by when they were first seen. Calls that only the final output declares follow, in its order. Calls completed earlier in the stream keep their places in front. |
+| R23: an item without IDs or arguments, while another call is still open | The item finished whichever open call came first, so arrival order decided which call ran. | It binds only when the choice changes nothing: all candidates are complete, or their evidence is equal and nothing later can change it. Else the response fails before any tool runs. With equal evidence it finishes an open call, so a repeat of a complete call never takes a completion. |
+| R24: an Anthropic tool block still open at an uncut `message_stop`, or malformed arguments with another block still open | A broken stream, continued; the tools of the second response ran. | Malformed arguments fail first. An open tool block is an invalid response with the stream trace. No retry or continuation. A stream without `message_stop` is still continued. |
+| R20E: a Chat finish reason other than `stop`, `tool_calls`, `function_call`, `length` and `content_filter` (such as `max_tokens`), then a lost connection or malformed frame | The reason was a cut, but did not complete the response, so the late error was continued. | Every explicit finish reason completes the response. Every reason except `stop`, `tool_calls` and `function_call` is a cut. Blank reasons count as missing. |
+
+| Checks (this round, focused) | Reviewed code failed | Fixed code |
+| --- | --- | --- |
+| R25: both repeat, one omits, empty and null repetitions, final in order and reversed, interleaved and reordered events, calls completed in the stream, calls added by the final output; dispatch, recorded calls and history order | 111 of 1092 | 1092 passed |
+| R23: reviewer case in 4 arrival orders, variant in 4 orders, equal open arguments, equal complete arguments in 4 orders, earlier R23 valid and ambiguous cases | 95 of 1081 | 1114 passed; ambiguous cases fail with 1 request and 0 tools |
+| R20E: `max_tokens`, `end_turn` and a custom reason, with text or an unfinished call, then lost connection, malformed frame or `[DONE]`; earlier `length`/`content_filter` cases; broken streams, uncut intent text, valid calls | 84 of 512 | 512 passed; cut: 1 request, 0 tools |
+| R24: open tool block with `tool_use`, `end_turn` or no stop reason, after text or thinking; malformed tool then open thinking or tool block; earlier R24 cases; cut, refusal, interruption and valid controls | 170 of 616 | 616 passed; 1 request, run fails |
+| Jev review: enforced, observation only, off | 0 of 32 | 32 passed |
+
+R23 has more checks on the fixed code because valid cases on the reviewed code stopped before their later checks. One of them, equal complete arguments with B finished first, failed on the reviewed code and now runs each call once.
+
+Changed on purpose:
+
+- Calls completed by the final output run in stream order. A call that only the final output declares now runs after the streamed calls, also if the final output lists it first.
+- An item without IDs and arguments that could finish one of several open calls now fails the response.
+- An Anthropic tool block still open at an uncut `message_stop` now fails the run without continuation.
+- Every Chat finish reason other than `stop`, `tool_calls` and `function_call` is a cut, also after a late error.
+
+The historical R1-R24 suites were not run again in this round.
+
+
 
 ## Platforms and limits
 
