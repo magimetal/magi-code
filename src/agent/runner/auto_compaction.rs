@@ -8,7 +8,7 @@ use crate::{
     cancellation::{AgentCancellation, is_run_canceled},
     compaction::CompactionResult,
     config::{AutoCompactionSettings, EffectiveConfig, Settings},
-    output::{InvocationMode, OutputEvent, UserPromptOrigin},
+    output::{OutputEvent, UserPromptOrigin},
     sessions::Session,
     tools::ToolRuntime,
 };
@@ -62,7 +62,7 @@ pub(super) fn run(
     };
     let compaction_limit = auto.compaction_limit();
     let mut prompt = options.prompt.to_string();
-    let mut prompt_origin = UserPromptOrigin::User;
+    let mut prompt_origin = options.prompt_origin;
     let mut effective_prompt: Option<String> = None;
     let mut preflight_projection = None;
     let mut combined = AgentRunOutput::default();
@@ -167,15 +167,10 @@ pub(super) fn run(
         let session = options
             .session
             .ok_or_else(|| anyhow::anyhow!("magi_control compaction requires an active session"))?;
-        let observed_steering = steering.as_ref().and_then(AgentSteering::reserve_collapsed);
-        let effective_candidate = continuation_prompt_projection(
-            observed_steering.as_ref(),
-            &mut projected_candidate,
-            &tools,
-            options.invocation_mode,
-        );
+        let next =
+            Continuation::observe(steering.as_ref(), &mut projected_candidate, &tools, options);
         let current_tokens = parent_agent_for_provider.project_prompt_input_tokens(
-            &effective_candidate,
+            next.provider_text(),
             session,
             Some(&tools),
         )?;
@@ -184,17 +179,19 @@ pub(super) fn run(
             && continuation_overflow.is_none()
             && !auto.triggered(current_tokens as u64, max_tokens as u64)
         {
-            if let Some(batch) = observed_steering {
-                prompt = batch.text().to_string();
-                steering_reservation = Some(batch);
-                effective_prompt = Some(effective_candidate);
-                prompt_origin = UserPromptOrigin::Steering;
-                continue;
+            if next.steering.is_none() {
+                return Ok(combined);
             }
-            return Ok(combined);
+            Continuation {
+                prompt,
+                origin: prompt_origin,
+                effective: effective_prompt,
+                steering: steering_reservation,
+            } = next;
+            continue;
         }
         // Compaction does not consume this candidate; allow recall while it runs.
-        drop(observed_steering);
+        drop(next);
         let (trigger_tokens, trigger_threshold) =
             match (manual_compaction_requested, continuation_overflow) {
                 (true, _) => (current_tokens, "agent-requested compaction".to_string()),
@@ -219,37 +216,25 @@ pub(super) fn run(
         )?;
         auto_compaction_count = auto_compaction_count.saturating_add(1);
 
-        let observed_steering = steering.as_ref().and_then(AgentSteering::reserve_collapsed);
         if let Some(warning) = result.rotation_warning.as_ref() {
             emit_diagnostic(&mut options.output_sink, "warning", warning)?;
         }
-        let effective_candidate = continuation_prompt_projection(
-            observed_steering.as_ref(),
-            &mut projected_candidate,
-            &tools,
-            options.invocation_mode,
-        );
+        let next =
+            Continuation::observe(steering.as_ref(), &mut projected_candidate, &tools, options);
         scope.verify_compacted_continuation(
             session,
-            &effective_candidate,
+            next.provider_text(),
             max_tokens,
             result.summary,
             manual_compaction_requested,
             options,
         )?;
-        match observed_steering {
-            Some(batch) => {
-                prompt = batch.text().to_string();
-                steering_reservation = Some(batch);
-                effective_prompt = Some(effective_candidate);
-                prompt_origin = UserPromptOrigin::Steering;
-            }
-            None => {
-                prompt = "continue".to_string();
-                effective_prompt = None;
-                prompt_origin = UserPromptOrigin::AutomaticCompaction;
-            }
-        }
+        Continuation {
+            prompt,
+            origin: prompt_origin,
+            effective: effective_prompt,
+            steering: steering_reservation,
+        } = next;
     }
 }
 
@@ -290,6 +275,15 @@ impl CompactionScope<'_> {
         combined: &mut AgentRunOutput,
         options: &mut ProviderRunOptions<'_, '_>,
     ) -> Result<Option<CompactionResult>> {
+        let additional_instructions = if options.prompt_origin == UserPromptOrigin::Service {
+            let attribution = crate::agent::service_input::SERVICE_COMPACTION_INSTRUCTION;
+            Some(match additional_instructions {
+                Some(instructions) => format!("{attribution}\n\n{instructions}"),
+                None => attribution.to_string(),
+            })
+        } else {
+            additional_instructions
+        };
         compact_accounted(
             crate::compaction::CompactSessionJob {
                 active_config: self.config.clone(),
@@ -320,11 +314,16 @@ impl CompactionScope<'_> {
         let session = options
             .session
             .expect("auto-compaction eligibility requires session");
-        let effective_prompt = AgentSession::effective_prompt_for_projection(
-            prompt,
-            Some(self.tools),
-            options.invocation_mode,
-        );
+        // Host text never triggers context commands such as #diff-changes.
+        let effective_prompt = if options.prompt_origin == UserPromptOrigin::Service {
+            prompt.to_string()
+        } else {
+            AgentSession::effective_prompt_for_projection(
+                prompt,
+                Some(self.tools),
+                options.invocation_mode,
+            )
+        };
         let static_tokens = self
             .agent
             .project_prompt_input_tokens_without_session(&effective_prompt, Some(self.tools))?;
@@ -333,6 +332,7 @@ impl CompactionScope<'_> {
         }
         let projected = self.agent.project_prompt_for_preflight(
             &effective_prompt,
+            options.prompt_origin.message_origin(),
             session,
             Some(self.tools),
         )?;
@@ -664,27 +664,69 @@ fn merge_turn_output(
     }
 }
 
-/// Effective prompt for the next continuation, reusing the cached projection
-/// when the steering text is unchanged.
-fn continuation_prompt_projection(
-    observed_steering: Option<&SteeringReservation>,
-    projected_candidate: &mut Option<(String, String)>,
-    tools: &ToolRuntime,
-    invocation_mode: InvocationMode,
-) -> String {
-    let Some(reservation) = observed_steering else {
-        return "continue".to_string();
-    };
-    let candidate = reservation.text();
-    if let Some((raw, effective)) = projected_candidate.as_ref()
-        && raw == candidate
-    {
-        return effective.clone();
+/// The exact next prompt. Projection, threshold checks and dispatch all use the same one.
+struct Continuation {
+    prompt: String,
+    origin: UserPromptOrigin,
+    /// Expanded steering text. Automatic continuations are sent as written.
+    effective: Option<String>,
+    steering: Option<SteeringReservation>,
+}
+
+impl Continuation {
+    /// Reserves queued steering, or falls back to the automatic continuation. Reuses the cached
+    /// projection when the steering text is unchanged.
+    fn observe(
+        steering: Option<&AgentSteering>,
+        projected_candidate: &mut Option<(String, String)>,
+        tools: &ToolRuntime,
+        options: &ProviderRunOptions<'_, '_>,
+    ) -> Self {
+        let Some(reservation) = steering.and_then(AgentSteering::reserve_collapsed) else {
+            let (prompt, origin) = if options.prompt_origin.is_service_work() {
+                (
+                    crate::agent::service_input::frame_runtime(
+                        crate::agent::service_input::SERVICE_CONTINUATION,
+                    ),
+                    UserPromptOrigin::ServiceContinuation,
+                )
+            } else {
+                (
+                    "continue".to_string(),
+                    UserPromptOrigin::AutomaticCompaction,
+                )
+            };
+            return Self {
+                prompt,
+                origin,
+                effective: None,
+                steering: None,
+            };
+        };
+        let prompt = reservation.text().to_string();
+        let effective = match projected_candidate.as_ref() {
+            Some((raw, effective)) if *raw == prompt => effective.clone(),
+            _ => {
+                let effective = AgentSession::effective_prompt_for_projection(
+                    &prompt,
+                    Some(tools),
+                    options.invocation_mode,
+                );
+                *projected_candidate = Some((prompt.clone(), effective.clone()));
+                effective
+            }
+        };
+        Self {
+            prompt,
+            origin: UserPromptOrigin::Steering,
+            effective: Some(effective),
+            steering: Some(reservation),
+        }
     }
-    let effective =
-        AgentSession::effective_prompt_for_projection(candidate, Some(tools), invocation_mode);
-    *projected_candidate = Some((candidate.to_string(), effective.clone()));
-    effective
+
+    fn provider_text(&self) -> &str {
+        self.effective.as_deref().unwrap_or(&self.prompt)
+    }
 }
 
 fn emit_diagnostic(

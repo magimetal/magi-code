@@ -163,6 +163,94 @@ pub(crate) fn lock_mutex_until<'a, T>(
         }
     }
 }
+
+/// Ownership that ends only when the owner releases it or its process exits, so a suspended owner
+/// keeps it. The PID check gives [CrossProcessFileLock] that property on Unix.
+#[cfg(unix)]
+pub(crate) type OwnerLock = CrossProcessFileLock;
+
+/// Elsewhere an expired lease does not prove that its owner is gone, so the OS holds this lock.
+/// The empty lock file stays, because removing it would let two owners lock different files.
+#[cfg(not(unix))]
+pub(crate) struct OwnerLock {
+    _file: fs::File,
+}
+
+#[cfg(not(unix))]
+impl OwnerLock {
+    pub(crate) fn try_acquire(target: &Path) -> anyhow::Result<Option<Self>> {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path(target))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+}
+
+/// Read-only view of an [OwnerLock]. Never recovers, removes or renews a lock file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockHolder {
+    Live,
+    /// A process with the recorded PID exists, but its lease is old: suspended, or a reused PID.
+    #[cfg(unix)]
+    Unconfirmed,
+    Gone,
+}
+
+/// Do not ask about a lock this process holds: its own PID means an earlier process reused it.
+#[cfg(unix)]
+pub(crate) fn lock_holder(target: &Path) -> anyhow::Result<LockHolder> {
+    let Some(observed) = LockSnapshot::read(&lock_path(target))? else {
+        return Ok(LockHolder::Gone);
+    };
+    let expired = observed.is_older_than(STALE_LOCK_MAX_AGE);
+    let own_pid = std::str::from_utf8(&observed.contents)
+        .ok()
+        .and_then(|contents| contents.lines().find_map(parse_lock_pid))
+        == Some(std::process::id());
+    Ok(match lock_pid_from_contents(&observed.contents) {
+        _ if own_pid => LockHolder::Gone,
+        LockPid::Dead => LockHolder::Gone,
+        LockPid::Alive if expired => LockHolder::Unconfirmed,
+        LockPid::MissingOrCorrupt if expired => LockHolder::Gone,
+        LockPid::Alive | LockPid::MissingOrCorrupt => LockHolder::Live,
+    })
+}
+
+/// Asks the OS with a shared lock that is dropped at once. An owner that starts at that moment
+/// sees a busy lock, never a free one.
+#[cfg(not(unix))]
+pub(crate) fn lock_holder(target: &Path) -> anyhow::Result<LockHolder> {
+    let file = match open_regular_file(&lock_path(target), false) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(LockHolder::Gone),
+        Err(error) => return Err(error.into()),
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Ok(LockHolder::Gone),
+        Err(fs::TryLockError::WouldBlock) => Ok(LockHolder::Live),
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+/// Removes the lock file of a dead owner without taking the lock, so that a later process with the
+/// same PID is not mistaken for that owner.
+#[cfg(unix)]
+pub(crate) fn clear_dead_owner(target: &Path) -> anyhow::Result<()> {
+    recover_stale_lock(&lock_path(target)).map(|_| ())
+}
+
+/// The OS already released the lock, and its file must stay.
+#[cfg(not(unix))]
+pub(crate) fn clear_dead_owner(_target: &Path) -> anyhow::Result<()> {
+    Ok(())
+}
+
 #[cfg(unix)]
 fn recover_stale_lock(path: &Path) -> anyhow::Result<bool> {
     let Some(observed) = LockSnapshot::read(path)? else {
@@ -692,6 +780,31 @@ fn atomic_write_with_permissions_and_parent_sync(
         source: error,
     })?;
     Ok(())
+}
+
+/// Creates a complete, private file in one step. Returns false and changes nothing if the path
+/// already exists.
+pub(crate) fn atomic_create_private(path: &Path, bytes: &[u8]) -> anyhow::Result<bool> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("target path has no parent: {}", path.display()))?;
+    let mut file = tempfile::Builder::new()
+        .prefix(".")
+        .suffix(".tmp")
+        .tempfile_in(parent)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    match file.persist_noclobber(path) {
+        Ok(_) => {}
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) => return Err(error.error.into()),
+    }
+    sync_parent_dir(parent).map_err(|source| AtomicWriteCommittedButUndurable {
+        path: path.to_path_buf(),
+        parent: parent.to_path_buf(),
+        source,
+    })?;
+    Ok(true)
 }
 
 #[cfg(unix)]

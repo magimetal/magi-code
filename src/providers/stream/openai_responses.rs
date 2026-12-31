@@ -21,230 +21,133 @@ impl StreamParser {
             })
     }
 
-    pub(super) fn parse_response_items(&mut self, value: &Value, item_type: &str) -> Vec<Value> {
-        let mut items = Vec::new();
-        if matches!(
-            item_type,
-            "response.output_item.done" | "response.function_call_arguments.done"
-        ) && let Some(item) = value.pointer("/item")
-        {
-            self.collect_response_item(item, &mut items);
-        }
-        if let Some(output) = value.pointer("/response/output").and_then(Value::as_array) {
-            for item in output {
-                self.collect_response_item(item, &mut items);
-            }
-        }
-        if let Some(output) = value.pointer("/output").and_then(Value::as_array) {
-            for item in output {
-                self.collect_response_item(item, &mut items);
-            }
-        }
-        self.collect_response_item(value, &mut items);
-        items
-    }
-
-    pub(super) fn collect_response_item(&mut self, value: &Value, items: &mut Vec<Value>) {
-        let item_type = value
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !matches!(item_type, "function_call" | "reasoning") {
-            return;
-        }
-        if item_type == "reasoning" {
-            let Some(key) = response_item_key(value) else {
-                return;
-            };
-            let summary = reasoning_summary_text(value).unwrap_or_default();
-            let changed = self
-                .completed_reasoning_summary_keys
-                .get(&key)
-                .is_none_or(|previous| previous != &summary);
-            if changed {
-                items.push(value.clone());
-            }
-            return;
-        }
-        let Some(key) = response_item_key(value) else {
-            return;
-        };
-        if self.emitted_response_item_keys.insert(key) {
-            items.push(value.clone());
-        }
-    }
-
-    pub(super) fn parse_response_tool_calls(
+    pub(super) fn parse_response_calls(
         &mut self,
         value: &Value,
-        calls: &mut Vec<ToolCall>,
+        items: &mut Vec<Value>,
     ) -> anyhow::Result<bool> {
-        let mut semantic_progress = false;
+        let source = ToolCallSource::Responses;
         let event_type = value
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let event_is_complete = matches!(
+        let is_announcement = event_type == "response.output_item.added";
+        let is_done = matches!(
             event_type,
             "response.output_item.done" | "response.function_call_arguments.done"
         );
-        semantic_progress |=
-            self.collect_response_tool_call(value, calls, event_is_complete, true)?;
-        if let Some(item) = value.pointer("/item") {
-            semantic_progress |= self.collect_response_tool_call(
-                item,
-                calls,
-                event_is_complete,
-                !matches!(event_type, "response.output_item.added"),
-            )?;
+        let item = sent(value, "/item").unwrap_or(value);
+        let is_whole = is_done || (!is_announcement && sent(item, "/arguments").is_some());
+        let stage = if is_whole { Stage::Whole } else { Stage::Part };
+        let (index, mut semantic_progress) =
+            self.collect_tool_call(item, source, response_position(value), stage)?;
+        if !is_announcement {
+            self.collect_response_item(item, index, items);
         }
-        if let Some(output) = value.pointer("/response/output").and_then(Value::as_array) {
-            for item in output {
-                semantic_progress |= self.collect_response_tool_call(item, calls, true, true)?;
+        for list in ["/response/output", "/output"] {
+            if let Some(output) = value.pointer(list).and_then(Value::as_array) {
+                semantic_progress |= self.collect_final_output(output, items)?;
             }
         }
-        if let Some(output) = value.pointer("/output").and_then(Value::as_array) {
-            for item in output {
-                semantic_progress |= self.collect_response_tool_call(item, calls, true, true)?;
-            }
-        }
-        if let Some(tool_calls) = value.pointer("/tool_calls").and_then(Value::as_array) {
-            for item in tool_calls {
-                semantic_progress |= self.collect_response_tool_call(item, calls, true, true)?;
-            }
-        }
-        Ok(semantic_progress)
-    }
-
-    pub(super) fn collect_response_tool_call(
-        &mut self,
-        value: &Value,
-        calls: &mut Vec<ToolCall>,
-        event_is_complete: bool,
-        raw_arguments_can_complete: bool,
-    ) -> anyhow::Result<bool> {
-        let mut semantic_progress = false;
-        let item_type = value
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let function = value.get("function");
-        let item_id = value
-            .get("item_id")
-            .or_else(|| value.get("id"))
-            .and_then(Value::as_str);
-        let call_id = value
-            .get("call_id")
-            .or_else(|| function.and_then(|function| function.get("call_id")))
-            .and_then(Value::as_str);
-        let provider_index = value.get("index").and_then(Value::as_u64);
-        let index_key = provider_index.map(|index| format!("chat_index:{index}"));
-        let key = item_id
-            .map(ToString::to_string)
-            .or_else(|| call_id.map(ToString::to_string))
-            .or_else(|| {
-                index_key
-                    .as_ref()
-                    .and_then(|index| self.chat_tool_call_indices.get(index).cloned())
-            })
-            .or_else(|| index_key.clone());
-        if let (Some(index_key), Some(key)) = (&index_key, &key)
-            && (item_id.is_some() || call_id.is_some())
+        for item in value
+            .pointer("/tool_calls")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
         {
-            let index_pending_key = index_key.clone();
-            if index_pending_key != *key && self.tool_calls.contains_key(&index_pending_key) {
-                semantic_progress |= self.migrate_pending_tool_call(&index_pending_key, key)?;
-            }
-            match self.chat_tool_call_indices.entry(index_key.clone()) {
-                Entry::Vacant(entry) => {
-                    entry.insert(key.clone());
-                    semantic_progress = true;
-                }
-                Entry::Occupied(_) => {}
-            }
-        }
-        let name = value
-            .get("name")
-            .or_else(|| function.and_then(|function| function.get("name")))
-            .and_then(Value::as_str);
-        let raw_arguments = value
-            .get("arguments")
-            .or_else(|| function.and_then(|function| function.get("arguments")));
-
-        if matches!(item_type, "response.function_call_arguments.delta") {
-            if let (Some(key), Some(delta)) = (key, value.get("delta").and_then(Value::as_str)) {
-                let pending_created = !self.tool_calls.contains_key(&key);
-                let pending = self.pending_for_key(&key, provider_index, ToolCallSource::Responses);
-                semantic_progress |= pending_created;
-                if Self::push_tool_arguments_delta(pending, delta)? {
-                    semantic_progress = true;
-                }
-            }
-            return Ok(semantic_progress);
-        }
-
-        if let Some(key) = key {
-            let pending_created = !self.tool_calls.contains_key(&key);
-            let pending = self.pending_for_key(&key, provider_index, ToolCallSource::Responses);
-            semantic_progress |= pending_created;
-            if let Some(call_id) = call_id {
-                if let Some(existing) = &pending.call_id
-                    && existing != call_id
-                {
-                    anyhow::bail!(
-                        "conflicting duplicate provider tool call id for {key}: {existing} vs {call_id}"
-                    );
-                }
-                if pending.call_id.as_deref() != Some(call_id) {
-                    pending.call_id = Some(call_id.to_string());
-                    semantic_progress = true;
-                }
-            }
-            if pending.call_id.is_none() && key.starts_with("call_") {
-                pending.call_id = Some(key.to_string());
-                semantic_progress = true;
-            }
-            if let Some(name) = name {
-                if let Some(existing) = &pending.name
-                    && existing != name
-                {
-                    anyhow::bail!(
-                        "conflicting duplicate provider tool call name for {key}: {existing} vs {name}"
-                    );
-                }
-                if pending.name.as_deref() != Some(name) {
-                    pending.name = Some(name.to_string());
-                    semantic_progress = true;
-                }
-            }
-            if let Some(arguments) = raw_arguments {
-                let arguments_text = arguments_as_text(arguments);
-                if raw_arguments_can_complete {
-                    if Self::set_tool_arguments_text(pending, arguments_text)? {
-                        semantic_progress = true;
-                    }
-                } else if Self::push_tool_arguments_delta(pending, &arguments_text)? {
-                    semantic_progress = true;
-                }
-            }
-            let is_complete =
-                event_is_complete || (raw_arguments_can_complete && raw_arguments.is_some());
-            if is_complete
-                && !pending.emitted
-                && let (Some(call_id), Some(name)) = (pending.call_id.clone(), pending.name.clone())
-            {
-                let arguments = parse_arguments_text(&pending.arguments_text)?;
-                pending.emitted = true;
-                semantic_progress = true;
-                calls.push(ToolCall {
-                    id: call_id,
-                    name,
-                    arguments,
-                });
-            }
+            let position = response_position(item);
+            let (_, progress) = self.collect_tool_call(item, source, position, Stage::Whole)?;
+            semantic_progress |= progress;
         }
         Ok(semantic_progress)
     }
+
+    /// The final output repeats the streamed calls. Servers can leave items out or change their
+    /// order, so its positions prove nothing about which call an item is, nor about their order.
+    /// It can add calls, but not in place of a streamed one. All of its items are matched before
+    /// any call is released. Then their order is set apart from the matching: see
+    /// order_final_calls.
+    fn collect_final_output(
+        &mut self,
+        output: &[Value],
+        items: &mut Vec<Value>,
+    ) -> anyhow::Result<bool> {
+        for pending in &mut self.tool_calls {
+            pending.is_listed = false;
+        }
+        let streamed = self.tool_calls.len();
+        let completed_from = self.ready_tool_calls.len();
+        let mut semantic_progress = false;
+        let mut indexes = vec![None; output.len()];
+        // An item without an ID can only repeat a call that no other item names. An item without
+        // arguments can only repeat a call that no item with arguments repeats.
+        let mut order: Vec<_> = (0..output.len()).collect();
+        order.sort_by_key(|&place| {
+            let is_named = |path| {
+                sent(&output[place], path)
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !is_blank(id))
+            };
+            let has_arguments = sent(&output[place], "/arguments")
+                .is_some_and(|arguments| arguments.as_str().is_none_or(|text| !is_blank(text)));
+            (!(is_named("/call_id") || is_named("/id")), !has_arguments)
+        });
+        for place in order {
+            let source = ToolCallSource::Responses;
+            let (index, progress) =
+                self.collect_tool_call(&output[place], source, None, Stage::Final)?;
+            indexes[place] = index;
+            semantic_progress |= progress;
+        }
+        let order = self.order_final_calls(streamed, completed_from, &indexes);
+        let (known, added) = self.tool_calls.split_at(streamed);
+        let missing = known.iter().find(|call| {
+            call.is_call && !call.is_listed && call.source == ToolCallSource::Responses
+        });
+        let added = added.iter().find(|call| call.is_call);
+        if let (Some(missing), Some(added)) = (missing, added) {
+            return Err(ProviderError::invalid_response(format!(
+                "provider tool call {} was replaced by {} in the final response; no tool of this response was run",
+                missing.label(),
+                added.label()
+            ))
+            .into());
+        }
+        for place in order {
+            self.collect_response_item(&output[place], indexes[place], items);
+        }
+        Ok(semantic_progress)
+    }
+
+    /// Hands on finished items for the history. index is the call that the item describes.
+    fn collect_response_item(
+        &mut self,
+        item: &Value,
+        index: Option<usize>,
+        items: &mut Vec<Value>,
+    ) {
+        match item.get("type").and_then(Value::as_str) {
+            Some("reasoning") => {
+                let Some(key) = response_item_key(item) else {
+                    return;
+                };
+                let summary = reasoning_summary_text(item).unwrap_or_default();
+                if self.completed_reasoning_summary_keys.get(&key) != Some(&summary) {
+                    items.push(item.clone());
+                }
+            }
+            Some("function_call") => {
+                items.extend(index.and_then(|index| self.finished_call_item(index, item)));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn response_position(value: &Value) -> Option<u64> {
+    sent(value, "/output_index")
+        .or_else(|| sent(value, "/index"))
+        .and_then(Value::as_u64)
 }
 
 pub(super) fn is_final_text_event(item_type: &str) -> bool {

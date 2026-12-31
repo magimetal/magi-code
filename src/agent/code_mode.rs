@@ -305,7 +305,7 @@ fn finish_inner_call(
 pub(super) fn context_item(payload: &Value) -> Option<ProviderConversationItem> {
     payload["content"]
         .as_str()
-        .map(|text| ProviderConversationItem::Message(ChatMessage::user(text)))
+        .map(|text| ProviderConversationItem::Message(ChatMessage::runtime(text)))
 }
 
 struct NestedSink<'a, 'sink> {

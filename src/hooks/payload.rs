@@ -133,7 +133,7 @@ pub(super) fn parse_provider_context_stdout(
                 byte_count,
             };
         }
-        items.push(ProviderConversationItem::Message(ChatMessage::user(
+        items.push(ProviderConversationItem::Message(ChatMessage::runtime(
             content,
         )));
     }

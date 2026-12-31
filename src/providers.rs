@@ -1,5 +1,6 @@
 mod anthropic;
 pub(crate) mod antigravity_subscription;
+pub(crate) mod call_occurrences;
 mod claude_admission;
 pub(crate) mod claude_inert;
 mod claude_projection;
@@ -46,9 +47,9 @@ pub use request::{
     ChatMessage, MessageRole, ProviderConversationItem, ProviderRequest, ProviderSelection,
     ProviderToolResult,
 };
-pub(crate) use request::{conversation_id_for_session, default_model_for_provider};
+pub(crate) use request::{MessageOrigin, conversation_id_for_session, default_model_for_provider};
 pub use stream::{ProviderEvent, ReasoningSummary, ToolCall, Usage};
-pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence};
+pub(crate) use stream::{StreamParser, UsageObservation, UsagePresence, parse_arguments_text};
 pub use transport::{HttpRequest, HttpResponseMetadata, HttpTransport, ReqwestHttpTransport};
 
 pub(crate) use crate::provider_ids::{

@@ -6,7 +6,7 @@ impl StreamParser {
     //   <|tool_call>call:NAME{key:<|"|>value<|"|>}<tool_call|>
     // The <|"|> is an escaped double quote from the tokenizer. Returns None if
     // content does not contain the Gemma inline tool-call marker.
-    pub(super) fn parse_gemma_inline_tool_calls(&mut self, text: &str) -> Option<Vec<ToolCall>> {
+    pub(super) fn parse_gemma_inline_tool_calls(&self, text: &str) -> Option<Vec<ToolCall>> {
         if !text.contains("<|tool_call>") {
             return None;
         }
@@ -23,7 +23,7 @@ impl StreamParser {
         if calls.is_empty() { None } else { Some(calls) }
     }
 
-    pub(super) fn parse_gemma_single_tool_call(&mut self, body: &str) -> Option<ToolCall> {
+    pub(super) fn parse_gemma_single_tool_call(&self, body: &str) -> Option<ToolCall> {
         // Body format: call:NAME{ARGS} where ARGS uses unquoted keys: {query:"value"}
         // and quotes are escaped as <|"|> by the tokenizer.
         let body = body.strip_prefix("call:")?;
@@ -46,9 +46,9 @@ impl StreamParser {
             })
             .map(normalize_extra_quoted_tool_arguments)
             .ok()?;
-        self.gemma_inline_tool_call_counter += 1;
+        // Each call gets its own ID, so that calls of different responses never share one.
         Some(ToolCall {
-            id: format!("gemma_inline_{}", self.gemma_inline_tool_call_counter),
+            id: format!("gemma_inline_{}", uuid::Uuid::new_v4().simple()),
             name: name.to_string(),
             arguments,
         })

@@ -8,6 +8,9 @@ use super::read::validate_session_id;
 pub(crate) const SESSION_ROOT_MODE: u32 = 0o700;
 pub(crate) const SESSION_FILE_MODE: u32 = 0o600;
 pub(super) const EVENT_ID_SEQUENCE_FILE: &str = "event-id-sequence";
+/// Backend-owned local-agent work contexts. Ordinary listing and discovery never enter it.
+pub(crate) const SERVICE_SESSIONS_DIR: &str = "service";
+pub(crate) const SERVICE_ATTEMPTS_DIR: &str = "attempts";
 
 #[cfg(unix)]
 fn effective_user_id() -> libc::uid_t {
@@ -174,6 +177,26 @@ fn collect_repair_entries(
 ) -> Result<(), ()> {
     for (name, path) in read_legacy_entries(&root.join(prefix)).map_err(|_| ())? {
         let relative = prefix.join(&name);
+        if name == SERVICE_SESSIONS_DIR && prefix.as_os_str().is_empty() {
+            let metadata = fs::symlink_metadata(&path).map_err(|_| ())?;
+            add_repair_target(relative.clone(), &metadata, true, targets)?;
+            collect_repair_entries(root, &relative, targets, true)?;
+            continue;
+        }
+        if name == SERVICE_ATTEMPTS_DIR && prefix == Path::new(SERVICE_SESSIONS_DIR) {
+            let metadata = fs::symlink_metadata(&path).map_err(|_| ())?;
+            add_repair_target(relative.clone(), &metadata, true, targets)?;
+            for (file, file_path) in read_legacy_entries(&path).map_err(|_| ())? {
+                if file.strip_suffix(".json").is_none_or(|digest| {
+                    digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+                }) {
+                    return Err(());
+                }
+                let metadata = fs::symlink_metadata(&file_path).map_err(|_| ())?;
+                add_repair_target(relative.join(&file), &metadata, false, targets)?;
+            }
+            continue;
+        }
         if name == "subagents" || name == ".history" {
             let metadata = fs::symlink_metadata(&path).map_err(|_| ())?;
             add_repair_target(relative.clone(), &metadata, true, targets)?;

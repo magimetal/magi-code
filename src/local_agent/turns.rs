@@ -3,7 +3,7 @@ mod approvals;
 mod cards;
 mod sink;
 use super::startup::RuntimeContext;
-use crate::sessions::Session;
+use crate::{output::UserPromptOrigin, sessions::Session};
 use crossbeam_channel::Receiver;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -58,6 +58,8 @@ pub(super) struct WireEvent {
 pub(super) struct TurnWorker {
     pub(super) session_id: String,
     pub(super) run_id: String,
+    /// Set for host-initiated work; its session is never the attached one.
+    pub(super) attempt_key: Option<String>,
     receiver: Receiver<WireEvent>,
     events: sink::Events,
     approvals: Arc<approvals::Approvals>,
@@ -66,19 +68,24 @@ pub(super) struct TurnWorker {
 }
 impl TurnWorker {
     pub(super) fn start(
-        runtime: RuntimeContext,
+        mut runtime: RuntimeContext,
         prompt: String,
         rich_cards: bool,
         client_tools: Option<(Arc<crate::tools::client::Registry>, String)>,
     ) -> Result<Self, (Box<RuntimeContext>, &'static str)> {
-        let session_id = runtime
-            .attachment
+        let service = runtime.service.take();
+        let session_id = service
             .as_ref()
+            .map(|service| &service.attachment)
+            .or(runtime.attachment.as_ref())
             .expect("admitted attachment")
             .session
             .id()
             .to_owned();
-        let run_id = uuid::Uuid::new_v4().to_string();
+        let (run_id, attempt_key) = match &service {
+            Some(service) => (service.run_id.clone(), Some(service.key.clone())),
+            None => (uuid::Uuid::new_v4().to_string(), None),
+        };
         let (sender, receiver) = crossbeam_channel::bounded(32);
         let cancel = Arc::new(AtomicBool::new(false));
         let events = sink::Events::new(
@@ -112,15 +119,24 @@ impl TurnWorker {
                     .unwrap_or_else(|e| e.into_inner())
                     .take()
                     .expect("one turn worker");
+                let (prompt, origin, mut foreground, attempt) = match service {
+                    Some(mut service) => {
+                        let prompt = std::mem::take(&mut service.prompt);
+                        let (foreground, attempt) = runtime.enter_service(*service);
+                        (prompt, UserPromptOrigin::Service, Some(foreground), Some(attempt))
+                    }
+                    None => (prompt, UserPromptOrigin::User, None, None),
+                };
                 let session = runtime.attachment.as_ref().expect("admitted attachment").session.clone();
                 let mut sink = sink::Sink::new(
                     owned_events.clone(), session.clone(), runtime.launch.cwd.clone(), owned_approvals,
                 );
+                sink.attempt = attempt;
                 let output = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     runtime.validate_effort_for_turn().map_err(RunFailure)?;
                     runtime.attachment.as_mut().expect("admitted attachment")
                         .validate_for_turn().map_err(RunFailure)?;
-                    let options = runtime.run_options(&prompt, Some(&session), Some(&mut sink), cancel, owned_client_tools);
+                    let options = runtime.run_options(&prompt, origin, Some(&session), Some(&mut sink), cancel, owned_client_tools);
                     crate::agent::runner::run_provider_once_streaming_with_steering(
                         runtime.effective_config(), &runtime.launch.instructions, &runtime.policy.skills,
                         options, crate::agent::steering::AgentSteering::default(),
@@ -175,19 +191,31 @@ impl TurnWorker {
                     error_code = Some("output_unavailable");
                 }
                 owned_events.stopped.store(true, Ordering::SeqCst);
-                let persistence = if !sink.persisted {
+                let mut persistence = if !sink.persisted {
                     "not_started"
                 } else if degraded {
                     "degraded"
                 } else {
                     "durable"
                 };
+                // A finished attempt must not leave background work running.
+                if foreground.is_some() && let Some(work) = &runtime.attachment {
+                    work.bash_jobs.shutdown();
+                }
+                if let Some(mut attempt) = sink.attempt.take() {
+                    // Recorded before the terminal event, so a lost event can still be looked up.
+                    persistence = attempt.finished(outcome, persistence, error_code);
+                }
+                if let Some(foreground) = foreground.take() {
+                    runtime.leave_service(foreground);
+                }
                 (runtime, json!({"outcome":outcome,"persistence":persistence,"revision":revision,"error_code":error_code}))
             });
         match worker {
             Ok(worker) => Ok(Self {
                 session_id,
                 run_id,
+                attempt_key,
                 receiver,
                 events,
                 approvals,

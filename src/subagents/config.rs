@@ -123,4 +123,6 @@ pub struct SubagentRunConfig {
     pub semantic_progress_timeout: Duration,
     pub schema_validation_max_retries: u64,
     pub(crate) compaction: Option<SubagentCompactionConfig>,
+    /// The parent run was started by a local-agent host, so no person asked for this task.
+    pub(crate) service_work: bool,
 }

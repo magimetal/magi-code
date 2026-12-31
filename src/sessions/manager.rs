@@ -199,6 +199,50 @@ impl Session {
     }
 }
 
+/// Finds a writer lease this process still holds after its owner let go of the session, for
+/// example while background summaries finish. Holds nothing itself.
+#[cfg(any(unix, windows))]
+pub(crate) struct RetainedWriter {
+    path: PathBuf,
+    writer: Weak<CrossProcessFileLock>,
+    maintenance: Weak<Mutex<Option<crate::progressive_session_maintenance::Observer>>>,
+}
+
+#[cfg(any(unix, windows))]
+impl RetainedWriter {
+    /// Keeps one entry per session and only writers that are still held, so the list stays short.
+    pub(crate) fn add_to(self, retained: &mut Vec<Self>) {
+        retained.retain(|other| other.writer.strong_count() > 0 && other.path != self.path);
+        retained.push(self);
+    }
+}
+
+#[cfg(any(unix, windows))]
+impl Session {
+    pub(crate) fn retained_writer(&self) -> Option<RetainedWriter> {
+        Some(RetainedWriter {
+            path: self.path.clone(),
+            writer: Arc::downgrade(self.standalone_writer.as_ref()?),
+            maintenance: Arc::downgrade(&self.maintenance),
+        })
+    }
+
+    /// Shares the lease and its maintenance worker, so one session never gets two of either.
+    pub(crate) fn reuse_writer(mut self, retained: &[RetainedWriter]) -> Self {
+        if let Some((writer, maintenance)) = retained
+            .iter()
+            .filter(|retained| retained.path == self.path)
+            .find_map(|retained| {
+                Some((retained.writer.upgrade()?, retained.maintenance.upgrade()?))
+            })
+        {
+            self.standalone_writer = Some(writer);
+            self.maintenance = maintenance;
+        }
+        self
+    }
+}
+
 fn replay_state_for_path(path: &Path) -> Arc<SessionReplayState> {
     let key = normalize_active_lease_path(path);
     let registry = SESSION_REPLAY_GENERATIONS.get_or_init(|| Mutex::new(HashMap::new()));

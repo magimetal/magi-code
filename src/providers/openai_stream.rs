@@ -3,8 +3,8 @@ use crate::{
     providers::{
         HttpRequest, HttpTransport, ProviderEvent,
         error::{
-            ProviderError, ToolArgumentWhitespaceRunaway, provider_stream_trace_from_error,
-            retryable_provider_error,
+            ProviderError, ToolArgumentWhitespaceRunaway, invalid_response_error,
+            provider_stream_trace_from_error, refused_error, retryable_provider_error,
         },
         transport::provider_stream_deadline_after,
     },
@@ -34,6 +34,15 @@ pub(super) struct StreamAttemptError {
     pub(super) attempts_used: usize,
 }
 
+/// What the provider decided about the response before its stream failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum TerminalDecision {
+    /// The response was cut off. None of its calls runs, and no automatic request follows.
+    Cutoff,
+    /// The provider refused the request. Holds the diagnostic.
+    Refused(String),
+}
+
 pub(super) trait ProviderStreamParser {
     fn push_chunk_outcome(
         &mut self,
@@ -46,7 +55,17 @@ pub(super) trait ProviderStreamParser {
         None
     }
 
+    /// Text that is still held back when the response ends early.
+    fn take_held_text(&mut self) -> Vec<ProviderEvent> {
+        Vec::new()
+    }
+
     fn response_model(&self) -> Option<String> {
+        None
+    }
+
+    /// A cut or a refusal that the provider sent. It outlives a later stream failure.
+    fn terminal_decision(&self) -> Option<TerminalDecision> {
         None
     }
 }
@@ -62,8 +81,21 @@ impl ProviderStreamParser for crate::providers::stream::StreamParser {
     fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
         self.finish()
     }
+
+    fn take_pending_error(&mut self) -> Option<anyhow::Error> {
+        self.take_pending_error()
+    }
+
+    fn take_held_text(&mut self) -> Vec<ProviderEvent> {
+        self.take_held_text()
+    }
+
     fn response_model(&self) -> Option<String> {
         crate::providers::stream::StreamParser::response_model(self)
+    }
+
+    fn terminal_decision(&self) -> Option<TerminalDecision> {
+        self.is_cut_off().then_some(TerminalDecision::Cutoff)
     }
 }
 
@@ -298,44 +330,49 @@ fn stream_attempt<T: HttpTransport, P: ProviderStreamParser>(
             Ok(())
         },
     );
-    if let Err(error) = stream_result {
-        // A parser can reject the first chunk before returning its progress flags.
-        // The detector itself proves partial tool arguments, never a safe transport retry.
-        if error
-            .downcast_ref::<ToolArgumentWhitespaceRunaway>()
-            .is_some()
-        {
-            made_semantic_progress = true;
-            unsafe_recovery_progress = true;
+    let finished = match stream_result {
+        Ok(()) => parser.finish(),
+        Err(error) => {
+            // A parser can reject the first chunk before returning its progress flags.
+            // The detector itself proves partial tool arguments, never a safe transport retry.
+            if error
+                .downcast_ref::<ToolArgumentWhitespaceRunaway>()
+                .is_some()
+            {
+                made_semantic_progress = true;
+                unsafe_recovery_progress = true;
+            }
+            Err(error)
         }
-        let error =
-            incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
-        attempt_events.discard();
-        if is_responses {
-            emit_response_identity(
+    };
+    let finish_events = match finished {
+        Ok(events) => events,
+        // The cut ends the response as it would have: its text is shown, and none of its calls
+        // runs.
+        Err(error) if decided_end(parser, &error) == Some(TerminalDecision::Cutoff) => {
+            let mut events = parser.take_held_text();
+            events.push(ProviderEvent::Cutoff);
+            if attempt_events.pending_done_count == 0 {
+                events.push(ProviderEvent::Done);
+            }
+            events
+        }
+        Err(error) => {
+            // A refusal replaces the late failure: its cause must not make the attempt retried.
+            let error = match decided_end(parser, &error) {
+                Some(TerminalDecision::Refused(diagnostic)) => {
+                    ProviderError::refused(format!("{diagnostic}; the stream then failed: {error}"))
+                        .into()
+                }
+                _ => error,
+            };
+            forward_held_text(
+                parser,
+                &mut attempt_events,
                 on_event,
-                response_identity(
-                    provider,
-                    attempt,
-                    &requested_model,
-                    parser.response_model(),
-                    request_id,
-                    "error",
-                ),
                 made_semantic_progress,
                 unsafe_recovery_progress,
             )?;
-        }
-        return Err(StreamAttemptError {
-            error,
-            made_semantic_progress,
-            unsafe_recovery_progress,
-            attempts_used: 1,
-        });
-    }
-    let finish_events = match parser.finish() {
-        Ok(events) => events,
-        Err(error) => {
             let error =
                 incomplete_stream_error(error, made_semantic_progress, unsafe_recovery_progress);
             attempt_events.discard();
@@ -494,14 +531,57 @@ fn emit_response_identity(
     })
 }
 
+/// Text that waited for the end of a possible reasoning part was parsed. A response that ends early
+/// shows it as partial output, as its end would have. Calls in it are never released. Without
+/// progress the attempt can be retried, so the text is dropped with it and never shown twice.
+fn forward_held_text<P: ProviderStreamParser>(
+    parser: &mut P,
+    attempt_events: &mut AttemptEventBuffer,
+    on_event: &mut dyn FnMut(ProviderEvent) -> anyhow::Result<()>,
+    made_semantic_progress: bool,
+    unsafe_recovery_progress: bool,
+) -> Result<(), StreamAttemptError> {
+    if !made_semantic_progress {
+        let _ = parser.take_held_text();
+        return Ok(());
+    }
+    for event in parser.take_held_text() {
+        attempt_events
+            .forward(event, on_event)
+            .map_err(|error| StreamAttemptError {
+                error,
+                made_semantic_progress,
+                unsafe_recovery_progress,
+                attempts_used: 1,
+            })?;
+    }
+    Ok(())
+}
+
+/// A cut or a refusal that the provider sent before its stream failed decides the response. A
+/// later read or parse failure cannot make it a broken stream that is continued. A cancellation
+/// and an invalid answer still fail it.
+fn decided_end<P: ProviderStreamParser>(
+    parser: &P,
+    error: &anyhow::Error,
+) -> Option<TerminalDecision> {
+    if is_run_canceled(error) || invalid_response_error(error) || refused_error(error) {
+        return None;
+    }
+    parser.terminal_decision()
+}
+
 fn incomplete_stream_error(
     error: anyhow::Error,
     made_semantic_progress: bool,
     unsafe_recovery_progress: bool,
 ) -> anyhow::Error {
+    // A refusal and an invalid answer are the provider's own answer, not a broken stream.
     if !made_semantic_progress
         || is_run_canceled(&error)
         || contains_actionable_provider_error(&error)
+        || invalid_response_error(&error)
+        || refused_error(&error)
     {
         return error;
     }

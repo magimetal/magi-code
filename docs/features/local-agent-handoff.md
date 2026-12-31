@@ -19,6 +19,7 @@ Readiness confirms local configuration, not remote provider availability. Initia
 - Wait for `run.finished` before another turn or history request. Use its history revision.
 - Scope transient IDs to the child process. Reopen only an acknowledged durable session ID after restart.
 - Do not replay uncertain requests. Inspect history explicitly after lost output or process failure.
+- Start timer or event work with [host-initiated turns](local-agent-service-turns.md), never as a user prompt.
 
 ## Stop safely
 

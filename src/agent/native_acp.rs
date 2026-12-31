@@ -103,14 +103,19 @@ pub(super) fn run_antigravity_turn(
     turn.persistence
         .record_required(
             SessionEventKind::UserInput,
-            json!({"text": prompt, "origin": "user", "native_engine": NATIVE_ENGINE}),
+            json!({"text": prompt, "origin": options.prompt_origin.label(), "native_engine": NATIVE_ENGINE}),
         )
         .map_err(RequiredUserInputPersistenceError::new)?;
     if let Some(sink) = turn.output_sink.as_deref_mut() {
         sink.user_input_persisted()?;
-        sink.output_event(OutputEvent::UserPrompt {
-            text: prompt.to_string(),
-        })?;
+        let text = prompt.to_string();
+        sink.output_event(
+            if options.prompt_origin == crate::output::UserPromptOrigin::Service {
+                OutputEvent::AutomaticUserPrompt { text }
+            } else {
+                OutputEvent::UserPrompt { text }
+            },
+        )?;
     }
     if !ignored_controls.is_empty() {
         turn.diagnostic(

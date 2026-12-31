@@ -41,7 +41,11 @@ impl AgentSession {
         let mut prepared = self.prepare_initial_run(&run, request_tools, preflight_projection)?;
         self.record_initial_user_input(&mut prepared, &mut run)?;
         let mut tool_execution_expectation = ToolExecutionExpectation::from_request(
-            run.prompt,
+            if run.prompt_origin.is_service_work() {
+                super::service_input::unframe(run.prompt)
+            } else {
+                run.prompt
+            },
             run.tools.is_some(),
             &prepared.tool_request_configuration.advertised_tool_names,
         );
@@ -245,7 +249,8 @@ impl AgentSession {
                     tool_execution_expectation.invalidate();
                     continue;
                 }
-                if steering_batch.is_none() && !auto_continue_used {
+                // A cut response ends the turn: no automatic request.
+                if steering_batch.is_none() && !auto_continue_used && !stream_result.cut_off {
                     terminal_try!(
                         self.auto_continue_after_reasoning_only_turn(&mut state, &mut run)
                     );
@@ -256,6 +261,7 @@ impl AgentSession {
             }
             if stream_result.tool_calls.is_empty()
                 && !auto_continue_used
+                && !stream_result.cut_off
                 && !state.turn_state.has_tool_protocol_activity()
                 && completion_needs_tool_recovery_for_expectation(
                     &tool_execution_expectation,
@@ -276,6 +282,7 @@ impl AgentSession {
                     &turn_steering,
                     steering_batch,
                     &mut tool_execution_expectation,
+                    stream_result.cut_off,
                 )) {
                     TurnLoopStep::Continue => continue,
                     TurnLoopStep::Break => break,
@@ -385,7 +392,9 @@ impl AgentSession {
     }
 
     /// Completes a response with no tool calls, continuing only for queued
-    /// steering or completion verification.
+    /// steering or completion verification. A cut response is not verified: a
+    /// failed check would continue it with an automatic request.
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn finish_turn_without_tool_calls(
         &self,
         state: &mut PrintTurnState<'_>,
@@ -394,6 +403,7 @@ impl AgentSession {
         steering: &TurnSteering<'_>,
         steering_batch: Option<SteeringBatch>,
         tool_execution_expectation: &mut ToolExecutionExpectation,
+        cut_off: bool,
     ) -> anyhow::Result<TurnLoopStep> {
         if state.turn_state.assistant_segment().trim().is_empty()
             && let Some(batch) = steering_batch
@@ -415,7 +425,7 @@ impl AgentSession {
             return Ok(TurnLoopStep::Continue);
         }
 
-        if self.verify_or_continue_terminal_completion(state, run, cancellation)? {
+        if !cut_off && self.verify_or_continue_terminal_completion(state, run, cancellation)? {
             return Ok(TurnLoopStep::Continue);
         }
         self.complete_assistant_turn_without_tools(state, run, cancellation)?;

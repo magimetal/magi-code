@@ -99,6 +99,20 @@ impl Scan {
             self.notices.push("sessions_omitted_invalid");
         }
     }
+    /// Creating the hidden work directory changes the root's own metadata but no conversation.
+    /// Any other change made meanwhile still fails the final inventory check.
+    pub(in crate::local_agent) fn keep_current<T>(
+        scan: Option<&mut Self>,
+        root: &Path,
+        create: impl FnOnce() -> T,
+    ) -> T {
+        let scan = scan.filter(|scan| signature(root).is_ok_and(|now| now == scan.root_signature));
+        let result = create();
+        if let (Some(scan), Ok(now)) = (scan, signature(root)) {
+            scan.root_signature = now;
+        }
+        result
+    }
     fn check_revision(&self, root: &Path, attached: &Option<String>) -> Result<(), &'static str> {
         if self.root_signature != signature(root)? || &self.attached != attached {
             return Err("stale_revision");
@@ -217,8 +231,12 @@ impl Scan {
                 self.directory = fs::read_dir(root).map_err(|_| "discovery_unavailable")?;
                 continue;
             };
-            names += 1;
             let item = item.map_err(|_| "discovery_unavailable")?;
+            // Hidden work contexts must not change, invalidate or use up conversation discovery.
+            if item.file_name() == crate::sessions::SERVICE_SESSIONS_DIR {
+                continue;
+            }
+            names += 1;
             let path = item.path();
             let item_signature = signature(&path)?;
             if let Some(validation) = self.validation.as_mut() {

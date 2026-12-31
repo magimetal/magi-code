@@ -21,7 +21,12 @@ impl AgentSession {
             conversation,
             session_read_diagnostics,
             replay_warnings,
-        } = self.build_initial_conversation(&provider_prompt, run.session, run.tools)?;
+        } = self.build_initial_conversation(
+            &provider_prompt,
+            run.prompt_origin.message_origin(),
+            run.session,
+            run.tools,
+        )?;
         let base_conversation = Arc::<[ProviderConversationItem]>::from(conversation);
         let prompt_cache_key = prompt_cache_key_for_run(run, &self.provider_id, &self.model);
         let conversation_id = run
@@ -69,7 +74,12 @@ impl AgentSession {
     }
 
     pub(super) fn effective_prompt_for_run(&self, run: &AgentRunRequest<'_, '_>) -> Option<String> {
-        if run.prompt_origin == crate::output::UserPromptOrigin::AutomaticCompaction {
+        if matches!(
+            run.prompt_origin,
+            crate::output::UserPromptOrigin::AutomaticCompaction
+                | crate::output::UserPromptOrigin::Service
+                | crate::output::UserPromptOrigin::ServiceContinuation
+        ) {
             return None;
         }
         Self::expand_effective_prompt(
@@ -162,8 +172,10 @@ impl AgentSession {
             .session_persistence
             .record_required(SessionEventKind::UserInput, payload)
             .map_err(RequiredUserInputPersistenceError::new)?;
-        if run.prompt_origin == crate::output::UserPromptOrigin::User
-            && let Some(sink) = run.output_sink.as_deref_mut()
+        if matches!(
+            run.prompt_origin,
+            crate::output::UserPromptOrigin::User | crate::output::UserPromptOrigin::Service
+        ) && let Some(sink) = run.output_sink.as_deref_mut()
         {
             sink.user_input_persisted()?;
         }
@@ -200,7 +212,9 @@ impl AgentSession {
         cancellation: AgentCancellation,
     ) -> TitleGenerationGuard {
         let mut title_handle = None;
-        if let (Some(session), Some(mut job)) = (run.session, run.session_title_job.take())
+        // A title names the user's request; host-initiated work has none.
+        if !run.prompt_origin.is_service_work()
+            && let (Some(session), Some(mut job)) = (run.session, run.session_title_job.take())
             && let Ok(metadata) =
                 crate::session_titles::should_start_title_generation_metadata(session)
             && metadata.latest_title.is_none()
@@ -234,7 +248,9 @@ impl AgentSession {
     ) -> anyhow::Result<()> {
         if let Some(sink) = run.output_sink.as_deref_mut() {
             let event = match run.prompt_origin {
-                crate::output::UserPromptOrigin::AutomaticCompaction => {
+                crate::output::UserPromptOrigin::AutomaticCompaction
+                | crate::output::UserPromptOrigin::Service
+                | crate::output::UserPromptOrigin::ServiceContinuation => {
                     OutputEvent::AutomaticUserPrompt {
                         text: provider_prompt,
                     }

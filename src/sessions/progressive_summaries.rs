@@ -246,7 +246,7 @@ fn collect_records(
                     || (event.event_type == "user_input"
                         && event.payload["origin"]
                             .as_str()
-                            .is_none_or(|origin| origin == "user"))
+                            .is_none_or(|origin| matches!(origin, "user" | "service")))
                 {
                     for record in &mut records[turn_start..] {
                         record.turn_ended = true;

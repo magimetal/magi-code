@@ -1,18 +1,19 @@
 use crate::providers::{
     ProviderEvent, ToolCall, Usage,
+    call_occurrences::is_usable_id,
     error::{
         ProviderError, ProviderStreamTrace, ProviderStreamTraceEvent,
         ProviderStreamTracePendingTool, ProviderStreamTraceUsage,
     },
     sse::{diagnostic_snippet, next_sse_event_boundary, sse_data},
     stream::{
-        ReasoningSummary, StreamParseOutcome, is_semantic_progress_event,
+        ReasoningSummary, StreamParseOutcome, arguments_for_history, is_semantic_progress_event,
         tool_arguments::ToolArgumentWhitespaceState,
     },
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
 const MAX_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
@@ -28,7 +29,19 @@ pub(in crate::providers) struct AnthropicStreamParser {
     trace_events: VecDeque<ProviderStreamTraceEvent>,
     message_delta_stop_reason: Option<String>,
     refusal_diagnostic: Option<String>,
+    /// The first stop reason that cut off or paused the response. None of its calls runs, also if
+    /// a later stop reason says otherwise.
+    cut_reason: Option<String>,
+    /// Arguments of a stopped tool block that are no valid JSON. They fail the response at its
+    /// end, unless it was cut off: the stop reason comes after the block.
+    malformed_tool_arguments: Option<anyhow::Error>,
     pending_tools: BTreeMap<u64, PendingAnthropicTool>,
+    /// Content block indexes that a tool call has used, also after it stopped.
+    tool_indexes: BTreeSet<u64>,
+    tool_ids: BTreeSet<String>,
+    /// Complete calls with their history items. finish() releases them, unless the response was
+    /// cut off.
+    ready_tools: Vec<(Value, ToolCall)>,
     pending_thinking: BTreeMap<u64, PendingAnthropicThinking>,
     usage: Usage,
     saw_terminal_completion: bool,
@@ -40,6 +53,8 @@ pub(in crate::providers) struct AnthropicStreamParser {
 struct PendingAnthropicTool {
     id: String,
     name: String,
+    /// Arguments that came with the start of the block. Used if no parts follow.
+    input: Option<Value>,
     arguments_text: String,
     argument_whitespace: ToolArgumentWhitespaceState,
 }
@@ -60,8 +75,11 @@ enum AnthropicThinkingBlockType {
 }
 
 impl AnthropicStreamParser {
+    /// A cut is final: a later stop reason cannot take it back.
     pub(super) fn stop_reason(&self) -> Option<&str> {
-        self.message_delta_stop_reason.as_deref()
+        self.cut_reason
+            .as_deref()
+            .or(self.message_delta_stop_reason.as_deref())
     }
     pub(in crate::providers) fn push_chunk_outcome(
         &mut self,
@@ -109,6 +127,11 @@ impl AnthropicStreamParser {
     }
 
     pub(super) fn finish(&mut self) -> anyhow::Result<Vec<ProviderEvent>> {
+        // A refusal is final, also if a later stop reason says otherwise or no message_stop
+        // follows. It is no broken stream, so it is neither retried nor continued.
+        if let Some(diagnostic) = &self.refusal_diagnostic {
+            return Err(ProviderError::refused(diagnostic.clone()).into());
+        }
         if let Some(error) = self.pending_error.take() {
             return Err(error);
         }
@@ -119,7 +142,11 @@ impl AnthropicStreamParser {
                 diagnostic_snippet(&raw_event)
             );
         }
-        self.ensure_no_pending_tools("stream finish")?;
+        // A cut response that completed runs none of its calls, also unfinished ones.
+        if self.cut_reason.is_some() && self.saw_terminal_completion {
+            return Ok(vec![ProviderEvent::Cutoff]);
+        }
+        self.ensure_no_pending_tools("stream finish", false)?;
         self.ensure_no_pending_thinking("stream finish")?;
         if !self.saw_terminal_completion {
             return Err(ProviderError::stream_terminal(
@@ -127,15 +154,16 @@ impl AnthropicStreamParser {
             )
             .into());
         }
-        if self.stop_reason() == Some("refusal") {
-            anyhow::bail!(
-                "{}",
-                self.refusal_diagnostic
-                    .as_deref()
-                    .unwrap_or("Anthropic refused this request; no explanation was supplied")
-            );
-        }
-        Ok(Vec::new())
+        let ready = std::mem::take(&mut self.ready_tools);
+        Ok(ready
+            .into_iter()
+            .flat_map(|(item, call)| {
+                [
+                    ProviderEvent::ResponseItem(item),
+                    ProviderEvent::ToolCall(call),
+                ]
+            })
+            .collect())
     }
 
     fn parse_data_event(&mut self, data: &str) -> anyhow::Result<StreamParseOutcome> {
@@ -186,19 +214,26 @@ impl AnthropicStreamParser {
                 match value.pointer("/content_block/type").and_then(Value::as_str) {
                     Some("tool_use") => {
                         let index = event_index(&value, "content_block_start")?;
-                        if self.pending_tools.contains_key(&index) {
-                            anyhow::bail!(
-                                "anthropic provider stream duplicate active tool content block index {index}"
-                            );
+                        if self.saw_terminal_completion {
+                            return Err(ProviderError::invalid_response(
+                                "anthropic provider stream started a tool call after message_stop",
+                            )
+                            .into());
+                        }
+                        if !self.tool_indexes.insert(index) {
+                            return Err(ProviderError::invalid_response(format!(
+                                "anthropic provider stream started tool content block index {index} again"
+                            ))
+                            .into());
                         }
                         let id = value
                             .pointer("/content_block/id")
                             .and_then(Value::as_str)
                             .map(str::trim)
-                            .filter(|value| !value.is_empty())
+                            .filter(|value| is_usable_id(value))
                             .ok_or_else(|| {
-                                anyhow::anyhow!(
-                                    "anthropic provider tool_use content block missing non-empty id"
+                                ProviderError::invalid_response(
+                                    "anthropic provider tool_use content block missing usable id",
                                 )
                             })?
                             .to_string();
@@ -208,16 +243,26 @@ impl AnthropicStreamParser {
                             .map(str::trim)
                             .filter(|value| !value.is_empty())
                             .ok_or_else(|| {
-                                anyhow::anyhow!(
+                                ProviderError::invalid_response(
                                     "anthropic provider tool_use content block missing non-empty name"
                                 )
                             })?
                             .to_string();
+                        if !self.tool_ids.insert(id.clone()) {
+                            return Err(ProviderError::invalid_response(format!(
+                                "anthropic provider stream used the ID {id} for two tool calls"
+                            ))
+                            .into());
+                        }
                         self.pending_tools.insert(
                             index,
                             PendingAnthropicTool {
                                 id,
                                 name,
+                                input: value
+                                    .pointer("/content_block/input")
+                                    .filter(|input| !input.is_null())
+                                    .cloned(),
                                 arguments_text: String::new(),
                                 argument_whitespace: ToolArgumentWhitespaceState::default(),
                             },
@@ -319,8 +364,18 @@ impl AnthropicStreamParser {
                     {
                         unsafe_recovery_progress = true;
                     }
-                    if let Some(delta) =
-                        value.pointer("/delta/partial_json").and_then(Value::as_str)
+                    let delta = value.pointer("/delta/partial_json").and_then(Value::as_str);
+                    if let Some(delta) = delta
+                        && !delta.trim().is_empty()
+                        && self.tool_indexes.contains(&index)
+                        && !self.pending_tools.contains_key(&index)
+                    {
+                        return Err(ProviderError::invalid_response(format!(
+                            "anthropic provider stream changed the arguments of tool content block index {index} after it stopped"
+                        ))
+                        .into());
+                    }
+                    if let Some(delta) = delta
                         && let Some(pending) = self.pending_tools.get_mut(&index)
                     {
                         let next_len = pending.arguments_text.len().saturating_add(delta.len());
@@ -370,26 +425,45 @@ impl AnthropicStreamParser {
                     events.push(ProviderEvent::ResponseItem(response_item));
                     semantic_progress = true;
                 } else if let Some(pending) = self.pending_tools.remove(&index) {
-                    let arguments = parse_arguments_text(&pending.arguments_text)?;
-                    let response_item = json!({
-                        "type":"function_call",
-                        "call_id": pending.id,
-                        "name": pending.name,
-                        "arguments": pending.arguments_text,
-                        "status":"completed",
-                    });
-                    events.push(ProviderEvent::ResponseItem(response_item));
-                    events.push(ProviderEvent::ToolCall(ToolCall {
-                        id: pending.id,
-                        name: pending.name,
-                        arguments,
-                    }));
                     semantic_progress = true;
+                    let arguments = match pending.input {
+                        Some(input) if pending.arguments_text.trim().is_empty() => Ok(input),
+                        _ => parse_arguments_text(&pending.arguments_text),
+                    };
+                    match arguments {
+                        Ok(arguments) => {
+                            let response_item = json!({
+                                "type":"function_call",
+                                "call_id": pending.id,
+                                "name": pending.name,
+                                "arguments": arguments_for_history(&pending.arguments_text, &arguments),
+                                "status":"completed",
+                            });
+                            let call = ToolCall {
+                                id: pending.id,
+                                name: pending.name,
+                                arguments,
+                            };
+                            self.ready_tools.push((response_item, call));
+                        }
+                        Err(error) => {
+                            self.malformed_tool_arguments.get_or_insert(error);
+                        }
+                    }
                 }
             }
             "message_stop" => {
-                self.ensure_no_pending_tools("message_stop")?;
-                self.ensure_no_pending_thinking("message_stop")?;
+                // A refused or cut response runs none of its calls, also unfinished ones. finish()
+                // reports the refusal or the cut. Any other response is complete now: malformed
+                // arguments and an unfinished tool block are its own answer, not a broken stream,
+                // so they fail it without a retry or a continuation.
+                if self.refusal_diagnostic.is_none() && self.cut_reason.is_none() {
+                    if let Some(error) = self.malformed_tool_arguments.take() {
+                        return Err(error);
+                    }
+                    self.ensure_no_pending_tools("message_stop", true)?;
+                    self.ensure_no_pending_thinking("message_stop")?;
+                }
                 self.saw_terminal_completion = true;
                 semantic_progress = true;
                 if !self.emitted_done {
@@ -466,7 +540,9 @@ impl AnthropicStreamParser {
         .into())
     }
 
-    fn ensure_no_pending_tools(&self, context: &str) -> anyhow::Result<()> {
+    /// Unfinished tool blocks. In a response that completed they make it invalid. Else the stream
+    /// broke, which can be continued.
+    fn ensure_no_pending_tools(&self, context: &str, completed: bool) -> anyhow::Result<()> {
         if self.pending_tools.is_empty() {
             return Ok(());
         }
@@ -495,11 +571,17 @@ impl AnthropicStreamParser {
             })
             .collect::<Vec<_>>()
             .join("; ");
-        Err(ProviderError::stream_terminal(format!(
+        let message = format!(
             "anthropic provider stream {context} with incomplete tool_use content block index(es): {indexes}; recent events: {recent_events}; pending tools: {pending_tools}"
-        ))
-        .with_stream_trace(self.provider_stream_trace(context))
-        .into())
+        );
+        let error = if completed {
+            ProviderError::invalid_response(format!("{message}; no tool of this response was run"))
+        } else {
+            ProviderError::stream_terminal(message)
+        };
+        Err(error
+            .with_stream_trace(self.provider_stream_trace(context))
+            .into())
     }
 
     fn record_trace_event(&mut self, value: &Value, event_type: &str) {
@@ -511,10 +593,20 @@ impl AnthropicStreamParser {
             .pointer("/delta/stop_reason")
             .and_then(Value::as_str)
             .map(str::to_string);
-        if message_delta_stop_reason.is_some() {
+        if let Some(reason) = message_delta_stop_reason.as_deref() {
+            // A cut or a refusal cannot be taken back by a later stop reason.
+            if self.cut_reason.is_none()
+                && matches!(
+                    reason,
+                    "max_tokens" | "model_context_window_exceeded" | "pause_turn"
+                )
+            {
+                self.cut_reason = Some(reason.to_owned());
+            }
+            if reason == "refusal" && self.refusal_diagnostic.is_none() {
+                self.refusal_diagnostic = Some(refusal_diagnostic(value));
+            }
             self.message_delta_stop_reason = message_delta_stop_reason.clone();
-            self.refusal_diagnostic = (message_delta_stop_reason.as_deref() == Some("refusal"))
-                .then(|| refusal_diagnostic(value));
         }
         let partial_json = value.pointer("/delta/partial_json").and_then(Value::as_str);
         self.trace_events.push_back(ProviderStreamTraceEvent {
@@ -587,6 +679,16 @@ impl crate::providers::openai_stream::ProviderStreamParser for AnthropicStreamPa
     fn take_pending_error(&mut self) -> Option<anyhow::Error> {
         self.pending_error.take()
     }
+
+    fn terminal_decision(&self) -> Option<crate::providers::openai_stream::TerminalDecision> {
+        use crate::providers::openai_stream::TerminalDecision;
+        if let Some(diagnostic) = &self.refusal_diagnostic {
+            return Some(TerminalDecision::Refused(diagnostic.clone()));
+        }
+        self.cut_reason
+            .is_some()
+            .then_some(TerminalDecision::Cutoff)
+    }
 }
 
 fn sha256_hex(text: &str) -> String {
@@ -599,15 +701,17 @@ fn event_index(value: &Value, event_context: &str) -> anyhow::Result<u64> {
     })
 }
 
+/// Complete arguments that are no valid JSON are the provider's own answer, not a broken stream.
 fn parse_arguments_text(text: &str) -> anyhow::Result<Value> {
     if text.trim().is_empty() {
         return Ok(json!({}));
     }
     serde_json::from_str(text).map_err(|error| {
-        anyhow::anyhow!(
-            "malformed non-empty provider tool call arguments: {error}: {}",
+        ProviderError::invalid_response(format!(
+            "malformed non-empty provider tool call arguments: {error}: {}; no tool of this response was run",
             diagnostic_snippet(text)
-        )
+        ))
+        .into()
     })
 }
 

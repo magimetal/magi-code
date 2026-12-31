@@ -7,8 +7,15 @@ pub(super) fn parse_captured_sse(
 ) -> anyhow::Result<Vec<crate::providers::ProviderEvent>> {
     let text = std::str::from_utf8(bytes)?;
     let mut parser = AnthropicStreamParser::default();
-    let events = parser.push_chunk_outcome(text)?.events;
-    parser.finish()?;
+    let mut events = parser.push_chunk_outcome(text)?.events;
+    // Calls are released only after the whole response was checked. They come before its end, as
+    // they do in a live stream.
+    let released = parser.finish()?;
+    let end = events
+        .iter()
+        .position(|event| matches!(event, crate::providers::ProviderEvent::Done))
+        .unwrap_or(events.len());
+    events.splice(end..end, released);
     if !matches!(
         parser.stop_reason(),
         Some("end_turn" | "tool_use" | "max_tokens" | "refusal")
@@ -36,6 +43,7 @@ use crate::{
     providers::{
         ANTHROPIC_PROVIDER, HttpRequest, HttpTransport, MessageRole, ProviderConversationItem,
         ProviderEvent, ProviderRequest, ProviderToolResult,
+        call_occurrences::usable_id,
         openai::{
             fetch_model_catalog_response_text_cancellable, package_user_agent,
             response_instructions,
@@ -355,7 +363,7 @@ impl AnthropicBodyBuildState {
             return;
         }
         if item.get("type").and_then(Value::as_str) == Some("function_call") {
-            let Some(call_id) = item.get("call_id").and_then(Value::as_str) else {
+            let Some(call_id) = usable_id(&item["call_id"]) else {
                 self.drop_replay_item("function_call_missing_call_id");
                 return;
             };
@@ -385,14 +393,11 @@ impl AnthropicBodyBuildState {
             if !self.seen_tool_results.insert(call_id.to_string()) {
                 return;
             }
-            self.push_message(
-                "user",
-                vec![json!({
-                    "type":"tool_result",
-                    "tool_use_id": call_id,
-                    "content": text_from_value(item.get("output")),
-                })],
-            );
+            self.push_tool_result(json!({
+                "type":"tool_result",
+                "tool_use_id": call_id,
+                "content": text_from_value(item.get("output")),
+            }));
             return;
         }
         let Some(role) = item.get("role").and_then(Value::as_str) else {
@@ -416,15 +421,28 @@ impl AnthropicBodyBuildState {
         if !self.seen_tool_results.insert(result.call_id.clone()) {
             return;
         }
-        self.push_message(
-            "user",
-            vec![json!({
-                "type":"tool_result",
-                "tool_use_id": result.call_id,
-                "content": anthropic_tool_result_content(result),
-                "is_error": !result.success,
-            })],
-        );
+        self.push_tool_result(json!({
+            "type":"tool_result",
+            "tool_use_id": result.call_id,
+            "content": anthropic_tool_result_content(result),
+            "is_error": !result.success,
+        }));
+    }
+
+    /// The Messages API needs all results before other content. Injected context can arrive between
+    /// the results of parallel calls.
+    fn push_tool_result(&mut self, block: Value) {
+        if let Some(last) = self.messages.last_mut()
+            && last["role"] == "user"
+            && let Some(parts) = last["content"].as_array_mut()
+        {
+            let results = parts
+                .iter()
+                .take_while(|part| part["type"] == "tool_result");
+            parts.insert(results.count(), block);
+        } else {
+            self.push_message("user", vec![block]);
+        }
     }
 
     fn push_message(&mut self, role: &str, mut content: Vec<Value>) {

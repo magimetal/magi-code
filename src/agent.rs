@@ -42,6 +42,7 @@ pub(crate) mod prompt_injections;
 pub(crate) mod provider_stream;
 pub(crate) mod recovery;
 pub(crate) mod runner;
+pub(crate) mod service_input;
 mod session_persistence;
 pub(crate) mod skill_suggestion;
 pub(crate) mod steering;
@@ -88,7 +89,8 @@ use crate::{
         InvocationMode, OutputEvent,
     },
     providers::{
-        ChatMessage, Provider, ProviderConversationItem, ProviderRequest, ToolCall, Usage,
+        ChatMessage, MessageOrigin, Provider, ProviderConversationItem, ProviderRequest, ToolCall,
+        Usage,
     },
     sessions::{Session, SessionEventKind, SessionReadDiagnostic, TurnStatus},
     skills::SkillDiscovery,

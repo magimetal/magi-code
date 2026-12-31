@@ -74,6 +74,7 @@ impl AgentSession {
         let attempt = state.turn_state.completion_verification_attempts();
         let verification = verify_completion(
             &self.completion_verification,
+            run.prompt_origin,
             run.prompt,
             &proposed_response,
             &state.base_conversation,
@@ -129,7 +130,13 @@ impl AgentSession {
             CompletionVerificationDecision::Accept => Ok(false),
             CompletionVerificationDecision::Continue { prompt } => {
                 state.turn_state.finish_text_action_for_continuation();
-                state.turn_state.append_auto_continue(&prompt);
+                state
+                    .turn_state
+                    .append_auto_continue(&if run.prompt_origin.is_service_work() {
+                        service_input::frame_runtime(&prompt)
+                    } else {
+                        prompt
+                    });
                 state
                     .turn_state
                     .increment_completion_verification_attempts();
@@ -275,12 +282,15 @@ impl AgentSession {
         // Refresh only between tool batches: the previous batch has finished, and
         // queued but unpersisted steering must not claim this batch's edits.
         self.update_tool_checkpoint_context(run)?;
-        let request_context = crate::typesafe::evidence::conversation_evidence(
+        let mut request_context = crate::typesafe::evidence::conversation_evidence(
             state.base_conversation.iter().chain(state.turn_state.request_items_slice()).filter(|item| matches!(item,
                 ProviderConversationItem::Message(message) if message.role == crate::providers::MessageRole::User
             )),
             4096,
         );
+        if run.prompt_origin.is_service_work() {
+            request_context["requester"] = json!("client application; no person made this request");
+        }
         run_tool_lifecycle(ToolLifecycleRun {
             tool_calls,
             tools: run.tools,

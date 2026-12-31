@@ -30,6 +30,8 @@ All other environment variables are inherited, because Antigravity runs its nati
 
 Only the current prompt text is sent. Magi-code does not send its system prompt, host tools, hooks, skills or local history, and does not replay local history as native history. Antigravity keeps its own history.
 
+The same applies to [host-initiated turns](local-agent-service-turns.md). The input is saved and sent with its host notice, but magi-code adds no note about earlier unfinished work, no automatic continuation and no completion review.
+
 Host safety controls do not apply to native tools: hooks, Jev bash protection, the selected primary agent, MCP servers and client tools. When one of these is active, the turn shows one warning that lists them. Antigravity's own permission requests still open an approval prompt; see [Permissions](#permissions).
 
 Only one turn runs at a time. Prompts typed during a turn are not sent mid-turn.

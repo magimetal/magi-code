@@ -6,6 +6,8 @@ mod discovery;
 #[cfg(any(unix, windows))]
 mod selection;
 #[cfg(any(unix, windows))]
+mod service;
+#[cfg(any(unix, windows))]
 mod sessions;
 #[cfg(any(unix, windows))]
 mod startup;
@@ -137,6 +139,8 @@ struct Connection {
     sequence: u64,
     client_tools: Option<std::sync::Arc<crate::tools::client::Registry>>,
     bash_jobs: Option<crate::tools::bash_jobs::BashJobs>,
+    // Jobs of the running work context, reaped like the attached conversation's jobs.
+    service_jobs: Option<crate::tools::bash_jobs::BashJobs>,
 }
 
 #[cfg(any(unix, windows))]
@@ -163,6 +167,7 @@ impl Connection {
             sequence: 0,
             client_tools: None,
             bash_jobs: None,
+            service_jobs: None,
         })
     }
 
@@ -229,6 +234,8 @@ impl Connection {
             | "model.catalog.status"
             | "model.refresh"
             | "model.catalog"
+            | "service.turn.start"
+            | "service.attempt.get"
             | "selection.set" => {
                 match self.start_session_request(&request.method, &request.params) {
                     Ok(()) => {
@@ -264,7 +271,12 @@ impl Connection {
             .required_capabilities
             .iter()
             .any(|name| name == "client.tools");
-        if params.required_capabilities.len() > if client_tools_enabled { 18 } else { 16 }
+        let service_turns = params
+            .required_capabilities
+            .iter()
+            .any(|name| name == service::CAPABILITY);
+        let limit = if client_tools_enabled { 18 } else { 16 } + usize::from(service_turns);
+        if params.required_capabilities.len() > limit
             || params
                 .required_capabilities
                 .iter()
@@ -273,7 +285,10 @@ impl Connection {
             return Err("invalid_params");
         }
         if params.required_capabilities.iter().any(|name| {
-            name != "tool.cards" && name != "client.tools" && !CAPABILITIES.contains(&name.as_str())
+            name != "tool.cards"
+                && name != "client.tools"
+                && name != service::CAPABILITY
+                && !CAPABILITIES.contains(&name.as_str())
         }) {
             return Err("unsupported_capability");
         }
@@ -345,11 +360,22 @@ impl Connection {
                 json!({"tools":descriptor["tools"],"limits":descriptor["limits"]});
             result["extensions"]["client.tools"] = descriptor;
         }
+        if self.negotiated_capabilities.contains(service::CAPABILITY) {
+            result["capabilities"]
+                .as_array_mut()
+                .expect("capability list")
+                .push(json!(service::CAPABILITY));
+            result["extensions"][service::CAPABILITY] = service::descriptor();
+        }
         result
     }
 
     fn status(&self) -> Value {
-        json!({
+        let service_run = self
+            .turn_worker
+            .as_ref()
+            .and_then(|worker| worker.attempt_key.as_ref().map(|key| (key, worker)));
+        let mut status = json!({
             "state": if self.initialize_request_id.is_some() { "starting" } else if self.startup_error.is_some() { "failed" } else if self.turn_worker.is_some() { "running" } else { "idle" },
             "readiness": if self.initialize_request_id.is_some() { "initializing" } else { self.startup_error.unwrap_or("ready") },
             "provider": self.selection.as_ref().and_then(|selection| safe_name(&selection.provider)),
@@ -361,8 +387,16 @@ impl Connection {
                 "mcp_disabled": crate::config::mcp_disabled(),
                 "subagents_disabled": crate::config::subagents_disabled(),
             },
-            "context_id": self.context_id, "session_id": self.session_id, "run_id": self.turn_worker.as_ref().map(|w| &w.run_id),
-        })
+            "context_id": self.context_id, "session_id": self.session_id,
+            "run_id": self.turn_worker.as_ref().filter(|w| w.attempt_key.is_none()).map(|w| &w.run_id),
+        });
+        // Never pair the attached session with a run that belongs to a work context.
+        if self.negotiated_capabilities.contains(service::CAPABILITY) {
+            status["service_run"] = json!(service_run.map(|(key, worker)| json!({
+                "attempt_key": key, "work_session_id": worker.session_id, "run_id": worker.run_id,
+            })));
+        }
+        status
     }
 
     fn poll_startup(&mut self) -> Option<Vec<u8>> {
@@ -432,6 +466,11 @@ impl Connection {
         {
             return Err("unsupported_capability");
         }
+        if method.starts_with("service.")
+            && !self.negotiated_capabilities.contains(service::CAPABILITY)
+        {
+            return Err("unsupported_method");
+        }
         let action = sessions::Action::parse(method, params)?;
         let runtime = self.runtime.take().ok_or("busy")?;
         match sessions::SessionWorker::start(runtime, action) {
@@ -447,7 +486,7 @@ impl Connection {
     }
 
     fn poll_session(&mut self) -> Option<Vec<u8>> {
-        let (runtime, result) = self.session_worker.as_mut()?.poll()?;
+        let (mut runtime, mut result) = self.session_worker.as_mut()?.poll()?;
         self.session_worker = None;
         self.session_id = runtime
             .attachment
@@ -463,7 +502,19 @@ impl Connection {
             ),
         );
         self.selection_details = Some(runtime.selection_details.clone());
-        self.runtime = Some(runtime);
+        if let Some(prepared) = &runtime.service {
+            let jobs = prepared.attachment.bash_jobs.clone();
+            match self.spawn_turn(runtime, String::new()) {
+                Ok(_) => self.service_jobs = Some(jobs),
+                Err((returned, code)) => {
+                    runtime = *returned;
+                    self.runtime = Some(runtime);
+                    result = Err(code);
+                }
+            }
+        } else {
+            self.runtime = Some(runtime);
+        }
         let id = self.session_request_id.take()?;
         Some(self.response(Some(&id), result))
     }
@@ -495,24 +546,30 @@ impl Connection {
             return Err("stale_session");
         }
         let runtime = self.runtime.take().ok_or("busy")?;
-        match turns::TurnWorker::start(
-            runtime,
-            params.prompt,
-            self.negotiated_capabilities.contains("tool.cards"),
-            self.client_tools
-                .clone()
-                .map(|registry| (registry, self.instance_id.clone())),
-        ) {
-            Ok(worker) => {
-                let result = json!({"run_id":worker.run_id,"accepted":true});
-                self.turn_worker = Some(worker);
-                Ok(result)
-            }
+        match self.spawn_turn(runtime, params.prompt) {
+            Ok(run_id) => Ok(json!({"run_id":run_id,"accepted":true})),
             Err((runtime, code)) => {
                 self.runtime = Some(*runtime);
                 Err(code)
             }
         }
+    }
+    fn spawn_turn(
+        &mut self,
+        runtime: startup::RuntimeContext,
+        prompt: String,
+    ) -> Result<String, (Box<startup::RuntimeContext>, &'static str)> {
+        let worker = turns::TurnWorker::start(
+            runtime,
+            prompt,
+            self.negotiated_capabilities.contains("tool.cards"),
+            self.client_tools
+                .clone()
+                .map(|registry| (registry, self.instance_id.clone())),
+        )?;
+        let run_id = worker.run_id.clone();
+        self.turn_worker = Some(worker);
+        Ok(run_id)
     }
     fn active_run(
         &self,
@@ -575,6 +632,7 @@ impl Connection {
         terminal["session_id"] = json!(worker.session_id);
         terminal["run_id"] = json!(worker.run_id);
         self.turn_worker = None;
+        self.service_jobs = None;
         self.selection_details = Some(runtime.selection_details.clone());
         self.runtime = Some(runtime);
         Some(self.event("run.finished", terminal))
@@ -593,7 +651,7 @@ impl Connection {
 
     fn begin_shutdown(&mut self) -> Option<Vec<u8>> {
         self.cancel_startup();
-        if let Some(jobs) = &self.bash_jobs {
+        for jobs in [&self.bash_jobs, &self.service_jobs].into_iter().flatten() {
             jobs.request_shutdown();
         }
         if let Some(id) = self.initialize_request_id.take() {
@@ -610,7 +668,7 @@ impl Drop for Connection {
     fn drop(&mut self) {
         self.cancel_startup();
         // Jobs must be reaped before exit even if provider/MCP teardown detaches.
-        if let Some(jobs) = &self.bash_jobs {
+        for jobs in [&self.bash_jobs, &self.service_jobs].into_iter().flatten() {
             jobs.shutdown();
         }
         if let Some(worker) = self.startup.take() {

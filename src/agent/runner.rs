@@ -24,6 +24,7 @@ pub(crate) struct ProviderRunOptions<'a, 'sink> {
     pub(crate) settings: Option<Settings>,
     pub(crate) prompt: &'a str,
     pub(crate) session: Option<&'a Session>,
+    pub(crate) prompt_origin: crate::output::UserPromptOrigin,
     pub(crate) cwd: &'a Path,
     pub(crate) output_sink: Option<&'sink mut dyn crate::agent::AgentOutputSink>,
     pub(crate) selected_primary_agent: Option<PrimaryAgentProfile>,

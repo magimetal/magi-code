@@ -160,12 +160,13 @@ pub(crate) fn hydrate_session_history(
                     .get("text")
                     .and_then(serde_json::Value::as_str)
                 {
-                    let output_event = if event
-                        .payload
-                        .get("origin")
-                        .and_then(serde_json::Value::as_str)
-                        == Some("automatic_compaction")
-                    {
+                    let output_event = if matches!(
+                        event
+                            .payload
+                            .get("origin")
+                            .and_then(serde_json::Value::as_str),
+                        Some("automatic_compaction" | "automatic_continuation" | "service")
+                    ) {
                         OutputEvent::AutomaticUserPrompt {
                             text: text.to_string(),
                         }

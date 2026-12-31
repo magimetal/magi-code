@@ -2,6 +2,9 @@ pub(crate) use crate::support::security::is_credential_like_key;
 use regex::Regex;
 use std::sync::OnceLock;
 
+/// Every redaction starts with this text.
+pub(crate) const REDACTION_MARKER: &str = "<redacted";
+
 pub(crate) fn redact_sensitive_text(text: &str) -> String {
     if sensitive_text_candidate_regex().is_match(text) {
         redact_matched_sensitive_text(text)

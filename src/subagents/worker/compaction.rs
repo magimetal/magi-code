@@ -52,6 +52,7 @@ pub(super) struct ChildTurnRun<'a> {
     pub(super) original_task: &'a SubagentTask,
     pub(super) prompt: &'a str,
     pub(super) prompt_origin: crate::output::UserPromptOrigin,
+    pub(super) service_work: bool,
     pub(super) steering: crate::agent::steering::AgentSteering,
     pub(super) tools: &'a ToolRuntime,
     pub(super) hooks: Option<&'a HookRuntime>,
@@ -191,10 +192,22 @@ pub(super) fn run_child_turn_with_auto_compaction(
         if !compaction_limit.allows(run.auto_compaction_state.count) {
             return Ok(combined);
         }
-        let continuation_prompt = "continue";
+        let (automatic_prompt, automatic_origin) = if run.service_work {
+            (
+                crate::agent::service_input::frame_runtime(
+                    crate::agent::service_input::SERVICE_CONTINUATION,
+                ),
+                crate::output::UserPromptOrigin::ServiceContinuation,
+            )
+        } else {
+            (
+                "continue".to_string(),
+                crate::output::UserPromptOrigin::AutomaticCompaction,
+            )
+        };
         let current_tokens =
             run.agent
-                .project_prompt_input_tokens(continuation_prompt, session, Some(run.tools))?;
+                .project_prompt_input_tokens(&automatic_prompt, session, Some(run.tools))?;
         if continuation_overflow.is_none()
             && !auto.triggered(current_tokens as u64, run.agent.context_max_tokens() as u64)
         {
@@ -213,7 +226,9 @@ pub(super) fn run_child_turn_with_auto_compaction(
         )?;
         run.auto_compaction_state.count = run.auto_compaction_state.count.saturating_add(1);
         let reserved = run.steering.reserve_collapsed();
-        let continuation_prompt = reserved.as_ref().map_or("continue", |batch| batch.text());
+        let continuation_prompt = reserved
+            .as_ref()
+            .map_or(automatic_prompt.as_str(), |batch| batch.text());
         let projected_tokens =
             run.agent
                 .project_prompt_input_tokens(continuation_prompt, session, Some(run.tools))?;
@@ -245,7 +260,7 @@ pub(super) fn run_child_turn_with_auto_compaction(
         prompt_origin = if reserved.is_some() {
             crate::output::UserPromptOrigin::Steering
         } else {
-            crate::output::UserPromptOrigin::AutomaticCompaction
+            automatic_origin
         };
         steering_reservation = reserved;
     }
@@ -337,7 +352,13 @@ fn compact_child_session(
     threshold: String,
 ) -> anyhow::Result<(String, Option<String>)> {
     run.cancellation.check()?;
-    let additional_instructions = subagent_compaction_instructions(run.original_task)?;
+    let mut additional_instructions = subagent_compaction_instructions(run.original_task)?;
+    if run.service_work {
+        additional_instructions = format!(
+            "{}\n\n{additional_instructions}",
+            crate::agent::service_input::SERVICE_COMPACTION_INSTRUCTION
+        );
+    }
     run.sink.output_event(OutputEvent::CompactionTriggered {
         current_tokens,
         max_tokens: run.agent.context_max_tokens(),

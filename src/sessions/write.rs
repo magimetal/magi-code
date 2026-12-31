@@ -672,7 +672,7 @@ fn redact_event_payload(event: &mut SessionEvent) {
 }
 
 const MAX_REDACTION_DEPTH: usize = 128;
-fn redact_json_value(value: Value) -> Value {
+pub(crate) fn redact_json_value(value: Value) -> Value {
     redact_json_value_at_depth(value, 0)
 }
 
