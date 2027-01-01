@@ -10,6 +10,11 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added Blood, a built-in dark red theme available from `/theme` or `--theme blood`. All themes now use text colors for unfocused diff and session titles, sign-in field labels, and panel close controls, without changing focused labels or borders (#999).
 
+### Changed
+
+- Offer MCP 2025-11-25 and continue to accept 2025-06-18 and 2025-03-26 (#996).
+- Stored MCP OAuth sign-ins may need renewal after a confirmed resource, issuer or token endpoint change. If discovery is incomplete, try again before signing in again. Unconfigured private sign-in addresses are refused (#996).
+
 ### Fixed
 
 - Keep resource links alongside other MCP tool output. Show links as text without fetching them (#996).
@@ -18,6 +23,16 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Resume interrupted MCP HTTP event streams independently, using each stream’s cursor and server-provided retry delay (#996).
 - Replace expired MCP HTTP sessions and rediscover their tools without automatically repeating a call that may have run. A server that returns 404 for the optional notification stream can still serve tools over POST (#996).
 - Check MCP tool schemas offline, using JSON Schema 2020-12 by default. Schemas outside the bounded local checks leave tools and results available and identify unchecked content. A confirmed schema mismatch omits only the structured value, without changing result status (#996).
+
+- Accept an MCP OAuth resource on the same origin at the configured path or a parent path (D67, an exception to RFC 9728 exact matching) (#996).
+
+- Discover MCP OAuth metadata in challenge and well-known order, honor configured or advertised scopes, and explain how to sign in again after an insufficient-scope response. Bind refresh to the stored resource and token endpoint (#996).
+
+- Pasted MCP OAuth callbacks must include the complete loopback address and state; a bare authorization code is no longer accepted (#996).
+
+- Warn and continue using S256 when MCP OAuth metadata omits PKCE methods (D66, an exception to MCP authorization). Still refuse an explicit list without S256 (#996).
+
+- Keep MCP OAuth refresh tokens when a short command exits during a refresh, and keep configured sign-ins working when an optional discovery probe fails (#996).
 
 ## [0.122.0] - 2026-12-31
 

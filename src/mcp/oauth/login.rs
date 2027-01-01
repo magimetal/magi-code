@@ -1,3 +1,4 @@
+use super::challenge::{displayed_scopes, valid_scope};
 use super::*;
 
 #[derive(Clone)]
@@ -11,24 +12,16 @@ pub(crate) struct McpOAuthLoginOutcome {
     pub(crate) metadata: AuthorizationServerMetadata,
     pub(crate) resource: String,
     pub(crate) authorization_server: String,
+    pub(crate) scopes: Vec<String>,
+    pub(crate) configured_scopes_missing: Option<Vec<String>>,
+    pub(crate) pkce_warning_host: Option<String>,
+    pub(crate) fallback_after_fault: bool,
 }
 
 impl fmt::Debug for McpOAuthLoginOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("McpOAuthLoginOutcome")
-            .field("authorization_url", &sanitize_url(&self.authorization_url))
-            .field("redirect_uri", &self.redirect_uri)
-            .field("state", &"[REDACTED]")
-            .field("verifier", &"[REDACTED]")
-            .field("client_id", &self.client_id)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("metadata", &self.metadata)
-            .field("resource", &self.resource)
-            .field("authorization_server", &self.authorization_server)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 pub(super) fn generate_code_verifier() -> String {
@@ -44,7 +37,7 @@ pub(super) fn generate_state() -> String {
     random_urlsafe(32)
 }
 
-pub(super) fn authorization_url(
+fn authorization_url(
     authorization_endpoint: &str,
     client_id: &str,
     redirect_uri: &str,
@@ -52,8 +45,10 @@ pub(super) fn authorization_url(
     state: &str,
     resource: &str,
     scopes: &[String],
-) -> String {
-    let mut pairs = vec![
+) -> McpResult<String> {
+    let mut url = reqwest::Url::parse(authorization_endpoint)
+        .map_err(|_| McpError::Config("invalid OAuth authorization endpoint".to_owned()))?;
+    let pairs = [
         ("response_type", "code"),
         ("client_id", client_id),
         ("redirect_uri", redirect_uri),
@@ -62,27 +57,80 @@ pub(super) fn authorization_url(
         ("state", state),
         ("resource", resource),
     ];
-    let scope = scopes.join(" ");
-    if !scope.is_empty() {
-        pairs.push(("scope", scope.as_str()));
+    if url
+        .query_pairs()
+        .any(|(key, _)| key == "scope" || pairs.iter().any(|(reserved, _)| key == *reserved))
+    {
+        return Err(McpError::Config(
+            "OAuth authorization endpoint contains a reserved query parameter".to_owned(),
+        ));
     }
-    let query = pairs
-        .into_iter()
-        .map(|(key, value)| format!("{}={}", pct(key), pct(value)))
-        .collect::<Vec<_>>()
-        .join("&");
-    format!("{authorization_endpoint}?{query}")
+    url.query_pairs_mut().extend_pairs(pairs);
+    if !scopes.is_empty() {
+        url.query_pairs_mut()
+            .append_pair("scope", &scopes.join(" "));
+    }
+    Ok(url.into())
 }
 pub(crate) fn prepare_login(
     server_url: &str,
     oauth: &McpOAuthConfig,
     redirect_uri: &str,
     client: &reqwest::blocking::Client,
+    deadline: Instant,
 ) -> McpResult<McpOAuthLoginOutcome> {
-    let protected = discover_protected_resource(server_url, client)?;
-    let auth_server =
-        select_authorization_server(oauth.authorization_server.as_deref(), protected.as_ref())?;
-    let metadata = discover_authorization_server(&auth_server, client)?;
+    let configured = oauth.authorization_server.as_deref();
+    let protected = discover_protected_resource(server_url, configured, client, deadline)?;
+    let auth_server = select_authorization_server(configured, &protected, server_url)?;
+    let (metadata, _) =
+        discover_authorization_server(&auth_server, server_url, configured, client, deadline)?;
+    if metadata
+        .code_challenge_methods_supported
+        .as_ref()
+        .is_some_and(|methods| !methods.iter().any(|method| method == "S256"))
+    {
+        return Err(McpError::Config(
+            "MCP OAuth authorization server does not support PKCE S256".to_owned(),
+        ));
+    }
+    // D66: omission is a compatibility warning; the flow still uses S256.
+    let pkce_warning_host = if metadata.code_challenge_methods_supported.is_none() {
+        reqwest::Url::parse(&metadata.issuer)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+    } else {
+        None
+    };
+    let configured_scopes: Vec<String> = oauth
+        .scopes
+        .iter()
+        .flat_map(|entry| entry.split_whitespace())
+        .map(str::to_owned)
+        .collect();
+    let mut configured_scopes_missing = None;
+    let scopes = if !configured_scopes.is_empty() {
+        let mut missing = protected
+            .scopes
+            .iter()
+            .filter(|scope| !configured_scopes.contains(scope))
+            .peekable();
+        if missing.peek().is_some() {
+            configured_scopes_missing = Some(displayed_scopes(missing));
+        }
+        configured_scopes
+    } else if !protected.scopes.is_empty() {
+        protected.scopes
+    } else {
+        protected
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.scopes_supported.as_ref())
+            .into_iter()
+            .flatten()
+            .filter(|scope| valid_scope(scope))
+            .cloned()
+            .collect()
+    };
     let registration = if oauth.client_id.is_none() {
         match metadata.registration_endpoint.as_deref() {
             Some(endpoint) => Some(register_client(
@@ -110,9 +158,10 @@ pub(crate) fn prepare_login(
     let challenge = code_challenge(&verifier);
     let state = generate_state();
     let resource = protected
+        .metadata
         .as_ref()
         .map(|p| p.resource.clone())
-        .unwrap_or_else(|| server_url.to_string());
+        .unwrap_or_else(|| without_fragment(server_url).to_owned());
     let authorization_url = authorization_url(
         &metadata.authorization_endpoint,
         &client_id,
@@ -120,8 +169,8 @@ pub(crate) fn prepare_login(
         &challenge,
         &state,
         &resource,
-        &oauth.scopes,
-    );
+        &scopes,
+    )?;
     Ok(McpOAuthLoginOutcome {
         authorization_url,
         redirect_uri: redirect_uri.to_string(),
@@ -132,6 +181,10 @@ pub(crate) fn prepare_login(
         metadata,
         resource,
         authorization_server: auth_server,
+        scopes,
+        configured_scopes_missing,
+        pkce_warning_host,
+        fallback_after_fault: protected.fallback_after_fault,
     })
 }
 pub(crate) fn bind_callback_listener() -> McpResult<(TcpListener, String)> {
@@ -148,6 +201,7 @@ pub(crate) fn bind_callback_listener() -> McpResult<(TcpListener, String)> {
 pub(crate) fn capture_loopback_or_manual_code(
     listener: Option<TcpListener>,
     expected_state: &str,
+    redirect_uri: &str,
     timeout: Duration,
     cancel: &AtomicBool,
     manual_rx: Option<&Receiver<String>>,
@@ -161,7 +215,9 @@ pub(crate) fn capture_loopback_or_manual_code(
         }
         if let Some(rx) = manual_rx {
             match rx.try_recv() {
-                Ok(input) => return parse_manual_fallback_input(&input, expected_state),
+                Ok(input) => {
+                    return parse_manual_fallback_input(&input, expected_state, redirect_uri);
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty)
                 | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
@@ -187,19 +243,43 @@ pub(crate) fn capture_loopback_or_manual_code(
 }
 
 fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> McpResult<String> {
-    stream
-        .set_read_timeout(Some(CALLBACK_STREAM_TIMEOUT))
-        .map_err(McpError::transport)?;
+    // Accepted sockets can inherit nonblocking mode from the listener.
+    stream.set_nonblocking(false).map_err(McpError::transport)?;
     stream
         .set_write_timeout(Some(CALLBACK_STREAM_TIMEOUT))
         .map_err(McpError::transport)?;
     let mut buf = [0_u8; 4096];
-    let n = stream
-        .read(&mut buf)
-        .map_err(|_| McpError::Transport("MCP OAuth callback read failed".to_string()))?;
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let first = request.lines().next().unwrap_or_default();
-    let result = parse_callback_request_line(first, expected_state);
+    let deadline = Instant::now() + CALLBACK_STREAM_TIMEOUT;
+    let mut n = 0;
+    let result = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || n == buf.len() {
+            break Err(McpError::Transport(
+                "MCP OAuth callback request line did not complete within limits".to_owned(),
+            ));
+        }
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(McpError::transport)?;
+        match stream.read(&mut buf[n..]) {
+            Ok(count) if count > 0 => {
+                n += count;
+                if let Some(end) = buf[..n].windows(2).position(|bytes| bytes == b"\r\n") {
+                    let line = std::str::from_utf8(&buf[..end]).map_err(|_| {
+                        McpError::Transport(
+                            "MCP OAuth callback request line is not UTF-8".to_owned(),
+                        )
+                    });
+                    break line.and_then(|line| parse_callback_request_line(line, expected_state));
+                }
+            }
+            _ => {
+                break Err(McpError::Transport(
+                    "MCP OAuth callback request line could not be read".to_owned(),
+                ));
+            }
+        }
+    };
     let (status, body) = if result.is_ok() {
         (
             "200 OK",
@@ -216,6 +296,15 @@ fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> McpRe
         body.len()
     );
     let _ = stream.write_all(response.as_bytes());
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    // Discard already queued headers so closing the socket does not reset the reply.
+    if stream.set_nonblocking(true).is_ok() {
+        for _ in 0..16 {
+            if !matches!(stream.read(&mut buf), Ok(n) if n > 0) {
+                break;
+            }
+        }
+    }
     result
 }
 
@@ -231,26 +320,25 @@ pub(super) fn parse_callback_request_line(line: &str, expected_state: &str) -> M
     parse_redirect_target(target, expected_state)
 }
 
-pub(super) fn parse_manual_fallback_input(input: &str, expected_state: &str) -> McpResult<String> {
+fn parse_manual_fallback_input(
+    input: &str,
+    expected_state: &str,
+    redirect_uri: &str,
+) -> McpResult<String> {
+    let malformed = || {
+        McpError::Transport(
+            "paste the complete loopback callback address, including its query".to_owned(),
+        )
+    };
     let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err(McpError::Transport(
-            "manual MCP OAuth fallback was empty".to_string(),
-        ));
+    if trimmed.len() > 4096 || trimmed.chars().any(char::is_control) {
+        return Err(malformed());
     }
-    if trimmed.contains('?') || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        let target = trimmed
-            .split_once("://")
-            .and_then(|(_, rest)| rest.find('/').map(|idx| &rest[idx..]))
-            .unwrap_or(trimmed);
-        return parse_redirect_target(target, expected_state);
+    let (base, query) = trimmed.split_once('?').ok_or_else(malformed)?;
+    if base != redirect_uri || query.contains('#') {
+        return Err(malformed());
     }
-    if trimmed.contains(char::is_whitespace) || trimmed.contains('&') || trimmed.contains('=') {
-        return Err(McpError::Transport(
-            "manual MCP OAuth fallback was malformed".to_string(),
-        ));
-    }
-    Ok(trimmed.to_string())
+    parse_redirect_query(query, expected_state)
 }
 
 fn parse_redirect_target(target: &str, expected_state: &str) -> McpResult<String> {
@@ -260,7 +348,23 @@ fn parse_redirect_target(target: &str, expected_state: &str) -> McpResult<String
             "MCP OAuth callback used an unexpected path".to_string(),
         ));
     }
+    parse_redirect_query(query, expected_state)
+}
+
+fn parse_redirect_query(query: &str, expected_state: &str) -> McpResult<String> {
+    if query.contains('#') {
+        return Err(McpError::Transport(
+            "MCP OAuth callback contains a fragment".to_owned(),
+        ));
+    }
     let params = parse_query(query)?;
+    for field in ["code", "state"] {
+        if params.iter().filter(|(key, _)| key == field).count() > 1 {
+            return Err(McpError::Transport(
+                "MCP OAuth callback contains duplicate code or state".to_owned(),
+            ));
+        }
+    }
     if params.iter().any(|(key, _)| key == "error") {
         return Err(McpError::Transport(
             "MCP OAuth provider rejected login".to_string(),
@@ -345,17 +449,4 @@ fn random_urlsafe(bytes: usize) -> String {
     }
     out.truncate(bytes);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(out)
-}
-
-fn pct(input: &str) -> String {
-    let mut out = String::new();
-    for b in input.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(char::from(b))
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }

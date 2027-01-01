@@ -1,6 +1,6 @@
 use super::{
-    ACCEPT_POST, LegacyReply, Session, SessionHeaders, SessionState, Shared, closed_error,
-    session_lost,
+    ACCEPT_POST, LegacyReply, RequestTiming, Session, SessionHeaders, SessionState, Shared,
+    closed_error, session_lost,
 };
 use crate::mcp::{
     McpError, McpResult,
@@ -19,7 +19,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
 
@@ -200,6 +200,7 @@ impl Shared {
     async fn recover_handshake(
         self: &Arc<Self>,
         session: &Arc<Session>,
+        deadline: Instant,
     ) -> McpResult<InitializeResult> {
         let init_params = serde_json::to_value(InitializeRequestParams::default())
             .map_err(McpError::transport)?;
@@ -209,7 +210,7 @@ impl Shared {
                 &RequestId::String("mcp-recovery-init".to_owned()),
                 METHOD_INITIALIZE,
                 Some(init_params),
-                None,
+                RequestTiming::recovery(deadline),
                 &mut LegacyReply::default(),
             )
             .await?;
@@ -225,6 +226,7 @@ impl Shared {
         self.control(
             session,
             &json!({"jsonrpc":"2.0", "method":METHOD_INITIALIZED}),
+            deadline,
         )
         .await?;
         Ok(init)
@@ -235,9 +237,11 @@ impl Shared {
         session: &Arc<Session>,
         timed_out: &mut Option<RequestId>,
     ) -> McpResult<(InitializeResult, ToolCatalog)> {
-        let init = tokio::time::timeout(self.timeout, self.recover_handshake(session))
-            .await
-            .map_err(|_| self.timeout_error())??;
+        let deadline = Instant::now() + self.timeout;
+        let init =
+            tokio::time::timeout_at(deadline.into(), self.recover_handshake(session, deadline))
+                .await
+                .map_err(|_| self.timeout_error())??;
         self.check_recovery_live(session)?;
         self.start_listener(session);
         let legacy = init.protocol_version != "2025-11-25";
@@ -255,14 +259,18 @@ impl Shared {
                 let issued = AtomicBool::new(false);
                 let before_send = || self.check_recovery_live(session);
                 let mut reply = LegacyReply::default();
-                let result = tokio::time::timeout(
-                    self.timeout,
+                let deadline = Instant::now() + self.timeout;
+                let result = tokio::time::timeout_at(
+                    deadline.into(),
                     self.exchange(
                         session,
                         &id,
                         METHOD_TOOLS_LIST,
                         Some(params),
-                        Some((&issued, &before_send)),
+                        RequestTiming {
+                            deadline,
+                            before_send: Some((&issued, &before_send)),
+                        },
                         &mut reply,
                     ),
                 )

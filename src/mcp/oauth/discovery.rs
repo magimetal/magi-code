@@ -1,10 +1,19 @@
-use super::*;
+use super::{
+    challenge::{BearerChallenge, bearer_challenge},
+    *,
+};
+use reqwest::{
+    StatusCode, Url,
+    header::{ACCEPT, HeaderValue},
+};
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub(super) struct ProtectedResourceMetadata {
     pub(crate) resource: String,
     #[serde(default)]
     pub(crate) authorization_servers: Vec<String>,
+    #[serde(default)]
+    pub(crate) scopes_supported: Option<Vec<String>>,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, Value>,
 }
@@ -12,10 +21,7 @@ pub(super) struct ProtectedResourceMetadata {
 impl fmt::Debug for ProtectedResourceMetadata {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProtectedResourceMetadata")
-            .field("resource", &self.resource)
-            .field("authorization_servers", &self.authorization_servers)
-            .field("extra", &self.extra)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -41,19 +47,7 @@ pub(crate) struct AuthorizationServerMetadata {
 impl fmt::Debug for AuthorizationServerMetadata {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AuthorizationServerMetadata")
-            .field("issuer", &self.issuer)
-            .field("authorization_endpoint", &self.authorization_endpoint)
-            .field("token_endpoint", &self.token_endpoint)
-            .field("registration_endpoint", &self.registration_endpoint)
-            .field("scopes_supported", &self.scopes_supported)
-            .field("response_types_supported", &self.response_types_supported)
-            .field("grant_types_supported", &self.grant_types_supported)
-            .field(
-                "code_challenge_methods_supported",
-                &self.code_challenge_methods_supported,
-            )
-            .field("extra", &self.extra)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -69,180 +63,315 @@ pub(super) struct RegistrationResponse {
 impl fmt::Debug for RegistrationResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RegistrationResponse")
-            .field("client_id", &self.client_id)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("extra", &self.extra)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
+pub(super) struct ProtectedDiscovery {
+    pub(super) metadata: Option<ProtectedResourceMetadata>,
+    pub(super) scopes: Vec<String>,
+    pub(super) probe_failed: bool,
+    pub(super) fallback_after_fault: bool,
+}
+
+pub(super) fn incomplete_challenge() -> McpError {
+    McpError::Transport("OAuth challenge discovery did not finish; try again".to_owned())
+}
+
 pub(super) fn discover_protected_resource(
-    origin_url: &str,
+    origin: &str,
+    configured_issuer: Option<&str>,
     client: &reqwest::blocking::Client,
-) -> McpResult<Option<ProtectedResourceMetadata>> {
-    let mut first_error: Option<McpError> = None;
-    for metadata_url in protected_resource_metadata_urls(origin_url)? {
-        match fetch_protected_resource_metadata(client, metadata_url, origin_url) {
-            Ok(Some(metadata)) => return Ok(Some(metadata)),
-            Ok(None) => {}
-            Err(error) => {
-                if first_error.is_none() {
-                    first_error = Some(error);
+    deadline: Instant,
+) -> McpResult<ProtectedDiscovery> {
+    let origin = without_fragment(origin);
+    let (challenge, probe_failed) = probe_challenge(origin, client, deadline)?;
+    let (metadata, fallback_after_fault) = if let Some(url) = &challenge.metadata {
+        let url =
+            validate_discovered_endpoint("resource_metadata", url, origin, configured_issuer)?;
+        let metadata = fetch_protected_metadata(client, url, deadline)?.ok_or_else(|| {
+            McpError::Config("OAuth challenge resource metadata was not found".to_owned())
+        })?;
+        (Some(metadata), false)
+    } else {
+        let mut found = None;
+        let mut first_error = None;
+        let mut temporary_error = None;
+        for url in protected_resource_metadata_urls(origin)? {
+            match fetch_protected_metadata(client, url, deadline) {
+                Ok(Some(metadata)) => {
+                    found = Some(metadata);
+                    break;
+                }
+                Ok(None) => {}
+                Err(error @ McpError::Transport(_)) => {
+                    temporary_error.get_or_insert(error);
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
                 }
             }
         }
+        if found.is_none() {
+            if let Some(error) = temporary_error.or(first_error) {
+                return Err(error);
+            }
+            (None, false)
+        } else {
+            (found, probe_failed || temporary_error.is_some())
+        }
+    };
+    if let Some(metadata) = &metadata {
+        validate_resource_identity(origin, &metadata.resource)?;
+        if metadata.authorization_servers.is_empty() && configured_issuer.is_none() {
+            if fallback_after_fault {
+                return Err(incomplete_challenge());
+            }
+            return Err(McpError::Config(
+                "OAuth protected-resource metadata has no authorization servers".to_owned(),
+            ));
+        }
     }
-    if let Some(metadata) = discover_protected_resource_from_www_authenticate(origin_url, client)? {
-        return Ok(Some(metadata));
-    }
-    if let Some(error) = first_error {
-        return Err(error);
-    }
-    Ok(None)
+    Ok(ProtectedDiscovery {
+        metadata,
+        scopes: challenge.scopes,
+        probe_failed,
+        fallback_after_fault,
+    })
 }
 
-fn fetch_protected_resource_metadata(
+fn fetch_protected_metadata(
     client: &reqwest::blocking::Client,
-    metadata_url: reqwest::Url,
-    origin_url: &str,
+    url: Url,
+    deadline: Instant,
 ) -> McpResult<Option<ProtectedResourceMetadata>> {
-    validate_oauth_endpoint("resource_metadata", metadata_url.as_str())?;
-    let response = client.get(metadata_url).send().map_err(|_| {
-        McpError::Transport(format!(
-            "network error during OAuth protected-resource discovery at {}",
-            sanitize_url(origin_url)
-        ))
-    })?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
+    let response = client
+        .get(url)
+        .timeout(probe_timeout(deadline)?)
+        .send()
+        .map_err(|_| {
+            McpError::Transport(
+                "network error during OAuth protected-resource discovery; try again".to_owned(),
+            )
+        })?;
+    if response.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    if !response.status().is_success() {
+    let status = response.status();
+    if temporary_status(status) {
         return Err(McpError::Transport(format!(
-            "OAuth protected-resource discovery failed at {} with HTTP {}",
-            sanitize_url(origin_url),
-            response.status()
+            "OAuth protected-resource discovery returned HTTP {status}; try again"
+        )));
+    }
+    if !status.is_success() {
+        return Err(McpError::Config(format!(
+            "OAuth protected-resource discovery returned HTTP {status}"
         )));
     }
     let text = read_oauth_success_text(response, "OAuth protected-resource metadata")?;
-    let metadata: ProtectedResourceMetadata = serde_json::from_str(&text).map_err(|_| {
-        McpError::Protocol {
-            code: -32700,
-            message: "OAuth protected-resource metadata is malformed JSON (expected resource and authorization_servers)".to_string(),
-        }
+    let metadata = serde_json::from_str(&text).map_err(|_| McpError::Protocol {
+        code: -32700,
+        message: "OAuth protected-resource metadata is malformed".to_owned(),
     })?;
-    validate_protected_resource_metadata(&metadata)?;
     Ok(Some(metadata))
 }
 
-fn discover_protected_resource_from_www_authenticate(
-    origin_url: &str,
+fn temporary_status(status: StatusCode) -> bool {
+    status.is_server_error()
+        || matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        )
+}
+
+fn probe_timeout(deadline: Instant) -> McpResult<Duration> {
+    Ok((remaining_time(deadline)? / 4)
+        .max(Duration::from_nanos(1))
+        .min(Duration::from_secs(5)))
+}
+
+fn probe_challenge(
+    origin: &str,
     client: &reqwest::blocking::Client,
-) -> McpResult<Option<ProtectedResourceMetadata>> {
-    let response = match client.get(origin_url).send() {
-        Ok(response) => response,
-        Err(_) => return Ok(None),
-    };
-    if response.status() != reqwest::StatusCode::UNAUTHORIZED {
-        return Ok(None);
+    deadline: Instant,
+) -> McpResult<(BearerChallenge, bool)> {
+    let mut probe_failed = false;
+    match client
+        .get(origin)
+        .header(ACCEPT, "text/event-stream")
+        .timeout(probe_timeout(deadline)?)
+        .send()
+    {
+        Ok(response) if response.status() == StatusCode::UNAUTHORIZED => {
+            if let Some(challenge) = bearer_challenge(response.headers())?
+                && (challenge.metadata.is_some() || !challenge.scopes.is_empty())
+            {
+                return Ok((challenge, false));
+            }
+        }
+        Ok(response) => probe_failed = temporary_status(response.status()),
+        Err(_) => probe_failed = true,
     }
-    let Some(metadata_url) = response
-        .headers()
-        .get(reqwest::header::WWW_AUTHENTICATE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(parse_www_authenticate_resource_metadata)
+    let probe = serde_json::json!({
+        "jsonrpc":"2.0", "id":"mcp-oauth-probe", "method":"initialize",
+        "params":crate::mcp::protocol::InitializeRequestParams::default(),
+    });
+    let Ok(response) = client
+        .post(origin)
+        .header(ACCEPT, "application/json, text/event-stream")
+        .json(&probe)
+        .timeout(probe_timeout(deadline)?)
+        .send()
     else {
-        return Ok(None);
+        return Ok((BearerChallenge::default(), true));
     };
-    let url = reqwest::Url::parse(&metadata_url).map_err(|_| {
-        McpError::Config("OAuth WWW-Authenticate resource_metadata URL is invalid".to_string())
-    })?;
-    fetch_protected_resource_metadata(client, url, origin_url)
+    let result = if response.status() == StatusCode::UNAUTHORIZED {
+        bearer_challenge(response.headers()).map(Option::unwrap_or_default)
+    } else {
+        Ok(BearerChallenge::default())
+    };
+    probe_failed |= temporary_status(response.status());
+    let id = response
+        .headers()
+        .get("Mcp-Session-Id")
+        .filter(|id| valid_probe_id(id))
+        .cloned();
+    drop(response);
+    if let Some(mut id) = id {
+        id.set_sensitive(true);
+        if let Ok(timeout) = probe_timeout(deadline) {
+            let _ = client
+                .delete(origin)
+                .header("Mcp-Session-Id", id)
+                .header(
+                    "MCP-Protocol-Version",
+                    crate::mcp::protocol::PROTOCOL_VERSION,
+                )
+                .timeout(timeout.min(Duration::from_millis(500)))
+                .send();
+        }
+    }
+    result.map(|challenge| (challenge, probe_failed))
+}
+
+fn valid_probe_id(id: &HeaderValue) -> bool {
+    (1..=8 * 1024).contains(&id.as_bytes().len())
+        && id.as_bytes().iter().all(|b| (0x21..=0x7e).contains(b))
 }
 
 pub(super) fn discover_authorization_server(
-    auth_server_url: &str,
+    issuer: &str,
+    origin: &str,
+    configured_issuer: Option<&str>,
     client: &reqwest::blocking::Client,
-) -> McpResult<AuthorizationServerMetadata> {
-    let mut saw_404 = false;
-    validate_oauth_endpoint("authorization_server", auth_server_url)?;
-    for metadata_url in authorization_server_metadata_urls(auth_server_url)? {
-        let response = client.get(metadata_url).send().map_err(|_| {
-            McpError::Transport(format!(
-                "could not discover OAuth authorization server at {}: network error",
-                sanitize_url(auth_server_url)
-            ))
-        })?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            saw_404 = true;
+    deadline: Instant,
+) -> McpResult<(AuthorizationServerMetadata, bool)> {
+    validate_discovered_endpoint("authorization_server", issuer, origin, configured_issuer)?;
+    let mut temporary_error = false;
+    for url in authorization_server_metadata_urls(issuer)? {
+        let Ok(response) = client.get(url).timeout(probe_timeout(deadline)?).send() else {
+            temporary_error = true;
+            continue;
+        };
+        if !response.status().is_success() {
+            temporary_error |= temporary_status(response.status());
             continue;
         }
-        if !response.status().is_success() {
-            return Err(McpError::Transport(format!(
-                "could not discover OAuth authorization server at {}: HTTP {}",
-                sanitize_url(auth_server_url),
-                response.status()
-            )));
+        let text = match read_oauth_success_text(response, "OAuth authorization-server metadata") {
+            Ok(text) => text,
+            Err(error) => {
+                temporary_error |= matches!(error, McpError::Transport(_));
+                continue;
+            }
+        };
+        let Ok(metadata) = serde_json::from_str::<AuthorizationServerMetadata>(&text) else {
+            continue;
+        };
+        if !same_issuer(&metadata.issuer, issuer) {
+            continue;
         }
-        let text = read_oauth_success_text(response, "OAuth authorization-server metadata")?;
-        let metadata: AuthorizationServerMetadata =
-            serde_json::from_str(&text).map_err(|_| McpError::Protocol {
-                code: -32700,
-                message: format!(
-                    "OAuth authorization-server metadata at {} is malformed JSON",
-                    sanitize_url(auth_server_url)
-                ),
-            })?;
-        validate_authorization_server_metadata(&metadata)?;
-        return Ok(metadata);
+        validate_metadata_endpoints(&metadata, origin, configured_issuer)?;
+        return Ok((metadata, temporary_error));
     }
-    let _ = saw_404;
+    if temporary_error {
+        return Err(McpError::Transport(
+            "OAuth authorization-server discovery did not finish; try again".to_owned(),
+        ));
+    }
     Err(McpError::Config(format!(
-        "could not discover OAuth authorization server at {}",
-        sanitize_url(auth_server_url)
+        "could not discover matching OAuth authorization server metadata at {}",
+        sanitize_url(issuer)
     )))
 }
 
-pub(crate) fn parse_www_authenticate_resource_metadata(header: &str) -> Option<String> {
-    header.split(',').find_map(|part| {
-        let (key, value) = part.trim().split_once('=')?;
-        let key = key.split_whitespace().last().unwrap_or(key).trim();
-        if !key.eq_ignore_ascii_case("resource_metadata") {
+pub(super) fn same_issuer(left: &str, right: &str) -> bool {
+    fn identity(issuer: &str) -> Option<&str> {
+        let url = endpoint_url("issuer", issuer).ok()?;
+        if url.query().is_some() {
             return None;
         }
-        Some(value.trim().trim_matches('"').to_string()).filter(|value| !value.is_empty())
-    })
+        Some(if url.path() == "/" {
+            issuer.strip_suffix('/').unwrap_or(issuer)
+        } else {
+            issuer
+        })
+    }
+    identity(left)
+        .zip(identity(right))
+        .is_some_and(|(left, right)| left == right)
 }
 
 pub(super) fn select_authorization_server(
     configured: Option<&str>,
-    protected: Option<&ProtectedResourceMetadata>,
+    discovery: &ProtectedDiscovery,
+    origin: &str,
 ) -> McpResult<String> {
+    let protected = discovery.metadata.as_ref();
+    if configured.is_none() && protected.is_none() && discovery.probe_failed {
+        return Err(incomplete_challenge());
+    }
     if let Some(configured) = configured {
-        validate_oauth_endpoint("authorization_server", configured)?;
+        validate_issuer_url(configured)?;
         if let Some(protected) = protected
             && !protected.authorization_servers.is_empty()
             && !protected
                 .authorization_servers
                 .iter()
-                .any(|server| server == configured)
+                .any(|issuer| same_issuer(issuer, configured))
         {
-            return Err(McpError::Config(
-                "configured OAuth authorization_server is not listed in protected-resource metadata".to_string(),
-            ));
+            if discovery.fallback_after_fault {
+                return Err(incomplete_challenge());
+            }
+            return Err(McpError::Config("configured OAuth authorization_server is not listed in protected-resource metadata".to_owned()));
         }
-        return Ok(configured.to_string());
+        return Ok(configured.to_owned());
     }
-    let server = protected
-        .and_then(|metadata| metadata.authorization_servers.first())
-        .ok_or_else(|| {
-            McpError::Config(
-                "MCP OAuth protected-resource metadata missing authorization_servers".to_string(),
-            )
-        })?;
-    validate_oauth_endpoint("authorization_server", server)?;
-    Ok(server.to_string())
+    let mut first_error = None;
+    for issuer in protected
+        .into_iter()
+        .flat_map(|metadata| &metadata.authorization_servers)
+    {
+        match validate_discovered_endpoint("authorization_server", issuer, origin, None)
+            .and_then(|_| validate_issuer_url(issuer))
+        {
+            Ok(_) => return Ok(issuer.clone()),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(|| {
+        McpError::Config("MCP OAuth metadata has no usable authorization server".to_owned())
+    }))
+}
+
+fn validate_issuer_url(issuer: &str) -> McpResult<()> {
+    let url = endpoint_url("authorization_server", issuer)?;
+    if url.query().is_some() {
+        return Err(McpError::Config(
+            "OAuth issuer URL must not contain a query".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn register_client(
@@ -291,132 +420,151 @@ pub(super) fn register_client(
     }
     Ok(registered)
 }
-fn protected_resource_metadata_urls(origin_url: &str) -> McpResult<Vec<reqwest::Url>> {
-    let parsed = reqwest::Url::parse(origin_url)
-        .map_err(|_| McpError::Config("MCP OAuth server URL is invalid".to_string()))?;
+fn protected_resource_metadata_urls(origin: &str) -> McpResult<Vec<Url>> {
+    let parsed = endpoint_url("server URL", origin)?;
+    let root = "/.well-known/oauth-protected-resource";
     let mut urls = Vec::new();
-    let mut root = parsed.clone();
-    root.set_path("/.well-known/oauth-protected-resource");
-    root.set_query(None);
-    root.set_fragment(None);
-    urls.push(root);
+    if parsed.path() != "/" {
+        urls.push(well_known(&parsed, &format!("{root}{}", parsed.path())));
+    }
+    urls.push(well_known(&parsed, root));
+    Ok(urls)
+}
 
-    let endpoint_dir = endpoint_directory_path(parsed.path());
-    let endpoint_path = format!("{endpoint_dir}.well-known/oauth-protected-resource");
-    let mut endpoint = parsed;
-    endpoint.set_path(&endpoint_path);
-    endpoint.set_query(None);
-    endpoint.set_fragment(None);
-    if !urls.iter().any(|url| url == &endpoint) {
-        urls.push(endpoint);
+fn authorization_server_metadata_urls(issuer: &str) -> McpResult<Vec<Url>> {
+    let parsed = endpoint_url("authorization_server", issuer)?;
+    let path = parsed.path().strip_suffix('/').unwrap_or(parsed.path());
+    let mut urls = vec![
+        well_known(
+            &parsed,
+            &format!("/.well-known/oauth-authorization-server{path}"),
+        ),
+        well_known(&parsed, &format!("/.well-known/openid-configuration{path}")),
+    ];
+    if !path.is_empty() {
+        urls.push(well_known(
+            &parsed,
+            &format!("{path}/.well-known/openid-configuration"),
+        ));
     }
     Ok(urls)
 }
 
-fn authorization_server_metadata_urls(auth_server_url: &str) -> McpResult<Vec<reqwest::Url>> {
-    let parsed = reqwest::Url::parse(auth_server_url).map_err(|_| {
-        McpError::Config("MCP OAuth authorization server URL is invalid".to_string())
-    })?;
-    let mut urls = Vec::new();
-    let mut root = parsed.clone();
-    root.set_path("/.well-known/oauth-authorization-server");
-    root.set_query(None);
-    root.set_fragment(None);
-    urls.push(root);
-
-    let endpoint_dir = endpoint_directory_path(parsed.path());
-    let mut path_relative = parsed.clone();
-    path_relative.set_path(&format!(
-        "{endpoint_dir}.well-known/oauth-authorization-server"
-    ));
-    path_relative.set_query(None);
-    path_relative.set_fragment(None);
-    if !urls.iter().any(|url| url == &path_relative) {
-        urls.push(path_relative);
-    }
-
-    let mut oidc = parsed;
-    oidc.set_path(&format!("{endpoint_dir}.well-known/openid-configuration"));
-    oidc.set_query(None);
-    oidc.set_fragment(None);
-    if !urls.iter().any(|url| url == &oidc) {
-        urls.push(oidc);
-    }
-    Ok(urls)
+fn well_known(url: &Url, path: &str) -> Url {
+    let mut url = url.clone();
+    url.set_path(path);
+    url.set_query(None);
+    url.set_fragment(None);
+    url
 }
 
-fn endpoint_directory_path(path: &str) -> String {
-    let trimmed = path.trim_end_matches('/');
-    match trimmed.rsplit_once('/') {
-        Some(("", _)) | None => "/".to_string(),
-        Some((parent, _)) => format!("{parent}/"),
-    }
-}
-
-fn validate_protected_resource_metadata(metadata: &ProtectedResourceMetadata) -> McpResult<()> {
-    if metadata.resource.trim().is_empty() {
-        return Err(McpError::Protocol {
-            code: -32602,
-            message: "MCP OAuth protected-resource metadata missing resource".to_string(),
-        });
+// D67: accept a same-origin resource at the MCP endpoint or a segment parent.
+fn validate_resource_identity(endpoint: &str, resource: &str) -> McpResult<()> {
+    let mismatch = || {
+        McpError::Config(
+            "OAuth protected-resource identity does not match the MCP endpoint".to_owned(),
+        )
+    };
+    validate_oauth_endpoint("resource", resource)?;
+    let endpoint = reqwest::Url::parse(endpoint).map_err(|_| mismatch())?;
+    let resource = reqwest::Url::parse(resource).map_err(|_| mismatch())?;
+    let parent = resource.path();
+    let path_matches = endpoint.path() == parent
+        || endpoint
+            .path()
+            .strip_prefix(parent)
+            .is_some_and(|suffix| parent.ends_with('/') || suffix.starts_with('/'));
+    if resource.fragment().is_some() || endpoint.origin() != resource.origin() || !path_matches {
+        return Err(mismatch());
     }
     Ok(())
 }
 
-pub(super) fn validate_authorization_server_metadata(
+fn validate_metadata_endpoints(
     metadata: &AuthorizationServerMetadata,
+    origin: &str,
+    configured_issuer: Option<&str>,
 ) -> McpResult<()> {
-    if metadata.issuer.trim().is_empty() {
-        return Err(metadata_missing("issuer"));
-    }
-    if metadata.authorization_endpoint.trim().is_empty() {
-        return Err(metadata_missing("authorization_endpoint"));
-    }
-    if metadata.token_endpoint.trim().is_empty() {
-        return Err(metadata_missing("token_endpoint"));
-    }
-    validate_oauth_endpoint("authorization_endpoint", &metadata.authorization_endpoint)?;
-    validate_oauth_endpoint("token_endpoint", &metadata.token_endpoint)?;
-    if let Some(endpoint) = metadata.registration_endpoint.as_deref() {
-        validate_oauth_endpoint("registration_endpoint", endpoint)?;
-    }
-    if metadata
-        .code_challenge_methods_supported
-        .as_ref()
-        .is_some_and(|methods| !methods.iter().any(|method| method == "S256"))
-    {
-        return Err(McpError::Config(
-            "MCP OAuth authorization server does not support PKCE S256".to_string(),
-        ));
+    for (field, endpoint) in [
+        (
+            "authorization_endpoint",
+            Some(metadata.authorization_endpoint.as_str()),
+        ),
+        ("token_endpoint", Some(metadata.token_endpoint.as_str())),
+        (
+            "registration_endpoint",
+            metadata.registration_endpoint.as_deref(),
+        ),
+    ] {
+        if let Some(endpoint) = endpoint {
+            validate_discovered_endpoint(field, endpoint, origin, configured_issuer)?;
+        }
     }
     Ok(())
 }
 
 pub(super) fn validate_oauth_endpoint(field: &str, endpoint: &str) -> McpResult<()> {
-    crate::config::validate_mcp_http_url_field("oauth", field, endpoint)
-        .map_err(|error| McpError::Config(format!("MCP OAuth {field} is not permitted: {error}")))
+    endpoint_url(field, endpoint).map(|_| ())
 }
 
-fn metadata_missing(field: &str) -> McpError {
-    McpError::Protocol {
-        code: -32602,
-        message: format!("MCP OAuth authorization-server metadata missing {field}"),
+fn endpoint_url(field: &str, endpoint: &str) -> McpResult<Url> {
+    let invalid = || {
+        McpError::Config(format!(
+            "MCP OAuth {field} must be an allowed absolute URL without credentials or a fragment"
+        ))
+    };
+    if endpoint.chars().any(char::is_control) || endpoint.trim() != endpoint {
+        return Err(invalid());
     }
+    crate::config::validate_mcp_http_url_field("oauth", field, endpoint).map_err(|_| invalid())?;
+    let url = Url::parse(endpoint).map_err(|_| invalid())?;
+    if url.fragment().is_some() {
+        return Err(invalid());
+    }
+    Ok(url)
 }
-pub(super) fn sanitize_url(url: &str) -> String {
-    match reqwest::Url::parse(url) {
-        Ok(mut parsed) => {
-            let _ = parsed.set_username("");
-            let _ = parsed.set_password(None);
-            parsed.set_query(None);
-            parsed.set_fragment(None);
-            let host = parsed.host_str().unwrap_or("<unknown>");
-            let port = parsed
-                .port()
-                .map(|port| format!(":{port}"))
-                .unwrap_or_default();
-            format!("{}://{}{}{}", parsed.scheme(), host, port, parsed.path())
-        }
-        Err(_) => "<invalid-url>".to_string(),
+
+pub(super) fn validate_discovered_endpoint(
+    field: &str,
+    endpoint: &str,
+    origin: &str,
+    configured_issuer: Option<&str>,
+) -> McpResult<Url> {
+    let url =
+        Url::parse(endpoint).map_err(|_| McpError::Config(format!("invalid OAuth {field} URL")))?;
+    let approved_origin = [Some(origin), configured_issuer]
+        .into_iter()
+        .flatten()
+        .any(|approved| {
+            Url::parse(approved).is_ok_and(|approved| approved.origin() == url.origin())
+        });
+    let host = url.host_str().unwrap_or_default().trim_end_matches('.');
+    let local_ip = host
+        .trim_matches(['[', ']'])
+        .parse::<std::net::IpAddr>()
+        .ok()
+        .is_some_and(|ip| match ip.to_canonical() {
+            std::net::IpAddr::V4(ip) => {
+                ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+            }
+            std::net::IpAddr::V6(ip) => {
+                ip.is_loopback()
+                    || ip.is_unique_local()
+                    || ip.is_unicast_link_local()
+                    || ip.is_unspecified()
+            }
+        });
+    if !approved_origin && (local_ip || host == "localhost" || host.ends_with(".localhost")) {
+        return Err(McpError::Config(format!(
+            "MCP OAuth {field} points to a local or private origin. Set oauth.authorization_server to the trusted issuer if this is expected."
+        )));
     }
+    endpoint_url(field, endpoint)
+}
+
+pub(super) fn sanitize_url(url: &str) -> String {
+    Url::parse(url).map_or_else(
+        |_| "<invalid-url>".to_owned(),
+        |url| url.origin().ascii_serialization(),
+    )
 }

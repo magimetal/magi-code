@@ -105,6 +105,10 @@ impl ToolCatalog {
                 catalog.reject(key, "duplicate tool name or alias");
                 continue;
             }
+            if !legacy_implicit_schema && entry.get("inputSchema").is_none() {
+                catalog.reject(key, "missing tool inputSchema");
+                continue;
+            }
             let Ok(tool) = serde_json::from_value::<Tool>(entry) else {
                 catalog.reject(key, "invalid tool descriptor");
                 continue;

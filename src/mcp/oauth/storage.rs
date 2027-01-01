@@ -28,25 +28,8 @@ pub(crate) struct StoredToken {
 impl fmt::Debug for StoredToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StoredToken")
-            .field("client_id", &self.client_id)
-            .field("access_token", &"[REDACTED]")
-            .field(
-                "refresh_token",
-                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
-            )
             .field("expires_at", &self.expires_at)
-            .field("granted_scopes", &self.granted_scopes)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("authorization_server", &self.authorization_server)
-            .field("issuer", &self.issuer)
-            .field("token_endpoint", &self.token_endpoint)
-            .field("resource", &self.resource)
-            .field("server_url", &self.server_url)
-            .field("token_received_at", &self.token_received_at)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 fn validate_token_server_name(server_name: &str) -> McpResult<()> {
@@ -268,7 +251,7 @@ fn with_token_lock<T>(
 }
 
 pub(super) fn validate_token_url(token: &StoredToken, current_url: &str) -> bool {
-    token.server_url == current_url
+    without_fragment(&token.server_url) == without_fragment(current_url)
 }
 
 fn lock_error(error: anyhow::Error) -> McpError {

@@ -67,7 +67,7 @@ Changing an environment value behind an unchanged reference does not invalidate 
 | `url` | HTTP only. HTTPS required except explicit loopback HTTP (`localhost`, `127.0.0.0/8`, or `[::1]`). URL credentials and redirects are rejected. |
 | `headers` | HTTP only. Values support environment expansion. Static `Authorization` / `Proxy-Authorization` are mutually exclusive with `oauth`. |
 | `oauth.client_id` | Optional public client id. If omitted, dynamic client registration is used when advertised. |
-| `oauth.scopes` | Optional requested scopes. |
+| `oauth.scopes` | Optional explicit scopes. If omitted, use the Bearer challenge, then protected-resource metadata, otherwise send no scope. |
 | `oauth.authorization_server` | Optional authorization-server override. |
 | `timeout` | Optional seconds per request; defaults to `30`, max `300`. |
 
@@ -79,9 +79,9 @@ Stdio servers that locate configuration or a daemon through the home directory m
 
 `timeout` bounds each request, including authorization, response reads, and stream reconnection. During HTTP recovery, `initialize` and `notifications/initialized` share one timeout. Each `tools/list` page has its own timeout and the list is capped at 100 pages. Local catalog preparation has its own work limits. The tool-discovery caller has a separate deadline for waiting across session replacements; recovery may finish after the caller stops waiting.
 
-Initialization requests MCP `2025-06-18` and accepts a negotiated response of `2025-06-18` or `2025-03-26`. Other versions fail initialization. HTTP requests after initialization carry the negotiated version in `MCP-Protocol-Version`.
+Initialization requests MCP `2025-11-25` and accepts `2025-11-25`, `2025-06-18`, or `2025-03-26`. Other versions fail initialization. HTTP requests after initialization carry the negotiated version in `MCP-Protocol-Version`.
 
-Calls to the same server can overlap, including calls from parallel subagents. Canceling or timing out a call stops waiting for that request and leaves other calls alone. If the request was sent and is still pending, magi-code attempts `notifications/cancelled` with its request ID. A cancellation or timeout does not prove the tool had no effect. Stdio only closes sibling calls if the pipe fails or a partially written message cannot be completed. On shutdown it closes stdin before falling back to process cleanup. OAuth access and refresh work is serialized; tool POSTs are not.
+Calls to the same server can overlap, including calls from parallel subagents. Canceling or timing out a call stops waiting for that request and leaves other calls alone. If the request was sent and is still pending, magi-code attempts `notifications/cancelled` with its request ID. A cancellation or timeout does not prove the tool had no effect. Stdio only closes sibling calls if the pipe fails or a partially written message cannot be completed. On shutdown it closes stdin before falling back to process cleanup. OAuth access and refresh work is serialized; tool POSTs are not. A refresh already sent can finish and store the rotated token after its caller stops waiting. The HTTP client waits for a sent refresh within its HTTP timeout and the token-store write limit, but does not wait for OAuth discovery. When quitting the app during startup, when a new side session is closed, or when the local agent shuts down, the worker join is limited to two seconds. If the process exits before the rotated token is saved, you may need to sign in again.
 
 
 ## HTTP security rules
@@ -114,6 +114,14 @@ Behavior:
 - `mcp list` shows OAuth status: authenticated, not authenticated, expired, refreshable, or invalid.
 - Normal agent runs never open a browser. If auth is missing or expired without refresh, diagnostics tell you to run `magi-code mcp login <server>`.
 
+Discovery and compatibility:
+
+- Use the Bearer challenge’s resource metadata URL first, then the endpoint-specific and root well-known locations. For issuer metadata, try the OAuth and OpenID Connect well-known locations in order. Each probe has its own short timeout within the request deadline. An explicitly configured issuer can fill in for an empty or missing issuer list, even if the challenge probe fails. It cannot override a conflicting nonempty list or replace a different resource already bound to a stored sign-in. If discovery is incomplete and the identity appears to differ from a stored sign-in, try again first. If the problem continues after the server recovers, run `magi-code mcp login <server>`. A confirmed change calls for signing in again without a retry. An explicit new login warns before proceeding with fallback resource metadata.
+- Configured scopes take precedence. If they do not include scopes requested in the Bearer challenge, login warns without adding scopes. If a call is refused for insufficient scope, set oauth.scopes, approve the changed definition, and log in again. The refused call is not repeated.
+- D66: Missing or null PKCE metadata produces a warning, not a refusal. This is an exception to MCP authorization. Login still uses S256 and the verifier; a declared list without S256 is refused.
+- D67: Magi-code accepts advertised resources at the same origin with an equal or segment-parent path and sends that resource in authorization, token exchange, and refresh. This is an exception to RFC 9728’s exact identifier matching. Magi-code does not claim full MCP authorization conformance.
+- The pasted fallback needs the complete loopback callback address, including its query and state. A bare code is not accepted.
+
 Token storage:
 
 - Tokens live under `$MC_HOME/mcp-tokens/<server>.json`.
@@ -125,7 +133,9 @@ Security and limits:
 
 - OAuth is mutually exclusive with static `Authorization` and `Proxy-Authorization` headers for the same server.
 - PKCE S256 is used for all login flows.
-- The callback listener binds localhost only.
+- The callback listener binds only to 127.0.0.1 on an OS-assigned port.
+- OAuth backchannel requests do not follow redirects. Discovered URLs must use HTTPS, except explicitly approved loopback HTTP origins. Unapproved localhost and literal private, loopback, or link-local destinations are refused. For a trusted private sign-in origin, configure `oauth.authorization_server`. DNS names that resolve to private addresses are not blocked.
+- A stored sign-in may need renewal if the approved MCP endpoint, advertised resource, selected authorization server, issuer, or token endpoint changes, under the current policy. A transient discovery error calls for retrying, not signing in again. Legacy tokens without a bound token endpoint, expired tokens without refresh, and rejected refresh tokens also require login.
 - Client Credentials and Device Code grants are not supported.
 - Login is an explicit CLI command, not automatic during agent/tool execution.
 

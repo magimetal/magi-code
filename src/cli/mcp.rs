@@ -119,16 +119,46 @@ pub(crate) fn run_login(
         .oauth
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("server does not have OAuth configured"))?;
+    let timeout = Duration::from_secs(
+        http.timeout
+            .unwrap_or(crate::config::DEFAULT_MCP_TIMEOUT_SECONDS),
+    );
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(
-            http.timeout
-                .unwrap_or(crate::config::DEFAULT_MCP_TIMEOUT_SECONDS),
-        ))
+        .timeout(timeout)
         .build()?;
     let (listener, redirect_uri) = oauth::bind_callback_listener().map_err(sanitized_error)?;
-    let login = oauth::prepare_login(&http.url, oauth_config, &redirect_uri, &client)
-        .map_err(sanitized_error)?;
+    let login = oauth::prepare_login(
+        &http.url,
+        oauth_config,
+        &redirect_uri,
+        &client,
+        std::time::Instant::now() + timeout,
+    )
+    .map_err(sanitized_error)?;
+    if login.fallback_after_fault {
+        writeln!(
+            stderr,
+            "Warning: OAuth resource discovery did not finish. Login will use fallback metadata. To check the resource again before signing in, cancel this login and try again."
+        )?;
+    }
+    if let Some(host) = &login.pkce_warning_host {
+        writeln!(
+            stderr,
+            "Warning: {host} does not declare PKCE support. Magi-code still requires S256 in this login. The server may reject it or may not enforce the verifier, which weakens protection against a stolen code."
+        )?;
+    }
+    if let Some(missing) = &login.configured_scopes_missing {
+        let details = if missing.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", sanitize_display_text(&missing.join(" ")))
+        };
+        writeln!(
+            stderr,
+            "Configured oauth.scopes do not include scopes required by the server{details}. Update the configuration and approve the changed definition in /mcp if needed."
+        )?;
+    }
     writeln!(
         stderr,
         "Open this URL in your browser:\n{}",
@@ -136,7 +166,11 @@ pub(crate) fn run_login(
     )?;
     let _ = crate::browser::open_url_in_browser(&login.authorization_url);
     let cancel = Arc::new(AtomicBool::new(false));
-    // One manual code is accepted; capacity 1 keeps the reader from blocking on send.
+    writeln!(
+        stderr,
+        "If the browser does not connect back, paste the complete callback address (not just the code) and press Enter."
+    )?;
+    // Capacity 1 keeps the stdin reader from blocking on send.
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut line = String::new();
@@ -147,6 +181,7 @@ pub(crate) fn run_login(
     let code = oauth::capture_loopback_or_manual_code(
         Some(listener),
         &login.state,
+        &login.redirect_uri,
         oauth::LOGIN_WAIT_TIMEOUT,
         &cancel,
         Some(&rx),
@@ -172,6 +207,7 @@ pub(crate) fn run_login(
         Some(login.metadata.issuer),
         Some(login.metadata.token_endpoint),
         Some(login.resource),
+        &login.scopes,
     )
     .map_err(sanitized_error)?;
     oauth::write_token(&paths.root, server, &token).map_err(sanitized_error)?;

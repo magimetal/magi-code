@@ -1,5 +1,10 @@
-use super::*;
+use super::{
+    challenge::parsed_scopes,
+    discovery::{same_issuer, validate_discovered_endpoint},
+    *,
+};
 use crate::support::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
+use tokio::sync::watch;
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub(crate) struct TokenResponse {
@@ -11,24 +16,14 @@ pub(crate) struct TokenResponse {
     #[serde(default)]
     pub(crate) refresh_token: Option<String>,
     #[serde(default)]
-    pub(crate) scope: Option<String>,
+    pub(crate) scope: Option<Value>,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, Value>,
 }
 
 impl fmt::Debug for TokenResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TokenResponse")
-            .field("access_token", &"[REDACTED]")
-            .field("token_type", &self.token_type)
-            .field("expires_in", &self.expires_in)
-            .field(
-                "refresh_token",
-                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("scope", &self.scope)
-            .field("extra", &self.extra)
-            .finish()
+        f.debug_struct("TokenResponse").finish_non_exhaustive()
     }
 }
 
@@ -53,9 +48,6 @@ pub(super) fn token_error_message(
             "authorization code invalid or expired; try mcp login again".to_string()
         }
         (false, "invalid_client") => "client_id rejected by server".to_string(),
-        (true, "invalid_grant") => {
-            "refresh token expired or revoked; run magi-code mcp login <server>".to_string()
-        }
         (_, "") if parsed.is_some() => "OAuth token exchange failed".to_string(),
         (_, "") => format!("MCP OAuth token endpoint returned HTTP {status}"),
         (_, code) => format!("MCP OAuth token endpoint returned OAuth error {code}"),
@@ -78,6 +70,41 @@ fn is_known_oauth_error_code(code: &str) -> bool {
 #[derive(Clone)]
 pub(crate) struct TokenProvider {
     inner: Arc<Mutex<TokenProviderInner>>,
+    refresh: Arc<watch::Sender<RefreshState>>,
+}
+
+#[derive(Default)]
+struct RefreshState {
+    closed: bool,
+    started: Option<Instant>,
+}
+
+struct RefreshInFlight<'a>(&'a watch::Sender<RefreshState>);
+
+impl<'a> RefreshInFlight<'a> {
+    fn begin(state: &'a watch::Sender<RefreshState>, deadline: Instant) -> McpResult<Self> {
+        let started = state.send_if_modified(|state| {
+            let now = Instant::now();
+            if state.closed || now >= deadline {
+                return false;
+            }
+            state.started = Some(now);
+            true
+        });
+        if !started {
+            remaining_time(deadline)?;
+            return Err(McpError::Transport(
+                "MCP OAuth connection is closing".to_owned(),
+            ));
+        }
+        Ok(Self(state))
+    }
+}
+
+impl Drop for RefreshInFlight<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|state| state.started = None);
+    }
 }
 
 #[derive(Debug)]
@@ -98,6 +125,7 @@ impl TokenProvider {
         client: reqwest::blocking::Client,
     ) -> Self {
         Self {
+            refresh: Arc::new(watch::Sender::new(RefreshState::default())),
             inner: Arc::new(Mutex::new(TokenProviderInner {
                 mc_home,
                 server_name,
@@ -108,22 +136,37 @@ impl TokenProvider {
         }
     }
 
-    pub(crate) fn access_token(&self) -> McpResult<String> {
-        self.with_inner(false)
-    }
-
-    pub(crate) fn force_refresh_access_token(&self) -> McpResult<String> {
-        self.with_inner(true)
-    }
-
-    fn with_inner(&self, force_refresh: bool) -> McpResult<String> {
+    pub(crate) fn access_token(&self, force_refresh: bool, deadline: Instant) -> McpResult<String> {
         // Keep shared callers (including session DELETE) behind an in-flight refresh so
         // rotating refresh tokens are never submitted twice. Disk locks stay confined
         // to the read/write helpers; MCP requests run after this guard is released.
         let inner = self.inner.lock().map_err(|_| {
             McpError::Transport("MCP OAuth token provider lock poisoned".to_string())
         })?;
-        inner.access_token(force_refresh)
+        inner.access_token(force_refresh, deadline, &self.refresh)
+    }
+
+    pub(crate) fn close_refreshes(&self) {
+        self.refresh.send_if_modified(|state| {
+            if state.closed {
+                return false;
+            }
+            state.closed = true;
+            true
+        });
+    }
+
+    pub(crate) async fn wait_for_refresh(&self, request_timeout: Duration) {
+        let mut refresh = self.refresh.subscribe();
+        let started = refresh.borrow().started;
+        if let Some(started) = started {
+            let deadline = started + request_timeout + crate::persistence::LOCK_WAIT_TIMEOUT;
+            let _ = tokio::time::timeout_at(
+                deadline.into(),
+                refresh.wait_for(|state| state.started.is_none()),
+            )
+            .await;
+        }
     }
 }
 
@@ -134,15 +177,21 @@ impl std::fmt::Debug for TokenProvider {
 }
 
 impl TokenProviderInner {
-    fn access_token(&self, force_refresh: bool) -> McpResult<String> {
+    fn access_token(
+        &self,
+        force_refresh: bool,
+        deadline: Instant,
+        refresh: &watch::Sender<RefreshState>,
+    ) -> McpResult<String> {
         loop {
+            remaining_time(deadline)?;
             let token = read_token_locked(&self.mc_home, &self.server_name)?.ok_or_else(|| {
                 McpError::Config(format!(
                     "not authenticated; run magi-code mcp login {}",
                     self.server_name
                 ))
             })?;
-            self.validate_stored_token_metadata(&token)?;
+            self.validate_stored_token_metadata(&token, deadline)?;
             if !force_refresh && !token_needs_refresh(&token) {
                 if token.access_token.trim().is_empty() {
                     return Err(McpError::Config(format!(
@@ -152,14 +201,18 @@ impl TokenProviderInner {
                 }
                 return Ok(token.access_token);
             }
-            let refreshed = self.refresh_stored_token(&token)?;
+            let (refreshed, _in_flight) = self.refresh_stored_token(&token, deadline, refresh)?;
             if write_token_if_unchanged(&self.mc_home, &self.server_name, &token, &refreshed)? {
                 return Ok(refreshed.access_token);
             }
         }
     }
 
-    fn validate_stored_token_metadata(&self, token: &StoredToken) -> McpResult<()> {
+    fn validate_stored_token_metadata(
+        &self,
+        token: &StoredToken,
+        deadline: Instant,
+    ) -> McpResult<()> {
         if !validate_token_url(token, &self.server_url) {
             return Err(self.relogin_error("server URL changed since last login"));
         }
@@ -169,7 +222,12 @@ impl TokenProviderInner {
             .as_deref()
             .filter(|value| !value.is_empty())
         {
-            validate_oauth_endpoint("stored token_endpoint", endpoint)?;
+            validate_discovered_endpoint(
+                "stored token_endpoint",
+                endpoint,
+                &self.server_url,
+                self.oauth.authorization_server.as_deref(),
+            )?;
         }
         if token.resource.is_none()
             && token.authorization_server.is_none()
@@ -177,34 +235,71 @@ impl TokenProviderInner {
         {
             return Ok(());
         }
-        let protected = discover_protected_resource(&self.server_url, &self.client)?;
+        let configured = self.oauth.authorization_server.as_deref();
+        let protected =
+            discover_protected_resource(&self.server_url, configured, &self.client, deadline)?;
+        let identity_changed = |reason, discovery_incomplete| {
+            if protected.fallback_after_fault || discovery_incomplete {
+                McpError::Transport(format!(
+                    "OAuth discovery did not finish; try again. If this continues after the server recovers, run magi-code mcp login {}",
+                    self.server_name
+                ))
+            } else {
+                self.relogin_error(reason)
+            }
+        };
         let current_resource = protected
+            .metadata
             .as_ref()
             .map(|metadata| metadata.resource.as_str())
-            .unwrap_or(&self.server_url);
+            .unwrap_or_else(|| without_fragment(&self.server_url));
         if token
             .resource
             .as_deref()
-            .is_some_and(|stored| stored != current_resource)
+            .is_some_and(|stored| !same_url(without_fragment(stored), current_resource))
         {
-            return Err(self.relogin_error("OAuth resource changed since last login"));
+            return Err(identity_changed(
+                "OAuth resource changed since last login",
+                protected.metadata.is_none() && protected.probe_failed,
+            ));
         }
-        let auth_server = select_authorization_server(
-            self.oauth.authorization_server.as_deref(),
-            protected.as_ref(),
-        )?;
+        let auth_server = select_authorization_server(configured, &protected, &self.server_url)?;
         if token
             .authorization_server
             .as_deref()
-            .is_some_and(|stored| stored != auth_server)
+            .is_some_and(|stored| !same_issuer(stored, &auth_server))
         {
-            return Err(self.relogin_error("OAuth authorization server changed since last login"));
+            return Err(identity_changed(
+                "OAuth authorization server changed since last login",
+                false,
+            ));
         }
-        if token.issuer.is_some() {
-            let metadata = discover_authorization_server(&auth_server, &self.client)?;
-            if token.issuer.as_deref() != Some(metadata.issuer.as_str()) {
-                return Err(self.relogin_error("OAuth issuer changed since last login"));
-            }
+        let (metadata, authorization_fallback_after_fault) = discover_authorization_server(
+            &auth_server,
+            &self.server_url,
+            configured,
+            &self.client,
+            deadline,
+        )?;
+        if token
+            .issuer
+            .as_deref()
+            .is_some_and(|stored| !same_issuer(stored, &metadata.issuer))
+        {
+            return Err(identity_changed(
+                "OAuth issuer changed since last login",
+                authorization_fallback_after_fault,
+            ));
+        }
+        if token
+            .token_endpoint
+            .as_deref()
+            .is_some_and(|stored| !same_url(stored, &metadata.token_endpoint))
+        {
+            return Err(identity_changed(
+                "OAuth token endpoint changed since last login",
+                authorization_fallback_after_fault,
+            ));
         }
         Ok(())
     }
@@ -216,7 +311,12 @@ impl TokenProviderInner {
         ))
     }
 
-    fn refresh_stored_token(&self, stored: &StoredToken) -> McpResult<StoredToken> {
+    fn refresh_stored_token<'a>(
+        &self,
+        stored: &StoredToken,
+        deadline: Instant,
+        state: &'a watch::Sender<RefreshState>,
+    ) -> McpResult<(StoredToken, RefreshInFlight<'a>)> {
         let refresh = stored
             .refresh_token
             .as_deref()
@@ -227,24 +327,25 @@ impl TokenProviderInner {
                     self.server_name
                 ))
             })?;
-        let token_endpoint = match stored.token_endpoint.as_deref() {
-            Some(endpoint) if !endpoint.is_empty() => endpoint.to_string(),
-            _ => discover_token_endpoint(&self.server_url, &self.oauth, &self.client)?,
-        };
-        validate_oauth_endpoint("token_endpoint", &token_endpoint)?;
+        let token_endpoint = stored
+            .token_endpoint
+            .as_deref()
+            .filter(|endpoint| !endpoint.is_empty())
+            .ok_or_else(|| self.relogin_error("stored OAuth login has no bound token endpoint"))?;
+        // Once sent, give the token exchange the client's own timeout. Dropping
+        // an async waiter must not discard a newly rotated refresh token.
+        let in_flight = RefreshInFlight::begin(state, deadline)?;
         let response = refresh_token(
-            &token_endpoint,
+            token_endpoint,
             refresh,
             &stored.client_id,
-            &self.server_url,
+            without_fragment(stored.resource.as_deref().unwrap_or(&self.server_url)),
             stored.client_secret.as_deref(),
             &self.client,
         )
-        .map_err(|_| {
-            McpError::Config(format!(
-                "refresh token expired or revoked; run magi-code mcp login {}",
-                self.server_name
-            ))
+        .map_err(|error| match error {
+            McpError::Config(reason) => self.relogin_error(&reason),
+            error => error,
         })?;
         let mut next = stored_token_from_response(
             response,
@@ -253,13 +354,14 @@ impl TokenProviderInner {
             &self.server_url,
             stored.authorization_server.clone(),
             stored.issuer.clone(),
-            Some(token_endpoint),
+            Some(token_endpoint.to_owned()),
             stored.resource.clone(),
+            &stored.granted_scopes,
         )?;
         if next.refresh_token.is_none() {
             next.refresh_token = stored.refresh_token.clone();
         }
-        Ok(next)
+        Ok((next, in_flight))
     }
 }
 
@@ -277,7 +379,17 @@ pub(crate) fn auth_status(
     match read_token(mc_home, server_name)? {
         None => Ok("not authenticated"),
         Some(token) if !validate_token_url(&token, server_url) => Ok("invalid (needs login)"),
-        Some(token) if token_needs_refresh(&token) && token.refresh_token.is_some() => {
+        Some(token)
+            if token_needs_refresh(&token)
+                && token
+                    .refresh_token
+                    .as_ref()
+                    .is_some_and(|value| !value.is_empty())
+                && token
+                    .token_endpoint
+                    .as_ref()
+                    .is_some_and(|value| !value.is_empty()) =>
+        {
             Ok("expired (refreshable)")
         }
         Some(token) if token_needs_refresh(&token) => Ok("expired (needs login)"),
@@ -340,13 +452,38 @@ fn post_token_form(
         .any(|(key, value)| *key == "grant_type" && *value == "refresh_token");
     let response = client.post(token_endpoint).form(form).send().map_err(|_| {
         McpError::Transport(format!(
-            "network error during OAuth token request to {}",
+            "network error during OAuth token request to {}; try again",
             sanitize_url(token_endpoint)
         ))
     })?;
     let status = response.status();
+    if status.is_server_error() {
+        return Err(McpError::Transport(format!(
+            "OAuth token endpoint returned HTTP {status}; try again"
+        )));
+    }
     if !status.is_success() {
-        let body = bounded_response_text(response, 512);
+        let permanent_status = refresh && matches!(status.as_u16(), 400 | 401 | 403);
+        let refused = || McpError::Config(format!("OAuth refresh was refused (HTTP {status})"));
+        let body = read_oauth_success_text(response, "MCP OAuth token error")
+            .map_err(|error| if permanent_status { refused() } else { error })?;
+        let code = serde_json::from_str::<OAuthErrorResponse>(&body)
+            .ok()
+            .and_then(|response| response.error);
+        match code.as_deref() {
+            Some("temporarily_unavailable" | "server_error") => {
+                return Err(McpError::Transport(
+                    "OAuth token endpoint is temporarily unavailable; try again".to_owned(),
+                ));
+            }
+            Some(code) if refresh && is_known_oauth_error_code(code) => {
+                return Err(McpError::Config(format!(
+                    "OAuth refresh was refused ({code})"
+                )));
+            }
+            _ if permanent_status => return Err(refused()),
+            _ => {}
+        }
         return Err(McpError::Transport(token_error_message(
             status, &body, refresh,
         )));
@@ -360,16 +497,6 @@ fn post_token_form(
     Ok(token)
 }
 
-fn bounded_response_text(mut response: reqwest::blocking::Response, max: usize) -> String {
-    let mut bytes = Vec::new();
-    let _ = response
-        .by_ref()
-        .take(max as u64 + 1)
-        .read_to_end(&mut bytes);
-    bytes.truncate(max);
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
 pub(super) fn read_oauth_success_text(
     response: reqwest::blocking::Response,
     response_label: &str,
@@ -377,11 +504,14 @@ pub(super) fn read_oauth_success_text(
     read_bounded_response_text(response, DEFAULT_BOUNDED_BODY_MAX_BYTES).map_err(|error| {
         let error = error.to_string();
         if error.contains("response exceeded") {
-            McpError::Transport(format!(
-                "{response_label} response exceeded {DEFAULT_BOUNDED_BODY_MAX_BYTES} bytes"
-            ))
+            McpError::Protocol {
+                code: -32602,
+                message: format!(
+                    "{response_label} response exceeded {DEFAULT_BOUNDED_BODY_MAX_BYTES} bytes"
+                ),
+            }
         } else {
-            McpError::Transport(format!("{response_label} response read failed: {error}"))
+            McpError::Transport(format!("{response_label} response read failed; try again"))
         }
     })
 }
@@ -396,16 +526,19 @@ pub(crate) fn stored_token_from_response(
     issuer: Option<String>,
     token_endpoint: Option<String>,
     resource: Option<String>,
+    fallback_scopes: &[String],
 ) -> McpResult<StoredToken> {
     validate_token_response(&response)?;
     let now = Timestamp::now().as_second();
-    let scopes = response
+    let mut scopes = response
         .scope
-        .as_deref()
-        .unwrap_or("")
-        .split_whitespace()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(parsed_scopes)
+        .unwrap_or_default();
+    if scopes.is_empty() {
+        scopes = fallback_scopes.to_vec();
+    }
     let expires_at = response
         .expires_in
         .map(|seconds| {
@@ -450,13 +583,9 @@ fn validate_token_response(response: &TokenResponse) -> McpResult<()> {
     }
     Ok(())
 }
-fn discover_token_endpoint(
-    server_url: &str,
-    oauth: &McpOAuthConfig,
-    client: &reqwest::blocking::Client,
-) -> McpResult<String> {
-    let protected = discover_protected_resource(server_url, client)?;
-    let auth_server =
-        select_authorization_server(oauth.authorization_server.as_deref(), protected.as_ref())?;
-    Ok(discover_authorization_server(&auth_server, client)?.token_endpoint)
+fn same_url(left: &str, right: &str) -> bool {
+    reqwest::Url::parse(left)
+        .ok()
+        .zip(reqwest::Url::parse(right).ok())
+        .is_some_and(|(left, right)| left == right)
 }

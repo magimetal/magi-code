@@ -50,9 +50,10 @@ impl Shared {
         mut response: Response,
         mut session: SessionHeaders,
         id: &RequestId,
-        legacy: bool,
         initialize: bool,
+        deadline: std::time::Instant,
     ) -> McpResult<Option<Value>> {
+        let legacy = !initialize && session.legacy();
         let mut stream = StreamState::default();
         let mut initial = true;
         loop {
@@ -90,7 +91,7 @@ impl Shared {
                 }
                 tokio::time::sleep(stream.delay()).await;
                 match self
-                    .open_stream(generation, &session, Some(cursor), false)
+                    .open_stream(generation, &session, Some(cursor), false, deadline)
                     .await
                 {
                     Ok(next)
@@ -104,7 +105,14 @@ impl Shared {
                         response = next;
                         break;
                     }
-                    Ok(next) if !transient(next.status()) => return Err(interrupted()),
+                    Ok(next) if !transient(next.status()) => {
+                        return Err(match self.scope_guidance(&next) {
+                            Some(guidance) => {
+                                McpError::Transport(format!("{INTERRUPTED_MESSAGE}. {guidance}"))
+                            }
+                            None => interrupted(),
+                        });
+                    }
                     Err(error) if *generation.retired.borrow() => return Err(error),
                     _ => {
                         stream.failures += 1;
@@ -140,7 +148,13 @@ impl Shared {
             let since = Instant::now();
             let next = tokio::time::timeout(
                 remaining,
-                self.open_stream(generation, &session, stream.cursor.as_deref(), true),
+                self.open_stream(
+                    generation,
+                    &session,
+                    stream.cursor.as_deref(),
+                    true,
+                    (since + remaining).into_std(),
+                ),
             )
             .await;
             remaining = remaining.saturating_sub(since.elapsed());
@@ -206,6 +220,7 @@ impl Shared {
         session: &SessionHeaders,
         cursor: Option<&str>,
         listener: bool,
+        deadline: std::time::Instant,
     ) -> McpResult<Response> {
         generation.check_live()?;
         let before_send = || generation.check_live();
@@ -216,6 +231,7 @@ impl Shared {
                 session,
                 body: None,
                 cursor,
+                deadline,
                 issued: None,
                 before_send: Some(&before_send),
             })
@@ -312,6 +328,9 @@ fn transient(status: StatusCode) -> bool {
     status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
+const INTERRUPTED_MESSAGE: &str =
+    "MCP response stream ended before the reply; the operation may have run and was not retried";
+
 pub(super) fn interrupted() -> McpError {
-    McpError::Transport("MCP response stream ended before the reply; the operation may have run and was not retried".to_owned())
+    McpError::Transport(INTERRUPTED_MESSAGE.to_owned())
 }
