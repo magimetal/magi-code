@@ -236,16 +236,37 @@ pub(crate) fn capture_loopback_or_manual_code(
 }
 
 fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> McpResult<String> {
-    stream
-        .set_read_timeout(Some(CALLBACK_STREAM_TIMEOUT))
-        .map_err(McpError::transport)?;
+    // Accepted sockets can inherit nonblocking mode from the listener.
+    stream.set_nonblocking(false).map_err(McpError::transport)?;
     stream
         .set_write_timeout(Some(CALLBACK_STREAM_TIMEOUT))
         .map_err(McpError::transport)?;
     let mut buf = [0_u8; 4096];
-    let n = stream
-        .read(&mut buf)
-        .map_err(|_| McpError::Transport("MCP OAuth callback read failed".to_string()))?;
+    let deadline = Instant::now() + CALLBACK_STREAM_TIMEOUT;
+    let mut n = 0;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || n == buf.len() {
+            return Err(McpError::Transport(
+                "MCP OAuth callback headers did not complete within limits".to_owned(),
+            ));
+        }
+        stream
+            .set_read_timeout(Some(remaining))
+            .map_err(McpError::transport)?;
+        let count = stream
+            .read(&mut buf[n..])
+            .map_err(|_| McpError::Transport("MCP OAuth callback read failed".to_owned()))?;
+        n += count;
+        if buf[..n].windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+            break;
+        }
+        if count == 0 {
+            return Err(McpError::Transport(
+                "MCP OAuth callback ended before its headers completed".to_owned(),
+            ));
+        }
+    }
     let request = String::from_utf8_lossy(&buf[..n]);
     let first = request.lines().next().unwrap_or_default();
     let result = parse_callback_request_line(first, expected_state);
