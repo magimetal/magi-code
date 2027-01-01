@@ -10,6 +10,12 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Added Blood, a built-in dark red theme available from `/theme` or `--theme blood`. All themes now use text colors for unfocused diff and session titles, sign-in field labels, and panel close controls, without changing focused labels or borders (#999).
 
+### Fixed
+
+- Keep resource links alongside other MCP tool output. Show links as text without fetching them (#996).
+- Keep usable MCP tools when another tool has an unusable name or requires tasks. Dotted and long tool names receive stable aliases that show the original name in descriptions and diagnostics (#996).
+- Check MCP tool schemas offline, using JSON Schema 2020-12 by default. Schemas outside the bounded local checks leave tools and results available and identify unchecked content. A confirmed schema mismatch omits only the structured value, without changing result status (#996).
+
 ## [0.122.0] - 2026-12-31
 
 ### Added

@@ -10,7 +10,7 @@ pub(crate) fn canonical_disabled_key(name: &str) -> anyhow::Result<String> {
     if let Some(tool) = super::ToolCapability::from_dispatch_name(name) {
         return Ok(tool.canonical_name().to_string());
     }
-    crate::mcp::QualifiedMcpToolName::parse(name)
-        .map(|qualified| qualified.to_string())
+    crate::mcp::QualifiedMcpToolName::validate_key(name)
+        .map(|()| name.to_owned())
         .map_err(|error| anyhow::anyhow!(error))
 }

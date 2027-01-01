@@ -11,6 +11,15 @@ pub(crate) fn provider_tool_definition(qualified: &QualifiedMcpToolName, tool: &
         .filter(|value| !value.is_empty())
         .map(ToString::to_string)
         .unwrap_or_else(|| format!("MCP tool from server {}", qualified.server()));
+    let description = if qualified.is_alias() {
+        format!(
+            "MCP server {}, tool {}. {description}",
+            qualified.server(),
+            qualified.tool()
+        )
+    } else {
+        description
+    };
     json!({
         "type": "function",
         "name": name,
