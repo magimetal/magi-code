@@ -10,10 +10,7 @@ use crate::mcp::{
 };
 use reqwest::{Response, StatusCode};
 use serde_json::json;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 use tokio::sync::mpsc;
 
 impl Shared {
@@ -29,6 +26,7 @@ impl Shared {
         generation: &Arc<Session>,
         sent: &SessionHeaders,
         response: &Response,
+        listener: bool,
     ) -> McpResult<()> {
         if response.status() != StatusCode::NOT_FOUND || sent.id.is_none() {
             return Ok(());
@@ -37,15 +35,15 @@ impl Shared {
         if current.id != sent.id {
             return Ok(());
         }
-        self.replace(generation, false);
+        self.replace(generation, false, listener);
         Err(session_lost(true))
     }
 
     pub(super) fn restart_failed(&self, generation: &Arc<Session>) -> Arc<Session> {
-        self.replace(generation, true)
+        self.replace(generation, true, false)
     }
 
-    fn replace(&self, generation: &Arc<Session>, manual: bool) -> Arc<Session> {
+    fn replace(&self, generation: &Arc<Session>, manual: bool, listener: bool) -> Arc<Session> {
         let mut current = self
             .session
             .lock()
@@ -59,9 +57,16 @@ impl Shared {
         }
         generation.retired.send_replace(true);
         if let Some(next) = generation.generation.checked_add(1)
-            && (!recovering || manual)
+            && (!recovering || manual || listener)
         {
-            let pending = Arc::new(Session::new(next));
+            let open_listener = if listener {
+                !recovering
+                    && generation.listener_opened.load(Ordering::Acquire)
+                    && generation.caller_succeeded.load(Ordering::Acquire)
+            } else {
+                self.listener_ever_opened.load(Ordering::Acquire)
+            };
+            let pending = Arc::new(Session::new(next, open_listener));
             *current = Arc::clone(&pending);
             if self.recoveries.try_send(Arc::clone(&pending)).is_err() {
                 pending.ready.send_replace(SessionState::Failed);
@@ -76,7 +81,9 @@ impl Shared {
     }
 
     pub(super) fn start_listener(self: &Arc<Self>, generation: &Arc<Session>) {
-        if !generation.listener_started.swap(true, Ordering::AcqRel) {
+        if !generation.listener_unavailable.load(Ordering::Acquire)
+            && !generation.listener_started.swap(true, Ordering::AcqRel)
+        {
             tokio::spawn(Arc::clone(self).listen(Arc::clone(generation)));
         }
     }
@@ -129,7 +136,7 @@ impl Shared {
                 &RequestId::String("mcp-recovery-init".to_owned()),
                 METHOD_INITIALIZE,
                 Some(init_params),
-                &AtomicBool::new(false),
+                None,
             )
             .await?;
         let init: InitializeResult = serde_json::from_value(init).map_err(McpError::transport)?;
@@ -148,6 +155,9 @@ impl Shared {
         .await?;
         self.start_listener(session);
         let legacy = init.protocol_version != "2025-11-25";
+        session
+            .recovery_list_epoch
+            .store(self.server_messages.list_change_epoch(), Ordering::Release);
         let mut pages = ToolPages::default();
         if legacy || tools.is_some() {
             let mut cursor = None;
@@ -156,13 +166,7 @@ impl Shared {
                     .map_err(McpError::transport)?;
                 let id = RequestId::String(format!("mcp-recovery-list-{sequence}"));
                 let result = self
-                    .exchange(
-                        session,
-                        &id,
-                        METHOD_TOOLS_LIST,
-                        Some(params),
-                        &AtomicBool::new(false),
-                    )
+                    .exchange(session, &id, METHOD_TOOLS_LIST, Some(params), None)
                     .await;
                 if let Ok(mut pending) = session.legacy_pending.lock() {
                     pending.remove(&id);

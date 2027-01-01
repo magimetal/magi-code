@@ -95,6 +95,9 @@ impl HttpEngine {
         if let Some(body) = request.body {
             builder = builder.json(body);
         }
+        if let Some(check) = request.before_send {
+            check()?;
+        }
         if let Some(issued) = request.issued {
             issued.store(true, Ordering::Release);
         }
@@ -133,10 +136,13 @@ impl HttpEngine {
     }
 }
 
+pub(super) type BeforeSend<'a> = dyn Fn() -> McpResult<()> + Sync + 'a;
+
 pub(super) struct WireRequest<'a> {
     pub(super) method: Method,
     pub(super) session: &'a SessionHeaders,
     pub(super) body: Option<&'a Value>,
     pub(super) cursor: Option<&'a str>,
     pub(super) issued: Option<&'a AtomicBool>,
+    pub(super) before_send: Option<&'a BeforeSend<'a>>,
 }

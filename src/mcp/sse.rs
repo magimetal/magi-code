@@ -73,6 +73,8 @@ impl SseDecoder {
         });
         match field {
             "id" if value.len() <= 1024
+                && !value.starts_with([' ', '\t'])
+                && !value.ends_with([' ', '\t'])
                 && !value.chars().any(char::is_control)
                 && reqwest::header::HeaderValue::from_str(value).is_ok() =>
             {
