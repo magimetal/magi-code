@@ -1,5 +1,5 @@
 use super::{
-    LegacyReply, RequestTiming, Session, SessionHeaders, SessionState, Shared, WireRequest,
+    ACCEPT_POST, LegacyReply, RequestTiming, Session, SessionHeaders, SessionState, Shared,
     closed_error, session_lost,
 };
 use crate::mcp::{
@@ -181,32 +181,20 @@ impl Shared {
     }
 
     async fn cancel_recovery_page(&self, session: &SessionHeaders, id: &RequestId) {
-        let value = json!({"jsonrpc":"2.0", "method":METHOD_CANCELLED, "params":cancelled_params(id, "Client request timed out")});
-        let before_send = || {
-            if *self.shutdown.borrow() {
-                Err(closed_error())
-            } else {
-                Ok(())
-            }
+        let Some(request) = self.engine.cached_request(Method::POST, session) else {
+            return;
         };
+        if *self.shutdown.borrow() {
+            return;
+        }
+        let value = json!({"jsonrpc":"2.0", "method":METHOD_CANCELLED, "params":cancelled_params(id, "Client request timed out")});
         // Locally retired, but still addressable on the wire until DELETE.
-        let deadline = Instant::now() + self.timeout.min(Duration::from_secs(1));
-        let _ = tokio::time::timeout_at(
-            deadline.into(),
-            self.engine.send_once(
-                &WireRequest {
-                    method: Method::POST,
-                    session,
-                    body: Some(&value),
-                    cursor: None,
-                    deadline,
-                    issued: None,
-                    before_send: Some(&before_send),
-                },
-                false,
-            ),
-        )
-        .await;
+        let _ = request
+            .header(reqwest::header::ACCEPT, ACCEPT_POST)
+            .json(&value)
+            .timeout(self.timeout.min(Duration::from_secs(1)))
+            .send()
+            .await;
     }
 
     async fn recover_handshake(
