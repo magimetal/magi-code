@@ -117,17 +117,18 @@ impl Shared {
                 return;
             }
             let mut retired = session.retired.subscribe();
-            let deadline = Instant::now() + self.timeout;
+            let mut shutdown = self.shutdown.subscribe();
             let result = tokio::select! {
                 biased;
+                _ = shutdown.wait_for(|closed| *closed) => return,
                 _ = retired.wait_for(|retired| *retired) => continue,
-                result = tokio::time::timeout_at(deadline.into(), self.recover(&session, deadline)) => result,
+                result = self.recover(&session) => result,
             };
             if *session.retired.borrow() {
                 continue;
             }
             match result {
-                Ok(Ok((init, catalog))) => {
+                Ok((init, catalog)) => {
                     *session
                         .init
                         .lock()
@@ -149,11 +150,11 @@ impl Shared {
         }
     }
 
-    async fn recover(
+    async fn recover_handshake(
         self: &Arc<Self>,
         session: &Arc<Session>,
         deadline: Instant,
-    ) -> McpResult<(InitializeResult, ToolCatalog)> {
+    ) -> McpResult<InitializeResult> {
         let init_params = serde_json::to_value(InitializeRequestParams::default())
             .map_err(McpError::transport)?;
         let init = self
@@ -181,37 +182,56 @@ impl Shared {
             deadline,
         )
         .await?;
+        Ok(init)
+    }
+
+    async fn recover(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+    ) -> McpResult<(InitializeResult, ToolCatalog)> {
+        let deadline = Instant::now() + self.timeout;
+        let init =
+            tokio::time::timeout_at(deadline.into(), self.recover_handshake(session, deadline))
+                .await
+                .map_err(|_| self.timeout_error())??;
+        session.check_live()?;
         self.start_listener(session);
         let legacy = init.protocol_version != "2025-11-25";
         session
             .recovery_list_epoch
             .store(self.server_messages.list_change_epoch(), Ordering::Release);
         let mut pages = ToolPages::default();
-        if legacy || tools.is_some() {
+        if legacy || init.capabilities.tools.is_some() {
             let mut cursor = None;
             for sequence in 0u32.. {
+                session.check_live()?;
                 let params = serde_json::to_value(ListToolsParams { cursor })
                     .map_err(McpError::transport)?;
                 let id = RequestId::String(format!("mcp-recovery-list-{sequence}"));
-                let result = self
-                    .exchange(
+                let mut reply = LegacyReply::default();
+                let deadline = Instant::now() + self.timeout;
+                let result = tokio::time::timeout_at(
+                    deadline.into(),
+                    self.exchange(
                         session,
                         &id,
                         METHOD_TOOLS_LIST,
                         Some(params),
                         RequestTiming::recovery(deadline),
-                        &mut LegacyReply::default(),
-                    )
-                    .await;
+                        &mut reply,
+                    ),
+                )
+                .await;
                 if let Ok(mut pending) = session.legacy_pending.lock() {
                     pending.remove(&id);
                 }
-                cursor = pages.add(result?)?;
+                cursor = pages.add(result.map_err(|_| self.timeout_error())??)?;
                 if cursor.is_none() {
                     break;
                 }
             }
         }
+        session.check_live()?;
         let server = self
             .engine
             .server_name

@@ -270,6 +270,13 @@ impl McpClient {
     }
 
     pub(crate) fn list_tools(&self, server: &str) -> McpResult<ToolCatalog> {
+        self.list_tools_with_init(server).map(|(tools, _)| tools)
+    }
+
+    pub(crate) fn list_tools_with_init(
+        &self,
+        server: &str,
+    ) -> McpResult<(ToolCatalog, Option<InitializeResult>)> {
         self.list_tools_inner(server, None)
     }
 
@@ -279,13 +286,14 @@ impl McpClient {
         cancellation: &AgentCancellation,
     ) -> McpResult<ToolCatalog> {
         self.list_tools_inner(server, Some(cancellation))
+            .map(|(tools, _)| tools)
     }
 
     fn list_tools_inner(
         &self,
         server: &str,
         cancellation: Option<&AgentCancellation>,
-    ) -> McpResult<ToolCatalog> {
+    ) -> McpResult<(ToolCatalog, Option<InitializeResult>)> {
         let mut wait = match &self.connection {
             McpConnection::Http(http) => Some(http.discovery_wait()),
             McpConnection::Stdio(_) => None,
@@ -303,7 +311,7 @@ impl McpClient {
         server: &str,
         cancellation: Option<&AgentCancellation>,
         wait: Option<&mut DiscoveryWait>,
-    ) -> McpResult<ToolCatalog> {
+    ) -> McpResult<(ToolCatalog, Option<InitializeResult>)> {
         let http = match &self.connection {
             McpConnection::Http(http) => Some(http),
             _ => None,
@@ -312,8 +320,10 @@ impl McpClient {
             .zip(wait)
             .map(|(http, wait)| http.discovery(wait, cancellation))
             .transpose()?;
-        if let Some(catalog) = discovery.as_ref().and_then(|state| state.catalog.as_ref()) {
-            return Ok((**catalog).clone());
+        if let Some(state) = &discovery
+            && let Some(catalog) = &state.catalog
+        {
+            return Ok(((**catalog).clone(), state.init.clone()));
         }
         let init = discovery.as_ref().and_then(|state| state.init.as_ref());
         let tasks = init.map_or_else(
@@ -329,7 +339,10 @@ impl McpClient {
             || self.tools_available.load(Ordering::Acquire),
             |init| legacy || init.capabilities.tools.is_some(),
         ) {
-            return Ok(ToolCatalog::default());
+            return Ok((
+                ToolCatalog::default(),
+                discovery.and_then(|state| state.init),
+            ));
         }
         let mut pages = ToolPages::default();
         let mut cursor = None;
@@ -365,7 +378,7 @@ impl McpClient {
         if let Some((http, generation)) = http.zip(generation) {
             http.publish_catalog(generation, &catalog)?;
         }
-        Ok(catalog)
+        Ok((catalog, discovery.and_then(|state| state.init)))
     }
 
     pub(crate) fn call_tool_cancellable(
