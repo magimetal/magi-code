@@ -85,6 +85,13 @@ pub(super) fn compile_schema(
     if draft == Draft::Unknown {
         return Err(Invalid("unsupported JSON Schema dialect"));
     }
+    if schema
+        .get(draft.id_keyword())
+        .and_then(Value::as_str)
+        .is_some_and(|id| jsonschema::uri::from_str(id).is_err())
+    {
+        return Err(NotChecked("schema ID is not a valid URI reference"));
+    }
     if budget.0 == 0 {
         return Err(NotChecked("catalog schema work limit reached"));
     }
@@ -156,8 +163,23 @@ impl<'a> ExpandedCost<'a, '_> {
         }
         self.active.push(schema);
         if let Some(object) = schema.as_object() {
+            let ignores_ref_siblings = object.contains_key("$ref")
+                && matches!(self.draft, Draft::Draft4 | Draft::Draft6 | Draft::Draft7);
             for (keyword, value) in object {
-                self.keyword(keyword, value)?;
+                // The compiler can ignore this sibling. Do not reject the entire
+                // tool based on an external reference found only by our walk.
+                if ignores_ref_siblings && keyword != "$ref" {
+                    let earlier_external = std::mem::take(&mut self.external_ref);
+                    self.keyword(keyword, value)?;
+                    if self.external_ref {
+                        return Err(NotChecked(
+                            "external reference in an ignored schema sibling",
+                        ));
+                    }
+                    self.external_ref = earlier_external;
+                } else {
+                    self.keyword(keyword, value)?;
+                }
             }
         }
         self.active.pop();
@@ -214,6 +236,11 @@ impl<'a> ExpandedCost<'a, '_> {
                     }
                 }
             }
+            "prefixItems" if self.draft != Draft::Draft202012 => {
+                return Err(NotChecked(
+                    "prefixItems is outside the declared schema dialect",
+                ));
+            }
             "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
                 if let Some(children) = value.as_array() {
                     for child in children {
@@ -269,7 +296,11 @@ impl<'a> ExpandedCost<'a, '_> {
             self.external_ref = true;
             return Ok(());
         };
-        if !pointer.is_empty() && (!pointer.starts_with('/') || pointer.contains('%')) {
+        if !pointer.is_empty()
+            && (!pointer.starts_with('/')
+                || pointer.contains('%')
+                || jsonschema::uri::from_str(reference).is_err())
+        {
             return Err(NotChecked(
                 "schema reference is not a simple local JSON pointer",
             ));
