@@ -129,6 +129,12 @@ pub(crate) fn run_login(
     let (listener, redirect_uri) = oauth::bind_callback_listener().map_err(sanitized_error)?;
     let login = oauth::prepare_login(&http.url, oauth_config, &redirect_uri, &client)
         .map_err(sanitized_error)?;
+    if let Some(host) = &login.pkce_warning_host {
+        writeln!(
+            stderr,
+            "Warning: {host} does not declare PKCE support. Magi-code still requires S256 in this login. The server may reject it or may not enforce the verifier, which weakens protection against a stolen code."
+        )?;
+    }
     if !login.configured_scopes_missing.is_empty() {
         let scopes = sanitize_display_text(&login.configured_scopes_missing.join(" "));
         writeln!(

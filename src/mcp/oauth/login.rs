@@ -14,6 +14,7 @@ pub(crate) struct McpOAuthLoginOutcome {
     pub(crate) authorization_server: String,
     pub(crate) scopes: Vec<String>,
     pub(crate) configured_scopes_missing: Vec<String>,
+    pub(crate) pkce_warning_host: Option<String>,
 }
 
 impl fmt::Debug for McpOAuthLoginOutcome {
@@ -90,6 +91,14 @@ pub(crate) fn prepare_login(
             "MCP OAuth authorization server does not support PKCE S256".to_owned(),
         ));
     }
+    // D66: omission is a compatibility warning; the flow still uses S256.
+    let pkce_warning_host = if metadata.code_challenge_methods_supported.is_none() {
+        reqwest::Url::parse(&metadata.issuer)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+    } else {
+        None
+    };
     let mut configured_scopes_missing = Vec::new();
     let scopes = if !oauth.scopes.is_empty() {
         if !valid_scopes(&oauth.scopes) {
@@ -168,6 +177,7 @@ pub(crate) fn prepare_login(
         authorization_server: auth_server,
         scopes,
         configured_scopes_missing,
+        pkce_warning_host,
     })
 }
 pub(crate) fn bind_callback_listener() -> McpResult<(TcpListener, String)> {

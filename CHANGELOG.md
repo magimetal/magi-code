@@ -21,6 +21,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Pasted MCP OAuth callbacks must include the complete loopback address and state; a bare authorization code is no longer accepted (#996).
 
+- Warn and continue using S256 when MCP OAuth metadata omits PKCE methods (D66, an exception to MCP authorization). Still refuse an explicit list without S256 (#996).
+
 ## [0.122.0] - 2026-12-31
 
 ### Added
