@@ -77,7 +77,7 @@ For enabled entries, `${VAR}` and `${VAR:-default}` expand once while loading `c
 
 Stdio servers that locate configuration or a daemon through the home directory must receive it explicitly, for example `"env": { "HOME": "${HOME}" }` for `cua-driver mcp`. Ambient `HOME` is not inherited.
 
-`timeout` bounds each request, including authorization, response reads, and stream reconnection. A separate deadline bounds HTTP session recovery.
+`timeout` bounds each request, including authorization, response reads, and stream reconnection. During HTTP recovery, `initialize` and `notifications/initialized` share one timeout. Each `tools/list` page has its own timeout and the list is capped at 100 pages. Local catalog preparation has its own work limits. The tool-discovery caller has a separate deadline for waiting across session replacements; recovery may finish after the caller stops waiting.
 
 Initialization requests MCP `2025-06-18` and accepts a negotiated response of `2025-06-18` or `2025-03-26`. Other versions fail initialization. HTTP requests after initialization carry the negotiated version in `MCP-Protocol-Version`.
 
