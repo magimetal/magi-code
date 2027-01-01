@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub(crate) const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -22,7 +22,11 @@ pub(crate) struct ClientCapabilities {}
 pub(crate) struct ServerCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tools: Option<ToolsCapability>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_metadata",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) tasks: Option<ServerTasks>,
 }
 
@@ -103,7 +107,11 @@ pub(crate) struct Tool {
     pub(crate) output_schema: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) annotations: Option<ToolAnnotations>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_metadata",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) execution: Option<ToolExecution>,
 }
 
@@ -215,4 +223,10 @@ pub(crate) struct ResourceContents {
 
 fn default_input_schema() -> Value {
     serde_json::json!({"type":"object","properties":{}})
+}
+
+fn optional_metadata<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }
