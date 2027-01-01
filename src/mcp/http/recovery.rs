@@ -13,6 +13,13 @@ use serde_json::json;
 use std::sync::{Arc, atomic::Ordering};
 use tokio::sync::mpsc;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExpirySource {
+    Request,
+    Listener,
+    ServerReply,
+}
+
 impl Shared {
     pub(super) fn session(&self) -> Arc<Session> {
         self.session
@@ -26,7 +33,7 @@ impl Shared {
         generation: &Arc<Session>,
         sent: &SessionHeaders,
         response: &Response,
-        listener: bool,
+        source: ExpirySource,
     ) -> McpResult<()> {
         if response.status() != StatusCode::NOT_FOUND || sent.id.is_none() {
             return Ok(());
@@ -35,15 +42,20 @@ impl Shared {
         if current.id != sent.id {
             return Ok(());
         }
-        self.replace(generation, false, listener);
+        self.replace(generation, false, source);
         Err(session_lost(true))
     }
 
     pub(super) fn restart_failed(&self, generation: &Arc<Session>) -> Arc<Session> {
-        self.replace(generation, true, false)
+        self.replace(generation, true, ExpirySource::Request)
     }
 
-    fn replace(&self, generation: &Arc<Session>, manual: bool, listener: bool) -> Arc<Session> {
+    fn replace(
+        &self,
+        generation: &Arc<Session>,
+        manual: bool,
+        source: ExpirySource,
+    ) -> Arc<Session> {
         let mut current = self
             .session
             .lock()
@@ -55,9 +67,17 @@ impl Shared {
         if manual && !matches!(*generation.ready.borrow(), SessionState::Failed) {
             return Arc::clone(&current);
         }
+        if !manual && *generation.retired.borrow() {
+            return Arc::clone(&current);
+        }
+        let listener = source == ExpirySource::Listener;
+        let reply_can_replace = source != ExpirySource::ServerReply
+            || generation.generation == 0
+            || generation.caller_succeeded.load(Ordering::Acquire);
         generation.retired.send_replace(true);
         if let Some(next) = generation.generation.checked_add(1)
             && (!recovering || manual || listener)
+            && reply_can_replace
         {
             let open_listener = if listener {
                 !recovering
@@ -73,7 +93,7 @@ impl Shared {
                 self.server_messages.mark_tools_stale();
             }
         } else {
-            // A recovery in progress gets no second automatic handshake.
+            // Defer another recovery until discovery on the next user turn.
             generation.ready.send_replace(SessionState::Failed);
             self.server_messages.mark_tools_stale();
         }

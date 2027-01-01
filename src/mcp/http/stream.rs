@@ -1,4 +1,4 @@
-use super::{Session, SessionHeaders, Shared, WireRequest, media_type};
+use super::{Session, SessionHeaders, Shared, WireRequest, media_type, recovery::ExpirySource};
 use crate::mcp::{McpError, McpResult, jsonrpc::RequestId, sse::SseDecoder};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::Value;
@@ -141,6 +141,7 @@ impl Shared {
             )
             .await;
             remaining = remaining.saturating_sub(since.elapsed());
+            let mut clean_close = false;
             match next {
                 Ok(Ok(mut response))
                     if response.status() == StatusCode::OK
@@ -162,6 +163,7 @@ impl Shared {
                     {
                         Ok(StreamExit::Disconnected { clean, progress }) => {
                             stream.disconnected(clean, progress);
+                            clean_close = clean;
                             if first_open
                                 || clean
                                 || progress
@@ -182,7 +184,11 @@ impl Shared {
                 }
             }
             let delay = stream.delay();
-            let local_delay = delay.saturating_sub(Duration::from_millis(stream.retry));
+            let local_delay = if clean_close {
+                Duration::ZERO
+            } else {
+                delay.saturating_sub(Duration::from_millis(stream.retry))
+            };
             if stream.failures >= MAX_FAILED_RECONNECTS || local_delay >= remaining {
                 return;
             }
@@ -209,7 +215,12 @@ impl Shared {
                 before_send: None,
             })
             .await?;
-        self.check_session_response(generation, session, &response, listener)?;
+        let source = if listener {
+            ExpirySource::Listener
+        } else {
+            ExpirySource::Request
+        };
+        self.check_session_response(generation, session, &response, source)?;
         Ok(response)
     }
 

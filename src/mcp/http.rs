@@ -18,6 +18,7 @@ use crate::{
     },
 };
 use post::{BeforeSend, HttpEngine, SessionHeaders, WireRequest};
+use recovery::ExpirySource;
 use reqwest::{
     Client, Method, Response, StatusCode,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WWW_AUTHENTICATE},
@@ -41,6 +42,7 @@ const HEADER_MCP_PROTOCOL_VERSION: &str = "MCP-Protocol-Version";
 const ACCEPT_POST: &str = "application/json, text/event-stream";
 const HTTP_SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
 const MAX_PENDING: usize = 32;
+const MAX_DISCOVERY_GENERATIONS: usize = 3;
 const POLL_CANCEL: Duration = Duration::from_millis(25);
 
 pub(crate) struct HttpConnection {
@@ -376,7 +378,21 @@ impl HttpConnection {
         if matches!(*session.ready.borrow(), SessionState::Failed) {
             session = self.shared.restart_failed(&session);
         }
-        let state = self.wait_for_session(&session, cancellation)?;
+        let deadline = Instant::now() + self.shared.timeout;
+        let mut attempts = 1;
+        let state = loop {
+            match self.wait_for_session(&session, cancellation, deadline) {
+                Err(McpError::SessionExpired { .. }) if attempts < MAX_DISCOVERY_GENERATIONS => {
+                    let current = self.shared.session();
+                    if Arc::ptr_eq(&current, &session) {
+                        return Err(session_lost(false));
+                    }
+                    session = current;
+                    attempts += 1;
+                }
+                result => break result?,
+            }
+        };
         Ok(Discovery {
             generation: session.generation,
             init: session
@@ -402,7 +418,7 @@ impl HttpConnection {
         cancellation: Option<&AgentCancellation>,
     ) -> McpResult<InitializeResult> {
         let session = self.shared.session();
-        self.wait_for_session(&session, cancellation)?;
+        self.wait_for_session(&session, cancellation, Instant::now() + self.shared.timeout)?;
         let init = session
             .init
             .lock()
@@ -415,14 +431,18 @@ impl HttpConnection {
         &self,
         session: &Session,
         cancellation: Option<&AgentCancellation>,
+        deadline: Instant,
     ) -> McpResult<SessionState> {
-        let deadline = Instant::now() + self.shared.timeout;
         loop {
             if let Some(cancellation) = cancellation {
                 cancellation.check().map_err(McpError::transport)?;
             }
             if *self.shared.shutdown.borrow() {
                 return Err(closed_error());
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(self.shared.timeout_error());
             }
             let state = session.ready.borrow().clone();
             if matches!(state, SessionState::Failed) {
@@ -433,10 +453,6 @@ impl HttpConnection {
             }
             if !matches!(state, SessionState::Recovering) {
                 return Ok(state);
-            }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(self.shared.timeout_error());
             }
             thread::sleep(remaining.min(POLL_CANCEL));
         }
@@ -637,7 +653,12 @@ impl Shared {
                 before_send: None,
             })
             .await?;
-        self.check_session_response(generation, &session, &response, false)?;
+        let source = if value.get("method").is_none() {
+            ExpirySource::ServerReply
+        } else {
+            ExpirySource::Request
+        };
+        self.check_session_response(generation, &session, &response, source)?;
         match response.status() {
             StatusCode::ACCEPTED => Ok(()),
             StatusCode::NO_CONTENT if session.legacy() => Ok(()),
@@ -677,7 +698,7 @@ impl Shared {
                 before_send: before_send.map(|(_, check)| check),
             })
             .await?;
-        self.check_session_response(generation, &session, &response, false)?;
+        self.check_session_response(generation, &session, &response, ExpirySource::Request)?;
         let fallback = async {
             if let Ok(result) = fallback.try_recv() {
                 return result;
