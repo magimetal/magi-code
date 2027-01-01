@@ -4,6 +4,7 @@ use ratatui::{
     Frame,
     layout::Rect,
     style::Style,
+    text::{Line, Span},
     widgets::{Block, Borders},
 };
 use tui_textarea::{CursorMove, CursorRenderMode, TextArea, WrapMode};
@@ -118,9 +119,14 @@ impl SingleLineField {
         }
 
         let title = if focused {
-            format!(" {label} • editing ")
+            Line::from(format!(" {label} • editing "))
         } else {
-            format!(" {label} ")
+            // The title sits on cells already painted by the border. Keep the field surface.
+            Line::from(Span::styled(
+                format!(" {label} "),
+                Style::new().fg(theme.text_primary()),
+            ))
+            .style(Style::new().bg(theme.surface_panel_alt()))
         };
         let block = Block::default()
             .borders(Borders::ALL)
