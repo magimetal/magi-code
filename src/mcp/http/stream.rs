@@ -56,7 +56,7 @@ impl Shared {
         let mut stream = StreamState::default();
         let mut initial = true;
         loop {
-            match self
+            let clean = match self
                 .read_stream(
                     generation,
                     &mut response,
@@ -73,10 +73,15 @@ impl Shared {
                         stream.failures = 0;
                         initial = false;
                     }
+                    clean
                 }
-            }
+            };
             let Some(cursor) = stream.cursor.as_deref() else {
-                return if legacy { Ok(None) } else { Err(interrupted()) };
+                return if legacy && clean {
+                    Ok(None)
+                } else {
+                    Err(interrupted())
+                };
             };
             // The originating request owns the absolute deadline, including these waits.
             loop {
