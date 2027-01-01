@@ -1,4 +1,4 @@
-use super::{Session, SessionHeaders, Shared, WireRequest, media_type};
+use super::{Session, SessionHeaders, Shared, WireRequest, media_type, recovery::ExpirySource};
 use crate::mcp::{McpError, McpResult, jsonrpc::RequestId, sse::SseDecoder};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::Value;
@@ -120,9 +120,7 @@ impl Shared {
             _ = self.listen_inner(&generation) => {
                 generation.listener_unavailable.store(true, std::sync::atomic::Ordering::Release);
                 if let Ok(mut pending) = generation.legacy_pending.lock() {
-                    for (_, waiter) in pending.drain() {
-                        let _ = waiter.send(Err(interrupted()));
-                    }
+                    pending.clear();
                 }
             }
         }
@@ -141,6 +139,7 @@ impl Shared {
             )
             .await;
             remaining = remaining.saturating_sub(since.elapsed());
+            let mut clean_close = false;
             match next {
                 Ok(Ok(mut response))
                     if response.status() == StatusCode::OK
@@ -162,6 +161,7 @@ impl Shared {
                     {
                         Ok(StreamExit::Disconnected { clean, progress }) => {
                             stream.disconnected(clean, progress);
+                            clean_close = clean;
                             if first_open
                                 || clean
                                 || progress
@@ -182,7 +182,11 @@ impl Shared {
                 }
             }
             let delay = stream.delay();
-            let local_delay = delay.saturating_sub(Duration::from_millis(stream.retry));
+            let local_delay = if clean_close {
+                Duration::ZERO
+            } else {
+                delay.saturating_sub(Duration::from_millis(stream.retry))
+            };
             if stream.failures >= MAX_FAILED_RECONNECTS || local_delay >= remaining {
                 return;
             }
@@ -198,6 +202,8 @@ impl Shared {
         cursor: Option<&str>,
         listener: bool,
     ) -> McpResult<Response> {
+        generation.check_live()?;
+        let before_send = || generation.check_live();
         let response = self
             .engine
             .send(WireRequest {
@@ -206,10 +212,15 @@ impl Shared {
                 body: None,
                 cursor,
                 issued: None,
-                before_send: None,
+                before_send: Some(&before_send),
             })
             .await?;
-        self.check_session_response(generation, session, &response, listener)?;
+        let source = if listener {
+            ExpirySource::Listener
+        } else {
+            ExpirySource::Request
+        };
+        self.check_session_response(generation, session, &response, source)?;
         Ok(response)
     }
 

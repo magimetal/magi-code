@@ -85,13 +85,6 @@ pub(super) fn compile_schema(
     if draft == Draft::Unknown {
         return Err(Invalid("unsupported JSON Schema dialect"));
     }
-    if schema
-        .get(draft.id_keyword())
-        .and_then(Value::as_str)
-        .is_some_and(|id| jsonschema::uri::from_str(id).is_err())
-    {
-        return Err(NotChecked("schema ID is not a valid URI reference"));
-    }
     if budget.0 == 0 {
         return Err(NotChecked("catalog schema work limit reached"));
     }
@@ -101,6 +94,13 @@ pub(super) fn compile_schema(
         return Err(NotChecked("schema exceeds local size limit"));
     };
     budget.spend(nodes)?;
+    if schema
+        .get(draft.id_keyword())
+        .and_then(Value::as_str)
+        .is_some_and(|id| jsonschema::uri::from_str(id).is_err())
+    {
+        return Err(NotChecked("schema ID is not a valid URI reference"));
+    }
     let mut walk = ExpandedCost {
         root: schema,
         draft,
@@ -108,13 +108,8 @@ pub(super) fn compile_schema(
         active: Vec::new(),
         budget,
         patterns: 0,
-        has_resource_id: has_resource_id(schema, draft.id_keyword()),
-        external_ref: false,
     };
     walk.visit(schema)?;
-    if walk.external_ref {
-        return Err(Invalid("external JSON Schema reference"));
-    }
     let validator = jsonschema::options()
         .with_draft(draft)
         .with_retriever(OfflineOnly)
@@ -124,7 +119,10 @@ pub(super) fn compile_schema(
             ValidationErrorKind::Format { format } if format == "regex" => {
                 NotChecked("pattern outside local regex limits")
             }
-            _ => Invalid("invalid JSON Schema or unavailable external reference"),
+            ValidationErrorKind::Referencing(_) => {
+                NotChecked("schema reference could not be resolved offline")
+            }
+            _ => Invalid("invalid JSON Schema"),
         })?;
     Ok(CheckedSchema {
         validator,
@@ -139,8 +137,6 @@ struct ExpandedCost<'a, 'budget> {
     active: Vec<&'a Value>,
     budget: &'budget mut SchemaBudget,
     patterns: usize,
-    has_resource_id: bool,
-    external_ref: bool,
 }
 
 impl<'a> ExpandedCost<'a, '_> {
@@ -163,23 +159,8 @@ impl<'a> ExpandedCost<'a, '_> {
         }
         self.active.push(schema);
         if let Some(object) = schema.as_object() {
-            let ignores_ref_siblings = object.contains_key("$ref")
-                && matches!(self.draft, Draft::Draft4 | Draft::Draft6 | Draft::Draft7);
             for (keyword, value) in object {
-                // The compiler can ignore this sibling. Do not reject the entire
-                // tool based on an external reference found only by our walk.
-                if ignores_ref_siblings && keyword != "$ref" {
-                    let earlier_external = std::mem::take(&mut self.external_ref);
-                    self.keyword(keyword, value)?;
-                    if self.external_ref {
-                        return Err(NotChecked(
-                            "external reference in an ignored schema sibling",
-                        ));
-                    }
-                    self.external_ref = earlier_external;
-                } else {
-                    self.keyword(keyword, value)?;
-                }
+                self.keyword(keyword, value)?;
             }
         }
         self.active.pop();
@@ -288,13 +269,7 @@ impl<'a> ExpandedCost<'a, '_> {
             return Err(NotChecked("schema reference exceeds local size limit"));
         }
         let Some(pointer) = reference.strip_prefix('#') else {
-            if self.has_resource_id || reqwest::Url::parse(reference).is_err() {
-                return Err(NotChecked(
-                    "schema reference may resolve within the document",
-                ));
-            }
-            self.external_ref = true;
-            return Ok(());
+            return Err(NotChecked("schema reference is not a local JSON pointer"));
         };
         if !pointer.is_empty()
             && (!pointer.starts_with('/')
@@ -329,25 +304,6 @@ fn small_scalar(value: &Value) -> bool {
         Value::String(value) => value.len() <= 128,
         _ => false,
     }
-}
-
-// Over-approximate IDs anywhere in the already bounded document. A false
-// positive can only retain an unchecked tool; it cannot initiate retrieval.
-fn has_resource_id(root: &Value, keyword: &str) -> bool {
-    let mut stack = vec![root];
-    while let Some(value) = stack.pop() {
-        match value {
-            Value::Object(object) => {
-                if object.contains_key(keyword) || object.contains_key("$id") {
-                    return true;
-                }
-                stack.extend(object.values());
-            }
-            Value::Array(array) => stack.extend(array),
-            _ => {}
-        }
-    }
-    false
 }
 
 fn value_size(root: &Value, limit: usize, byte_limit: usize) -> Option<usize> {
