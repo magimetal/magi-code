@@ -319,10 +319,14 @@ impl HttpConnection {
         }
     }
 
-    pub(crate) fn send_notification(
+    pub(crate) fn current_generation(&self) -> u64 {
+        self.shared.session().generation
+    }
+
+    pub(crate) fn send_initialized(
         &self,
-        method: &str,
-        params: Option<Value>,
+        generation: u64,
+        list_changed: bool,
         cancellation: Option<&AgentCancellation>,
     ) -> McpResult<()> {
         if *self.shared.shutdown.borrow() {
@@ -331,14 +335,16 @@ impl HttpConnection {
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
-        let message = serde_json::to_value(JsonRpcNotification::new(method, params))
+        let message = serde_json::to_value(JsonRpcNotification::new(METHOD_INITIALIZED, None))
             .map_err(McpError::transport)?;
-        let initialized = method == METHOD_INITIALIZED;
         let (tx, rx) = mpsc::sync_channel(1);
         let (abort, abort_rx) = oneshot::channel::<()>();
         let shared = Arc::clone(&self.shared);
         let deadline = Instant::now() + shared.timeout;
         let session = shared.session();
+        if session.generation != generation {
+            return Err(session_lost(false));
+        }
         self.runtime.spawn(async move {
             let mut stop = shared.shutdown.subscribe();
             let mut retired = session.retired.subscribe();
@@ -347,9 +353,14 @@ impl HttpConnection {
                 _ = stop.wait_for(|closed| *closed) => Err(closed_error()),
                 _ = abort_rx => Err(McpError::Transport("prompt canceled".to_owned())),
                 _ = retired.wait_for(|retired| *retired) => Err(session_lost(false)),
-                result = tokio::time::timeout_at(deadline.into(), shared.control(&session, &message)) => result.unwrap_or_else(|_| Err(shared.timeout_error())),
+                result = tokio::time::timeout_at(deadline.into(), async {
+                    shared.server_messages.enable_list_changed(list_changed);
+                    shared.control(&session, &message).await
+                }) => result.unwrap_or_else(|_| Err(shared.timeout_error())),
             };
-            if initialized && result.is_ok() { shared.start_listener(&session); }
+            if result.is_ok() {
+                shared.start_listener(&session);
+            }
             let _ = tx.try_send(result);
         });
         loop {
@@ -373,25 +384,41 @@ impl HttpConnection {
         }
     }
 
+    pub(crate) fn discovery_wait(&self) -> DiscoveryWait {
+        DiscoveryWait {
+            deadline: Instant::now() + self.shared.timeout,
+            generation: None,
+            remaining: MAX_DISCOVERY_GENERATIONS,
+        }
+    }
+
     pub(crate) fn discovery(
         &self,
+        wait: &mut DiscoveryWait,
         cancellation: Option<&AgentCancellation>,
     ) -> McpResult<Discovery> {
         let mut session = self.shared.session();
-        if matches!(*session.ready.borrow(), SessionState::Failed) {
-            session = self.shared.restart_failed(&session);
-        }
-        let deadline = Instant::now() + self.shared.timeout;
-        let mut attempts = 1;
         let state = loop {
-            match self.wait_for_session(&session, cancellation, deadline) {
-                Err(McpError::SessionExpired { .. }) if attempts < MAX_DISCOVERY_GENERATIONS => {
+            // Only a new list operation may restart a Failed session. A paging retry
+            // may follow a replacement already in progress, but cannot start one.
+            if wait.generation.is_none() && matches!(*session.ready.borrow(), SessionState::Failed)
+            {
+                session = self.shared.restart_failed(&session);
+            }
+            if wait.generation != Some(session.generation) {
+                wait.remaining = wait
+                    .remaining
+                    .checked_sub(1)
+                    .ok_or_else(|| session_lost(false))?;
+                wait.generation = Some(session.generation);
+            }
+            match self.wait_for_session(&session, cancellation, wait.deadline) {
+                Err(McpError::SessionExpired { .. }) if wait.remaining > 0 => {
                     let current = self.shared.session();
                     if Arc::ptr_eq(&current, &session) {
                         return Err(session_lost(false));
                     }
                     session = current;
-                    attempts += 1;
                 }
                 result => break result?,
             }
@@ -495,6 +522,12 @@ impl Drop for HttpConnection {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+pub(crate) struct DiscoveryWait {
+    deadline: Instant,
+    generation: Option<u64>,
+    remaining: usize,
 }
 
 pub(crate) struct Discovery {
