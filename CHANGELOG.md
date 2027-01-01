@@ -28,6 +28,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Warn and continue using S256 when MCP OAuth metadata omits PKCE methods (D66, an exception to MCP authorization). Still refuse an explicit list without S256 (#996).
 
+- Keep MCP OAuth refresh tokens when a short command exits during a refresh, and keep configured sign-ins working when an optional discovery probe fails (#996).
+
 ## [0.122.0] - 2026-12-31
 
 ### Added

@@ -80,8 +80,7 @@ pub(crate) fn prepare_login(
 ) -> McpResult<McpOAuthLoginOutcome> {
     let configured = oauth.authorization_server.as_deref();
     let protected = discover_protected_resource(server_url, configured, client, deadline)?;
-    let auth_server =
-        select_authorization_server(configured, protected.metadata.as_ref(), server_url)?;
+    let auth_server = select_authorization_server(configured, &protected, server_url)?;
     let metadata =
         discover_authorization_server(&auth_server, server_url, configured, client, deadline)?;
     if metadata
@@ -250,32 +249,35 @@ fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> McpRe
     let mut buf = [0_u8; 4096];
     let deadline = Instant::now() + CALLBACK_STREAM_TIMEOUT;
     let mut n = 0;
-    loop {
+    let result = loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() || n == buf.len() {
-            return Err(McpError::Transport(
-                "MCP OAuth callback headers did not complete within limits".to_owned(),
+            break Err(McpError::Transport(
+                "MCP OAuth callback request line did not complete within limits".to_owned(),
             ));
         }
         stream
             .set_read_timeout(Some(remaining))
             .map_err(McpError::transport)?;
-        let count = stream
-            .read(&mut buf[n..])
-            .map_err(|_| McpError::Transport("MCP OAuth callback read failed".to_owned()))?;
-        n += count;
-        if buf[..n].windows(4).any(|bytes| bytes == b"\r\n\r\n") {
-            break;
+        match stream.read(&mut buf[n..]) {
+            Ok(count) if count > 0 => {
+                n += count;
+                if let Some(end) = buf[..n].windows(2).position(|bytes| bytes == b"\r\n") {
+                    let line = std::str::from_utf8(&buf[..end]).map_err(|_| {
+                        McpError::Transport(
+                            "MCP OAuth callback request line is not UTF-8".to_owned(),
+                        )
+                    });
+                    break line.and_then(|line| parse_callback_request_line(line, expected_state));
+                }
+            }
+            _ => {
+                break Err(McpError::Transport(
+                    "MCP OAuth callback request line could not be read".to_owned(),
+                ));
+            }
         }
-        if count == 0 {
-            return Err(McpError::Transport(
-                "MCP OAuth callback ended before its headers completed".to_owned(),
-            ));
-        }
-    }
-    let request = String::from_utf8_lossy(&buf[..n]);
-    let first = request.lines().next().unwrap_or_default();
-    let result = parse_callback_request_line(first, expected_state);
+    };
     let (status, body) = if result.is_ok() {
         (
             "200 OK",
@@ -292,6 +294,15 @@ fn handle_callback_stream(stream: &mut TcpStream, expected_state: &str) -> McpRe
         body.len()
     );
     let _ = stream.write_all(response.as_bytes());
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    // Discard already queued headers so closing the socket does not reset the reply.
+    if stream.set_nonblocking(true).is_ok() {
+        for _ in 0..16 {
+            if !matches!(stream.read(&mut buf), Ok(n) if n > 0) {
+                break;
+            }
+        }
+    }
     result
 }
 

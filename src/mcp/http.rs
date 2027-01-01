@@ -194,6 +194,9 @@ impl HttpConnection {
                     if !*session.retired.borrow() {
                         owner.engine.delete_session(&session.headers()).await;
                     }
+                    if let Some(provider) = &owner.engine.token_provider {
+                        provider.wait_for_refresh(owner.timeout).await;
+                    }
                 });
                 // In-flight blocking auth may be uninterruptible; it cannot delay client shutdown.
                 runtime.shutdown_timeout(Duration::from_millis(100));
@@ -507,6 +510,9 @@ impl HttpConnection {
     }
 
     pub(crate) fn request_shutdown(&self) {
+        if let Some(provider) = &self.shared.engine.token_provider {
+            provider.close_refreshes();
+        }
         self.shared.shutdown.send_replace(true);
     }
 

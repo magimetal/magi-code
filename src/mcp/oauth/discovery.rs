@@ -69,6 +69,11 @@ impl fmt::Debug for RegistrationResponse {
 pub(super) struct ProtectedDiscovery {
     pub(super) metadata: Option<ProtectedResourceMetadata>,
     pub(super) scopes: Vec<String>,
+    pub(super) probe_failed: bool,
+}
+
+pub(super) fn incomplete_challenge() -> McpError {
+    McpError::Transport("OAuth challenge discovery did not finish; try again".to_owned())
 }
 
 pub(super) fn discover_protected_resource(
@@ -79,7 +84,6 @@ pub(super) fn discover_protected_resource(
 ) -> McpResult<ProtectedDiscovery> {
     let origin = without_fragment(origin);
     let (challenge, probe_failed) = probe_challenge(origin, client, deadline)?;
-    let mut first_error = None;
     let metadata = if let Some(url) = &challenge.metadata {
         let url =
             validate_discovered_endpoint("resource_metadata", url, origin, configured_issuer)?;
@@ -90,6 +94,8 @@ pub(super) fn discover_protected_resource(
         )
     } else {
         let mut found = None;
+        let mut first_error = None;
+        let mut temporary_error = None;
         for url in protected_resource_metadata_urls(origin)? {
             match fetch_protected_metadata(client, url, deadline) {
                 Ok(Some(metadata)) => {
@@ -97,23 +103,21 @@ pub(super) fn discover_protected_resource(
                     break;
                 }
                 Ok(None) => {}
+                Err(error @ McpError::Transport(_)) => {
+                    temporary_error.get_or_insert(error);
+                }
                 Err(error) => {
                     first_error.get_or_insert(error);
                 }
             }
         }
         if found.is_none()
-            && let Some(error) = first_error
+            && let Some(error) = temporary_error.or(first_error)
         {
             return Err(error);
         }
         found
     };
-    if metadata.is_none() && probe_failed {
-        return Err(McpError::Transport(
-            "OAuth challenge discovery did not finish; try again".to_owned(),
-        ));
-    }
     if let Some(metadata) = &metadata {
         validate_resource_identity(origin, &metadata.resource)?;
         if metadata.authorization_servers.is_empty() && configured_issuer.is_none() {
@@ -125,6 +129,7 @@ pub(super) fn discover_protected_resource(
     Ok(ProtectedDiscovery {
         metadata,
         scopes: challenge.scopes,
+        probe_failed,
     })
 }
 
@@ -145,15 +150,15 @@ fn fetch_protected_metadata(
     if response.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    if !response.status().is_success() {
+    let status = response.status();
+    if status.is_server_error() {
         return Err(McpError::Transport(format!(
-            "OAuth protected-resource discovery returned HTTP {}{}",
-            response.status(),
-            if response.status().is_server_error() {
-                "; try again"
-            } else {
-                ""
-            }
+            "OAuth protected-resource discovery returned HTTP {status}; try again"
+        )));
+    }
+    if !status.is_success() {
+        return Err(McpError::Config(format!(
+            "OAuth protected-resource discovery returned HTTP {status}"
         )));
     }
     let text = read_oauth_success_text(response, "OAuth protected-resource metadata")?;
@@ -303,9 +308,13 @@ pub(super) fn same_issuer(left: &str, right: &str) -> bool {
 
 pub(super) fn select_authorization_server(
     configured: Option<&str>,
-    protected: Option<&ProtectedResourceMetadata>,
+    discovery: &ProtectedDiscovery,
     origin: &str,
 ) -> McpResult<String> {
+    let protected = discovery.metadata.as_ref();
+    if configured.is_none() && protected.is_none() && discovery.probe_failed {
+        return Err(incomplete_challenge());
+    }
     if let Some(configured) = configured {
         validate_issuer_url(configured)?;
         if let Some(protected) = protected

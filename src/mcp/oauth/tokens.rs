@@ -1,9 +1,10 @@
 use super::{
     challenge::parsed_scopes,
-    discovery::{same_issuer, validate_discovered_endpoint},
+    discovery::{incomplete_challenge, same_issuer, validate_discovered_endpoint},
     *,
 };
 use crate::support::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
+use tokio::sync::watch;
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 pub(crate) struct TokenResponse {
@@ -69,6 +70,41 @@ fn is_known_oauth_error_code(code: &str) -> bool {
 #[derive(Clone)]
 pub(crate) struct TokenProvider {
     inner: Arc<Mutex<TokenProviderInner>>,
+    refresh: Arc<watch::Sender<RefreshState>>,
+}
+
+#[derive(Default)]
+struct RefreshState {
+    closed: bool,
+    started: Option<Instant>,
+}
+
+struct RefreshInFlight<'a>(&'a watch::Sender<RefreshState>);
+
+impl<'a> RefreshInFlight<'a> {
+    fn begin(state: &'a watch::Sender<RefreshState>, deadline: Instant) -> McpResult<Self> {
+        let started = state.send_if_modified(|state| {
+            let now = Instant::now();
+            if state.closed || now >= deadline {
+                return false;
+            }
+            state.started = Some(now);
+            true
+        });
+        if !started {
+            remaining_time(deadline)?;
+            return Err(McpError::Transport(
+                "MCP OAuth connection is closing".to_owned(),
+            ));
+        }
+        Ok(Self(state))
+    }
+}
+
+impl Drop for RefreshInFlight<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|state| state.started = None);
+    }
 }
 
 #[derive(Debug)]
@@ -89,6 +125,7 @@ impl TokenProvider {
         client: reqwest::blocking::Client,
     ) -> Self {
         Self {
+            refresh: Arc::new(watch::Sender::new(RefreshState::default())),
             inner: Arc::new(Mutex::new(TokenProviderInner {
                 mc_home,
                 server_name,
@@ -106,7 +143,30 @@ impl TokenProvider {
         let inner = self.inner.lock().map_err(|_| {
             McpError::Transport("MCP OAuth token provider lock poisoned".to_string())
         })?;
-        inner.access_token(force_refresh, deadline)
+        inner.access_token(force_refresh, deadline, &self.refresh)
+    }
+
+    pub(crate) fn close_refreshes(&self) {
+        self.refresh.send_if_modified(|state| {
+            if state.closed {
+                return false;
+            }
+            state.closed = true;
+            true
+        });
+    }
+
+    pub(crate) async fn wait_for_refresh(&self, request_timeout: Duration) {
+        let mut refresh = self.refresh.subscribe();
+        let started = refresh.borrow().started;
+        if let Some(started) = started {
+            let deadline = started + request_timeout + crate::persistence::LOCK_WAIT_TIMEOUT;
+            let _ = tokio::time::timeout_at(
+                deadline.into(),
+                refresh.wait_for(|state| state.started.is_none()),
+            )
+            .await;
+        }
     }
 }
 
@@ -117,7 +177,12 @@ impl std::fmt::Debug for TokenProvider {
 }
 
 impl TokenProviderInner {
-    fn access_token(&self, force_refresh: bool, deadline: Instant) -> McpResult<String> {
+    fn access_token(
+        &self,
+        force_refresh: bool,
+        deadline: Instant,
+        refresh: &watch::Sender<RefreshState>,
+    ) -> McpResult<String> {
         loop {
             remaining_time(deadline)?;
             let token = read_token_locked(&self.mc_home, &self.server_name)?.ok_or_else(|| {
@@ -136,7 +201,7 @@ impl TokenProviderInner {
                 }
                 return Ok(token.access_token);
             }
-            let refreshed = self.refresh_stored_token(&token, deadline)?;
+            let (refreshed, _in_flight) = self.refresh_stored_token(&token, deadline, refresh)?;
             if write_token_if_unchanged(&self.mc_home, &self.server_name, &token, &refreshed)? {
                 return Ok(refreshed.access_token);
             }
@@ -183,10 +248,12 @@ impl TokenProviderInner {
             .as_deref()
             .is_some_and(|stored| !same_url(without_fragment(stored), current_resource))
         {
+            if protected.metadata.is_none() && protected.probe_failed {
+                return Err(incomplete_challenge());
+            }
             return Err(self.relogin_error("OAuth resource changed since last login"));
         }
-        let auth_server =
-            select_authorization_server(configured, protected.metadata.as_ref(), &self.server_url)?;
+        let auth_server = select_authorization_server(configured, &protected, &self.server_url)?;
         if token
             .authorization_server
             .as_deref()
@@ -225,11 +292,12 @@ impl TokenProviderInner {
         ))
     }
 
-    fn refresh_stored_token(
+    fn refresh_stored_token<'a>(
         &self,
         stored: &StoredToken,
         deadline: Instant,
-    ) -> McpResult<StoredToken> {
+        state: &'a watch::Sender<RefreshState>,
+    ) -> McpResult<(StoredToken, RefreshInFlight<'a>)> {
         let refresh = stored
             .refresh_token
             .as_deref()
@@ -247,7 +315,7 @@ impl TokenProviderInner {
             .ok_or_else(|| self.relogin_error("stored OAuth login has no bound token endpoint"))?;
         // Once sent, give the token exchange the client's own timeout. Dropping
         // an async waiter must not discard a newly rotated refresh token.
-        remaining_time(deadline)?;
+        let in_flight = RefreshInFlight::begin(state, deadline)?;
         let response = refresh_token(
             token_endpoint,
             refresh,
@@ -274,7 +342,7 @@ impl TokenProviderInner {
         if next.refresh_token.is_none() {
             next.refresh_token = stored.refresh_token.clone();
         }
-        Ok(next)
+        Ok((next, in_flight))
     }
 }
 
@@ -376,7 +444,10 @@ fn post_token_form(
         )));
     }
     if !status.is_success() {
-        let body = read_oauth_success_text(response, "MCP OAuth token error")?;
+        let permanent_status = refresh && matches!(status.as_u16(), 400 | 401 | 403);
+        let refused = || McpError::Config(format!("OAuth refresh was refused (HTTP {status})"));
+        let body = read_oauth_success_text(response, "MCP OAuth token error")
+            .map_err(|error| if permanent_status { refused() } else { error })?;
         let code = serde_json::from_str::<OAuthErrorResponse>(&body)
             .ok()
             .and_then(|response| response.error);
@@ -391,11 +462,7 @@ fn post_token_form(
                     "OAuth refresh was refused ({code})"
                 )));
             }
-            _ if refresh && matches!(status.as_u16(), 400 | 401 | 403) => {
-                return Err(McpError::Config(format!(
-                    "OAuth refresh was refused (HTTP {status})"
-                )));
-            }
+            _ if permanent_status => return Err(refused()),
             _ => {}
         }
         return Err(McpError::Transport(token_error_message(
