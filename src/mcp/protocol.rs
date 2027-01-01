@@ -42,16 +42,19 @@ impl ServerCapabilities {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct ServerTasks {
+    #[serde(default, deserialize_with = "optional_metadata")]
     requests: Option<ServerTaskRequests>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct ServerTaskRequests {
+    #[serde(default, deserialize_with = "optional_metadata")]
     tools: Option<ServerTaskTools>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct ServerTaskTools {
+    #[serde(default, deserialize_with = "optional_metadata")]
     call: Option<serde_json::Map<String, Value>>,
 }
 
@@ -245,5 +248,10 @@ fn default_input_schema() -> Value {
 fn optional_metadata<'de, D: Deserializer<'de>, T: DeserializeOwned>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
-    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
+    let value = Value::deserialize(deserializer)?;
+    if value.is_object() {
+        Ok(serde_json::from_value(value).ok())
+    } else {
+        Ok(None)
+    }
 }
