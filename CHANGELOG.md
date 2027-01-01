@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+- Added Blood, a built-in dark red theme available from `/theme` or `--theme blood` (#999).
+
 ## [0.122.0] - 2026-12-31
 
 ### Added

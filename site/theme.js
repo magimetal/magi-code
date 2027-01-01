@@ -5,6 +5,7 @@
   const DEFAULT_THEME_ID = "catppuccin-mocha";
   const fields = ["id", "name", "variant", "background", "panel", "code", "highlight", "selection", "primary", "secondary", "muted", "dim", "accent", "accentSecondary", "accentTertiary", "success", "error", "warning", "info", "border", "function", "lineNumber"];
   const rows = [
+    "blood|Blood|dark|#0f0507|#260a0e|#0f0507|#260a0e|#3f1117|#eadcc8|#b89f96|#b89f96|#b89f96|#ff616b|#c9a24b|#dca984|#9bb53e|#f45b2f|#c9a24b|#dba0b1|#5a1219|#dca984|#b89f96",
     "matrix-green|Matrix Green|dark|#001a12|#00271b|#00150f|#063b28|#0b5a3c|#d8ffe9|#8de0ae|#4c9f70|#2f704d|#39ff88|#20d6a0|#b7ff4a|#39ff88|#ff5c7a|#ffd166|#57c7ff|#4c9f70|#20d6a0|#2f704d",
     "ayu-dark|Ayu Dark|dark|#0b0e14|#0d1017|#10141c|#161a24|#1b1f29|#bfbdb6|#5a6378|#454b5c|#454b5c|#e6b450|#59c2ff|#39bae6|#70bf56|#d95757|#e6b450|#59c2ff|#1b1f29|#ffb454|#454b5c",
     "ayu-light|Ayu Light|light|#ffffff|#fcfcfc|#ebeef0|#e8eaed|#e8eaed|#5c6166|#828e9f|#abb0b6|#abb0b6|#f29718|#399ee6|#55b4d4|#6cbf43|#e65050|#f29718|#399ee6|#e8eaed|#f2ae49|#abb0b6",
@@ -61,7 +62,7 @@
   }
 
   function fastGradient(theme) {
-    if (theme.id === "matrix-green") {
+    if (theme.id === "matrix-green" || theme.id === "blood") {
       return [
         theme.accent,
         blendColors(theme.accent, theme.accentSecondary, 1 / 3),

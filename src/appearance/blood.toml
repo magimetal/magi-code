@@ -1,0 +1,145 @@
+[meta]
+name = "Blood"
+author = "magi-code"
+variant = "dark"
+version = "1.0"
+description = "A dark red theme with bone text and gold accents"
+
+[palette]
+night = "#0f0507"
+clot = "#260a0e"
+scab = "#5a1219"
+blood = "#a3101b"
+artery = "#ff616b"
+bone = "#eadcc8"
+ash = "#b89f96"
+gold = "#c9a24b"
+# Keep selected status marks readable when the background reduces to ANSI black.
+shaded_red = "#3f1117"
+# Keep success, pending (gold), and errors distinct at all color depths.
+success = "#9bb53e"
+error = "#f45b2f"
+# Separate syntax roles without using cool, saturated colors.
+peach = "#dca984"
+dusty_rose = "#dba0b1"
+
+[tokens]
+"text.primary" = "bone"
+"text.secondary" = "ash"
+"text.muted" = "ash"
+"text.dim" = "ash"
+"bg.base" = "night"
+"bg.panel" = "clot"
+"bg.code" = "night"
+"bg.highlight" = "clot"
+"bg.elevated" = "clot"
+"bg.active" = "shaded_red"
+"bg.selection" = "shaded_red"
+"accent.primary" = "artery"
+"accent.secondary" = "gold"
+"accent.tertiary" = "peach"
+"accent.deep" = "blood"
+success = "success"
+error = "error"
+warning = "gold"
+info = "dusty_rose"
+"border.focused" = "artery"
+"border.unfocused" = "scab"
+"code.keyword" = "artery"
+"code.function" = "peach"
+"code.string" = "gold"
+"code.number" = "dusty_rose"
+"code.comment" = "ash"
+"code.type" = "ash"
+"code.line_number" = "ash"
+
+"magi.surface.background" = "night"
+"magi.surface.panel" = "clot"
+"magi.surface.panel_alt" = "clot"
+"magi.surface.overlay" = "clot"
+"magi.surface.selection" = "shaded_red"
+"magi.surface.code" = "night"
+"magi.surface.success" = "clot"
+"magi.surface.pending" = "clot"
+"magi.surface.error" = "shaded_red"
+"magi.text.primary" = "bone"
+"magi.text.muted" = "ash"
+"magi.text.dim" = "ash"
+"magi.text.accent" = "artery"
+"magi.text.title" = "artery"
+"magi.text.prompt" = "bone"
+"magi.text.status" = "bone"
+"magi.text.help" = "ash"
+"magi.text.metadata" = "ash"
+"magi.text.command" = "gold"
+"magi.text.command_active" = "bone"
+"magi.border.default" = "scab"
+"magi.border.active" = "artery"
+"magi.border.alternate" = "artery"
+"magi.border.command" = "blood"
+"magi.border.command_active" = "artery"
+"magi.border.error" = "error"
+"magi.status.queued" = "ash"
+"magi.status.running" = "gold"
+"magi.status.writing" = "gold"
+"magi.status.success" = "success"
+"magi.status.failed" = "error"
+"magi.status.canceled" = "ash"
+"magi.status.tool" = "gold"
+"magi.status.subagent" = "peach"
+"magi.status.assistant" = "artery"
+"magi.status.diagnostic" = "dusty_rose"
+"magi.transcript.user" = "peach"
+"magi.transcript.assistant" = "bone"
+"magi.transcript.thinking" = "peach"
+"magi.transcript.tool" = "gold"
+"magi.transcript.session" = "ash"
+"magi.transcript.diagnostic" = "dusty_rose"
+"magi.transcript.heading" = "artery"
+"magi.transcript.section" = "bone"
+"magi.transcript.error_label" = "error"
+"magi.transcript.error_body" = "bone"
+"magi.diff.inserted" = "success"
+"magi.diff.removed" = "error"
+"magi.diff.changed" = "gold"
+"magi.diff.context" = "bone"
+"magi.diff.hunk_header" = "gold"
+"magi.diff.file_header" = "artery"
+"magi.diff.metadata" = "ash"
+"magi.syntax.plain" = "bone"
+"magi.syntax.keyword" = "artery"
+"magi.syntax.string" = "gold"
+"magi.syntax.comment" = "ash"
+"magi.syntax.number" = "dusty_rose"
+"magi.syntax.function" = "peach"
+"magi.syntax.type" = "ash"
+"magi.syntax.operator" = "bone"
+"magi.syntax.punctuation" = "ash"
+"magi.syntax.code_fence" = "artery"
+"magi.syntax.language_label" = "gold"
+"magi.syntax.gutter" = "ash"
+"magi.syntax.fallback" = "ash"
+
+[styles]
+keyword = { fg = "artery", bold = true }
+line_number = { fg = "ash" }
+cursor_line = { bg = "bg.active" }
+selected = { fg = "bone", bg = "shaded_red", bold = true }
+active_selected = { fg = "bone", bg = "shaded_red", bold = true }
+focused_border = { fg = "artery" }
+unfocused_border = { fg = "scab" }
+success_style = { fg = "success" }
+error_style = { fg = "error", bold = true }
+warning_style = { fg = "gold" }
+info_style = { fg = "dusty_rose" }
+dimmed = { fg = "ash" }
+muted = { fg = "ash" }
+inline_code = { fg = "gold", bg = "night" }
+
+[gradients]
+primary = ["artery", "gold"]
+warm = ["gold", "peach"]
+success_gradient = ["success", "gold"]
+error_gradient = ["error", "gold"]
+aurora = ["artery", "gold", "peach", "dusty_rose"]
+"magi.gradient.fast" = ["artery", "gold", "peach"]

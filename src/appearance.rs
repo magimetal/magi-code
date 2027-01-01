@@ -33,7 +33,10 @@ const MAX_CUSTOM_THEME_GRADIENT_STOPS: usize = 4096;
 const MAX_CUSTOM_THEME_TOKEN_REFERENCE_DEPTH: usize = 64;
 const MAX_THEME_DIAGNOSTICS: usize = 24;
 
-const MATRIX_GREEN_TOML: &str = include_str!("appearance/matrix-green.toml");
+const EMBEDDED_THEMES: &[(&str, &str)] = &[
+    ("matrix-green", include_str!("appearance/matrix-green.toml")),
+    ("blood", include_str!("appearance/blood.toml")),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorDepth {
@@ -122,7 +125,9 @@ impl ThemeCatalog {
             catalog.insert_builtin(id, theme);
         }
 
-        catalog.insert_builtin("matrix-green", load_matrix_theme());
+        for &(id, source) in EMBEDDED_THEMES {
+            catalog.insert_builtin(id, load_embedded_theme(source));
+        }
         catalog.scan_custom(mc_home);
         catalog
     }
@@ -298,9 +303,8 @@ fn load_builtin_theme(id: &str) -> Option<Theme> {
     Some(theme)
 }
 
-fn load_matrix_theme() -> Theme {
-    parse_theme_source(MATRIX_GREEN_TOML, None)
-        .expect("embedded Matrix Green theme must remain valid")
+fn load_embedded_theme(source: &str) -> Theme {
+    parse_theme_source(source, None).expect("embedded theme must remain valid")
 }
 
 fn parse_theme_source(source: &str, path: Option<&Path>) -> Result<Theme, ThemeLoadFailure> {
@@ -541,8 +545,8 @@ fn validate_opened_theme_file(file: CapFile) -> Result<CapFile, ThemeLoadFailure
 }
 
 fn load_selected_theme(mc_home: &Path, id: &str) -> Result<Option<Theme>, ThemeLoadFailure> {
-    if id == "matrix-green" {
-        return Ok(Some(load_matrix_theme()));
+    if let Some(&(_, source)) = EMBEDDED_THEMES.iter().find(|(theme_id, _)| *theme_id == id) {
+        return Ok(Some(load_embedded_theme(source)));
     }
     if builtin_names()
         .iter()
