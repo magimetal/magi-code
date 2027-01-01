@@ -238,6 +238,15 @@ impl TokenProviderInner {
         let configured = self.oauth.authorization_server.as_deref();
         let protected =
             discover_protected_resource(&self.server_url, configured, &self.client, deadline)?;
+        let identity_changed = |reason| {
+            if protected.fallback_after_fault
+                || (protected.metadata.is_none() && protected.probe_failed)
+            {
+                incomplete_challenge()
+            } else {
+                self.relogin_error(reason)
+            }
+        };
         let current_resource = protected
             .metadata
             .as_ref()
@@ -248,10 +257,7 @@ impl TokenProviderInner {
             .as_deref()
             .is_some_and(|stored| !same_url(without_fragment(stored), current_resource))
         {
-            if protected.metadata.is_none() && protected.probe_failed {
-                return Err(incomplete_challenge());
-            }
-            return Err(self.relogin_error("OAuth resource changed since last login"));
+            return Err(identity_changed("OAuth resource changed since last login"));
         }
         let auth_server = select_authorization_server(configured, &protected, &self.server_url)?;
         if token
@@ -259,7 +265,9 @@ impl TokenProviderInner {
             .as_deref()
             .is_some_and(|stored| !same_issuer(stored, &auth_server))
         {
-            return Err(self.relogin_error("OAuth authorization server changed since last login"));
+            return Err(identity_changed(
+                "OAuth authorization server changed since last login",
+            ));
         }
         let metadata = discover_authorization_server(
             &auth_server,
@@ -273,14 +281,16 @@ impl TokenProviderInner {
             .as_deref()
             .is_some_and(|stored| !same_issuer(stored, &metadata.issuer))
         {
-            return Err(self.relogin_error("OAuth issuer changed since last login"));
+            return Err(identity_changed("OAuth issuer changed since last login"));
         }
         if token
             .token_endpoint
             .as_deref()
             .is_some_and(|stored| !same_url(stored, &metadata.token_endpoint))
         {
-            return Err(self.relogin_error("OAuth token endpoint changed since last login"));
+            return Err(identity_changed(
+                "OAuth token endpoint changed since last login",
+            ));
         }
         Ok(())
     }
@@ -485,9 +495,12 @@ pub(super) fn read_oauth_success_text(
     read_bounded_response_text(response, DEFAULT_BOUNDED_BODY_MAX_BYTES).map_err(|error| {
         let error = error.to_string();
         if error.contains("response exceeded") {
-            McpError::Transport(format!(
-                "{response_label} response exceeded {DEFAULT_BOUNDED_BODY_MAX_BYTES} bytes"
-            ))
+            McpError::Protocol {
+                code: -32602,
+                message: format!(
+                    "{response_label} response exceeded {DEFAULT_BOUNDED_BODY_MAX_BYTES} bytes"
+                ),
+            }
         } else {
             McpError::Transport(format!("{response_label} response read failed; try again"))
         }

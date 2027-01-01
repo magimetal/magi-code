@@ -15,6 +15,7 @@ pub(crate) struct McpOAuthLoginOutcome {
     pub(crate) scopes: Vec<String>,
     pub(crate) configured_scopes_missing: Option<Vec<String>>,
     pub(crate) pkce_warning_host: Option<String>,
+    pub(crate) fallback_after_fault: bool,
 }
 
 impl fmt::Debug for McpOAuthLoginOutcome {
@@ -183,6 +184,7 @@ pub(crate) fn prepare_login(
         scopes,
         configured_scopes_missing,
         pkce_warning_host,
+        fallback_after_fault: protected.fallback_after_fault,
     })
 }
 pub(crate) fn bind_callback_listener() -> McpResult<(TcpListener, String)> {

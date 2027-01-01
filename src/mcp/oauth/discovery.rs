@@ -70,6 +70,7 @@ pub(super) struct ProtectedDiscovery {
     pub(super) metadata: Option<ProtectedResourceMetadata>,
     pub(super) scopes: Vec<String>,
     pub(super) probe_failed: bool,
+    pub(super) fallback_after_fault: bool,
 }
 
 pub(super) fn incomplete_challenge() -> McpError {
@@ -84,14 +85,13 @@ pub(super) fn discover_protected_resource(
 ) -> McpResult<ProtectedDiscovery> {
     let origin = without_fragment(origin);
     let (challenge, probe_failed) = probe_challenge(origin, client, deadline)?;
-    let metadata = if let Some(url) = &challenge.metadata {
+    let (metadata, fallback_after_fault) = if let Some(url) = &challenge.metadata {
         let url =
             validate_discovered_endpoint("resource_metadata", url, origin, configured_issuer)?;
-        Some(
-            fetch_protected_metadata(client, url, deadline)?.ok_or_else(|| {
-                McpError::Config("OAuth challenge resource metadata was not found".to_owned())
-            })?,
-        )
+        let metadata = fetch_protected_metadata(client, url, deadline)?.ok_or_else(|| {
+            McpError::Config("OAuth challenge resource metadata was not found".to_owned())
+        })?;
+        (Some(metadata), false)
     } else {
         let mut found = None;
         let mut first_error = None;
@@ -111,16 +111,21 @@ pub(super) fn discover_protected_resource(
                 }
             }
         }
-        if found.is_none()
-            && let Some(error) = temporary_error.or(first_error)
-        {
-            return Err(error);
+        if found.is_none() {
+            if let Some(error) = temporary_error.or(first_error) {
+                return Err(error);
+            }
+            (None, false)
+        } else {
+            (found, probe_failed || temporary_error.is_some())
         }
-        found
     };
     if let Some(metadata) = &metadata {
         validate_resource_identity(origin, &metadata.resource)?;
         if metadata.authorization_servers.is_empty() && configured_issuer.is_none() {
+            if fallback_after_fault {
+                return Err(incomplete_challenge());
+            }
             return Err(McpError::Config(
                 "OAuth protected-resource metadata has no authorization servers".to_owned(),
             ));
@@ -130,6 +135,7 @@ pub(super) fn discover_protected_resource(
         metadata,
         scopes: challenge.scopes,
         probe_failed,
+        fallback_after_fault,
     })
 }
 
@@ -264,8 +270,8 @@ pub(super) fn discover_authorization_server(
         }
         let text = match read_oauth_success_text(response, "OAuth authorization-server metadata") {
             Ok(text) => text,
-            Err(_) => {
-                temporary_error = true;
+            Err(error) => {
+                temporary_error |= matches!(error, McpError::Transport(_));
                 continue;
             }
         };
@@ -324,6 +330,9 @@ pub(super) fn select_authorization_server(
                 .iter()
                 .any(|issuer| same_issuer(issuer, configured))
         {
+            if discovery.fallback_after_fault {
+                return Err(incomplete_challenge());
+            }
             return Err(McpError::Config("configured OAuth authorization_server is not listed in protected-resource metadata".to_owned()));
         }
         return Ok(configured.to_owned());

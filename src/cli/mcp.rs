@@ -136,6 +136,12 @@ pub(crate) fn run_login(
         std::time::Instant::now() + timeout,
     )
     .map_err(sanitized_error)?;
+    if login.fallback_after_fault {
+        writeln!(
+            stderr,
+            "Warning: OAuth resource discovery did not finish. Login will use fallback metadata. To check the resource again before signing in, cancel this login and try again."
+        )?;
+    }
     if let Some(host) = &login.pkce_warning_host {
         writeln!(
             stderr,
