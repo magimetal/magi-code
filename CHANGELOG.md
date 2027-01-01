@@ -6,6 +6,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [0.122.1] - 2027-01-01
+
 ### Added
 
 - Added Blood, a built-in dark red theme available from `/theme` or `--theme blood`. All themes now use text colors for unfocused diff and session titles, sign-in field labels, and panel close controls, without changing focused labels or borders (#999).
