@@ -17,7 +17,7 @@ use crate::{
         server_messages::ServerMessages,
     },
 };
-use post::{HttpEngine, SessionHeaders, WireRequest};
+use post::{BeforeSend, HttpEngine, SessionHeaders, WireRequest};
 use reqwest::{
     Client, Method, Response, StatusCode,
     header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WWW_AUTHENTICATE},
@@ -246,30 +246,39 @@ impl HttpConnection {
         {
             return Err(session_lost(false));
         }
+        let send_cancellation = cancellation.cloned();
         self.runtime.spawn(async move {
             let _slot = slot;
             let init = method == METHOD_INITIALIZE;
             let issued = AtomicBool::new(false);
             let mut stop = shared.shutdown.subscribe();
             let mut retired = session.retired.subscribe();
+            let before_send = || {
+                if *shared.shutdown.borrow() { return Err(closed_error()); }
+                if *session.retired.borrow() { return Err(session_lost(false)); }
+                if let Some(cancel) = &send_cancellation { cancel.check().map_err(McpError::transport)?; }
+                if Instant::now() >= deadline { return Err(shared.timeout_error()); }
+                if !init { session.check_admission(&session.ready.borrow(), scope.expected.as_ref(), scope.tool_call)?; }
+                Ok(())
+            };
             let operation = async {
                 if !init {
                     session.admit(scope.expected.as_ref(), scope.tool_call).await?;
                 }
-                shared.exchange(&session, &id, &method, params, &issued).await
+                shared.exchange(&session, &id, &method, params, Some((&issued, &before_send))).await
             };
             let mut cause = None;
             let result = tokio::select! {
                 biased;
                 _ = stop.wait_for(|closed| *closed) => Err(closed_error()),
                 _ = retired.wait_for(|retired| *retired) => Err(session_lost(issued.load(Ordering::Acquire))),
+                result = operation => result,
                 signal = cancel_rx => match signal {
                     Ok(Abort::User) => { cause = Some("Client canceled the request"); Err(McpError::Transport("prompt canceled".to_owned())) },
                     Ok(Abort::Deadline) => { cause = Some("Client request timed out"); Err(shared.timeout_error()) },
                     Err(_) => Err(closed_error()),
                 },
                 _ = tokio::time::sleep_until(deadline.into()) => { cause = Some("Client request timed out"); Err(shared.timeout_error()) },
-                result = operation => result,
             };
             if let Ok(mut waits) = session.legacy_pending.lock() { waits.remove(&id); }
             if result.is_ok() && !init && method != crate::mcp::protocol::METHOD_TOOLS_LIST {
@@ -281,6 +290,9 @@ impl HttpConnection {
             }
         });
         loop {
+            if let Ok(result) = rx.try_recv() {
+                return result;
+            }
             if let Some(cancel) = cancellation
                 && let Err(error) = cancel.check()
             {
@@ -439,11 +451,10 @@ impl HttpConnection {
         if current.generation != generation || *current.retired.borrow() {
             return Err(session_lost(false));
         }
-        if matches!(*current.ready.borrow(), SessionState::Recovered(_)) {
-            current
-                .ready
-                .send_replace(SessionState::Recovered(Arc::new(catalog.clone())));
-        }
+        current.first_catalog.store(false, Ordering::Release);
+        current
+            .ready
+            .send_replace(SessionState::Recovered(Arc::new(catalog.clone())));
         Ok(())
     }
 
@@ -521,7 +532,16 @@ impl Session {
             .wait_for(|state| !matches!(state, SessionState::Recovering))
             .await
             .map_err(|_| closed_error())?;
-        match &*state {
+        self.check_admission(&state, expected, tool_call)
+    }
+
+    fn check_admission(
+        &self,
+        state: &SessionState,
+        expected: Option<&Tool>,
+        tool_call: bool,
+    ) -> McpResult<()> {
+        match state {
             SessionState::Failed => Err(recovery_failed()),
             SessionState::Recovered(catalog) if tool_call => {
                 let Some(expected) = expected else {
@@ -614,6 +634,7 @@ impl Shared {
                 body: Some(value),
                 cursor: None,
                 issued: None,
+                before_send: None,
             })
             .await?;
         self.check_session_response(generation, &session, &response, false)?;
@@ -630,7 +651,7 @@ impl Shared {
         id: &RequestId,
         method: &str,
         params: Option<Value>,
-        issued: &AtomicBool,
+        before_send: Option<(&AtomicBool, &BeforeSend<'_>)>,
     ) -> McpResult<Value> {
         let initialize = method == METHOD_INITIALIZE;
         let mut session = if initialize {
@@ -652,7 +673,8 @@ impl Shared {
                 session: &session,
                 body: Some(&message),
                 cursor: None,
-                issued: Some(issued),
+                issued: before_send.map(|(issued, _)| issued),
+                before_send: before_send.map(|(_, check)| check),
             })
             .await?;
         self.check_session_response(generation, &session, &response, false)?;

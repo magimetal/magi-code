@@ -205,6 +205,7 @@ impl Shared {
                 body: None,
                 cursor,
                 issued: None,
+                before_send: None,
             })
             .await?;
         self.check_session_response(generation, session, &response, listener)?;

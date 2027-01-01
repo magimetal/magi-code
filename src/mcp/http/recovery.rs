@@ -10,10 +10,7 @@ use crate::mcp::{
 };
 use reqwest::{Response, StatusCode};
 use serde_json::json;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 use tokio::sync::mpsc;
 
 impl Shared {
@@ -139,7 +136,7 @@ impl Shared {
                 &RequestId::String("mcp-recovery-init".to_owned()),
                 METHOD_INITIALIZE,
                 Some(init_params),
-                &AtomicBool::new(false),
+                None,
             )
             .await?;
         let init: InitializeResult = serde_json::from_value(init).map_err(McpError::transport)?;
@@ -169,13 +166,7 @@ impl Shared {
                     .map_err(McpError::transport)?;
                 let id = RequestId::String(format!("mcp-recovery-list-{sequence}"));
                 let result = self
-                    .exchange(
-                        session,
-                        &id,
-                        METHOD_TOOLS_LIST,
-                        Some(params),
-                        &AtomicBool::new(false),
-                    )
+                    .exchange(session, &id, METHOD_TOOLS_LIST, Some(params), None)
                     .await;
                 if let Ok(mut pending) = session.legacy_pending.lock() {
                     pending.remove(&id);
