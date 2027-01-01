@@ -101,8 +101,13 @@ pub(super) fn compile_schema(
         active: Vec::new(),
         budget,
         patterns: 0,
+        has_resource_id: has_resource_id(schema, draft.id_keyword()),
+        external_ref: false,
     };
     walk.visit(schema)?;
+    if walk.external_ref {
+        return Err(Invalid("external JSON Schema reference"));
+    }
     let validator = jsonschema::options()
         .with_draft(draft)
         .with_retriever(OfflineOnly)
@@ -127,6 +132,8 @@ struct ExpandedCost<'a, 'budget> {
     active: Vec<&'a Value>,
     budget: &'budget mut SchemaBudget,
     patterns: usize,
+    has_resource_id: bool,
+    external_ref: bool,
 }
 
 impl<'a> ExpandedCost<'a, '_> {
@@ -141,50 +148,138 @@ impl<'a> ExpandedCost<'a, '_> {
         if self.active.len() >= MAX_SCHEMA_DEPTH {
             return Err(NotChecked("schema exceeds local depth limit"));
         }
-        let cost = 1 + schema.as_object().map_or(0, serde_json::Map::len);
-        self.budget.spend(cost)?;
-        self.cost += cost;
-        if self.cost > MAX_EXPANDED_COST {
-            return Err(NotChecked("expanded schema exceeds local work limit"));
-        }
-        if schema.get("$dynamicRef").is_some() || schema.get("$recursiveRef").is_some() {
-            return Err(NotChecked("dynamic or recursive schema reference"));
-        }
+        self.charge(1 + schema.as_object().map_or(0, serde_json::Map::len))?;
         if !std::ptr::eq(self.root, schema)
             && (schema.get(self.draft.id_keyword()).is_some() || schema.get("$schema").is_some())
         {
             return Err(NotChecked("nested schema resource or dialect"));
         }
-        if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
-            self.pattern(pattern)?;
-        }
-        if let Some(patterns) = schema.get("patternProperties").and_then(Value::as_object) {
-            for pattern in patterns.keys() {
-                self.pattern(pattern)?;
-            }
-        }
         self.active.push(schema);
-        if let Some(Value::String(reference)) = schema.get("$ref") {
-            let pointer = reference
-                .strip_prefix('#')
-                .ok_or(Invalid("external JSON Schema reference"))?;
-            if !pointer.is_empty() && (!pointer.starts_with('/') || pointer.contains('%')) {
-                return Err(NotChecked(
-                    "schema reference is not a simple local JSON pointer",
-                ));
+        if let Some(object) = schema.as_object() {
+            for (keyword, value) in object {
+                self.keyword(keyword, value)?;
             }
-            let referenced = self
-                .root
-                .pointer(pointer)
-                .ok_or(Invalid("invalid local JSON Schema reference"))?;
-            // Charge every visit: the validator may traverse a shared target for each use.
-            self.visit(referenced)?;
-        }
-        for child in self.draft.subresources_of(schema) {
-            self.visit(child)?;
         }
         self.active.pop();
         Ok(())
+    }
+
+    // Compile only the subset whose work we count. Walk schema positions,
+    // not property names or annotation values.
+    fn keyword(&mut self, keyword: &str, value: &'a Value) -> Result<(), SchemaIssue> {
+        match keyword {
+            "$schema" | "$comment" | "title" | "description" | "default" | "examples"
+            | "deprecated" | "readOnly" | "writeOnly" | "$anchor" => {}
+            id if id == self.draft.id_keyword() => {}
+            extension if extension.starts_with("x-") => {}
+            "type" | "required" | "enum" => {
+                if let Some(values) = value.as_array() {
+                    self.scalar_list(values)?;
+                }
+            }
+            "minProperties" | "maxProperties" | "minItems" | "maxItems" | "minLength"
+            | "maxLength" => {}
+            // Composite equality, uniqueness, contains and multipleOf are outside this gate.
+            "const" if small_scalar(value) => {}
+            "$ref" => {
+                if let Some(reference) = value.as_str() {
+                    self.reference(reference)?;
+                }
+            }
+            "pattern" => {
+                if let Some(pattern) = value.as_str() {
+                    self.pattern(pattern)?;
+                }
+            }
+            "properties" | "patternProperties" | "$defs" | "definitions" => {
+                if let Some(children) = value.as_object() {
+                    for (name, child) in children {
+                        if keyword == "patternProperties" {
+                            self.pattern(name)?;
+                        }
+                        self.visit(child)?;
+                    }
+                }
+            }
+            "dependencies"
+                if matches!(self.draft, Draft::Draft4 | Draft::Draft6 | Draft::Draft7) =>
+            {
+                if let Some(children) = value.as_object() {
+                    for child in children.values() {
+                        if let Some(names) = child.as_array() {
+                            self.scalar_list(names)?;
+                        } else {
+                            self.visit(child)?;
+                        }
+                    }
+                }
+            }
+            "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                if let Some(children) = value.as_array() {
+                    for child in children {
+                        self.visit(child)?;
+                    }
+                }
+            }
+            "items" => {
+                if let Some(children) = value.as_array() {
+                    for child in children {
+                        self.visit(child)?;
+                    }
+                } else {
+                    self.visit(value)?;
+                }
+            }
+            "additionalProperties" | "additionalItems" | "not" => self.visit(value)?,
+            _ => {
+                return Err(NotChecked(
+                    "schema uses a keyword outside local checking limits",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn scalar_list(&mut self, values: &[Value]) -> Result<(), SchemaIssue> {
+        if values.len() > 16 || values.iter().any(|value| !small_scalar(value)) {
+            return Err(NotChecked("schema exceeds local keyword limits"));
+        }
+        self.charge(1 + values.len())
+    }
+
+    fn charge(&mut self, cost: usize) -> Result<(), SchemaIssue> {
+        self.budget.spend(cost)?;
+        self.cost += cost;
+        if self.cost > MAX_EXPANDED_COST {
+            return Err(NotChecked("expanded schema exceeds local work limit"));
+        }
+        Ok(())
+    }
+
+    fn reference(&mut self, reference: &str) -> Result<(), SchemaIssue> {
+        if reference.len() > 256 {
+            return Err(NotChecked("schema reference exceeds local size limit"));
+        }
+        let Some(pointer) = reference.strip_prefix('#') else {
+            if self.has_resource_id || reqwest::Url::parse(reference).is_err() {
+                return Err(NotChecked(
+                    "schema reference may resolve within the document",
+                ));
+            }
+            self.external_ref = true;
+            return Ok(());
+        };
+        if !pointer.is_empty() && (!pointer.starts_with('/') || pointer.contains('%')) {
+            return Err(NotChecked(
+                "schema reference is not a simple local JSON pointer",
+            ));
+        }
+        let referenced = self
+            .root
+            .pointer(pointer)
+            .ok_or(Invalid("invalid local JSON Schema reference"))?;
+        // Charge each visit because a shared target can run once per reference.
+        self.visit(referenced)
     }
 
     fn pattern(&mut self, pattern: &str) -> Result<(), SchemaIssue> {
@@ -195,6 +290,34 @@ impl<'a> ExpandedCost<'a, '_> {
         self.patterns += 1;
         Ok(())
     }
+}
+
+fn small_scalar(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) => true,
+        Value::Number(value) => value.is_i64() || value.is_u64(),
+        Value::String(value) => value.len() <= 128,
+        _ => false,
+    }
+}
+
+// Over-approximate IDs anywhere in the already bounded document. A false
+// positive can only retain an unchecked tool; it cannot initiate retrieval.
+fn has_resource_id(root: &Value, keyword: &str) -> bool {
+    let mut stack = vec![root];
+    while let Some(value) = stack.pop() {
+        match value {
+            Value::Object(object) => {
+                if object.contains_key(keyword) || object.contains_key("$id") {
+                    return true;
+                }
+                stack.extend(object.values());
+            }
+            Value::Array(array) => stack.extend(array),
+            _ => {}
+        }
+    }
+    false
 }
 
 fn value_size(root: &Value, limit: usize, byte_limit: usize) -> Option<usize> {
