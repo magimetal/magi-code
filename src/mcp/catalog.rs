@@ -1,8 +1,9 @@
 use super::{
-    QualifiedMcpToolName, Tool,
+    McpError, McpResult, QualifiedMcpToolName, Tool,
     protocol::TaskSupport,
-    schema_check::{CheckedSchema, SchemaIssue, compile_schema},
+    schema_check::{CheckedSchema, SchemaBudget, SchemaIssue, compile_schema},
 };
+use crate::cancellation::AgentCancellation;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -37,13 +38,18 @@ impl ToolCatalog {
         entries: Vec<Value>,
         tasks_tools_call: bool,
         legacy_implicit_schema: bool,
-    ) -> Self {
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<Self> {
         let mut catalog = Self {
             legacy_structured_content: legacy_implicit_schema,
             ..Self::default()
         };
         let mut seen = HashSet::new();
+        let mut budget = SchemaBudget::default();
         for entry in entries {
+            if let Some(cancellation) = cancellation {
+                cancellation.check().map_err(McpError::transport)?;
+            }
             let Some(name) = entry.get("name").and_then(Value::as_str) else {
                 catalog
                     .omissions
@@ -85,7 +91,7 @@ impl ToolCatalog {
                 )),
                 _ => {}
             }
-            if let Err(issue) = compile_schema(&tool.input_schema) {
+            if let Err(issue) = compile_schema(&tool.input_schema, &mut budget) {
                 match keep_unchecked(issue, &tool.input_schema, legacy_implicit_schema) {
                     Ok(reason) => catalog.notice(format!(
                         "{}: input schema not checked ({reason})",
@@ -98,7 +104,7 @@ impl ToolCatalog {
                 }
             }
             if let Some(schema) = &tool.output_schema {
-                let check = match compile_schema(schema) {
+                let check = match compile_schema(schema, &mut budget) {
                     Ok(validator) => OutputCheck::Checked(Arc::new(validator)),
                     Err(issue) => match keep_unchecked(issue, schema, legacy_implicit_schema) {
                         Ok(reason) => {
@@ -123,7 +129,10 @@ impl ToolCatalog {
                 .notices
                 .push(format!("{} more tool notices", catalog.remaining_notices));
         }
-        catalog
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
+        }
+        Ok(catalog)
     }
 
     pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &str> {

@@ -286,12 +286,13 @@ impl McpClient {
                     });
                 }
             } else {
-                return Ok(ToolCatalog::from_list(
+                return ToolCatalog::from_list(
                     server,
                     tools,
                     self.tasks_tools_call.load(Ordering::Acquire),
                     self.legacy_implicit_schema.load(Ordering::Acquire),
-                ));
+                    cancellation,
+                );
             }
             if page + 1 == MAX_TOOLS_LIST_PAGES {
                 return Err(McpError::Protocol {

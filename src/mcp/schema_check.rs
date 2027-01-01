@@ -5,6 +5,10 @@ const MAX_SCHEMA_NODES: usize = 4096;
 const MAX_SCHEMA_BYTES: usize = 32 * 1024;
 const MAX_SCHEMA_DEPTH: usize = 40;
 const MAX_EXPANDED_COST: usize = 512;
+const MAX_CATALOG_COST: usize = 8 * 1024;
+const MAX_SCHEMA_PATTERNS: usize = 8;
+const MAX_PATTERN_BYTES: usize = 128;
+const REGEX_COST: usize = 128;
 const MAX_RESULT_NODES: usize = 128;
 const MAX_RESULT_BYTES: usize = 4 * 1024;
 const MAX_VALIDATION_COST: usize = 16 * 1024;
@@ -47,7 +51,29 @@ impl Retrieve for OfflineOnly {
     }
 }
 
-pub(super) fn compile_schema(schema: &Value) -> Result<CheckedSchema, SchemaIssue> {
+pub(super) struct SchemaBudget(usize);
+
+impl Default for SchemaBudget {
+    fn default() -> Self {
+        Self(MAX_CATALOG_COST)
+    }
+}
+
+impl SchemaBudget {
+    fn spend(&mut self, cost: usize) -> Result<(), SchemaIssue> {
+        if cost > self.0 {
+            self.0 = 0;
+            return Err(NotChecked("catalog schema work limit reached"));
+        }
+        self.0 -= cost;
+        Ok(())
+    }
+}
+
+pub(super) fn compile_schema(
+    schema: &Value,
+    budget: &mut SchemaBudget,
+) -> Result<CheckedSchema, SchemaIssue> {
     if !schema.is_object() {
         return Err(Invalid("JSON Schema must be an object"));
     }
@@ -59,13 +85,22 @@ pub(super) fn compile_schema(schema: &Value) -> Result<CheckedSchema, SchemaIssu
     if draft == Draft::Unknown {
         return Err(Invalid("unsupported JSON Schema dialect"));
     }
-    let nodes = value_size(schema, MAX_SCHEMA_NODES, MAX_SCHEMA_BYTES)
-        .ok_or(NotChecked("schema exceeds local size limit"))?;
+    if budget.0 == 0 {
+        return Err(NotChecked("catalog schema work limit reached"));
+    }
+    let size_limit = MAX_SCHEMA_NODES.min(budget.0);
+    let Some(nodes) = value_size(schema, size_limit, MAX_SCHEMA_BYTES) else {
+        budget.spend(size_limit)?;
+        return Err(NotChecked("schema exceeds local size limit"));
+    };
+    budget.spend(nodes)?;
     let mut walk = ExpandedCost {
         root: schema,
         draft,
         cost: 0,
         active: Vec::new(),
+        budget,
+        patterns: 0,
     };
     walk.visit(schema)?;
     let validator = jsonschema::options()
@@ -81,18 +116,20 @@ pub(super) fn compile_schema(schema: &Value) -> Result<CheckedSchema, SchemaIssu
         })?;
     Ok(CheckedSchema {
         validator,
-        cost: (walk.cost + nodes).max(1),
+        cost: (walk.cost + nodes + walk.patterns * REGEX_COST).max(1),
     })
 }
 
-struct ExpandedCost<'a> {
+struct ExpandedCost<'a, 'budget> {
     root: &'a Value,
     draft: Draft,
     cost: usize,
     active: Vec<&'a Value>,
+    budget: &'budget mut SchemaBudget,
+    patterns: usize,
 }
 
-impl<'a> ExpandedCost<'a> {
+impl<'a> ExpandedCost<'a, '_> {
     fn visit(&mut self, schema: &'a Value) -> Result<(), SchemaIssue> {
         if self
             .active
@@ -104,7 +141,9 @@ impl<'a> ExpandedCost<'a> {
         if self.active.len() >= MAX_SCHEMA_DEPTH {
             return Err(NotChecked("schema exceeds local depth limit"));
         }
-        self.cost += 1 + schema.as_object().map_or(0, serde_json::Map::len);
+        let cost = 1 + schema.as_object().map_or(0, serde_json::Map::len);
+        self.budget.spend(cost)?;
+        self.cost += cost;
         if self.cost > MAX_EXPANDED_COST {
             return Err(NotChecked("expanded schema exceeds local work limit"));
         }
@@ -115,6 +154,14 @@ impl<'a> ExpandedCost<'a> {
             && (schema.get(self.draft.id_keyword()).is_some() || schema.get("$schema").is_some())
         {
             return Err(NotChecked("nested schema resource or dialect"));
+        }
+        if let Some(pattern) = schema.get("pattern").and_then(Value::as_str) {
+            self.pattern(pattern)?;
+        }
+        if let Some(patterns) = schema.get("patternProperties").and_then(Value::as_object) {
+            for pattern in patterns.keys() {
+                self.pattern(pattern)?;
+            }
         }
         self.active.push(schema);
         if let Some(Value::String(reference)) = schema.get("$ref") {
@@ -139,6 +186,15 @@ impl<'a> ExpandedCost<'a> {
         self.active.pop();
         Ok(())
     }
+
+    fn pattern(&mut self, pattern: &str) -> Result<(), SchemaIssue> {
+        if pattern.len() > MAX_PATTERN_BYTES || self.patterns >= MAX_SCHEMA_PATTERNS {
+            return Err(NotChecked("schema exceeds local pattern limits"));
+        }
+        self.budget.spend(REGEX_COST)?;
+        self.patterns += 1;
+        Ok(())
+    }
 }
 
 fn value_size(root: &Value, limit: usize, byte_limit: usize) -> Option<usize> {
@@ -147,6 +203,7 @@ fn value_size(root: &Value, limit: usize, byte_limit: usize) -> Option<usize> {
     let mut bytes = byte_limit;
     while let Some(value) = stack.pop() {
         remaining = remaining.checked_sub(1)?;
+        bytes = bytes.checked_sub(1)?;
         match value {
             Value::Object(object) => {
                 if stack.len() + object.len() > remaining {
@@ -164,6 +221,7 @@ fn value_size(root: &Value, limit: usize, byte_limit: usize) -> Option<usize> {
                 stack.extend(array);
             }
             Value::String(text) => bytes = bytes.checked_sub(text.len())?,
+            Value::Number(_) => bytes = bytes.checked_sub(25)?,
             _ => {}
         }
     }
