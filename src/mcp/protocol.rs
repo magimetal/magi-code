@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub(crate) const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -28,7 +28,11 @@ pub(crate) struct ClientCapabilities {}
 pub(crate) struct ServerCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tools: Option<ToolsCapability>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_metadata",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) tasks: Option<ServerTasks>,
 }
 
@@ -109,7 +113,11 @@ pub(crate) struct Tool {
     pub(crate) output_schema: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) annotations: Option<ToolAnnotations>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "optional_metadata",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub(crate) execution: Option<ToolExecution>,
 }
 
@@ -174,9 +182,26 @@ pub(crate) struct CallToolResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) structured_content: Option<Value>,
     #[serde(skip)]
-    pub(crate) structured_omitted: bool,
+    pub(crate) structured_check_note: Option<StructuredCheckNote>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) is_error: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StructuredCheckNote {
+    Omitted,
+    Unchecked,
+}
+
+impl StructuredCheckNote {
+    pub(crate) const fn message(self) -> &'static str {
+        match self {
+            Self::Omitted => {
+                "MCP structured content did not match the output schema and was omitted."
+            }
+            Self::Unchecked => "MCP structured content was not checked against the output schema.",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -221,4 +246,10 @@ pub(crate) struct ResourceContents {
 
 fn default_input_schema() -> Value {
     serde_json::json!({"type":"object","properties":{}})
+}
+
+fn optional_metadata<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }

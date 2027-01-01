@@ -1,9 +1,9 @@
 use super::{
     McpError, McpResult, QualifiedMcpToolName, Tool,
     protocol::{ListToolsResult, TaskSupport},
-    tool_schema::compile_schema,
+    schema_check::{CheckedSchema, SchemaBudget, SchemaIssue, compile_schema},
 };
-use jsonschema::Validator;
+use crate::cancellation::AgentCancellation;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -43,8 +43,9 @@ impl ToolPages {
         server: &str,
         tasks: bool,
         legacy_schema: bool,
-    ) -> ToolCatalog {
-        ToolCatalog::from_list(server, self.tools, tasks, legacy_schema)
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<ToolCatalog> {
+        ToolCatalog::from_list(server, self.tools, tasks, legacy_schema, cancellation)
     }
 }
 
@@ -54,10 +55,18 @@ pub(crate) const TASK_REQUIRED: &str =
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ToolCatalog {
     pub(crate) tools: BTreeMap<QualifiedMcpToolName, Tool>,
-    pub(crate) output_validators: BTreeMap<QualifiedMcpToolName, Arc<Validator>>,
+    pub(crate) legacy_structured_content: bool,
+    pub(super) output_checks: BTreeMap<QualifiedMcpToolName, OutputCheck>,
     pub(crate) unavailable: BTreeMap<QualifiedMcpToolName, &'static str>,
-    pub(crate) notices: Vec<String>,
+    notices: Vec<String>,
+    omissions: Vec<String>,
     remaining_notices: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum OutputCheck {
+    Checked(Arc<CheckedSchema>),
+    Unchecked,
 }
 
 impl ToolCatalog {
@@ -66,21 +75,33 @@ impl ToolCatalog {
         entries: Vec<Value>,
         tasks_tools_call: bool,
         legacy_implicit_schema: bool,
-    ) -> Self {
-        let mut catalog = Self::default();
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<Self> {
+        let mut catalog = Self {
+            legacy_structured_content: legacy_implicit_schema,
+            ..Self::default()
+        };
         let mut seen = HashSet::new();
+        let mut budget = SchemaBudget::default();
         for entry in entries {
+            if let Some(cancellation) = cancellation {
+                cancellation.check().map_err(McpError::transport)?;
+            }
             let Some(name) = entry.get("name").and_then(Value::as_str) else {
-                catalog.notice("omitted tool with missing or invalid name".to_string());
+                catalog
+                    .omissions
+                    .push("omitted tool with missing or invalid name".to_string());
                 continue;
             };
             let Ok(key) = QualifiedMcpToolName::new(server, name) else {
-                catalog.notice("omitted tool with unusable name".to_string());
+                catalog
+                    .omissions
+                    .push("omitted tool with unusable name".to_string());
                 continue;
             };
             if !seen.insert(key.clone()) {
                 catalog.tools.remove(&key);
-                catalog.output_validators.remove(&key);
+                catalog.output_checks.remove(&key);
                 catalog.reject(key, "duplicate tool name or alias");
                 continue;
             }
@@ -107,34 +128,36 @@ impl ToolCatalog {
                 )),
                 _ => {}
             }
-            if let Err(reason) = compile_schema(&tool.input_schema) {
-                if !legacy_implicit_schema || tool.input_schema.get("$schema").is_some() {
-                    catalog.reject(key, reason);
-                    continue;
-                }
-                catalog.notice(format!(
-                    "{}: using legacy input schema ({reason})",
-                    key.tool()
-                ));
-            }
-            if let Some(schema) = &tool.output_schema {
-                match compile_schema(schema) {
-                    Ok(validator) => {
-                        catalog
-                            .output_validators
-                            .insert(key.clone(), Arc::new(validator));
-                    }
-                    Err(reason) if legacy_implicit_schema && schema.get("$schema").is_none() => {
-                        catalog.notice(format!(
-                            "{}: using legacy output schema ({reason})",
-                            key.tool()
-                        ));
-                    }
+            if let Err(issue) = compile_schema(&tool.input_schema, &mut budget) {
+                match keep_unchecked(issue, &tool.input_schema, legacy_implicit_schema) {
+                    Ok(reason) => catalog.notice(format!(
+                        "{}: input schema not checked ({reason})",
+                        key.tool()
+                    )),
                     Err(reason) => {
                         catalog.reject(key, reason);
                         continue;
                     }
                 }
+            }
+            if let Some(schema) = &tool.output_schema {
+                let check = match compile_schema(schema, &mut budget) {
+                    Ok(validator) => OutputCheck::Checked(Arc::new(validator)),
+                    Err(issue) => match keep_unchecked(issue, schema, legacy_implicit_schema) {
+                        Ok(reason) => {
+                            catalog.notice(format!(
+                                "{}: output schema not checked ({reason})",
+                                key.tool()
+                            ));
+                            OutputCheck::Unchecked
+                        }
+                        Err(reason) => {
+                            catalog.reject(key, reason);
+                            continue;
+                        }
+                    },
+                };
+                catalog.output_checks.insert(key.clone(), check);
             }
             catalog.tools.insert(key, tool);
         }
@@ -143,11 +166,21 @@ impl ToolCatalog {
                 .notices
                 .push(format!("{} more tool notices", catalog.remaining_notices));
         }
-        catalog
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
+        }
+        Ok(catalog)
+    }
+
+    pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &str> {
+        self.omissions
+            .iter()
+            .chain(&self.notices)
+            .map(String::as_str)
     }
 
     fn reject(&mut self, key: QualifiedMcpToolName, reason: &'static str) {
-        self.notice(format!("{}: {reason}", key.tool()));
+        self.omissions.push(format!("{}: {reason}", key.tool()));
         self.unavailable.insert(key, reason);
     }
 
@@ -157,5 +190,17 @@ impl ToolCatalog {
         } else {
             self.remaining_notices += 1;
         }
+    }
+}
+
+fn keep_unchecked(
+    issue: SchemaIssue,
+    schema: &Value,
+    legacy: bool,
+) -> Result<&'static str, &'static str> {
+    match issue {
+        SchemaIssue::NotChecked(reason) => Ok(reason),
+        SchemaIssue::Invalid(reason) if legacy && schema.get("$schema").is_none() => Ok(reason),
+        SchemaIssue::Invalid(reason) => Err(reason),
     }
 }

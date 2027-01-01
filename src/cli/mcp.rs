@@ -89,7 +89,7 @@ fn run_list_with_paths(
                 writeln!(stderr, "mcp {name}: startup failed without status")?;
             }
         }
-        for notice in manager.notices(name) {
+        for notice in manager.notices(name).take(8) {
             writeln!(stderr, "mcp {name}: {}", sanitize_display_text(notice))?;
         }
     }
@@ -279,7 +279,7 @@ fn write_connected_diagnostics(
             writeln!(stdout, "    - {name}: {description}")?;
         }
     }
-    for notice in &catalog.notices {
+    for notice in catalog.diagnostics() {
         writeln!(stdout, "    note: {}", sanitize_display_text(notice))?;
     }
     Ok(())

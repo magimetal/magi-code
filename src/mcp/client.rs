@@ -340,7 +340,7 @@ impl McpClient {
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
-        let catalog = pages.into_catalog(server, tasks, legacy);
+        let catalog = pages.into_catalog(server, tasks, legacy, cancellation)?;
         if let Some((http, generation)) = http.zip(generation) {
             http.publish_catalog(generation, &catalog)?;
         }

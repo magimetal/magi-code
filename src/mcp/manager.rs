@@ -3,7 +3,8 @@ use crate::{
     config::{McpServerConfig, McpServersSettings, validate_mcp_server_name},
     mcp::{
         CallToolResult, McpClient, McpError, McpResult, QualifiedMcpToolName, Tool,
-        catalog::ToolCatalog,
+        catalog::{OutputCheck, ToolCatalog},
+        protocol::StructuredCheckNote,
     },
 };
 use serde_json::Value;
@@ -33,7 +34,8 @@ pub(crate) struct ResolvedMcpToolCall {
     client: Arc<McpClient>,
     raw_tool_name: String,
     expected: Tool,
-    output_validator: Option<Arc<jsonschema::Validator>>,
+    output_check: Option<OutputCheck>,
+    legacy_structured_content: bool,
 }
 
 impl ResolvedMcpToolCall {
@@ -48,12 +50,22 @@ impl ResolvedMcpToolCall {
             arguments,
             cancellation,
         )?;
-        if let (Some(validator), Some(content)) =
-            (&self.output_validator, &result.structured_content)
-            && (!content.is_object() || !validator.is_valid(content))
-        {
-            result.structured_content = None;
-            result.structured_omitted = true;
+        if let (Some(check), Some(content)) = (&self.output_check, &result.structured_content) {
+            let valid = match check {
+                OutputCheck::Unchecked => None,
+                OutputCheck::Checked(_) if cancellation.is_canceled() => None,
+                OutputCheck::Checked(validator) => validator
+                    .check(content)
+                    .map(|valid| valid && (self.legacy_structured_content || content.is_object())),
+            };
+            match valid {
+                Some(true) => {}
+                Some(false) => {
+                    result.structured_content = None;
+                    result.structured_check_note = Some(StructuredCheckNote::Omitted);
+                }
+                None => result.structured_check_note = Some(StructuredCheckNote::Unchecked),
+            }
         }
         Ok(result)
     }
@@ -389,11 +401,8 @@ impl McpManager {
             client: Arc::clone(&server.client),
             raw_tool_name,
             expected: expected.clone(),
-            output_validator: server
-                .catalog
-                .output_validators
-                .get(qualified_name)
-                .cloned(),
+            output_check: server.catalog.output_checks.get(qualified_name).cloned(),
+            legacy_structured_content: server.catalog.legacy_structured_content,
         })
     }
 
@@ -415,11 +424,12 @@ impl McpManager {
         definitions
     }
 
-    pub(crate) fn notices(&self, server_name: &str) -> &[String] {
+    pub(crate) fn notices(&self, server_name: &str) -> impl Iterator<Item = &str> {
         self.servers
             .iter()
             .find(|server| server.name == server_name)
-            .map_or(&[], |server| server.catalog.notices.as_slice())
+            .into_iter()
+            .flat_map(|server| server.catalog.diagnostics())
     }
 
     pub(crate) fn statuses(&self) -> &HashMap<String, McpServerStatus> {

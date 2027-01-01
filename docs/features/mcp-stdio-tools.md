@@ -137,9 +137,9 @@ Discovered MCP tools are namespaced as:
 mcp__<server>__<tool>
 ```
 
-Example: server `filesystem` tool `read_file` becomes `mcp__filesystem__read_file`. MCP tool names are case-sensitive, 1 to 128 ASCII characters, and may contain letters, digits, underscores, hyphens, and dots. If the name cannot fit the legacy spelling (for example, it has a dot or double underscore, or would exceed 64 bytes), magi-code uses a stable `mcp__alias__v1__…` name and starts the tool description with the server and original name. Use the alias shown by `mcp test` for exclusions. The server always receives its original tool name.
+Example: server `filesystem` tool `read_file` becomes `mcp__filesystem__read_file`. MCP tool names are case-sensitive, 1 to 128 ASCII characters, and may contain letters, digits, underscores, hyphens, and dots. If the name cannot fit the legacy spelling (for example, it has a dot or double underscore, or would exceed 64 bytes), magi-code uses a stable `mcp__alias__v1__…` name and starts the tool description with the server and original name. Use the alias shown by `mcp test` for exclusions and hook filters. Hooks receive the alias as the tool name; the MCP server receives the original name.
 
-An unusable or duplicate name is omitted without hiding the other tools. If a server declares support for task-augmented tool calls, its task-required tools are unavailable and listed as such in diagnostics; ordinary tools, including task-optional tools, remain callable. Magi-code does not execute MCP tasks.
+An unusable or duplicate name is omitted without hiding the other tools. `mcp test` reports every omission before informational notices. If a server declares support for task-augmented tool calls, its task-required tools are unavailable; ordinary tools, including task-optional tools, remain callable. Malformed optional task metadata is treated as absent. Magi-code does not execute MCP tasks.
 
 ## Tool call arguments
 
@@ -153,9 +153,9 @@ tools.call("mcp__filesystem__read_file", {
 
 The harness validates direct-call intent before execution and forwards only `arguments` to the MCP server. Server-owned fields, including any `intent` field inside `arguments`, remain unchanged. The outer call rejects fields other than `intent` and `arguments`. Session history and hooks retain the full call. Built-ins use the same intent validation without the MCP argument wrapper; client-registered tools keep their declared schemas without an added intent requirement.
 
-Magi-code checks tool schemas offline and defaults to JSON Schema 2020-12 when no dialect is declared. It also accepts drafts 4, 6, 7, and 2019-09. It does not fetch external references. An unsupported or invalid schema can make that tool unavailable; older negotiated versions can keep a tool with an implicit schema when the legacy adapter can present it. The server remains responsible for validating arguments.
+Magi-code checks tool schemas offline and defaults to JSON Schema 2020-12 when no dialect is declared. It also accepts drafts 4, 6, 7, and 2019-09. It does not fetch external references. An invalid schema, unsupported dialect, or external reference can make a tool unavailable; older negotiated versions can keep a tool with an implicit schema. If a schema cannot be checked within local work limits, the tool remains available and diagnostics say it was not checked. The server validates arguments.
 
-If structured tool output fails the declared output schema, magi-code omits just the structured value and adds a note. The result keeps its other content and the server's success or error status. Resource links in tool output are shown as bounded, redacted text with no query, fragment, or URL credentials. Magi-code does not fetch, open, or subscribe to them.
+If structured tool output fails the declared output schema, magi-code omits just the structured value and adds a note. If checking would exceed a local limit, the structured value is kept under normal output limits and marked as not checked. Neither case changes the server’s success or error status. On 2025-06-18 and 2025-03-26, a non-object value that matches its schema is kept. Resource links are shown as bounded, redacted text. Query, fragment, and URL credentials are removed from the link and from labels that are URLs with a host or use the `file:` scheme. Ordinary labels remain text. Magi-code does not fetch, open, or subscribe to links.
 
 ## Server messages and live tool discovery
 

@@ -180,9 +180,9 @@ impl Shared {
             .unwrap_or_else(|| "http".to_owned());
         let tasks = init.capabilities.tasks_tools_call();
         let catalog =
-            tokio::task::spawn_blocking(move || pages.into_catalog(&server, tasks, legacy))
+            tokio::task::spawn_blocking(move || pages.into_catalog(&server, tasks, legacy, None))
                 .await
-                .map_err(|_| McpError::Transport("MCP catalog worker failed".to_owned()))?;
+                .map_err(|_| McpError::Transport("MCP catalog worker failed".to_owned()))??;
         Ok((init, catalog))
     }
 }

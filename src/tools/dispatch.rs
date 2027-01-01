@@ -395,7 +395,7 @@ fn sanitize_mcp_structured_result(result: &crate::mcp::CallToolResult) -> Value 
         let single = crate::mcp::CallToolResult {
             content: vec![block.clone()],
             structured_content: None,
-            structured_omitted: false,
+            structured_check_note: None,
             is_error: None,
         };
         let text = sanitize_mcp_result_content(&single);
@@ -458,20 +458,22 @@ fn sanitize_mcp_structured_result(result: &crate::mcp::CallToolResult) -> Value 
             parsed
         }
     });
-    if result.structured_omitted {
-        json!({"content":blocks,"complete":false,"note":MCP_STRUCTURED_OMITTED})
-    } else {
-        json!({"content":blocks,"structuredContent":structured,"complete":complete})
+    use crate::mcp::protocol::StructuredCheckNote;
+    match result.structured_check_note {
+        Some(StructuredCheckNote::Omitted) => {
+            json!({"content":blocks,"complete":false,"note":StructuredCheckNote::Omitted.message()})
+        }
+        Some(note @ StructuredCheckNote::Unchecked) => {
+            json!({"content":blocks,"structuredContent":structured,"complete":complete,"note":note.message()})
+        }
+        None => json!({"content":blocks,"structuredContent":structured,"complete":complete}),
     }
 }
 
-const MCP_STRUCTURED_OMITTED: &str =
-    "MCP structured content did not match the output schema and was omitted.";
-
 fn sanitize_mcp_result_content(result: &crate::mcp::CallToolResult) -> String {
     let mut output = String::new();
-    if result.structured_omitted {
-        output.push_str(MCP_STRUCTURED_OMITTED);
+    if let Some(note) = result.structured_check_note {
+        output.push_str(note.message());
     }
     for block in &result.content {
         if !output.is_empty() {
@@ -536,7 +538,28 @@ fn resource_link_for_display(
     mime_type: Option<&str>,
 ) -> DisplayResourceLink {
     let mut complete = true;
-    let uri = if let Some(mut url) = reqwest::Url::parse(uri).ok().filter(|url| {
+    let uri = display_resource_uri(uri, 2048, &mut complete);
+    let name = title
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or(name);
+    let name =
+        if reqwest::Url::parse(name).is_ok_and(|url| url.has_host() || url.scheme() == "file") {
+            complete = false;
+            display_resource_uri(name, 256, &mut complete)
+        } else {
+            resource_link_field(name, 256, &mut complete)
+        };
+    let mime_type = mime_type.map(|mime| resource_link_field(mime, 128, &mut complete));
+    DisplayResourceLink {
+        uri,
+        name,
+        mime_type,
+        complete,
+    }
+}
+
+fn display_resource_uri(uri: &str, limit: usize, complete: &mut bool) -> String {
+    if let Some(mut url) = reqwest::Url::parse(uri).ok().filter(|url| {
         !uri.chars().any(char::is_control)
             && !url.cannot_be_a_base()
             && !matches!(url.scheme(), "javascript" | "data" | "vbscript" | "blob")
@@ -547,28 +570,17 @@ fn resource_link_for_display(
             || url.query().is_some()
             || url.fragment().is_some()
         {
-            complete = false;
+            *complete = false;
         }
         let _ = url.set_username("");
         let _ = url.set_password(None);
         url.set_query(None);
         url.set_fragment(None);
         // Parse for presentation only. Never turn this URI into an I/O operation.
-        resource_link_field(url.as_str(), 2048, &mut complete)
+        resource_link_field(url.as_str(), limit, complete)
     } else {
-        complete = false;
+        *complete = false;
         "[URI withheld]".to_string()
-    };
-    let name = title
-        .filter(|title| !title.trim().is_empty())
-        .unwrap_or(name);
-    let name = resource_link_field(name, 256, &mut complete);
-    let mime_type = mime_type.map(|mime| resource_link_field(mime, 128, &mut complete));
-    DisplayResourceLink {
-        uri,
-        name,
-        mime_type,
-        complete,
     }
 }
 
