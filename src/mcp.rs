@@ -7,6 +7,7 @@ pub(crate) mod manager;
 pub(crate) mod names;
 pub(crate) mod oauth;
 pub(crate) mod protocol;
+mod schema_check;
 mod server_messages;
 pub(crate) mod sse;
 pub(crate) mod stdio;

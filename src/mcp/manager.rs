@@ -3,7 +3,8 @@ use crate::{
     config::{McpServerConfig, McpServersSettings, validate_mcp_server_name},
     mcp::{
         CallToolResult, McpClient, McpError, McpResult, QualifiedMcpToolName, Tool,
-        catalog::ToolCatalog,
+        catalog::{OutputCheck, ToolCatalog},
+        protocol::StructuredCheckNote,
     },
 };
 use serde_json::Value;
@@ -32,7 +33,7 @@ pub(crate) struct McpServerHandle {
 pub(crate) struct ResolvedMcpToolCall {
     client: Arc<McpClient>,
     raw_tool_name: String,
-    output_validator: Option<Arc<jsonschema::Validator>>,
+    output_check: Option<OutputCheck>,
     legacy_structured_content: bool,
 }
 
@@ -45,13 +46,22 @@ impl ResolvedMcpToolCall {
         let mut result =
             self.client
                 .call_tool_cancellable(&self.raw_tool_name, arguments, cancellation)?;
-        if let (Some(validator), Some(content)) =
-            (&self.output_validator, &result.structured_content)
-            && ((!self.legacy_structured_content && !content.is_object())
-                || !validator.is_valid(content))
-        {
-            result.structured_content = None;
-            result.structured_omitted = true;
+        if let (Some(check), Some(content)) = (&self.output_check, &result.structured_content) {
+            let valid = match check {
+                OutputCheck::Unchecked => None,
+                OutputCheck::Checked(_) if cancellation.is_canceled() => None,
+                OutputCheck::Checked(validator) => validator
+                    .check(content)
+                    .map(|valid| valid && (self.legacy_structured_content || content.is_object())),
+            };
+            match valid {
+                Some(true) => {}
+                Some(false) => {
+                    result.structured_content = None;
+                    result.structured_check_note = Some(StructuredCheckNote::Omitted);
+                }
+                None => result.structured_check_note = Some(StructuredCheckNote::Unchecked),
+            }
         }
         Ok(result)
     }
@@ -377,11 +387,7 @@ impl McpManager {
         Ok(ResolvedMcpToolCall {
             client: Arc::clone(&server.client),
             raw_tool_name,
-            output_validator: server
-                .catalog
-                .output_validators
-                .get(qualified_name)
-                .cloned(),
+            output_check: server.catalog.output_checks.get(qualified_name).cloned(),
             legacy_structured_content: server.catalog.legacy_structured_content,
         })
     }

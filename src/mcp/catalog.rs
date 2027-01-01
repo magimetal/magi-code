@@ -1,5 +1,8 @@
-use super::{QualifiedMcpToolName, Tool, protocol::TaskSupport, tool_schema::compile_schema};
-use jsonschema::Validator;
+use super::{
+    QualifiedMcpToolName, Tool,
+    protocol::TaskSupport,
+    schema_check::{CheckedSchema, SchemaIssue, compile_schema},
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -15,11 +18,17 @@ pub(crate) const TASK_REQUIRED: &str =
 pub(crate) struct ToolCatalog {
     pub(crate) tools: BTreeMap<QualifiedMcpToolName, Tool>,
     pub(crate) legacy_structured_content: bool,
-    pub(crate) output_validators: BTreeMap<QualifiedMcpToolName, Arc<Validator>>,
+    pub(super) output_checks: BTreeMap<QualifiedMcpToolName, OutputCheck>,
     pub(crate) unavailable: BTreeMap<QualifiedMcpToolName, &'static str>,
     notices: Vec<String>,
     omissions: Vec<String>,
     remaining_notices: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum OutputCheck {
+    Checked(Arc<CheckedSchema>),
+    Unchecked,
 }
 
 impl ToolCatalog {
@@ -49,7 +58,7 @@ impl ToolCatalog {
             };
             if !seen.insert(key.clone()) {
                 catalog.tools.remove(&key);
-                catalog.output_validators.remove(&key);
+                catalog.output_checks.remove(&key);
                 catalog.reject(key, "duplicate tool name or alias");
                 continue;
             }
@@ -76,34 +85,36 @@ impl ToolCatalog {
                 )),
                 _ => {}
             }
-            if let Err(reason) = compile_schema(&tool.input_schema) {
-                if !legacy_implicit_schema || tool.input_schema.get("$schema").is_some() {
-                    catalog.reject(key, reason);
-                    continue;
-                }
-                catalog.notice(format!(
-                    "{}: using legacy input schema ({reason})",
-                    key.tool()
-                ));
-            }
-            if let Some(schema) = &tool.output_schema {
-                match compile_schema(schema) {
-                    Ok(validator) => {
-                        catalog
-                            .output_validators
-                            .insert(key.clone(), Arc::new(validator));
-                    }
-                    Err(reason) if legacy_implicit_schema && schema.get("$schema").is_none() => {
-                        catalog.notice(format!(
-                            "{}: using legacy output schema ({reason})",
-                            key.tool()
-                        ));
-                    }
+            if let Err(issue) = compile_schema(&tool.input_schema) {
+                match keep_unchecked(issue, &tool.input_schema, legacy_implicit_schema) {
+                    Ok(reason) => catalog.notice(format!(
+                        "{}: input schema not checked ({reason})",
+                        key.tool()
+                    )),
                     Err(reason) => {
                         catalog.reject(key, reason);
                         continue;
                     }
                 }
+            }
+            if let Some(schema) = &tool.output_schema {
+                let check = match compile_schema(schema) {
+                    Ok(validator) => OutputCheck::Checked(Arc::new(validator)),
+                    Err(issue) => match keep_unchecked(issue, schema, legacy_implicit_schema) {
+                        Ok(reason) => {
+                            catalog.notice(format!(
+                                "{}: output schema not checked ({reason})",
+                                key.tool()
+                            ));
+                            OutputCheck::Unchecked
+                        }
+                        Err(reason) => {
+                            catalog.reject(key, reason);
+                            continue;
+                        }
+                    },
+                };
+                catalog.output_checks.insert(key.clone(), check);
             }
             catalog.tools.insert(key, tool);
         }
@@ -133,5 +144,17 @@ impl ToolCatalog {
         } else {
             self.remaining_notices += 1;
         }
+    }
+}
+
+fn keep_unchecked(
+    issue: SchemaIssue,
+    schema: &Value,
+    legacy: bool,
+) -> Result<&'static str, &'static str> {
+    match issue {
+        SchemaIssue::NotChecked(reason) => Ok(reason),
+        SchemaIssue::Invalid(reason) if legacy && schema.get("$schema").is_none() => Ok(reason),
+        SchemaIssue::Invalid(reason) => Err(reason),
     }
 }

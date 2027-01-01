@@ -176,9 +176,26 @@ pub(crate) struct CallToolResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) structured_content: Option<Value>,
     #[serde(skip)]
-    pub(crate) structured_omitted: bool,
+    pub(crate) structured_check_note: Option<StructuredCheckNote>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) is_error: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StructuredCheckNote {
+    Omitted,
+    Unchecked,
+}
+
+impl StructuredCheckNote {
+    pub(crate) const fn message(self) -> &'static str {
+        match self {
+            Self::Omitted => {
+                "MCP structured content did not match the output schema and was omitted."
+            }
+            Self::Unchecked => "MCP structured content was not checked against the output schema.",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
