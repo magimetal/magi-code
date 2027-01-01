@@ -251,7 +251,7 @@ fn with_token_lock<T>(
 }
 
 pub(super) fn validate_token_url(token: &StoredToken, current_url: &str) -> bool {
-    token.server_url == current_url
+    without_fragment(&token.server_url) == without_fragment(current_url)
 }
 
 fn lock_error(error: anyhow::Error) -> McpError {

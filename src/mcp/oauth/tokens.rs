@@ -177,11 +177,11 @@ impl TokenProviderInner {
             .metadata
             .as_ref()
             .map(|metadata| metadata.resource.as_str())
-            .unwrap_or(&self.server_url);
+            .unwrap_or_else(|| without_fragment(&self.server_url));
         if token
             .resource
             .as_deref()
-            .is_some_and(|stored| !same_url(stored, current_resource))
+            .is_some_and(|stored| !same_url(without_fragment(stored), current_resource))
         {
             return Err(self.relogin_error("OAuth resource changed since last login"));
         }
@@ -245,14 +245,16 @@ impl TokenProviderInner {
             .as_deref()
             .filter(|endpoint| !endpoint.is_empty())
             .ok_or_else(|| self.relogin_error("stored OAuth login has no bound token endpoint"))?;
+        // Once sent, give the token exchange the client's own timeout. Dropping
+        // an async waiter must not discard a newly rotated refresh token.
+        remaining_time(deadline)?;
         let response = refresh_token(
             token_endpoint,
             refresh,
             &stored.client_id,
-            stored.resource.as_deref().unwrap_or(&self.server_url),
+            without_fragment(stored.resource.as_deref().unwrap_or(&self.server_url)),
             stored.client_secret.as_deref(),
             &self.client,
-            remaining_time(deadline)?,
         )
         .map_err(|error| match error {
             McpError::Config(reason) => self.relogin_error(&reason),
@@ -290,7 +292,17 @@ pub(crate) fn auth_status(
     match read_token(mc_home, server_name)? {
         None => Ok("not authenticated"),
         Some(token) if !validate_token_url(&token, server_url) => Ok("invalid (needs login)"),
-        Some(token) if token_needs_refresh(&token) && token.refresh_token.is_some() => {
+        Some(token)
+            if token_needs_refresh(&token)
+                && token
+                    .refresh_token
+                    .as_ref()
+                    .is_some_and(|value| !value.is_empty())
+                && token
+                    .token_endpoint
+                    .as_ref()
+                    .is_some_and(|value| !value.is_empty()) =>
+        {
             Ok("expired (refreshable)")
         }
         Some(token) if token_needs_refresh(&token) => Ok("expired (needs login)"),
@@ -319,7 +331,7 @@ pub(crate) fn exchange_code(
     if let Some(secret) = client_secret.filter(|value| !value.is_empty()) {
         form.push(("client_secret", secret));
     }
-    post_token_form(token_endpoint, &form, client, None)
+    post_token_form(token_endpoint, &form, client)
 }
 
 pub(super) fn refresh_token(
@@ -329,7 +341,6 @@ pub(super) fn refresh_token(
     resource: &str,
     client_secret: Option<&str>,
     client: &reqwest::blocking::Client,
-    timeout: Duration,
 ) -> McpResult<TokenResponse> {
     let mut form = vec![
         ("grant_type", "refresh_token"),
@@ -340,24 +351,19 @@ pub(super) fn refresh_token(
     if let Some(secret) = client_secret.filter(|value| !value.is_empty()) {
         form.push(("client_secret", secret));
     }
-    post_token_form(token_endpoint, &form, client, Some(timeout))
+    post_token_form(token_endpoint, &form, client)
 }
 
 fn post_token_form(
     token_endpoint: &str,
     form: &[(&str, &str)],
     client: &reqwest::blocking::Client,
-    timeout: Option<Duration>,
 ) -> McpResult<TokenResponse> {
     validate_oauth_endpoint("token_endpoint", token_endpoint)?;
     let refresh = form
         .iter()
         .any(|(key, value)| *key == "grant_type" && *value == "refresh_token");
-    let mut request = client.post(token_endpoint).form(form);
-    if let Some(timeout) = timeout {
-        request = request.timeout(timeout);
-    }
-    let response = request.send().map_err(|_| {
+    let response = client.post(token_endpoint).form(form).send().map_err(|_| {
         McpError::Transport(format!(
             "network error during OAuth token request to {}; try again",
             sanitize_url(token_endpoint)
@@ -370,14 +376,27 @@ fn post_token_form(
         )));
     }
     if !status.is_success() {
-        let body = bounded_response_text(response, 512);
+        let body = read_oauth_success_text(response, "MCP OAuth token error")?;
         let code = serde_json::from_str::<OAuthErrorResponse>(&body)
             .ok()
             .and_then(|response| response.error);
-        if refresh && matches!(code.as_deref(), Some("invalid_grant" | "invalid_client")) {
-            return Err(McpError::Config(
-                "stored OAuth refresh credentials were rejected".to_owned(),
-            ));
+        match code.as_deref() {
+            Some("temporarily_unavailable" | "server_error") => {
+                return Err(McpError::Transport(
+                    "OAuth token endpoint is temporarily unavailable; try again".to_owned(),
+                ));
+            }
+            Some(code) if refresh && is_known_oauth_error_code(code) => {
+                return Err(McpError::Config(format!(
+                    "OAuth refresh was refused ({code})"
+                )));
+            }
+            _ if refresh && matches!(status.as_u16(), 400 | 401 | 403) => {
+                return Err(McpError::Config(format!(
+                    "OAuth refresh was refused (HTTP {status})"
+                )));
+            }
+            _ => {}
         }
         return Err(McpError::Transport(token_error_message(
             status, &body, refresh,
@@ -392,16 +411,6 @@ fn post_token_form(
     Ok(token)
 }
 
-fn bounded_response_text(mut response: reqwest::blocking::Response, max: usize) -> String {
-    let mut bytes = Vec::new();
-    let _ = response
-        .by_ref()
-        .take(max as u64 + 1)
-        .read_to_end(&mut bytes);
-    bytes.truncate(max);
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
 pub(super) fn read_oauth_success_text(
     response: reqwest::blocking::Response,
     response_label: &str,
@@ -413,7 +422,7 @@ pub(super) fn read_oauth_success_text(
                 "{response_label} response exceeded {DEFAULT_BOUNDED_BODY_MAX_BYTES} bytes"
             ))
         } else {
-            McpError::Transport(format!("{response_label} response read failed: {error}"))
+            McpError::Transport(format!("{response_label} response read failed; try again"))
         }
     })
 }

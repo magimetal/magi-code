@@ -919,7 +919,9 @@ impl Shared {
                     "authentication failed after token refresh; run magi-code mcp login {server}"
                 ));
             }
-            if has_bearer_challenge(response.headers()) {
+            if !self.engine.headers.contains_key(AUTHORIZATION)
+                && has_bearer_challenge(response.headers())
+            {
                 return McpError::Config(format!(
                     "server appears to require OAuth; configure OAuth and run magi-code mcp login {server}"
                 ));

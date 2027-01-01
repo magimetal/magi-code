@@ -52,6 +52,10 @@ use discovery::{sanitize_url, validate_oauth_endpoint};
 use storage::{read_token_locked, validate_token_url, write_token_if_unchanged};
 use tokens::read_oauth_success_text;
 
+fn without_fragment(url: &str) -> &str {
+    url.split_once('#').map_or(url, |(endpoint, _)| endpoint)
+}
+
 fn remaining_time(deadline: Instant) -> McpResult<Duration> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {

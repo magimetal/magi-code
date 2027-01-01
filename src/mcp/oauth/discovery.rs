@@ -77,7 +77,8 @@ pub(super) fn discover_protected_resource(
     client: &reqwest::blocking::Client,
     deadline: Instant,
 ) -> McpResult<ProtectedDiscovery> {
-    let challenge = probe_challenge(origin, client, deadline)?;
+    let origin = without_fragment(origin);
+    let (challenge, probe_failed) = probe_challenge(origin, client, deadline)?;
     let mut first_error = None;
     let metadata = if let Some(url) = &challenge.metadata {
         let url =
@@ -108,6 +109,11 @@ pub(super) fn discover_protected_resource(
         }
         found
     };
+    if metadata.is_none() && probe_failed {
+        return Err(McpError::Transport(
+            "OAuth challenge discovery did not finish; try again".to_owned(),
+        ));
+    }
     if let Some(metadata) = &metadata {
         validate_resource_identity(origin, &metadata.resource)?;
         if metadata.authorization_servers.is_empty() && configured_issuer.is_none() {
@@ -168,17 +174,23 @@ fn probe_challenge(
     origin: &str,
     client: &reqwest::blocking::Client,
     deadline: Instant,
-) -> McpResult<BearerChallenge> {
-    if let Ok(response) = client
+) -> McpResult<(BearerChallenge, bool)> {
+    let mut probe_failed = false;
+    match client
         .get(origin)
         .header(ACCEPT, "text/event-stream")
         .timeout(probe_timeout(deadline)?)
         .send()
-        && response.status() == StatusCode::UNAUTHORIZED
-        && let Some(challenge) = bearer_challenge(response.headers())?
-        && (challenge.metadata.is_some() || !challenge.scopes.is_empty())
     {
-        return Ok(challenge);
+        Ok(response) if response.status() == StatusCode::UNAUTHORIZED => {
+            if let Some(challenge) = bearer_challenge(response.headers())?
+                && (challenge.metadata.is_some() || !challenge.scopes.is_empty())
+            {
+                return Ok((challenge, false));
+            }
+        }
+        Ok(response) => probe_failed = response.status().is_server_error(),
+        Err(_) => probe_failed = true,
     }
     let probe = serde_json::json!({
         "jsonrpc":"2.0", "id":"mcp-oauth-probe", "method":"initialize",
@@ -191,13 +203,14 @@ fn probe_challenge(
         .timeout(probe_timeout(deadline)?)
         .send()
     else {
-        return Ok(BearerChallenge::default());
+        return Ok((BearerChallenge::default(), true));
     };
     let result = if response.status() == StatusCode::UNAUTHORIZED {
         bearer_challenge(response.headers()).map(Option::unwrap_or_default)
     } else {
         Ok(BearerChallenge::default())
     };
+    probe_failed |= response.status().is_server_error();
     let id = response
         .headers()
         .get("Mcp-Session-Id")
@@ -218,7 +231,7 @@ fn probe_challenge(
                 .send();
         }
     }
-    result
+    result.map(|challenge| (challenge, probe_failed))
 }
 
 fn valid_probe_id(id: &HeaderValue) -> bool {

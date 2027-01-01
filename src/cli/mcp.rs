@@ -142,11 +142,15 @@ pub(crate) fn run_login(
             "Warning: {host} does not declare PKCE support. Magi-code still requires S256 in this login. The server may reject it or may not enforce the verifier, which weakens protection against a stolen code."
         )?;
     }
-    if !login.configured_scopes_missing.is_empty() {
-        let scopes = sanitize_display_text(&login.configured_scopes_missing.join(" "));
+    if let Some(missing) = &login.configured_scopes_missing {
+        let details = if missing.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", sanitize_display_text(&missing.join(" ")))
+        };
         writeln!(
             stderr,
-            "Configured oauth.scopes do not include scopes required by the server: {scopes}. Update the configuration and approve the changed definition in /mcp if needed."
+            "Configured oauth.scopes do not include scopes required by the server{details}. Update the configuration and approve the changed definition in /mcp if needed."
         )?;
     }
     writeln!(

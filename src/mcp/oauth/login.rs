@@ -13,7 +13,7 @@ pub(crate) struct McpOAuthLoginOutcome {
     pub(crate) resource: String,
     pub(crate) authorization_server: String,
     pub(crate) scopes: Vec<String>,
-    pub(crate) configured_scopes_missing: Vec<String>,
+    pub(crate) configured_scopes_missing: Option<Vec<String>>,
     pub(crate) pkce_warning_host: Option<String>,
 }
 
@@ -107,14 +107,16 @@ pub(crate) fn prepare_login(
         .flat_map(|entry| entry.split_whitespace())
         .map(str::to_owned)
         .collect();
-    let mut configured_scopes_missing = Vec::new();
+    let mut configured_scopes_missing = None;
     let scopes = if !configured_scopes.is_empty() {
-        configured_scopes_missing = displayed_scopes(
-            protected
-                .scopes
-                .iter()
-                .filter(|scope| !configured_scopes.contains(scope)),
-        );
+        let mut missing = protected
+            .scopes
+            .iter()
+            .filter(|scope| !configured_scopes.contains(scope))
+            .peekable();
+        if missing.peek().is_some() {
+            configured_scopes_missing = Some(displayed_scopes(missing));
+        }
         configured_scopes
     } else if !protected.scopes.is_empty() {
         protected.scopes
@@ -159,7 +161,7 @@ pub(crate) fn prepare_login(
         .metadata
         .as_ref()
         .map(|p| p.resource.clone())
-        .unwrap_or_else(|| server_url.to_string());
+        .unwrap_or_else(|| without_fragment(server_url).to_owned());
     let authorization_url = authorization_url(
         &metadata.authorization_endpoint,
         &client_id,

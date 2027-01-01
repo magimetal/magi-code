@@ -81,7 +81,7 @@ Stdio servers that locate configuration or a daemon through the home directory m
 
 Initialization requests MCP `2025-11-25` and accepts `2025-11-25`, `2025-06-18`, or `2025-03-26`. Other versions fail initialization. HTTP requests after initialization carry the negotiated version in `MCP-Protocol-Version`.
 
-Calls to the same server can overlap, including calls from parallel subagents. Canceling or timing out a call stops waiting for that request and leaves other calls alone. If the request was sent and is still pending, magi-code attempts `notifications/cancelled` with its request ID. A cancellation or timeout does not prove the tool had no effect. Stdio only closes sibling calls if the pipe fails or a partially written message cannot be completed. On shutdown it closes stdin before falling back to process cleanup. OAuth access and refresh work is serialized; tool POSTs are not.
+Calls to the same server can overlap, including calls from parallel subagents. Canceling or timing out a call stops waiting for that request and leaves other calls alone. If the request was sent and is still pending, magi-code attempts `notifications/cancelled` with its request ID. A cancellation or timeout does not prove the tool had no effect. Stdio only closes sibling calls if the pipe fails or a partially written message cannot be completed. On shutdown it closes stdin before falling back to process cleanup. OAuth access and refresh work is serialized; tool POSTs are not. A token refresh already sent can finish and store the rotated token within the client timeout after its caller stops waiting.
 
 
 ## HTTP security rules

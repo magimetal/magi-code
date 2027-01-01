@@ -19,15 +19,14 @@ pub(super) fn bearer_challenge(headers: &HeaderMap) -> McpResult<Option<BearerCh
         if size > MAX_HEADER_BYTES {
             return Err(invalid());
         }
-        let Ok(line) = line.to_str() else {
-            continue;
-        };
+        let line = line.as_bytes();
         let mut current = None;
+        let mut saw_scope = false;
         let mut quoted = false;
         let mut escaped = false;
         let mut start = 0;
         let mut parts = Vec::new();
-        for (i, byte) in line.bytes().enumerate() {
+        for (i, byte) in line.iter().copied().enumerate() {
             if escaped {
                 escaped = false;
                 continue;
@@ -47,46 +46,52 @@ pub(super) fn bearer_challenge(headers: &HeaderMap) -> McpResult<Option<BearerCh
         }
         parts.push(&line[start..]);
         for part in parts {
-            let part = part.trim();
+            let part = part.trim_ascii();
             if part.is_empty() {
                 continue;
             }
             let end = part
-                .find(|c: char| c.is_ascii_whitespace() || c == '=')
+                .iter()
+                .position(|c| c.is_ascii_whitespace() || *c == b'=')
                 .unwrap_or(part.len());
-            let rest = part[end..].trim_start();
+            let rest = part[end..].trim_ascii_start();
             let mut param = part;
-            if !rest.starts_with('=') {
+            if !rest.starts_with(b"=") {
                 if let Some(challenge) = current.take()
                     && bearer.replace(challenge).is_some()
                 {
                     return Err(invalid());
                 }
-                if !part[..end].eq_ignore_ascii_case("Bearer") {
+                if !part[..end].eq_ignore_ascii_case(b"Bearer") {
                     continue;
                 }
                 current = Some(BearerChallenge::default());
+                saw_scope = false;
                 param = rest;
             }
             let Some(challenge) = &mut current else {
                 continue;
             };
-            let Some((key, raw)) = param.split_once('=') else {
+            let Some(separator) = param.iter().position(|byte| *byte == b'=') else {
                 continue;
             };
-            let raw = raw.trim();
-            if key.trim().eq_ignore_ascii_case("resource_metadata") {
+            let key = param[..separator].trim_ascii();
+            let raw = param[separator + 1..].trim_ascii();
+            if key.eq_ignore_ascii_case(b"resource_metadata") {
                 let value = parameter_value(raw)
                     .filter(|value| !value.is_empty())
                     .ok_or_else(invalid)?;
                 if challenge.metadata.replace(value).is_some() {
                     return Err(invalid());
                 }
-            } else if key.trim().eq_ignore_ascii_case("scope") {
+            } else if key.eq_ignore_ascii_case(b"scope") {
+                if std::mem::replace(&mut saw_scope, true) {
+                    return Err(invalid());
+                }
                 challenge.scopes = parameter_value(raw)
                     .map(|value| parsed_scopes(&value))
                     .unwrap_or_default();
-            } else if key.trim().eq_ignore_ascii_case("error") {
+            } else if key.eq_ignore_ascii_case(b"error") {
                 let value = parameter_value(raw).ok_or_else(invalid)?;
                 if challenge.error.replace(value).is_some() {
                     return Err(invalid());
@@ -102,7 +107,8 @@ pub(super) fn bearer_challenge(headers: &HeaderMap) -> McpResult<Option<BearerCh
     Ok(bearer)
 }
 
-fn parameter_value(raw: &str) -> Option<String> {
+fn parameter_value(raw: &[u8]) -> Option<String> {
+    let raw = std::str::from_utf8(raw).ok()?;
     if let Some(raw) = raw.strip_prefix('"') {
         let raw = raw.strip_suffix('"')?;
         let mut result = String::new();
