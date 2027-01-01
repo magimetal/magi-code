@@ -2,14 +2,14 @@ use crate::{
     cancellation::AgentCancellation,
     config::{McpServerConfig, McpStdioServerConfig},
     mcp::{
-        McpError, McpResult,
-        catalog::ToolCatalog,
-        http::HttpConnection,
+        McpError, McpResult, Tool,
+        catalog::{ToolCatalog, ToolPages},
+        http::{DiscoveryWait, HttpConnection, RequestScope},
         jsonrpc::RequestId,
         protocol::{
             CallToolParams, CallToolResult, InitializeRequestParams, InitializeResult,
-            ListToolsParams, ListToolsResult, METHOD_INITIALIZE, METHOD_INITIALIZED,
-            METHOD_TOOLS_CALL, METHOD_TOOLS_LIST, SUPPORTED_PROTOCOL_VERSIONS,
+            ListToolsParams, METHOD_INITIALIZE, METHOD_INITIALIZED, METHOD_TOOLS_CALL,
+            METHOD_TOOLS_LIST, SUPPORTED_PROTOCOL_VERSIONS,
         },
         stdio::StdioConnection,
     },
@@ -17,12 +17,9 @@ use crate::{
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::{
-    collections::HashSet,
     path::Path,
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
-
-const MAX_TOOLS_LIST_PAGES: usize = 100;
 
 pub(crate) struct McpClient {
     connection: McpConnection,
@@ -49,7 +46,7 @@ impl std::fmt::Debug for McpConnection {
 }
 
 enum McpConnection {
-    Stdio(StdioConnection),
+    Stdio(Box<StdioConnection>),
     Http(HttpConnection),
 }
 
@@ -64,13 +61,6 @@ impl McpConnection {
         match self {
             Self::Stdio(connection) => connection.send_request(id, method, params, cancellation),
             Self::Http(connection) => connection.send_request(id, method, params, cancellation),
-        }
-    }
-
-    fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
-        match self {
-            Self::Stdio(connection) => connection.send_notification(method, params),
-            Self::Http(connection) => connection.send_notification(method, params),
         }
     }
 
@@ -99,7 +89,7 @@ impl McpConnection {
 impl McpClient {
     pub(crate) fn connect_stdio(config: &McpStdioServerConfig) -> McpResult<Self> {
         Ok(Self {
-            connection: McpConnection::Stdio(StdioConnection::connect(config)?),
+            connection: McpConnection::Stdio(Box::new(StdioConnection::connect(config)?)),
             next_id: AtomicU64::new(1),
             tasks_tools_call: AtomicBool::new(false),
             legacy_implicit_schema: AtomicBool::new(true),
@@ -130,11 +120,14 @@ impl McpClient {
         }
     }
 
-    fn next_id(&self) -> RequestId {
+    fn next_id(&self) -> McpResult<RequestId> {
         let id = self
             .next_id
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        RequestId::Number(i64::try_from(id).unwrap_or(i64::MAX))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
+                (id <= i64::MAX as u64).then_some(id + 1)
+            })
+            .map_err(|_| McpError::Transport("MCP request IDs exhausted".to_owned()))?;
+        Ok(RequestId::Number(id as i64))
     }
 
     fn send_request_inner(
@@ -143,7 +136,7 @@ impl McpClient {
         params: Option<Value>,
         cancellation: Option<&AgentCancellation>,
     ) -> McpResult<Value> {
-        let id = self.next_id();
+        let id = self.next_id()?;
         self.connection
             .send_request(id, method, params, cancellation)
     }
@@ -159,10 +152,6 @@ impl McpClient {
         cancellation: &AgentCancellation,
     ) -> McpResult<Value> {
         self.send_request_inner(method, params, Some(cancellation))
-    }
-
-    pub(crate) fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
-        self.connection.send_notification(method, params)
     }
 
     pub(crate) fn initialize(&self) -> McpResult<InitializeResult> {
@@ -185,12 +174,38 @@ impl McpClient {
         }
         let params = serde_json::to_value(InitializeRequestParams::default())
             .map_err(McpError::transport)?;
-        let response = match cancellation {
-            Some(cancellation) => {
-                self.send_request_cancellable(METHOD_INITIALIZE, Some(params), cancellation)
+        let http_init = match &self.connection {
+            McpConnection::Http(http) => Some((http, http.current_generation())),
+            McpConnection::Stdio(_) => None,
+        };
+        let response = if let Some((http, generation)) = http_init {
+            http.send_request_scoped(
+                self.next_id()?,
+                METHOD_INITIALIZE,
+                Some(params),
+                cancellation,
+                RequestScope {
+                    generation: Some(generation),
+                    ..RequestScope::default()
+                },
+            )
+        } else {
+            match cancellation {
+                Some(cancel) => {
+                    self.send_request_cancellable(METHOD_INITIALIZE, Some(params), cancel)
+                }
+                None => self.send_request(METHOD_INITIALIZE, Some(params)),
             }
-            None => self.send_request(METHOD_INITIALIZE, Some(params)),
-        }?;
+        };
+        let response = match response {
+            Err(McpError::SessionExpired { .. })
+                if let McpConnection::Http(http) = &self.connection =>
+            {
+                // A provisional initialize stream expired. The replacement already owns its handshake.
+                return http.recovered_initialize(cancellation);
+            }
+            result => result?,
+        };
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
@@ -217,14 +232,26 @@ impl McpClient {
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
-        self.connection.server_messages().enable_list_changed(
-            result
-                .capabilities
-                .tools
-                .as_ref()
-                .is_some_and(|tools| tools.list_changed == Some(true)),
-        );
-        self.send_notification(METHOD_INITIALIZED, None)?;
+        let list_changed = result
+            .capabilities
+            .tools
+            .as_ref()
+            .is_some_and(|tools| tools.list_changed == Some(true));
+        match &self.connection {
+            McpConnection::Http(http) => {
+                let (_, generation) = http_init.expect("HTTP initialization has a generation");
+                match http.send_initialized(generation, list_changed, cancellation) {
+                    Err(McpError::SessionExpired { .. }) => {
+                        return http.recovered_initialize(cancellation);
+                    }
+                    result => result?,
+                }
+            }
+            McpConnection::Stdio(stdio) => {
+                stdio.server_messages.enable_list_changed(list_changed);
+                stdio.send_notification(METHOD_INITIALIZED, None, cancellation)?;
+            }
+        }
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
@@ -236,6 +263,13 @@ impl McpClient {
     }
 
     pub(crate) fn list_tools(&self, server: &str) -> McpResult<ToolCatalog> {
+        self.list_tools_with_init(server).map(|(tools, _)| tools)
+    }
+
+    pub(crate) fn list_tools_with_init(
+        &self,
+        server: &str,
+    ) -> McpResult<(ToolCatalog, Option<InitializeResult>)> {
         self.list_tools_inner(server, None)
     }
 
@@ -245,68 +279,96 @@ impl McpClient {
         cancellation: &AgentCancellation,
     ) -> McpResult<ToolCatalog> {
         self.list_tools_inner(server, Some(cancellation))
+            .map(|(tools, _)| tools)
     }
 
     fn list_tools_inner(
         &self,
         server: &str,
         cancellation: Option<&AgentCancellation>,
-    ) -> McpResult<ToolCatalog> {
-        let mut tools = Vec::new();
+    ) -> McpResult<(ToolCatalog, Option<InitializeResult>)> {
+        let mut wait = match &self.connection {
+            McpConnection::Http(http) => Some(http.discovery_wait()),
+            McpConnection::Stdio(_) => None,
+        };
+        let first = self.list_once(server, cancellation, wait.as_mut());
+        if matches!(first, Err(McpError::SessionExpired { .. })) {
+            // A list is read-only. Restart at page one, never with a cursor from a dead session.
+            return self.list_once(server, cancellation, wait.as_mut());
+        }
+        first
+    }
+
+    fn list_once(
+        &self,
+        server: &str,
+        cancellation: Option<&AgentCancellation>,
+        wait: Option<&mut DiscoveryWait>,
+    ) -> McpResult<(ToolCatalog, Option<InitializeResult>)> {
+        let http = match &self.connection {
+            McpConnection::Http(http) => Some(http),
+            _ => None,
+        };
+        let discovery = http
+            .zip(wait)
+            .map(|(http, wait)| http.discovery(wait, cancellation))
+            .transpose()?;
+        if let Some(state) = &discovery
+            && let Some(catalog) = &state.catalog
+        {
+            return Ok(((**catalog).clone(), state.init.clone()));
+        }
+        let init = discovery.as_ref().and_then(|state| state.init.as_ref());
+        let tasks = init.map_or_else(
+            || self.tasks_tools_call.load(Ordering::Acquire),
+            |init| init.capabilities.tasks_tools_call(),
+        );
+        let legacy = init.map_or_else(
+            || self.legacy_implicit_schema.load(Ordering::Acquire),
+            |init| init.protocol_version != "2025-11-25",
+        );
+        let generation = discovery.as_ref().map(|state| state.generation);
+        let mut pages = ToolPages::default();
         let mut cursor = None;
-        let mut seen_cursors = HashSet::new();
-        for page in 0..MAX_TOOLS_LIST_PAGES {
+        loop {
             if let Some(cancellation) = cancellation {
                 cancellation.check().map_err(McpError::transport)?;
             }
-            let params = serde_json::to_value(ListToolsParams {
-                cursor: cursor.clone(),
-            })
-            .map_err(McpError::transport)?;
-            let response = match cancellation {
-                Some(cancellation) => {
-                    self.send_request_cancellable(METHOD_TOOLS_LIST, Some(params), cancellation)
-                }
-                None => self.send_request(METHOD_TOOLS_LIST, Some(params)),
-            }?;
-            if let Some(cancellation) = cancellation {
-                cancellation.check().map_err(McpError::transport)?;
-            }
-            let result: ListToolsResult = decode(response)?;
-            tools.extend(result.tools);
-            if let Some(cancellation) = cancellation {
-                cancellation.check().map_err(McpError::transport)?;
-            }
-            cursor = result.next_cursor;
-            if let Some(next_cursor) = cursor.as_ref() {
-                if !seen_cursors.insert(next_cursor.clone()) {
-                    return Err(McpError::Protocol {
-                        code: -32603,
-                        message: "MCP tools/list returned repeated pagination cursor".to_string(),
-                    });
-                }
-            } else {
-                return ToolCatalog::from_list(
-                    server,
-                    tools,
-                    self.tasks_tools_call.load(Ordering::Acquire),
-                    self.legacy_implicit_schema.load(Ordering::Acquire),
+            let params =
+                serde_json::to_value(ListToolsParams { cursor }).map_err(McpError::transport)?;
+            let response = if let Some(http) = http {
+                http.send_request_scoped(
+                    self.next_id()?,
+                    METHOD_TOOLS_LIST,
+                    Some(params),
                     cancellation,
-                );
-            }
-            if page + 1 == MAX_TOOLS_LIST_PAGES {
-                return Err(McpError::Protocol {
-                    code: -32603,
-                    message: format!("MCP tools/list exceeded {MAX_TOOLS_LIST_PAGES} pages"),
-                });
+                    RequestScope {
+                        generation,
+                        ..RequestScope::default()
+                    },
+                )?
+            } else {
+                self.send_request_inner(METHOD_TOOLS_LIST, Some(params), cancellation)?
+            };
+            cursor = pages.add(response)?;
+            if cursor.is_none() {
+                break;
             }
         }
-        unreachable!("tools/list pagination loop returns from inside bounded range")
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
+        }
+        let catalog = pages.into_catalog(server, tasks, legacy, cancellation)?;
+        if let Some((http, generation)) = http.zip(generation) {
+            http.publish_catalog(generation, &catalog)?;
+        }
+        Ok((catalog, discovery.and_then(|state| state.init)))
     }
 
     pub(crate) fn call_tool_cancellable(
         &self,
         name: &str,
+        expected: &Tool,
         arguments: Option<Value>,
         cancellation: &AgentCancellation,
     ) -> McpResult<CallToolResult> {
@@ -315,7 +377,23 @@ impl McpClient {
             arguments,
         })
         .map_err(McpError::transport)?;
-        decode(self.send_request_cancellable(METHOD_TOOLS_CALL, Some(params), cancellation)?)
+        let value = match &self.connection {
+            McpConnection::Http(http) => http.send_request_scoped(
+                self.next_id()?,
+                METHOD_TOOLS_CALL,
+                Some(params),
+                Some(cancellation),
+                RequestScope {
+                    generation: None,
+                    tool_call: true,
+                    expected: Some(expected.clone()),
+                },
+            )?,
+            McpConnection::Stdio(_) => {
+                self.send_request_cancellable(METHOD_TOOLS_CALL, Some(params), cancellation)?
+            }
+        };
+        decode(value)
     }
 
     pub(crate) fn request_shutdown(&self) {

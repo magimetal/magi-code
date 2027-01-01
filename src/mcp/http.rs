@@ -1,72 +1,97 @@
 mod post;
+mod recovery;
+mod stream;
+
 use crate::{
     cancellation::AgentCancellation,
     config::{DEFAULT_MCP_TIMEOUT_SECONDS, McpHttpServerConfig},
     mcp::{
-        McpError, McpResult,
+        McpError, McpResult, Tool,
+        catalog::ToolCatalog,
         jsonrpc::{JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
         oauth::{TokenProvider, parse_www_authenticate_resource_metadata},
-        protocol::{METHOD_INITIALIZE, METHOD_INITIALIZED, SUPPORTED_PROTOCOL_VERSIONS},
-        server_messages::ServerMessages,
-        sse::{
-            DEFAULT_MAX_SSE_EVENT_BYTES, SseDecoder, jsonrpc_message_from_event, read_sse_event,
+        protocol::{
+            InitializeResult, METHOD_CANCELLED, METHOD_INITIALIZE, METHOD_INITIALIZED,
+            SUPPORTED_PROTOCOL_VERSIONS, cancelled_params,
         },
+        server_messages::ServerMessages,
     },
 };
-use post::HttpPostContext;
+use post::{BeforeSend, HttpEngine, SessionHeaders, WireRequest};
+use recovery::ExpirySource;
 use reqwest::{
-    StatusCode,
-    blocking::{Client, Response},
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap},
+    Client, Method, Response, StatusCode,
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WWW_AUTHENTICATE},
 };
 use serde_json::Value;
 use std::{
     collections::HashMap,
-    io::{BufReader, Read},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, SyncSender},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use tokio::sync::watch;
+use tokio::sync::{mpsc as async_mpsc, oneshot, watch};
 
-pub(crate) const MAX_MCP_HTTP_ERROR_BODY_BYTES: usize = 1024;
-pub(crate) const MAX_MCP_HTTP_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+const MAX_MCP_HTTP_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 const HEADER_MCP_SESSION_ID: &str = "Mcp-Session-Id";
 const HEADER_MCP_PROTOCOL_VERSION: &str = "MCP-Protocol-Version";
 const ACCEPT_POST: &str = "application/json, text/event-stream";
-const ACCEPT_GET: &str = "text/event-stream, application/json";
 const HTTP_SHUTDOWN_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
-
-type PendingMap = Arc<Mutex<HashMap<RequestId, SyncSender<McpResult<Value>>>>>;
+const MAX_PENDING: usize = 32;
+const MAX_DISCOVERY_GENERATIONS: usize = 3;
+const POLL_CANCEL: Duration = Duration::from_millis(25);
 
 pub(crate) struct HttpConnection {
-    post: Arc<HttpPostContext>,
-    pending: PendingMap,
-    closed: Arc<AtomicBool>,
-    notification_stream_unavailable: Arc<Mutex<Option<String>>>,
-    last_event_id: Arc<Mutex<Option<String>>>,
-    shutdown_sender: watch::Sender<bool>,
-    get_thread: Mutex<Option<JoinHandle<()>>>,
-    reply_thread: Mutex<Option<JoinHandle<()>>>,
-    replies: SyncSender<Value>,
+    shared: Arc<Shared>,
+    runtime: tokio::runtime::Handle,
+    worker: Mutex<Option<JoinHandle<()>>>,
     pub(crate) server_messages: Arc<ServerMessages>,
-    shutdown_complete: Mutex<bool>,
+}
+
+struct Session {
+    generation: u64,
+    ready: watch::Sender<SessionState>,
+    retired: watch::Sender<bool>,
+    headers: Mutex<SessionHeaders>,
+    init: Mutex<Option<crate::mcp::protocol::InitializeResult>>,
+    legacy_pending: Mutex<HashMap<RequestId, oneshot::Sender<McpResult<Value>>>>,
+    listener_started: AtomicBool,
+    listener_opened: AtomicBool,
+    caller_succeeded: AtomicBool,
+    listener_unavailable: AtomicBool,
+    first_catalog: AtomicBool,
+    recovery_list_epoch: AtomicU64,
+}
+
+#[derive(Clone)]
+enum SessionState {
+    Initial,
+    Recovering,
+    Recovered(Arc<ToolCatalog>),
+    Failed,
+}
+
+struct Shared {
+    engine: HttpEngine,
+    timeout: Duration,
+    session: Mutex<Arc<Session>>,
+    active: AtomicUsize,
+    listener_ever_opened: AtomicBool,
+    shutdown: watch::Sender<bool>,
+    controls: async_mpsc::Sender<(Arc<Session>, Value)>,
+    recoveries: async_mpsc::Sender<Arc<Session>>,
+    server_messages: Arc<ServerMessages>,
 }
 
 impl std::fmt::Debug for HttpConnection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpConnection")
-            .field("url", &self.post.display_url)
-            .field("server_name", &self.post.server_name)
-            .field(
-                "headers",
-                &format_args!("<{} headers redacted>", self.post.headers.len()),
-            )
-            .field("timeout", &self.post.timeout)
+            .field("url", &self.shared.engine.display_url)
+            .field("timeout", &self.shared.timeout)
             .finish_non_exhaustive()
     }
 }
@@ -77,91 +102,108 @@ impl HttpConnection {
         config: &McpHttpServerConfig,
         mc_home: Option<&std::path::Path>,
     ) -> McpResult<Self> {
-        let headers = crate::mcp::headers::resolve_http_headers(&config.headers)?;
-        if config.oauth.is_some() && has_auth_header(&headers) {
-            return Err(McpError::Config(
-                "MCP HTTP OAuth cannot be combined with Authorization or Proxy-Authorization headers"
-                    .to_string(),
-            ));
+        let mut headers = crate::mcp::headers::resolve_http_headers(&config.headers)?;
+        if config.oauth.is_some()
+            && (headers.contains_key(AUTHORIZATION) || headers.contains_key("Proxy-Authorization"))
+        {
+            return Err(McpError::Config("MCP HTTP OAuth cannot be combined with Authorization or Proxy-Authorization headers".to_owned()));
+        }
+        for name in [
+            HEADER_MCP_SESSION_ID,
+            HEADER_MCP_PROTOCOL_VERSION,
+            "Last-Event-ID",
+            "Accept",
+            "Content-Type",
+        ] {
+            headers.remove(name);
+        }
+        for value in headers.values_mut() {
+            value.set_sensitive(true);
         }
         let timeout = Duration::from_secs(config.timeout.unwrap_or(DEFAULT_MCP_TIMEOUT_SECONDS));
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(timeout)
+            .retry(reqwest::retry::never())
+            .connect_timeout(timeout)
             .build()
             .map_err(sanitize_reqwest_error)?;
-        let token_provider = match &config.oauth {
-            Some(oauth) => {
-                let server_name = server_name.ok_or_else(|| {
-                    McpError::Config("MCP OAuth HTTP connection requires server name".to_string())
-                })?;
-                let mc_home = mc_home.ok_or_else(|| {
-                    McpError::Config("MCP OAuth HTTP connection requires MC_HOME paths".to_string())
-                })?;
-                Some(TokenProvider::new(
-                    mc_home.to_path_buf(),
-                    server_name.to_string(),
-                    config.url.clone(),
-                    oauth.clone(),
-                    client.clone(),
-                ))
-            }
-            None => None,
+        let token_provider = if let Some(oauth) = &config.oauth {
+            let server_name = server_name
+                .ok_or_else(|| McpError::Config("MCP OAuth requires server name".to_owned()))?;
+            let mc_home =
+                mc_home.ok_or_else(|| McpError::Config("MCP OAuth requires MC_HOME".to_owned()))?;
+            let blocking = reqwest::blocking::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .timeout(timeout)
+                .build()
+                .map_err(sanitize_reqwest_error)?;
+            Some(TokenProvider::new(
+                mc_home.to_path_buf(),
+                server_name.to_owned(),
+                config.url.clone(),
+                oauth.clone(),
+                blocking,
+            ))
+        } else {
+            None
         };
-        let (shutdown_sender, _) = watch::channel(false);
-        let post = Arc::new(HttpPostContext {
-            client,
-            url: config.url.clone(),
-            display_url: sanitize_url(&config.url),
-            server_name: server_name.map(ToString::to_string),
-            headers,
-            token_provider,
-            session_id: Arc::new(Mutex::new(None)),
-            protocol_version: Arc::new(Mutex::new(None)),
+        let (shutdown, mut stop) = watch::channel(false);
+        let (controls, control_rx) = async_mpsc::channel(32);
+        let (recoveries, recovery_rx) = async_mpsc::channel(1);
+        let server_messages = Arc::new(ServerMessages::default());
+        let shared = Arc::new(Shared {
+            engine: HttpEngine {
+                client,
+                url: config.url.clone(),
+                display_url: sanitize_url(&config.url),
+                server_name: server_name.map(str::to_owned),
+                headers,
+                token_provider,
+                last_bearer: Mutex::new(None),
+                auth_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            },
             timeout,
+            session: Mutex::new(Arc::new(Session::new(0, true))),
+            active: AtomicUsize::new(0),
+            listener_ever_opened: AtomicBool::new(false),
+            shutdown,
+            controls,
+            recoveries,
+            server_messages: Arc::clone(&server_messages),
         });
-        let closed = Arc::new(AtomicBool::new(false));
-        let pending = Arc::new(Mutex::new(HashMap::new()));
-        let (replies, receiver) = mpsc::sync_channel::<Value>(32);
-        let reply_post = Arc::clone(&post);
-        let reply_closed = Arc::clone(&closed);
-        let reply_pending = Arc::clone(&pending);
-        let reply_shutdown = shutdown_sender.clone();
-        // One bounded blocking worker: never refresh OAuth or drop a blocking client in Tokio.
-        let reply_thread = thread::spawn(move || {
-            while !reply_closed.load(Ordering::SeqCst) {
-                match receiver.recv_timeout(Duration::from_millis(100)) {
-                    Ok(reply) => {
-                        if reply_closed.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        if reply_post.send_reply(&reply).is_err() {
-                            reply_closed.store(true, Ordering::SeqCst);
-                            reply_shutdown.send_replace(true);
-                            fail_pending(
-                                &reply_pending,
-                                McpError::Transport("MCP HTTP server reply failed".to_string()),
-                            );
-                            break;
-                        }
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(2)
+            .build()
+            .map_err(McpError::transport)?;
+        let handle = runtime.handle().clone();
+        let owner = Arc::clone(&shared);
+        let worker = thread::Builder::new()
+            .name("mcp-http".to_owned())
+            .spawn(move || {
+                runtime.block_on(async {
+                    let controls = tokio::spawn(Arc::clone(&owner).run_controls(control_rx));
+                    let recovery = tokio::spawn(Arc::clone(&owner).run_recovery(recovery_rx));
+                    let _ = stop.wait_for(|stopped| *stopped).await;
+                    controls.abort();
+                    // Recovery observes shutdown while listing and skips any pending
+                    // cancellation notice, but owns cleanup for a session it retired.
+                    let _ = recovery.await;
+                    let session = owner.session();
+                    if !*session.retired.borrow() {
+                        owner.engine.delete_session(&session.headers()).await;
                     }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            }
-        });
+                });
+                // In-flight blocking auth may be uninterruptible; it cannot delay client shutdown.
+                runtime.shutdown_timeout(Duration::from_millis(100));
+            })
+            .map_err(McpError::transport)?;
         Ok(Self {
-            post,
-            pending,
-            closed,
-            notification_stream_unavailable: Arc::new(Mutex::new(None)),
-            last_event_id: Arc::new(Mutex::new(None)),
-            shutdown_sender,
-            get_thread: Mutex::new(None),
-            reply_thread: Mutex::new(Some(reply_thread)),
-            replies,
-            server_messages: Arc::new(ServerMessages::default()),
-            shutdown_complete: Mutex::new(false),
+            shared,
+            runtime: handle,
+            worker: Mutex::new(Some(worker)),
+            server_messages,
         })
     }
 
@@ -172,463 +214,309 @@ impl HttpConnection {
         params: Option<Value>,
         cancellation: Option<&AgentCancellation>,
     ) -> McpResult<Value> {
-        if let Some(cancellation) = cancellation
-            && let Err(error) = cancellation.check()
-        {
-            return Err(McpError::Transport(error.to_string()));
+        self.send_request_scoped(id, method, params, cancellation, RequestScope::default())
+    }
+
+    pub(crate) fn send_request_scoped(
+        &self,
+        id: RequestId,
+        method: &str,
+        params: Option<Value>,
+        cancellation: Option<&AgentCancellation>,
+        scope: RequestScope,
+    ) -> McpResult<Value> {
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
         }
-        let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, params))
-            .map_err(McpError::transport)?;
-        let (sender, receiver) = mpsc::sync_channel(1);
+        let shared = Arc::clone(&self.shared);
+        let deadline = Instant::now() + shared.timeout;
+        if *shared.shutdown.borrow() {
+            return Err(closed_error());
+        }
+        shared
+            .active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+                (active < MAX_PENDING).then_some(active + 1)
+            })
+            .map_err(|_| McpError::Transport("too many concurrent MCP HTTP requests".to_owned()))?;
+        let slot = Active(Arc::clone(&shared));
+        let (abort, cancel_rx) = oneshot::channel::<Abort>();
+        let (tx, rx) = mpsc::sync_channel(1);
+        let method = method.to_owned();
+        let session = shared.session();
+        if scope
+            .generation
+            .is_some_and(|generation| generation != session.generation)
         {
-            let mut pending = self
-                .pending
+            return Err(session_lost(false));
+        }
+        let send_cancellation = cancellation.cloned();
+        self.runtime.spawn(async move {
+            let _slot = slot;
+            let init = method == METHOD_INITIALIZE;
+            let issued = AtomicBool::new(false);
+            let mut stop = shared.shutdown.subscribe();
+            let mut retired = session.retired.subscribe();
+            let before_send = || {
+                if *shared.shutdown.borrow() { return Err(closed_error()); }
+                if *session.retired.borrow() { return Err(session_lost(false)); }
+                if let Some(cancel) = &send_cancellation { cancel.check().map_err(McpError::transport)?; }
+                if Instant::now() >= deadline { return Err(shared.timeout_error()); }
+                if !init { session.check_admission(&session.ready.borrow(), scope.expected.as_ref(), scope.tool_call)?; }
+                Ok(())
+            };
+            let mut legacy_reply = LegacyReply::default();
+            let operation = async {
+                if !init {
+                    session.admit(scope.expected.as_ref(), scope.tool_call).await?;
+                }
+                shared.exchange(&session, &id, &method, params, Some((&issued, &before_send)), &mut legacy_reply).await
+            };
+            let mut cause = None;
+            let mut retired_first = false;
+            let result = tokio::select! {
+                biased;
+                _ = stop.wait_for(|closed| *closed) => Err(closed_error()),
+                _ = retired.wait_for(|retired| *retired) => { retired_first = true; Err(session_lost(issued.load(Ordering::Acquire))) },
+                result = operation => result,
+                signal = cancel_rx => match signal {
+                    Ok(Abort::User) => { cause = Some("Client canceled the request"); Err(McpError::Transport("prompt canceled".to_owned())) },
+                    Ok(Abort::Deadline) => { cause = Some("Client request timed out"); Err(shared.timeout_error()) },
+                    Err(_) => Err(closed_error()),
+                },
+                _ = tokio::time::sleep_until(deadline.into()) => { cause = Some("Client request timed out"); Err(shared.timeout_error()) },
+            };
+            if let Ok(mut waits) = session.legacy_pending.lock() { waits.remove(&id); }
+            let result = if retired_first { legacy_reply.take_ready().unwrap_or(result) } else { result };
+            if result.is_ok() && !init && method != crate::mcp::protocol::METHOD_TOOLS_LIST {
+                session.caller_succeeded.store(true, Ordering::Release);
+            }
+            let _ = tx.try_send(result);
+            if !init && issued.load(Ordering::Acquire) && let Some(reason) = cause {
+                shared.queue_control(&session, serde_json::json!({"jsonrpc":"2.0", "method":METHOD_CANCELLED, "params":cancelled_params(&id, reason)}));
+            }
+        });
+        loop {
+            if let Ok(result) = rx.try_recv() {
+                return result;
+            }
+            if let Some(cancel) = cancellation
+                && let Err(error) = cancel.check()
+            {
+                let _ = abort.send(Abort::User);
+                return Err(McpError::transport(error));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return rx.try_recv().unwrap_or_else(|_| {
+                    let _ = abort.send(Abort::Deadline);
+                    Err(self.shared.timeout_error())
+                });
+            }
+            match rx.recv_timeout(remaining.min(POLL_CANCEL)) {
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(closed_error()),
+            }
+        }
+    }
+
+    pub(crate) fn current_generation(&self) -> u64 {
+        self.shared.session().generation
+    }
+
+    pub(crate) fn send_initialized(
+        &self,
+        generation: u64,
+        list_changed: bool,
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<()> {
+        if *self.shared.shutdown.borrow() {
+            return Err(closed_error());
+        }
+        if let Some(cancellation) = cancellation {
+            cancellation.check().map_err(McpError::transport)?;
+        }
+        let message = serde_json::to_value(JsonRpcNotification::new(METHOD_INITIALIZED, None))
+            .map_err(McpError::transport)?;
+        let (tx, rx) = mpsc::sync_channel(1);
+        let (abort, abort_rx) = oneshot::channel::<()>();
+        let shared = Arc::clone(&self.shared);
+        let deadline = Instant::now() + shared.timeout;
+        let session = shared.session();
+        if session.generation != generation {
+            return Err(session_lost(false));
+        }
+        self.runtime.spawn(async move {
+            let mut stop = shared.shutdown.subscribe();
+            let mut retired = session.retired.subscribe();
+            let result = tokio::select! {
+                biased;
+                _ = stop.wait_for(|closed| *closed) => Err(closed_error()),
+                _ = abort_rx => Err(McpError::Transport("prompt canceled".to_owned())),
+                _ = retired.wait_for(|retired| *retired) => Err(session_lost(false)),
+                result = tokio::time::timeout_at(deadline.into(), async {
+                    shared.server_messages.enable_list_changed(list_changed);
+                    shared.control(&session, &message).await
+                }) => result.unwrap_or_else(|_| Err(shared.timeout_error())),
+            };
+            if result.is_ok() {
+                shared.start_listener(&session);
+            }
+            let _ = tx.try_send(result);
+        });
+        loop {
+            if let Some(cancel) = cancellation
+                && let Err(error) = cancel.check()
+            {
+                let _ = abort.send(());
+                return Err(McpError::transport(error));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return rx
+                    .try_recv()
+                    .unwrap_or_else(|_| Err(self.shared.timeout_error()));
+            }
+            match rx.recv_timeout(remaining.min(POLL_CANCEL)) {
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(closed_error()),
+            }
+        }
+    }
+
+    pub(crate) fn discovery_wait(&self) -> DiscoveryWait {
+        DiscoveryWait {
+            deadline: Instant::now() + self.shared.timeout,
+            generation: None,
+            remaining: MAX_DISCOVERY_GENERATIONS,
+        }
+    }
+
+    pub(crate) fn discovery(
+        &self,
+        wait: &mut DiscoveryWait,
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<Discovery> {
+        let mut session = self.shared.session();
+        let state = loop {
+            // Only a new list operation may restart a Failed session. A paging retry
+            // may follow a replacement already in progress, but cannot start one.
+            if wait.generation.is_none() && matches!(*session.ready.borrow(), SessionState::Failed)
+            {
+                session = self.shared.restart_failed(&session);
+            }
+            if wait.generation != Some(session.generation) {
+                wait.remaining = wait
+                    .remaining
+                    .checked_sub(1)
+                    .ok_or_else(|| session_lost(false))?;
+                wait.generation = Some(session.generation);
+            }
+            match self.wait_for_session(&session, cancellation, wait.deadline) {
+                Err(McpError::SessionExpired { .. }) if wait.remaining > 0 => {
+                    let current = self.shared.session();
+                    if Arc::ptr_eq(&current, &session) {
+                        return Err(session_lost(false));
+                    }
+                    session = current;
+                }
+                result => break result?,
+            }
+        };
+        Ok(Discovery {
+            generation: session.generation,
+            init: session
+                .init
                 .lock()
-                .map_err(|_| McpError::Transport("pending request map poisoned".to_string()))?;
-            if self.closed.load(Ordering::SeqCst) {
-                return Err(McpError::Transport("MCP HTTP server is closed".to_string()));
-            }
-            pending.insert(id.clone(), sender);
-        }
-        // This is a blocking reqwest POST. Cancellation is checked around it, not inside
-        // reqwest's send/body operation; after POST starts it remains subject to the timeout.
-        // Notifications use the same blocking path and have no cancellation parameter.
+                .unwrap_or_else(|error| error.into_inner())
+                .clone(),
+            catalog: match state {
+                SessionState::Recovered(catalog)
+                    if session.first_catalog.swap(false, Ordering::AcqRel)
+                        && session.recovery_list_epoch.load(Ordering::Acquire)
+                            == self.shared.server_messages.list_change_epoch() =>
+                {
+                    Some(catalog)
+                }
+                _ => None,
+            },
+        })
+    }
 
-        let started = Instant::now();
-        let posted = self.post_json(message, true, Some(&id));
-        match posted {
-            Ok(Some(value)) => {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                if method == METHOD_INITIALIZE {
-                    self.capture_initialize_result(&value);
-                }
-                if let Some(cancellation) = cancellation
-                    && let Err(error) = cancellation.check()
-                {
-                    self.close();
-                    return Err(McpError::Transport(error.to_string()));
-                }
-                if self.closed.load(Ordering::SeqCst) {
-                    return Err(McpError::Transport("MCP HTTP server is closed".to_string()));
-                }
-                Ok(value)
+    pub(crate) fn recovered_initialize(
+        &self,
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<InitializeResult> {
+        let session = self.shared.session();
+        self.wait_for_session(&session, cancellation, Instant::now() + self.shared.timeout)?;
+        let init = session
+            .init
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        init.ok_or_else(|| session_lost(false))
+    }
+
+    fn wait_for_session(
+        &self,
+        session: &Session,
+        cancellation: Option<&AgentCancellation>,
+        deadline: Instant,
+    ) -> McpResult<SessionState> {
+        loop {
+            if let Some(cancellation) = cancellation {
+                cancellation.check().map_err(McpError::transport)?;
             }
-            Ok(None) => self.wait_for_pending(id, receiver, cancellation),
-            Err(error) => {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                // Body readers sanitize I/O errors; elapsed time catches their timeouts too.
-                if matches!(error, McpError::Timeout { .. })
-                    || started.elapsed() >= self.post.timeout
-                    || cancellation.is_some_and(AgentCancellation::is_canceled)
-                {
-                    self.close();
-                }
-                Err(error)
+            if *self.shared.shutdown.borrow() {
+                return Err(closed_error());
             }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(self.shared.timeout_error());
+            }
+            let state = session.ready.borrow().clone();
+            if matches!(state, SessionState::Failed) {
+                return Err(recovery_failed());
+            }
+            if *session.retired.borrow() {
+                return Err(session_lost(false));
+            }
+            if !matches!(state, SessionState::Recovering) {
+                return Ok(state);
+            }
+            thread::sleep(remaining.min(POLL_CANCEL));
         }
     }
 
-    pub(crate) fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(McpError::Transport("MCP HTTP server is closed".to_string()));
+    pub(crate) fn publish_catalog(&self, generation: u64, catalog: &ToolCatalog) -> McpResult<()> {
+        let current = self
+            .shared
+            .session
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if current.generation != generation || *current.retired.borrow() {
+            return Err(session_lost(false));
         }
-        let message = serde_json::to_value(JsonRpcNotification::new(method, params))
-            .map_err(McpError::transport)?;
-        match self.post_json(message, false, None)? {
-            None => {
-                if method == METHOD_INITIALIZED {
-                    self.start_notification_stream();
-                }
-                Ok(())
-            }
-            Some(_) => {
-                if method == METHOD_INITIALIZED {
-                    self.start_notification_stream();
-                }
-                Ok(())
-            }
-        }
-    }
-
-    // Stop admission and wake siblings without waiting on teardown or another request.
-    // A blocking POST already in progress still obeys its configured reqwest timeout.
-    fn close(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.shutdown_sender.send_replace(true);
-        fail_pending(
-            &self.pending,
-            McpError::Transport("MCP HTTP server closed".to_string()),
-        );
+        current.first_catalog.store(false, Ordering::Release);
+        current
+            .ready
+            .send_replace(SessionState::Recovered(Arc::new(catalog.clone())));
+        Ok(())
     }
 
     pub(crate) fn request_shutdown(&self) {
-        self.close();
+        self.shared.shutdown.send_replace(true);
     }
 
     pub(crate) fn shutdown(&self) {
-        // Closing a failed request must not skip the eventual join and session DELETE.
-        let mut complete = self
-            .shutdown_complete
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if *complete {
-            return;
-        }
-        self.close();
-        if let Ok(mut handle) = self.get_thread.lock()
-            && let Some(handle) = handle.take()
+        self.request_shutdown();
+        if let Ok(mut worker) = self.worker.lock()
+            && let Some(worker) = worker.take()
         {
-            let _ = handle.join();
+            let _ = worker.join();
         }
-        if let Ok(mut handle) = self.reply_thread.lock()
-            && let Some(handle) = handle.take()
-        {
-            let _ = handle.join();
-        }
-        self.delete_session_best_effort();
-        *complete = true;
-    }
-
-    fn post_json(
-        &self,
-        body: Value,
-        expect_response: bool,
-        request_id: Option<&RequestId>,
-    ) -> McpResult<Option<Value>> {
-        let mut response = self.post.send_post_json(&body, false, self.post.timeout)?;
-        if response.status() == StatusCode::UNAUTHORIZED && self.post.token_provider.is_some() {
-            response = self.post.send_post_json(&body, true, self.post.timeout)?;
-            if response.status() == StatusCode::UNAUTHORIZED {
-                return Err(McpError::Config(format!(
-                    "authentication failed after token refresh; run magi-code mcp login {}",
-                    self.post.server_name.as_deref().unwrap_or("<server>")
-                )));
-            }
-        }
-        self.capture_session_id(response.headers());
-        match response.status() {
-            StatusCode::OK if expect_response => self.handle_ok_response(response, request_id),
-            StatusCode::OK => Err(McpError::Transport(format!(
-                "MCP HTTP notification expected 202 or 204 from {}",
-                self.post.display_url
-            ))),
-            StatusCode::ACCEPTED | StatusCode::NO_CONTENT if !expect_response => Ok(None),
-            // MCP Streamable HTTP permits request responses to arrive asynchronously on GET SSE.
-            // Keep waiting on the pending map; a missing async response becomes the normal timeout.
-            StatusCode::ACCEPTED | StatusCode::NO_CONTENT => Ok(None),
-            status if status.is_client_error() || status.is_server_error() => {
-                Err(http_status_error(
-                    status,
-                    response,
-                    &self.post.display_url,
-                    &self.post.headers,
-                    self.post.server_name.as_deref(),
-                ))
-            }
-            status => Err(McpError::Transport(format!(
-                "MCP HTTP unexpected status {status} from {}",
-                self.post.display_url
-            ))),
-        }
-    }
-
-    fn handle_ok_response(
-        &self,
-        response: Response,
-        request_id: Option<&RequestId>,
-    ) -> McpResult<Option<Value>> {
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if content_type.contains("text/event-stream") {
-            return self.read_sse_response(response, request_id);
-        }
-        if content_type.contains("application/json") || content_type.is_empty() {
-            let mut bytes = Vec::new();
-            let mut limited = response.take(MAX_MCP_HTTP_RESPONSE_BYTES as u64 + 1);
-            limited.read_to_end(&mut bytes).map_err(|_| {
-                McpError::Transport("MCP HTTP response body read failed".to_string())
-            })?;
-            if bytes.len() > MAX_MCP_HTTP_RESPONSE_BYTES {
-                return Err(McpError::Transport(format!(
-                    "MCP HTTP response body from {} exceeded {} bytes",
-                    self.post.display_url, MAX_MCP_HTTP_RESPONSE_BYTES
-                )));
-            }
-            let value: Value = serde_json::from_slice(&bytes).map_err(McpError::transport)?;
-            return self.value_from_jsonrpc_message(value, request_id);
-        }
-        Err(McpError::Transport(format!(
-            "MCP HTTP unsupported content type '{}' from {}",
-            content_type, self.post.display_url
-        )))
-    }
-
-    fn read_sse_response(
-        &self,
-        response: Response,
-        request_id: Option<&RequestId>,
-    ) -> McpResult<Option<Value>> {
-        let mut reader = BufReader::new(response);
-        loop {
-            let event = match read_sse_event(&mut reader, DEFAULT_MAX_SSE_EVENT_BYTES)? {
-                Some(event) => event,
-                None => return Ok(None),
-            };
-            if let Some(id) = &event.id {
-                let _ = self
-                    .last_event_id
-                    .lock()
-                    .map(|mut last| *last = Some(id.clone()));
-            }
-            let Some(message) = jsonrpc_message_from_event(&event)? else {
-                continue;
-            };
-            if let Some(value) = self.handle_stream_message(message, request_id)? {
-                return Ok(Some(value));
-            }
-        }
-    }
-
-    fn value_from_jsonrpc_message(
-        &self,
-        value: Value,
-        request_id: Option<&RequestId>,
-    ) -> McpResult<Option<Value>> {
-        let message: JsonRpcMessage = serde_json::from_value(value).map_err(McpError::transport)?;
-        self.handle_stream_message(message, request_id)
-    }
-
-    fn handle_stream_message(
-        &self,
-        message: JsonRpcMessage,
-        request_id: Option<&RequestId>,
-    ) -> McpResult<Option<Value>> {
-        match message {
-            JsonRpcMessage::Response(response) => {
-                if request_id.is_none_or(|id| *id == response.id) {
-                    Ok(Some(response.result))
-                } else {
-                    dispatch_pending(&self.pending, response.id, Ok(response.result));
-                    Ok(None)
-                }
-            }
-            JsonRpcMessage::Error(error) => {
-                if request_id.is_none_or(|id| Some(id) == error.id.as_ref()) {
-                    let data = error.error;
-                    Err(McpError::Protocol {
-                        code: data.code,
-                        message: data.message,
-                    })
-                } else if let Some(id) = error.id {
-                    let data = error.error;
-                    dispatch_pending(
-                        &self.pending,
-                        id,
-                        Err(McpError::Protocol {
-                            code: data.code,
-                            message: data.message,
-                        }),
-                    );
-                    Ok(None)
-                } else {
-                    Ok(None)
-                }
-            }
-            JsonRpcMessage::Notification(notification) => {
-                self.server_messages.notification(&notification);
-                Ok(None)
-            }
-            JsonRpcMessage::Request(request) => {
-                if !self.closed.load(Ordering::SeqCst)
-                    && let Some(reply) = self.server_messages.reply(request)
-                {
-                    let _ = self.replies.try_send(reply);
-                }
-                Ok(None)
-            }
-            JsonRpcMessage::IgnoredRequest => Ok(None),
-        }
-    }
-
-    fn wait_for_pending(
-        &self,
-        id: RequestId,
-        receiver: mpsc::Receiver<McpResult<Value>>,
-        cancellation: Option<&AgentCancellation>,
-    ) -> McpResult<Value> {
-        let started = Instant::now();
-        loop {
-            if let Some(cancellation) = cancellation
-                && let Err(error) = cancellation.check()
-            {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                self.close();
-                return Err(McpError::Transport(error.to_string()));
-            }
-            if let Some(reason) = self
-                .notification_stream_unavailable
-                .lock()
-                .ok()
-                .and_then(|reason| reason.clone())
-            {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                return Err(McpError::Transport(format!(
-                    "MCP HTTP GET SSE unavailable while waiting for response: {reason}"
-                )));
-            }
-            let remaining = self.post.timeout.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                self.close();
-                return Err(McpError::Timeout {
-                    seconds: self.post.timeout.as_secs(),
-                });
-            }
-            match receiver.recv_timeout(remaining.min(Duration::from_millis(100))) {
-                Ok(result) => return result,
-                Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                    return Err(McpError::Transport(
-                        "MCP HTTP pending response channel disconnected".to_string(),
-                    ));
-                }
-            }
-        }
-    }
-
-    fn capture_session_id(&self, headers: &HeaderMap) {
-        if let Some(value) = headers
-            .get(HEADER_MCP_SESSION_ID)
-            .and_then(|value| value.to_str().ok())
-            && let Ok(mut session_id) = self.post.session_id.lock()
-        {
-            *session_id = Some(value.to_string());
-        }
-    }
-
-    fn capture_initialize_result(&self, value: &Value) {
-        if let Some(protocol_version) = value.get("protocolVersion").and_then(Value::as_str)
-            && SUPPORTED_PROTOCOL_VERSIONS.contains(&protocol_version)
-            && let Ok(mut stored) = self.post.protocol_version.lock()
-        {
-            *stored = Some(protocol_version.to_string());
-        }
-    }
-
-    fn start_notification_stream(&self) {
-        let Ok(mut slot) = self.get_thread.lock() else {
-            return;
-        };
-        if self.closed.load(Ordering::SeqCst) || slot.is_some() {
-            return;
-        }
-        let url = self.post.url.clone();
-        let display_url = self.post.display_url.clone();
-        let headers = self.post.headers.clone();
-        let token_provider = self.post.token_provider.clone();
-        let session_id = Arc::clone(&self.post.session_id);
-        let protocol_version = Arc::clone(&self.post.protocol_version);
-        let pending = Arc::clone(&self.pending);
-        let unavailable = Arc::clone(&self.notification_stream_unavailable);
-        let timeout = self.post.timeout;
-        let last_event_id = Arc::clone(&self.last_event_id);
-        let shutdown = self.shutdown_sender.subscribe();
-        let replies = self.replies.clone();
-        let server_messages = Arc::clone(&self.server_messages);
-        let handle = thread::spawn(move || {
-            if *shutdown.borrow() {
-                return;
-            }
-            // OAuth discovery/refresh and blocking-client cleanup must stay outside Tokio.
-            let access_token = token_provider
-                .as_ref()
-                .map(TokenProvider::access_token)
-                .transpose();
-            drop(token_provider);
-            let access_token = match access_token {
-                Ok(token) => token,
-                Err(error) => {
-                    record_unavailable(&unavailable, error.to_string());
-                    return;
-                }
-            };
-            if *shutdown.borrow() {
-                return;
-            }
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(runtime) => runtime,
-                Err(error) => {
-                    record_unavailable(
-                        &unavailable,
-                        format!("MCP HTTP GET SSE runtime failed: {error}"),
-                    );
-                    return;
-                }
-            };
-            let client = match reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(timeout)
-                .build()
-            {
-                Ok(client) => client,
-                Err(error) => {
-                    record_unavailable(&unavailable, sanitize_reqwest_error(error).to_string());
-                    return;
-                }
-            };
-            runtime.block_on(run_get_stream(GetStreamContext {
-                client,
-                url,
-                display_url,
-                headers,
-                access_token,
-                session_id,
-                protocol_version,
-                pending,
-                unavailable,
-                last_event_id,
-                shutdown,
-                replies,
-                server_messages,
-            }));
-        });
-        *slot = Some(handle);
-    }
-
-    fn delete_session_best_effort(&self) {
-        let Some(session_id) = self.post.session_id.lock().ok().and_then(|id| id.clone()) else {
-            return;
-        };
-        let mut builder = self
-            .post
-            .client
-            .delete(&self.post.url)
-            .headers(self.post.headers.clone())
-            .header(HEADER_MCP_SESSION_ID, session_id)
-            .timeout(HTTP_SHUTDOWN_REQUEST_TIMEOUT);
-        if let Some(provider) = &self.post.token_provider
-            && let Ok(token) = provider.access_token()
-        {
-            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
-        }
-        if let Some(protocol_version) = self
-            .post
-            .protocol_version
-            .lock()
-            .ok()
-            .and_then(|v| v.clone())
-        {
-            builder = builder.header(HEADER_MCP_PROTOCOL_VERSION, protocol_version);
-        }
-        let _ = builder.send();
     }
 }
 
@@ -637,329 +525,415 @@ impl Drop for HttpConnection {
         self.shutdown();
     }
 }
-fn has_auth_header(headers: &HeaderMap) -> bool {
-    headers.keys().any(|name| {
-        name.as_str().eq_ignore_ascii_case("authorization")
-            || name.as_str().eq_ignore_ascii_case("proxy-authorization")
-    })
+
+pub(crate) struct DiscoveryWait {
+    deadline: Instant,
+    generation: Option<u64>,
+    remaining: usize,
 }
 
-fn dispatch_pending(pending: &PendingMap, id: RequestId, result: McpResult<Value>) {
-    if let Ok(mut pending) = pending.lock()
-        && let Some(sender) = pending.remove(&id)
-    {
-        let _ = sender.send(result);
-    }
-}
-struct GetStreamContext {
-    client: reqwest::Client,
-    url: String,
-    display_url: String,
-    headers: HeaderMap,
-    access_token: Option<String>,
-    session_id: Arc<Mutex<Option<String>>>,
-    protocol_version: Arc<Mutex<Option<String>>>,
-    pending: PendingMap,
-    unavailable: Arc<Mutex<Option<String>>>,
-    last_event_id: Arc<Mutex<Option<String>>>,
-    shutdown: watch::Receiver<bool>,
-    replies: SyncSender<Value>,
-    server_messages: Arc<ServerMessages>,
+pub(crate) struct Discovery {
+    pub(crate) generation: u64,
+    pub(crate) init: Option<InitializeResult>,
+    pub(crate) catalog: Option<Arc<ToolCatalog>>,
 }
 
-async fn run_get_stream(context: GetStreamContext) {
-    let GetStreamContext {
-        client,
-        url,
-        display_url,
-        headers,
-        access_token,
-        session_id,
-        protocol_version,
-        pending,
-        unavailable,
-        last_event_id,
-        mut shutdown,
-        replies,
-        server_messages,
-    } = context;
-    let mut builder = client.get(url).headers(headers).header(ACCEPT, ACCEPT_GET);
-    if let Some(token) = access_token {
-        builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+#[derive(Default)]
+pub(crate) struct RequestScope {
+    pub(crate) generation: Option<u64>,
+    pub(crate) tool_call: bool,
+    pub(crate) expected: Option<Tool>,
+}
+
+// An early legacy GET reply is not eligible until the POST elects GET delivery.
+#[derive(Default)]
+struct LegacyReply {
+    receiver: Option<oneshot::Receiver<McpResult<Value>>>,
+    eligible: bool,
+}
+
+impl LegacyReply {
+    fn take_ready(&mut self) -> Option<McpResult<Value>> {
+        if !self.eligible {
+            return None;
+        }
+        self.receiver.as_mut()?.try_recv().ok()
     }
-    if let Some(id) = session_id.lock().ok().and_then(|id| id.clone()) {
-        builder = builder.header(HEADER_MCP_SESSION_ID, id);
+
+    async fn wait(&mut self, session: &Session) -> McpResult<Value> {
+        self.eligible = true;
+        if let Some(result) = self.take_ready() {
+            return result;
+        }
+        if session.listener_unavailable.load(Ordering::Acquire) {
+            return Err(stream::interrupted());
+        }
+        let rx = self.receiver.as_mut().ok_or_else(stream::interrupted)?;
+        rx.await.unwrap_or_else(|_| Err(stream::interrupted()))
     }
-    if let Some(version) = protocol_version.lock().ok().and_then(|v| v.clone()) {
-        builder = builder.header(HEADER_MCP_PROTOCOL_VERSION, version);
+}
+
+enum Abort {
+    User,
+    Deadline,
+}
+
+struct Active(Arc<Shared>);
+impl Drop for Active {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::Release);
     }
-    let response = tokio::select! {
-        result = builder.send() => match result {
-            Ok(response) => response,
-            Err(error) => {
-                if !*shutdown.borrow() {
-                    record_unavailable(&unavailable, sanitize_reqwest_error(error).to_string());
-                }
-                return;
-            }
-        },
-        _ = shutdown.changed() => return,
-    };
-    if *shutdown.borrow() {
-        return;
-    }
-    if !response.status().is_success() {
-        record_unavailable(
-            &unavailable,
-            format!(
-                "MCP HTTP GET SSE unavailable: status {} from {display_url}",
-                response.status()
-            ),
-        );
-        return;
-    }
-    let content_type = response
-        .headers()
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !content_type.contains("text/event-stream") {
-        record_unavailable(
-            &unavailable,
-            format!(
-                "MCP HTTP GET SSE unsupported content type '{content_type}' from {display_url}"
-            ),
-        );
-        return;
-    }
-    let mut response = response;
-    let mut decoder = SseDecoder::default();
-    loop {
-        let chunk = tokio::select! {
-            result = response.chunk() => match result {
-                Ok(Some(chunk)) => chunk,
-                Ok(None) => {
-                    match decoder.finish(DEFAULT_MAX_SSE_EVENT_BYTES) {
-                        Ok(Some(event)) => {
-                            if handle_get_event(event, &pending, &unavailable, &last_event_id, &replies, &server_messages) {
-                                return;
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(error) => {
-                            record_unavailable(&unavailable, error.to_string());
-                            return;
-                        }
-                    }
-                    record_unavailable(&unavailable, "MCP HTTP GET SSE stream closed".to_string());
-                    return;
-                }
-                Err(error) => {
-                    if !*shutdown.borrow() {
-                        record_unavailable(&unavailable, sanitize_reqwest_error(error).to_string());
-                    }
-                    return;
-                }
-            },
-            _ = shutdown.changed() => return,
-        };
-        match decoder.push_chunk(&chunk, DEFAULT_MAX_SSE_EVENT_BYTES) {
-            Ok(events) => {
-                for event in events {
-                    if handle_get_event(
-                        event,
-                        &pending,
-                        &unavailable,
-                        &last_event_id,
-                        &replies,
-                        &server_messages,
-                    ) {
-                        return;
-                    }
-                }
-            }
-            Err(error) => {
-                record_unavailable(&unavailable, error.to_string());
-                return;
-            }
+}
+
+impl Session {
+    fn new(generation: u64, open_listener: bool) -> Self {
+        Self {
+            generation,
+            ready: watch::channel(if generation == 0 {
+                SessionState::Initial
+            } else {
+                SessionState::Recovering
+            })
+            .0,
+            retired: watch::channel(false).0,
+            headers: Mutex::new(SessionHeaders::default()),
+            init: Mutex::new(None),
+            legacy_pending: Mutex::new(HashMap::new()),
+            listener_started: AtomicBool::new(false),
+            listener_opened: AtomicBool::new(false),
+            caller_succeeded: AtomicBool::new(false),
+            listener_unavailable: AtomicBool::new(!open_listener),
+            first_catalog: AtomicBool::new(true),
+            recovery_list_epoch: AtomicU64::new(0),
         }
     }
-}
 
-fn handle_get_event(
-    event: crate::mcp::sse::SseEvent,
-    pending: &PendingMap,
-    unavailable: &Arc<Mutex<Option<String>>>,
-    last_event_id: &Arc<Mutex<Option<String>>>,
-    replies: &SyncSender<Value>,
-    server_messages: &ServerMessages,
-) -> bool {
-    if let Some(id) = &event.id {
-        let _ = last_event_id
+    async fn admit(&self, expected: Option<&Tool>, tool_call: bool) -> McpResult<()> {
+        let mut ready = self.ready.subscribe();
+        let state = ready
+            .wait_for(|state| !matches!(state, SessionState::Recovering))
+            .await
+            .map_err(|_| closed_error())?;
+        self.check_admission(&state, expected, tool_call)
+    }
+
+    fn check_admission(
+        &self,
+        state: &SessionState,
+        expected: Option<&Tool>,
+        tool_call: bool,
+    ) -> McpResult<()> {
+        match state {
+            SessionState::Failed => Err(recovery_failed()),
+            SessionState::Recovered(catalog) if tool_call => {
+                let Some(expected) = expected else {
+                    return Err(stale_tool());
+                };
+                if catalog.tools.values().any(|tool| tool == expected) {
+                    Ok(())
+                } else {
+                    Err(stale_tool())
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn check_live(&self) -> McpResult<()> {
+        if *self.retired.borrow() {
+            Err(session_lost(false))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn headers(&self) -> SessionHeaders {
+        self.headers
             .lock()
-            .map(|mut last| *last = Some(id.clone()));
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
     }
-    match jsonrpc_message_from_event(&event) {
-        Ok(Some(JsonRpcMessage::Response(response))) => {
-            dispatch_pending(pending, response.id, Ok(response.result));
-            false
+
+    fn capture_candidate(&self, headers: &HeaderMap) -> McpResult<()> {
+        if let Some(value) = headers.get(HEADER_MCP_SESSION_ID) {
+            if value.as_bytes().is_empty()
+                || value.as_bytes().len() > 8 * 1024
+                || !value
+                    .as_bytes()
+                    .iter()
+                    .all(|byte| (0x21..=0x7e).contains(byte))
+                || headers.get_all(HEADER_MCP_SESSION_ID).iter().count() != 1
+            {
+                return Err(McpError::Transport("invalid MCP session ID".to_owned()));
+            }
+            let mut value = value.clone();
+            value.set_sensitive(true);
+            self.headers
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .id = Some(value);
         }
-        Ok(Some(JsonRpcMessage::Error(error))) => {
-            if let Some(id) = error.id {
-                let data = error.error;
-                dispatch_pending(
-                    pending,
+        Ok(())
+    }
+
+    fn capture_version(&self, value: &Value) {
+        if let Some(version) = value.get("protocolVersion").and_then(Value::as_str)
+            && SUPPORTED_PROTOCOL_VERSIONS.contains(&version)
+            && let Ok(version) = HeaderValue::from_str(version)
+        {
+            self.headers
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .version = Some(version);
+        }
+    }
+}
+
+impl Shared {
+    fn timeout_error(&self) -> McpError {
+        McpError::Timeout {
+            seconds: self.timeout.as_secs(),
+        }
+    }
+
+    fn queue_control(&self, session: &Arc<Session>, value: Value) {
+        let _ = self.controls.try_send((Arc::clone(session), value));
+    }
+
+    async fn run_controls(self: Arc<Self>, mut rx: async_mpsc::Receiver<(Arc<Session>, Value)>) {
+        while let Some((session, value)) = rx.recv().await {
+            if *self.shutdown.borrow() {
+                return;
+            }
+            let mut retired = session.retired.subscribe();
+            tokio::select! {
+                biased;
+                _ = retired.wait_for(|retired| *retired) => {},
+                _ = tokio::time::timeout(self.timeout.min(Duration::from_secs(1)), self.control(&session, &value)) => {},
+            }
+        }
+    }
+
+    async fn control(&self, generation: &Arc<Session>, value: &Value) -> McpResult<()> {
+        generation.check_live()?;
+        let before_send = || generation.check_live();
+        let session = generation.headers();
+        let response = self
+            .engine
+            .send(WireRequest {
+                method: Method::POST,
+                session: &session,
+                body: Some(value),
+                cursor: None,
+                issued: None,
+                before_send: Some(&before_send),
+            })
+            .await?;
+        let source = if value.get("method").is_none() {
+            ExpirySource::ServerReply
+        } else {
+            ExpirySource::Request
+        };
+        self.check_session_response(generation, &session, &response, source)?;
+        match response.status() {
+            StatusCode::ACCEPTED => Ok(()),
+            StatusCode::NO_CONTENT if session.legacy() => Ok(()),
+            _ => Err(self.status_error(&response)),
+        }
+    }
+
+    async fn exchange(
+        &self,
+        generation: &Arc<Session>,
+        id: &RequestId,
+        method: &str,
+        params: Option<Value>,
+        before_send: Option<(&AtomicBool, &BeforeSend<'_>)>,
+        legacy_reply: &mut LegacyReply,
+    ) -> McpResult<Value> {
+        generation.check_live()?;
+        let check_live = || generation.check_live();
+        let initialize = method == METHOD_INITIALIZE;
+        let mut session = if initialize {
+            SessionHeaders::default()
+        } else {
+            generation.headers()
+        };
+        let legacy = !initialize && session.legacy();
+        if legacy && let Ok(mut pending) = generation.legacy_pending.lock() {
+            let (early, receiver) = oneshot::channel();
+            pending.insert(id.clone(), early);
+            legacy_reply.receiver = Some(receiver);
+        }
+        let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, params))
+            .map_err(McpError::transport)?;
+        let mut response = self
+            .engine
+            .send(WireRequest {
+                method: Method::POST,
+                session: &session,
+                body: Some(&message),
+                cursor: None,
+                issued: before_send.map(|(issued, _)| issued),
+                before_send: Some(before_send.map_or(&check_live, |(_, check)| check)),
+            })
+            .await?;
+        self.check_session_response(generation, &session, &response, ExpirySource::Request)?;
+        let result = match response.status() {
+            StatusCode::OK => {
+                if initialize {
+                    generation.capture_candidate(response.headers())?;
+                    session = generation.headers();
+                }
+                match media_type(&response) {
+                    kind if kind.eq_ignore_ascii_case("text/event-stream") => match self
+                        .read_post_stream(generation, response, session, id, legacy, initialize)
+                        .await?
+                    {
+                        Some(result) => result,
+                        None => legacy_reply.wait(generation).await?,
+                    },
+                    kind if kind.eq_ignore_ascii_case("application/json") => {
+                        self.read_json(generation, &mut response, id).await?
+                    }
+                    "" if session.legacy() => self.read_json(generation, &mut response, id).await?,
+                    _ => {
+                        return Err(McpError::Transport(
+                            "unexpected MCP HTTP response media type".to_owned(),
+                        ));
+                    }
+                }
+            }
+            StatusCode::ACCEPTED | StatusCode::NO_CONTENT if legacy => {
+                legacy_reply.wait(generation).await?
+            }
+            _ => return Err(self.status_error(&response)),
+        };
+        if initialize {
+            generation.capture_version(&result);
+        }
+        Ok(result)
+    }
+
+    async fn read_json(
+        &self,
+        generation: &Arc<Session>,
+        response: &mut Response,
+        id: &RequestId,
+    ) -> McpResult<Value> {
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(sanitize_reqwest_error)? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_MCP_HTTP_RESPONSE_BYTES {
+                return Err(McpError::Transport(
+                    "MCP JSON response exceeded byte limit".to_owned(),
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let message = serde_json::from_slice(&bytes)
+            .map_err(|_| McpError::Transport("malformed MCP JSON response".to_owned()))?;
+        self.stream_message(generation, message, Some(id), false)?
+            .ok_or_else(|| {
+                McpError::Transport("MCP HTTP response did not match the request".to_owned())
+            })
+    }
+
+    fn stream_message(
+        &self,
+        generation: &Arc<Session>,
+        message: JsonRpcMessage,
+        owner: Option<&RequestId>,
+        legacy_get: bool,
+    ) -> McpResult<Option<Value>> {
+        let (id, result) = match message {
+            JsonRpcMessage::Response(response) => (response.id, Ok(response.result)),
+            JsonRpcMessage::Error(error) => {
+                let Some(id) = error.id else {
+                    return Ok(None);
+                };
+                (
                     id,
                     Err(McpError::Protocol {
-                        code: data.code,
-                        message: data.message,
+                        code: error.error.code,
+                        message: crate::output::redact_sensitive_text(&error.error.message),
                     }),
-                );
+                )
             }
-            false
-        }
-        Ok(Some(JsonRpcMessage::Notification(notification))) => {
-            server_messages.notification(&notification);
-            false
-        }
-        Ok(Some(JsonRpcMessage::Request(request))) => {
-            if let Some(reply) = server_messages.reply(request) {
-                let _ = replies.try_send(reply);
+            JsonRpcMessage::Notification(notification) => {
+                self.server_messages.notification(&notification);
+                return Ok(None);
             }
-            false
+            JsonRpcMessage::Request(request) => {
+                if let Some(reply) = self.server_messages.reply(request) {
+                    self.queue_control(generation, reply);
+                }
+                return Ok(None);
+            }
+            JsonRpcMessage::IgnoredRequest => return Ok(None),
+        };
+        if owner.is_some_and(|owner| *owner == id) {
+            return result.map(Some);
         }
-        Ok(Some(JsonRpcMessage::IgnoredRequest) | None) => false,
-        Err(error) => {
-            record_unavailable(unavailable, error.to_string());
-            true
-        }
-    }
-}
-
-fn fail_pending(pending: &PendingMap, error: McpError) {
-    if let Ok(mut pending) = pending.lock() {
-        for (_, sender) in pending.drain() {
-            let _ = sender.send(Err(error.clone()));
-        }
-    }
-}
-
-fn record_unavailable(slot: &Arc<Mutex<Option<String>>>, reason: String) {
-    let bounded = bound_text(&reason, MAX_MCP_HTTP_ERROR_BODY_BYTES);
-    if let Ok(mut slot) = slot.lock() {
-        *slot = Some(bounded);
-    }
-}
-
-fn http_status_error(
-    status: StatusCode,
-    mut response: Response,
-    display_url: &str,
-    headers: &HeaderMap,
-    server_name: Option<&str>,
-) -> McpError {
-    if status == StatusCode::UNAUTHORIZED {
-        if let Some(value) = response
-            .headers()
-            .get(reqwest::header::WWW_AUTHENTICATE)
-            .and_then(|value| value.to_str().ok())
-            && parse_www_authenticate_resource_metadata(value).is_some()
+        if legacy_get
+            && let Ok(mut waits) = generation.legacy_pending.lock()
+            && let Some(wait) = waits.remove(&id)
         {
-            let server = server_name.unwrap_or("<server>");
-            return McpError::Transport(format!(
-                "server appears to require OAuth; add mcpServers.{server}.oauth to .mcp.json and run magi-code mcp login {server}"
-            ));
+            let _ = wait.send(result);
         }
-        return McpError::Transport(format!("MCP HTTP status {status} from {display_url}"));
-    }
-    if status == StatusCode::FORBIDDEN {
-        return McpError::Transport(format!("MCP HTTP status {status} from {display_url}"));
+        Ok(None)
     }
 
-    let mut bytes = Vec::new();
-    let mut limited = response
-        .by_ref()
-        .take(MAX_MCP_HTTP_ERROR_BODY_BYTES as u64 + 1);
-    let _ = limited.read_to_end(&mut bytes);
-    let truncated = bytes.len() > MAX_MCP_HTTP_ERROR_BODY_BYTES;
-    bytes.truncate(MAX_MCP_HTTP_ERROR_BODY_BYTES);
-    let raw_preview = String::from_utf8_lossy(&bytes).replace(['\r', '\n'], " ");
-    let mut preview = redact_http_error_preview(&raw_preview, headers);
-    if truncated {
-        preview.push_str("...");
-    }
-    if preview.is_empty() {
-        McpError::Transport(format!("MCP HTTP status {status} from {display_url}"))
-    } else {
+    fn status_error(&self, response: &Response) -> McpError {
+        let status = response.status();
+        let server = self.engine.server_name.as_deref().unwrap_or("<server>");
+        if status == StatusCode::UNAUTHORIZED {
+            if self.engine.token_provider.is_some() {
+                return McpError::Config(format!(
+                    "authentication failed after token refresh; run magi-code mcp login {server}"
+                ));
+            }
+            if response
+                .headers()
+                .get_all(WWW_AUTHENTICATE)
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .any(|value| parse_www_authenticate_resource_metadata(value).is_some())
+            {
+                return McpError::Config(format!(
+                    "server appears to require OAuth; configure OAuth and run magi-code mcp login {server}"
+                ));
+            }
+        }
         McpError::Transport(format!(
-            "MCP HTTP status {status} from {display_url}: {preview}"
+            "MCP HTTP status {status} from {}",
+            self.engine.display_url
         ))
     }
 }
 
-fn redact_http_error_preview(preview: &str, headers: &HeaderMap) -> String {
-    let mut redacted = preview.to_string();
-    for value in headers.values().filter_map(|value| value.to_str().ok()) {
-        if value.len() >= 4 {
-            redacted = redacted.replace(value, "[REDACTED]");
-        }
-    }
-
-    let words = redacted
-        .split_whitespace()
-        .map(redact_secret_word)
-        .collect::<Vec<_>>();
-    redact_bearer_tokens(&words.join(" "))
+fn media_type(response: &Response) -> &str {
+    response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.split(';').next().unwrap_or_default().trim())
+        .unwrap_or_default()
 }
 
-fn redact_bearer_tokens(text: &str) -> String {
-    let mut out = Vec::new();
-    let mut redact_next = false;
-    for word in text.split_whitespace() {
-        if redact_next {
-            out.push("[REDACTED]".to_string());
-            redact_next = false;
-            continue;
-        }
-        out.push(word.to_string());
-        if word.trim_end_matches(':').eq_ignore_ascii_case("bearer") {
-            redact_next = true;
-        }
-    }
-    out.join(" ")
+fn session_lost(issued: bool) -> McpError {
+    McpError::SessionExpired { issued }
 }
 
-fn redact_secret_word(word: &str) -> String {
-    let trimmed =
-        word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != '.');
-    if looks_like_secret_token(trimmed) {
-        word.replace(trimmed, "[REDACTED]")
-    } else {
-        word.to_string()
-    }
+fn recovery_failed() -> McpError {
+    McpError::Transport("MCP HTTP session recovery failed; request was not sent".to_owned())
 }
 
-fn looks_like_secret_token(token: &str) -> bool {
-    let lower = token.to_ascii_lowercase();
-    lower.starts_with("sk-")
-        || lower.starts_with("key-")
-        || lower.starts_with("api-key-")
-        || (token.len() >= 32
-            && token.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric()
-                    || matches!(byte, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
-            }))
+fn stale_tool() -> McpError {
+    McpError::Config("MCP tool changed after session recovery; request was not sent. Try again on a new user turn.".to_owned())
 }
 
-fn sanitize_reqwest_error_with_timeout(error: reqwest::Error, timeout: Duration) -> McpError {
-    if error.is_timeout() {
-        McpError::Timeout {
-            seconds: timeout.as_secs(),
-        }
-    } else {
-        sanitize_reqwest_error(error)
-    }
+fn closed_error() -> McpError {
+    McpError::Transport("MCP HTTP server is closed".to_owned())
 }
 
 fn sanitize_reqwest_error(error: reqwest::Error) -> McpError {
@@ -967,8 +941,6 @@ fn sanitize_reqwest_error(error: reqwest::Error) -> McpError {
         "request timed out"
     } else if error.is_connect() {
         "connection failed"
-    } else if error.is_decode() {
-        "decode failed"
     } else if error.is_body() {
         "body read failed"
     } else {
@@ -978,30 +950,14 @@ fn sanitize_reqwest_error(error: reqwest::Error) -> McpError {
 }
 
 fn sanitize_url(url: &str) -> String {
-    match reqwest::Url::parse(url) {
-        Ok(parsed) => {
-            let host = parsed.host_str().unwrap_or("<unknown>");
-            let port = parsed
-                .port()
-                .map(|port| format!(":{port}"))
-                .unwrap_or_default();
-            format!("{}://{}{}{}", parsed.scheme(), host, port, parsed.path())
-        }
-        Err(_) => "<invalid-url>".to_string(),
-    }
-}
-
-fn bound_text(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_string();
-    }
-    let end = text
-        .char_indices()
-        .rev()
-        .find(|(i, _)| *i <= max)
-        .map(|(i, _)| i)
-        .unwrap_or(0);
-    let mut bounded = text[..end].to_string();
-    bounded.push_str("...");
-    bounded
+    reqwest::Url::parse(url).map_or_else(
+        |_| "<invalid-url>".to_owned(),
+        |mut url| {
+            let _ = url.set_username("");
+            let _ = url.set_password(None);
+            url.set_query(None);
+            url.set_fragment(None);
+            url.to_string()
+        },
+    )
 }

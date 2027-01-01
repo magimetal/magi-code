@@ -341,7 +341,7 @@ impl ToolRuntime {
                 .ok_or_else(|| anyhow::anyhow!("MCP tool runtime is not configured"))?
                 .lock()
                 .map_err(|_| anyhow::anyhow!("MCP tool runtime lock poisoned"))?;
-            manager.resolve_tool_call(name)
+            manager.resolve_tool_call(name, self.mcp_tool_descriptor(name))
         };
         let result = resolved_call.and_then(|resolved_call| {
             resolved_call.call_tool_cancellable(Some(arguments), &context.cancellation)

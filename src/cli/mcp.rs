@@ -220,11 +220,11 @@ pub(crate) fn run_test(
     let init = client
         .initialize()
         .map_err(|error| server_phase_error(server, "initialize", &error))?;
-    let tools = client
-        .list_tools(server)
+    let (tools, list_init) = client
+        .list_tools_with_init(server)
         .map_err(|error| server_phase_error(server, "tools/list", &error))?;
 
-    let result = write_connected_diagnostics(stdout, &init, &tools);
+    let result = write_connected_diagnostics(stdout, list_init.as_ref().unwrap_or(&init), &tools);
     client.shutdown();
     result
 }

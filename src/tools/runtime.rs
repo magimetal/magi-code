@@ -526,6 +526,12 @@ impl ToolRuntime {
             })
             .collect()
     }
+    pub(super) fn mcp_tool_descriptor(&self, name: &str) -> Option<&crate::mcp::Tool> {
+        self.mcp_definitions
+            .iter()
+            .find_map(|(qualified, tool)| (qualified.as_str() == name).then_some(tool))
+    }
+
     pub(crate) fn dynamic_provider_tool_definitions(&self) -> Vec<Value> {
         if self.inspection {
             return Vec::new();

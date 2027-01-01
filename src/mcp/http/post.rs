@@ -1,81 +1,157 @@
-use super::{
-    ACCEPT_POST, HEADER_MCP_PROTOCOL_VERSION, HEADER_MCP_SESSION_ID,
-    sanitize_reqwest_error_with_timeout,
-};
+use super::{ACCEPT_POST, HEADER_MCP_PROTOCOL_VERSION, HEADER_MCP_SESSION_ID};
 use crate::mcp::{McpError, McpResult, oauth::TokenProvider};
 use reqwest::{
-    StatusCode,
-    blocking::{Client, Response},
-    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap},
+    Client, Method, Response, StatusCode,
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue},
 };
 use serde_json::Value;
-use std::{
-    sync::{Arc, Mutex},
-    time::Duration,
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
 };
 
-pub(super) struct HttpPostContext {
+#[derive(Clone, Default)]
+pub(super) struct SessionHeaders {
+    pub(super) id: Option<HeaderValue>,
+    pub(super) version: Option<HeaderValue>,
+}
+
+impl SessionHeaders {
+    pub(super) fn version(&self) -> Option<&str> {
+        self.version.as_ref().and_then(|value| value.to_str().ok())
+    }
+
+    pub(super) fn legacy(&self) -> bool {
+        !matches!(self.version(), Some("2025-11-25"))
+    }
+}
+
+pub(super) struct HttpEngine {
     pub(super) client: Client,
     pub(super) url: String,
     pub(super) display_url: String,
     pub(super) server_name: Option<String>,
     pub(super) headers: HeaderMap,
     pub(super) token_provider: Option<TokenProvider>,
-    pub(super) session_id: Arc<Mutex<Option<String>>>,
-    pub(super) protocol_version: Arc<Mutex<Option<String>>>,
-    pub(super) timeout: Duration,
+    pub(super) last_bearer: Mutex<Option<HeaderValue>>,
+    pub(super) auth_slots: Arc<tokio::sync::Semaphore>,
 }
 
-impl HttpPostContext {
-    pub(super) fn send_post_json(
-        &self,
-        body: &Value,
-        force_refresh: bool,
-        timeout: Duration,
-    ) -> McpResult<Response> {
-        self.request_with_session_headers(self.client.post(&self.url), force_refresh)?
-            .header(CONTENT_TYPE, "application/json")
-            .header(ACCEPT, ACCEPT_POST)
-            .timeout(timeout)
-            .json(body)
-            .send()
-            .map_err(|error| sanitize_reqwest_error_with_timeout(error, timeout))
-    }
-
-    fn request_with_session_headers(
-        &self,
-        builder: reqwest::blocking::RequestBuilder,
-        force_refresh: bool,
-    ) -> McpResult<reqwest::blocking::RequestBuilder> {
-        let mut builder = builder.headers(self.headers.clone());
-        if let Some(provider) = &self.token_provider {
-            let token = if force_refresh {
-                provider.force_refresh_access_token()?
-            } else {
-                provider.access_token()?
-            };
-            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
-        }
-        if let Some(session_id) = self.session_id.lock().ok().and_then(|id| id.clone()) {
-            builder = builder.header(HEADER_MCP_SESSION_ID, session_id);
-        }
-        if let Some(protocol_version) = self.protocol_version.lock().ok().and_then(|v| v.clone()) {
-            builder = builder.header(HEADER_MCP_PROTOCOL_VERSION, protocol_version);
-        }
-        Ok(builder)
-    }
-
-    pub(super) fn send_reply(&self, body: &Value) -> McpResult<()> {
-        let timeout = self.timeout.min(Duration::from_secs(1));
-        let mut response = self.send_post_json(body, false, timeout)?;
+impl HttpEngine {
+    pub(super) async fn send(&self, request: WireRequest<'_>) -> McpResult<Response> {
+        let response = self.send_once(&request, false).await?;
         if response.status() == StatusCode::UNAUTHORIZED && self.token_provider.is_some() {
-            response = self.send_post_json(body, true, timeout)?;
+            if let Some(issued) = request.issued {
+                issued.store(false, Ordering::Release);
+            }
+            return self.send_once(&request, true).await;
         }
-        match response.status() {
-            StatusCode::ACCEPTED | StatusCode::NO_CONTENT => Ok(()),
-            _ => Err(McpError::Transport(
-                "MCP HTTP server rejected a client reply".to_string(),
-            )),
-        }
+        Ok(response)
     }
+
+    async fn send_once(
+        &self,
+        request: &WireRequest<'_>,
+        force_refresh: bool,
+    ) -> McpResult<Response> {
+        let mut builder = self.builder(request.method.clone(), request.session);
+        if let Some(provider) = &self.token_provider {
+            let provider = provider.clone();
+            let slot = Arc::clone(&self.auth_slots)
+                .acquire_owned()
+                .await
+                .map_err(|_| super::closed_error())?;
+            let token = tokio::task::spawn_blocking(move || {
+                let _slot = slot;
+                if force_refresh {
+                    provider.force_refresh_access_token()
+                } else {
+                    provider.access_token()
+                }
+            })
+            .await
+            .map_err(|_| McpError::Transport("MCP OAuth worker failed".to_owned()))??;
+            let mut header = HeaderValue::from_str(&format!("Bearer {token}"))
+                .map_err(|_| McpError::Config("invalid MCP bearer token".to_owned()))?;
+            header.set_sensitive(true);
+            if let Ok(mut last) = self.last_bearer.lock() {
+                *last = Some(header.clone());
+            }
+            builder = builder.header(AUTHORIZATION, header);
+        }
+        if request.method == Method::POST {
+            builder = builder
+                .header(ACCEPT, ACCEPT_POST)
+                .header(CONTENT_TYPE, "application/json");
+        } else if request.method == Method::GET {
+            builder = builder.header(ACCEPT, "text/event-stream");
+        }
+        if let Some(id) = request.cursor {
+            let mut cursor = HeaderValue::from_str(id)
+                .map_err(|_| McpError::Transport("invalid MCP event cursor".to_owned()))?;
+            cursor.set_sensitive(true);
+            builder = builder.header("Last-Event-ID", cursor);
+        }
+        if let Some(body) = request.body {
+            builder = builder.json(body);
+        }
+        if let Some(check) = request.before_send {
+            check()?;
+        }
+        if let Some(issued) = request.issued {
+            issued.store(true, Ordering::Release);
+        }
+        builder.send().await.map_err(super::sanitize_reqwest_error)
+    }
+
+    fn builder(&self, method: Method, session: &SessionHeaders) -> reqwest::RequestBuilder {
+        let mut builder = self
+            .client
+            .request(method, &self.url)
+            .headers(self.headers.clone());
+        if let Some(id) = &session.id {
+            builder = builder.header(HEADER_MCP_SESSION_ID, id.clone());
+        }
+        if let Some(version) = &session.version {
+            builder = builder.header(HEADER_MCP_PROTOCOL_VERSION, version.clone());
+        }
+        builder
+    }
+
+    pub(super) fn cached_request(
+        &self,
+        method: Method,
+        session: &SessionHeaders,
+    ) -> Option<reqwest::RequestBuilder> {
+        let builder = self.builder(method, session);
+        if self.token_provider.is_none() {
+            return Some(builder);
+        }
+        let bearer = self.last_bearer.lock().ok()?.clone()?;
+        Some(builder.header(AUTHORIZATION, bearer))
+    }
+
+    pub(super) async fn delete_session(&self, session: &SessionHeaders) {
+        if session.id.is_none() {
+            return;
+        }
+        let Some(builder) = self.cached_request(Method::DELETE, session) else {
+            return;
+        };
+        let _ = builder
+            .timeout(super::HTTP_SHUTDOWN_REQUEST_TIMEOUT)
+            .send()
+            .await;
+    }
+}
+
+pub(super) type BeforeSend<'a> = dyn Fn() -> McpResult<()> + Sync + 'a;
+
+pub(super) struct WireRequest<'a> {
+    pub(super) method: Method,
+    pub(super) session: &'a SessionHeaders,
+    pub(super) body: Option<&'a Value>,
+    pub(super) cursor: Option<&'a str>,
+    pub(super) issued: Option<&'a AtomicBool>,
+    pub(super) before_send: Option<&'a BeforeSend<'a>>,
 }

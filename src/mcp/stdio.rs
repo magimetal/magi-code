@@ -4,6 +4,7 @@ use crate::{
     mcp::{
         McpError, McpResult,
         jsonrpc::{ErrorData, JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
+        protocol::{METHOD_CANCELLED, METHOD_INITIALIZE, cancelled_params},
         server_messages::ServerMessages,
     },
     process_environment::{self, SubprocessEnvProfile},
@@ -35,6 +36,8 @@ pub(crate) struct StdioConnection {
     transport: McpStdioTransport,
     pending: PendingMap,
     reader: Mutex<Option<StdioReader>>,
+    controls: SyncSender<Value>,
+    control_thread: Mutex<Option<JoinHandle<()>>>,
     timeout: Duration,
     closed: Arc<AtomicBool>,
     pub(crate) server_messages: Arc<ServerMessages>,
@@ -58,13 +61,45 @@ impl StdioConnection {
         let server_messages = Arc::new(ServerMessages::default());
         let reader_messages = Arc::clone(&server_messages);
         let (reader_done_sender, reader_done) = mpsc::sync_channel(1);
+        let (controls, control_rx) = mpsc::sync_channel(32);
+        let control_writer = transport.writer();
+        let control_closed = Arc::clone(&closed);
+        let control_transport = transport.cleanup_handle();
+        let control_pending = Arc::clone(&pending);
+        let control_thread = thread::spawn(move || {
+            while !control_closed.load(Ordering::SeqCst) {
+                let value = match control_rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(value) => value,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                };
+                if control_closed.load(Ordering::SeqCst) {
+                    break;
+                }
+                if let Ok(bytes) = encode_message(&value)
+                    && let Err(error) = control_writer.write(
+                        &bytes,
+                        std::time::Instant::now() + Duration::from_millis(100),
+                        None,
+                    )
+                    && error.broken
+                {
+                    control_closed.store(true, Ordering::SeqCst);
+                    fail_pending(&control_pending, McpError::transport(error.error));
+                    control_transport.terminate();
+                    break;
+                }
+            }
+        });
         let reader_thread = thread::spawn(move || {
             let mut reader = reader;
             loop {
                 let value = match read_message(&mut reader) {
                     Ok(value) => value,
                     Err(error) => {
-                        reader_closed.store(true, Ordering::SeqCst);
+                        if reader_closed.swap(true, Ordering::SeqCst) {
+                            break;
+                        }
                         fail_pending(
                             &reader_pending,
                             McpError::Transport(format!(
@@ -78,7 +113,9 @@ impl StdioConnection {
                 let message = match serde_json::from_value::<JsonRpcMessage>(value) {
                     Ok(message) => message,
                     Err(error) => {
-                        reader_closed.store(true, Ordering::SeqCst);
+                        if reader_closed.swap(true, Ordering::SeqCst) {
+                            break;
+                        }
                         fail_pending(
                             &reader_pending,
                             McpError::Transport(format!("MCP malformed JSON-RPC message: {error}")),
@@ -111,22 +148,19 @@ impl StdioConnection {
                         if reader_closed.load(Ordering::SeqCst) {
                             break;
                         }
-                        if let Some(reply) = reader_messages.reply(request) {
-                            let result = encode_message(&reply).and_then(|bytes| {
-                                reader_writer
-                                    .write(
-                                        &bytes,
-                                        std::time::Instant::now() + Duration::from_secs(1),
-                                        None,
-                                    )
-                                    .map_err(McpError::transport)
-                            });
-                            if let Err(error) = result {
-                                reader_closed.store(true, Ordering::SeqCst);
-                                fail_pending(&reader_pending, error);
-                                reader_transport.terminate();
-                                break;
-                            }
+                        if let Some(reply) = reader_messages.reply(request)
+                            && let Ok(bytes) = encode_message(&reply)
+                            && let Err(error) = reader_writer.write(
+                                &bytes,
+                                std::time::Instant::now() + Duration::from_secs(1),
+                                None,
+                            )
+                            && error.broken
+                        {
+                            reader_closed.store(true, Ordering::SeqCst);
+                            fail_pending(&reader_pending, McpError::transport(error.error));
+                            reader_transport.terminate();
+                            break;
                         }
                     }
                     JsonRpcMessage::IgnoredRequest => {}
@@ -137,6 +171,8 @@ impl StdioConnection {
         Ok(Self {
             transport,
             pending,
+            controls,
+            control_thread: Mutex::new(Some(control_thread)),
             reader: Mutex::new(Some(StdioReader {
                 thread: reader_thread,
                 done: reader_done,
@@ -183,27 +219,28 @@ impl StdioConnection {
                 .write(&encoded, started + self.timeout, cancellation)
         {
             let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-            self.request_shutdown();
+            if error.broken {
+                self.request_shutdown();
+                self.transport.terminate();
+            }
             return Err(if started.elapsed() >= self.timeout {
                 McpError::Timeout {
                     seconds: self.timeout.as_secs(),
                 }
             } else {
-                McpError::transport(error)
+                McpError::transport(error.error)
             });
         }
         loop {
             if let Some(cancellation) = cancellation
                 && let Err(error) = cancellation.check()
             {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                self.request_shutdown();
+                self.cancel_pending(&id, method, "Client canceled the request");
                 return Err(McpError::Transport(error.to_string()));
             }
             let remaining = self.timeout.saturating_sub(started.elapsed());
             if remaining.is_zero() {
-                let _ = self.pending.lock().map(|mut pending| pending.remove(&id));
-                self.request_shutdown();
+                self.cancel_pending(&id, method, "Client request timed out");
                 return Err(McpError::Timeout {
                     seconds: self.timeout.as_secs(),
                 });
@@ -222,25 +259,47 @@ impl StdioConnection {
         }
     }
 
-    pub(crate) fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
+    fn cancel_pending(&self, id: &RequestId, method: &str, reason: &str) {
+        let in_flight = self
+            .pending
+            .lock()
+            .is_ok_and(|mut pending| pending.remove(id).is_some());
+        if in_flight
+            && method != METHOD_INITIALIZE
+            && !self.closed.load(Ordering::SeqCst)
+            && let Ok(value) = serde_json::to_value(JsonRpcNotification::new(
+                METHOD_CANCELLED,
+                Some(cancelled_params(id, reason)),
+            ))
+        {
+            let _ = self.controls.try_send(value);
+        }
+    }
+
+    pub(crate) fn send_notification(
+        &self,
+        method: &str,
+        params: Option<Value>,
+        cancellation: Option<&crate::cancellation::AgentCancellation>,
+    ) -> McpResult<()> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(McpError::Transport("MCP server is closed".to_string()));
         }
         let message = serde_json::to_value(JsonRpcNotification::new(method, params))
             .map_err(McpError::transport)?;
-        let result = self
-            .transport
-            .writer()
-            .write(
-                &encode_message(&message)?,
-                std::time::Instant::now() + self.timeout.min(Duration::from_secs(1)),
-                None,
-            )
-            .map_err(McpError::transport);
-        if result.is_err() {
-            self.request_shutdown();
+        let result = self.transport.writer().write(
+            &encode_message(&message)?,
+            std::time::Instant::now() + self.timeout.min(Duration::from_secs(1)),
+            cancellation,
+        );
+        if let Err(error) = result {
+            if error.broken {
+                self.request_shutdown();
+                self.transport.terminate();
+            }
+            return Err(McpError::transport(error.error));
         }
-        result
+        Ok(())
     }
 
     pub(crate) fn request_shutdown(&self) {
@@ -249,7 +308,6 @@ impl StdioConnection {
             &self.pending,
             McpError::Transport("MCP server closed".to_string()),
         );
-        self.transport.terminate();
     }
 
     pub(crate) fn shutdown(&self) {
@@ -260,6 +318,11 @@ impl StdioConnection {
             .unwrap_or_else(|error| error.into_inner());
         self.request_shutdown();
         self.transport.shutdown();
+        if let Ok(mut control) = self.control_thread.lock()
+            && let Some(thread) = control.take()
+        {
+            let _ = thread.join();
+        }
         if let Some(reader) = reader.take() {
             match reader.done.recv_timeout(PIPE_READER_JOIN_TIMEOUT) {
                 Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -386,6 +449,20 @@ impl McpStdioTransport {
             .stderr_receiver
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        if self.stdin.close() {
+            let deadline = std::time::Instant::now() + Duration::from_millis(100);
+            while std::time::Instant::now() < deadline {
+                if self
+                    .child
+                    .lock()
+                    .is_ok_and(|mut child| child.try_wait().is_ok_and(|status| status.is_some()))
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        // Even if the leader exited, clean up descendants in its process group.
         self.terminate();
         if let Some(receiver) = receiver.take() {
             let _ = recv_pipe_reader_with_timeout(receiver);

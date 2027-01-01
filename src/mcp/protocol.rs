@@ -5,6 +5,12 @@ pub(crate) const PROTOCOL_VERSION: &str = "2025-06-18";
 pub(crate) const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &[PROTOCOL_VERSION, "2025-03-26"];
 pub(crate) const METHOD_INITIALIZE: &str = "initialize";
 pub(crate) const METHOD_INITIALIZED: &str = "notifications/initialized";
+pub(crate) const METHOD_CANCELLED: &str = "notifications/cancelled";
+
+pub(crate) fn cancelled_params(id: &super::jsonrpc::RequestId, reason: &str) -> Value {
+    serde_json::json!({"requestId": id, "reason": reason})
+}
+
 pub(crate) const METHOD_TOOLS_LIST: &str = "tools/list";
 pub(crate) const METHOD_TOOLS_CALL: &str = "tools/call";
 

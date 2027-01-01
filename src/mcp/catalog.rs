@@ -1,6 +1,6 @@
 use super::{
     McpError, McpResult, QualifiedMcpToolName, Tool,
-    protocol::TaskSupport,
+    protocol::{ListToolsResult, TaskSupport},
     schema_check::{CheckedSchema, SchemaBudget, SchemaIssue, compile_schema},
 };
 use crate::cancellation::AgentCancellation;
@@ -11,11 +11,48 @@ use std::{
 };
 
 const MAX_NOTICES: usize = 8;
+const MAX_TOOLS_LIST_PAGES: usize = 100;
+
+#[derive(Default)]
+pub(super) struct ToolPages {
+    tools: Vec<Value>,
+    cursors: HashSet<String>,
+}
+
+impl ToolPages {
+    pub(super) fn add(&mut self, value: Value) -> McpResult<Option<String>> {
+        let page: ListToolsResult = serde_json::from_value(value).map_err(McpError::transport)?;
+        self.tools.extend(page.tools);
+        if let Some(cursor) = &page.next_cursor {
+            if !self.cursors.insert(cursor.clone()) {
+                return Err(McpError::Transport(
+                    "MCP tools/list returned repeated pagination cursor".to_owned(),
+                ));
+            }
+            if self.cursors.len() >= MAX_TOOLS_LIST_PAGES {
+                return Err(McpError::Transport(
+                    "MCP tools/list exceeded page limit".to_owned(),
+                ));
+            }
+        }
+        Ok(page.next_cursor)
+    }
+
+    pub(super) fn into_catalog(
+        self,
+        server: &str,
+        tasks: bool,
+        legacy_schema: bool,
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<ToolCatalog> {
+        ToolCatalog::from_list(server, self.tools, tasks, legacy_schema, cancellation)
+    }
+}
 
 pub(crate) const TASK_REQUIRED: &str =
     "requires MCP tasks; magi-code does not support task execution";
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ToolCatalog {
     pub(crate) tools: BTreeMap<QualifiedMcpToolName, Tool>,
     pub(crate) legacy_structured_content: bool,

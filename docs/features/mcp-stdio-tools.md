@@ -77,11 +77,11 @@ For enabled entries, `${VAR}` and `${VAR:-default}` expand once while loading `c
 
 Stdio servers that locate configuration or a daemon through the home directory must receive it explicitly, for example `"env": { "HOME": "${HOME}" }` for `cua-driver mcp`. Ambient `HOME` is not inherited.
 
-HTTP `timeout` bounds each request. Cancellation is checked before and around an HTTP request, but an in-flight blocking POST/body cannot be interrupted; `notifications/initialized` uses the same path. Stdio and pending-response waits remain cancellation-responsive.
+`timeout` bounds each request, including authorization, response reads, and stream reconnection. During HTTP recovery, `initialize` and `notifications/initialized` share one timeout. Each `tools/list` page has its own timeout and the list is capped at 100 pages. Local catalog preparation has its own work limits. The tool-discovery caller has a separate deadline for waiting across session replacements; recovery may finish after the caller stops waiting.
 
 Initialization requests MCP `2025-06-18` and accepts a negotiated response of `2025-06-18` or `2025-03-26`. Other versions fail initialization. HTTP requests after initialization carry the negotiated version in `MCP-Protocol-Version`.
 
-Calls to the same server can overlap, including calls from parallel subagents. Request IDs correlate replies; connection shutdown remains exclusive. Canceling or timing out an admitted request closes the shared connection and fails pending siblings, so later calls need a new connection. A call canceled before admission does not close it. In-flight blocking HTTP POSTs still run until completion or their timeout. OAuth token acquisition/refresh is serialized within the shared provider; tool POSTs are not.
+Calls to the same server can overlap, including calls from parallel subagents. Canceling or timing out a call stops waiting for that request and leaves other calls alone. If the request was sent and is still pending, magi-code attempts `notifications/cancelled` with its request ID. A cancellation or timeout does not prove the tool had no effect. Stdio only closes sibling calls if the pipe fails or a partially written message cannot be completed. On shutdown it closes stdin before falling back to process cleanup. OAuth access and refresh work is serialized; tool POSTs are not.
 
 
 ## HTTP security rules
@@ -94,7 +94,7 @@ Calls to the same server can overlap, including calls from parallel subagents. R
 - Non-sensitive headers may use literal values, for example `"X-Team": "platform"`.
 - All HTTP header values are redacted in debug output, errors, manager status, CLI diagnostics, sessions, and provider-visible paths.
 - Diagnostics display sanitized URLs only: scheme, host, port, and path. Query strings, fragments, and URL credentials are not printed.
-- HTTP error bodies are bounded before display.
+- HTTP status errors omit remote response bodies. Session IDs and event cursors are not shown. HTTP session, protocol, cursor, and content-type headers are set by the client.
 - Provider auth variables are never copied into MCP HTTP headers automatically.
 
 ## OAuth HTTP authentication
@@ -159,7 +159,7 @@ If structured tool output fails the declared output schema, magi-code omits just
 
 ## Server messages and live tool discovery
 
-Servers may send requests while idle or during tool calls. `ping` receives an empty result; other methods receive `-32601 Method not found`. No roots, sampling, or elicitation capabilities are advertised. Replies preserve integer or string IDs (up to 256 bytes); unusable IDs are ignored. Each server is limited to 32 replies per one-second window. Stdio writes share the existing serialized writer; HTTP uses one blocking reply worker with at most 32 queued replies and the current session, protocol, and authentication headers.
+Servers may send requests while idle or during tool calls. `ping` receives an empty result; other methods receive `-32601 Method not found`. No roots, sampling, or elicitation capabilities are advertised. Replies preserve integer or string IDs (up to 256 bytes); unusable IDs are ignored. Each server is limited to 32 replies per one-second window. Stdio writes share the existing serialized writer; HTTP uses a bounded control queue with session-scoped replies and cancellation notifications.
 
 Servers advertising `capabilities.tools.listChanged: true` can send `notifications/tools/list_changed`. Notifications coalesce until the next user turn. Before preparing that turn, the worker repeats paginated `tools/list` with the normal timeout, cancellation, naming, schema conversion, and route validation. Other servers keep their startup snapshot.
 
@@ -168,6 +168,12 @@ An invalid or failed refresh retains the previous snapshot and schedules one ret
 Each run and its children retain a frozen catalog, even if another conversation refreshes the shared manager. Refreshed tools still pass through configured permissions, task ceilings, inspection restrictions, subagent profiles, and independent direct/Code Mode exclusions. Sorted tool-definition digests avoid replacing an unchanged snapshot; the final advertised definitions contribute to the prompt-cache key.
 
 Approval covers the canonical source, server name, and unexpanded server definition—not discovered tools. Tool changes need no re-approval. Changing the server definition still requires approval renewal and restart.
+
+## Stream resumption and session recovery
+
+Magi-code keeps an event cursor for each SSE stream, including streams started by POST. It resumes an interrupted stream using GET and that stream's `Last-Event-ID`, without repeating the POST. Without a cursor, a broken POST stream reports that the operation may have run. On the older revisions, a POST stream that ends cleanly without a cursor can still receive its reply from the listener. It respects SSE `retry`, limits consecutive failed reconnects to three, and stops waiting at the request deadline. Clean server-initiated polling cycles do not count as failures. Their reconnect delay limits the polling rate but does not consume the listener recovery budget. Failure of the optional notification stream leaves ordinary POSTs available.
+
+If a session-bound request gets HTTP 404, magi-code starts a new session, discards cursors from the old one, and lists tools again. Calls still waiting on the old session fail; a call that may have run is not retransmitted. The current turn can use a tool after recovery if its descriptor has not changed. New or changed tools appear at the next user turn; missing tools are not called with stale definitions. A 401 retains the existing single retry after a token refresh. Other HTTP errors do not cause tools to run again. A replacement after a notification GET failure opens a new listener only if the retired session had both opened a listener and completed a caller request. A 404 on the listener during recovery replaces that session again without a listener. A POST or call-resume 404 opens a listener on the replacement if one has previously opened on that connection. Sessions without listeners do not receive unsolicited list_changed notices. If recovery itself fails, magi-code tries again at the next user turn. When a recovery list page was sent but times out, magi-code marks recovery failed, attempts one cancellation notice, then attempts a session DELETE. For OAuth, the notice uses the saved bearer and is skipped if no bearer is saved; it never starts token work. Shutdown skips the notice but allows the pending DELETE its normal time limit. A 404 on a reply to a server request, such as a ping, starts a replacement immediately only on the first session or after a caller request has succeeded. Otherwise it also waits for the next turn. Tool discovery shares one deadline and a limit of three sessions when waiting for recovery, even if it retries the list. Each page request still has its own timeout.
 
 ## Diagnostics
 
@@ -189,7 +195,7 @@ Starts only the selected server, runs initialize and `tools/list`, prints server
 
 `magi-code mcp list` and `magi-code mcp test` diagnose servers without opening a conversation. List reports individual failures without blocking other servers. Mission Control requires every enabled MCP server to connect, initialize, and discover tools before running queued prompts. If startup fails, it restores the terminal, exits nonzero, and leaves the queue unrun.
 
-Mission Control requests cancellation before cleanup. Critical/provider worker joins are bounded at 2 s each before detach/error, but an in-flight HTTP POST/body (including `notifications/initialized`) cannot observe cancellation. The 2 s critical join may detach the worker while it remains subject to that server's configured request timeout (30 s default, 300 s maximum). Terminal restoration happens first. Pre-request cancellation and stdio/pending-response paths remain responsive; detaching a non-cooperative worker does not guarantee that it will have no side effects.
+Mission Control restores the terminal before cleanup. HTTP waits can be interrupted, and cleanup does not wait on a stalled OAuth worker. Cancellation and a detached worker do not guarantee the remote operation had no side effects.
 
 ## Supported MCP surface
 
@@ -199,7 +205,7 @@ Supported now:
 - Streamable HTTP transport with POST JSON-RPC, optional GET SSE notifications, and DELETE session termination.
 - `initialize`, `notifications/initialized`, `tools/list`, and `tools/call`.
 - HTTP `Mcp-Session-Id` tracking and `MCP-Protocol-Version` headers after initialize.
-- SSE parsing for Streamable HTTP responses.
+- Per-stream SSE resumption and HTTP session recovery.
 - Server-initiated `ping` and method-not-found replies on stdio and HTTP.
 - Turn-boundary tool refresh for servers advertising `tools.listChanged`.
 

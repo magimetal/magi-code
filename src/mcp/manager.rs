@@ -33,6 +33,7 @@ pub(crate) struct McpServerHandle {
 pub(crate) struct ResolvedMcpToolCall {
     client: Arc<McpClient>,
     raw_tool_name: String,
+    expected: Tool,
     output_check: Option<OutputCheck>,
     legacy_structured_content: bool,
 }
@@ -43,9 +44,12 @@ impl ResolvedMcpToolCall {
         arguments: Option<Value>,
         cancellation: &AgentCancellation,
     ) -> McpResult<CallToolResult> {
-        let mut result =
-            self.client
-                .call_tool_cancellable(&self.raw_tool_name, arguments, cancellation)?;
+        let mut result = self.client.call_tool_cancellable(
+            &self.raw_tool_name,
+            &self.expected,
+            arguments,
+            cancellation,
+        )?;
         if let (Some(check), Some(content)) = (&self.output_check, &result.structured_content) {
             let valid = match check {
                 OutputCheck::Unchecked => None,
@@ -362,7 +366,11 @@ impl McpManager {
         self.routes.get(qualified_name).cloned()
     }
 
-    pub(crate) fn resolve_tool_call(&self, qualified_name: &str) -> McpResult<ResolvedMcpToolCall> {
+    pub(crate) fn resolve_tool_call(
+        &self,
+        qualified_name: &str,
+        expected: Option<&Tool>,
+    ) -> McpResult<ResolvedMcpToolCall> {
         if self.shutting_down {
             return Err(McpError::Transport(
                 "MCP manager is shutting down".to_string(),
@@ -384,9 +392,15 @@ impl McpManager {
         let server = self.servers.get(server_index).ok_or_else(|| {
             McpError::Config(format!("unknown MCP tool route '{qualified_name}'"))
         })?;
+        let Some(expected) =
+            expected.filter(|expected| server.catalog.tools.get(qualified_name) == Some(*expected))
+        else {
+            return Err(McpError::Config("MCP tool is not in this turn’s catalog or its descriptor changed; request was not sent".to_owned()));
+        };
         Ok(ResolvedMcpToolCall {
             client: Arc::clone(&server.client),
             raw_tool_name,
+            expected: expected.clone(),
             output_check: server.catalog.output_checks.get(qualified_name).cloned(),
             legacy_structured_content: server.catalog.legacy_structured_content,
         })
