@@ -132,7 +132,7 @@ fn fetch_protected_resource_metadata(
             message: "OAuth protected-resource metadata is malformed JSON (expected resource and authorization_servers)".to_string(),
         }
     })?;
-    validate_protected_resource_metadata(&metadata)?;
+    validate_resource_identity(origin_url, &metadata.resource)?;
     Ok(Some(metadata))
 }
 
@@ -353,12 +353,24 @@ fn endpoint_directory_path(path: &str) -> String {
     }
 }
 
-fn validate_protected_resource_metadata(metadata: &ProtectedResourceMetadata) -> McpResult<()> {
-    if metadata.resource.trim().is_empty() {
-        return Err(McpError::Protocol {
-            code: -32602,
-            message: "MCP OAuth protected-resource metadata missing resource".to_string(),
-        });
+// D67: accept a same-origin resource at the MCP endpoint or a segment parent.
+fn validate_resource_identity(endpoint: &str, resource: &str) -> McpResult<()> {
+    let mismatch = || {
+        McpError::Config(
+            "OAuth protected-resource identity does not match the MCP endpoint".to_owned(),
+        )
+    };
+    validate_oauth_endpoint("resource", resource)?;
+    let endpoint = reqwest::Url::parse(endpoint).map_err(|_| mismatch())?;
+    let resource = reqwest::Url::parse(resource).map_err(|_| mismatch())?;
+    let parent = resource.path();
+    let path_matches = endpoint.path() == parent
+        || endpoint
+            .path()
+            .strip_prefix(parent)
+            .is_some_and(|suffix| parent.ends_with('/') || suffix.starts_with('/'));
+    if resource.fragment().is_some() || endpoint.origin() != resource.origin() || !path_matches {
+        return Err(mismatch());
     }
     Ok(())
 }

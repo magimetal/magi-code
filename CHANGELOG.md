@@ -15,6 +15,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Replace expired MCP HTTP sessions and rediscover their tools without automatically repeating a call that may have run (#996).
 - Check MCP tool schemas offline, using JSON Schema 2020-12 by default. Schemas outside the bounded local checks leave tools and results available and identify unchecked content. A confirmed schema mismatch omits only the structured value, without changing result status (#996).
 
+- Accept an MCP OAuth resource on the same origin at the configured path or a parent path (D67, an exception to RFC 9728 exact matching) (#996).
+
 ## [0.122.0] - 2026-12-31
 
 ### Added
