@@ -110,11 +110,21 @@ pub(super) fn compile_schema(
         patterns: 0,
     };
     walk.visit(schema)?;
+    // Match the dialect detector, while leaving the server's descriptor intact.
+    let normalized = schema
+        .get("$schema")
+        .and_then(Value::as_str)
+        .filter(|uri| uri.ends_with("##"))
+        .map(|uri| {
+            let mut copy = schema.clone();
+            copy["$schema"] = Value::String(uri.trim_end_matches('#').to_owned());
+            copy
+        });
     let validator = jsonschema::options()
         .with_draft(draft)
         .with_retriever(OfflineOnly)
         .with_pattern_options(PatternOptions::regex().size_limit(64 * 1024))
-        .build(schema)
+        .build(normalized.as_ref().unwrap_or(schema))
         .map_err(|error| match error.kind() {
             ValidationErrorKind::Format { format } if format == "regex" => {
                 NotChecked("pattern outside local regex limits")
