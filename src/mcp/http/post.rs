@@ -49,7 +49,7 @@ impl HttpEngine {
         Ok(response)
     }
 
-    async fn send_once(
+    pub(super) async fn send_once(
         &self,
         request: &WireRequest<'_>,
         force_refresh: bool,
