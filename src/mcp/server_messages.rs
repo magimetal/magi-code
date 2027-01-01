@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -13,6 +13,7 @@ use std::{
 pub(crate) struct ServerMessages {
     list_changed_enabled: AtomicBool,
     tools_stale: AtomicBool,
+    list_change_epoch: AtomicU64,
     reply_window: Mutex<(Instant, usize)>,
 }
 
@@ -21,6 +22,7 @@ impl Default for ServerMessages {
         Self {
             list_changed_enabled: AtomicBool::new(false),
             tools_stale: AtomicBool::new(false),
+            list_change_epoch: AtomicU64::new(0),
             reply_window: Mutex::new((Instant::now(), 0)),
         }
     }
@@ -35,8 +37,13 @@ impl ServerMessages {
         if notification.method == "notifications/tools/list_changed"
             && self.list_changed_enabled.load(Ordering::Acquire)
         {
-            self.tools_stale.store(true, Ordering::Release);
+            self.list_change_epoch.fetch_add(1, Ordering::AcqRel);
+            self.mark_tools_stale();
         }
+    }
+
+    pub(crate) fn list_change_epoch(&self) -> u64 {
+        self.list_change_epoch.load(Ordering::Acquire)
     }
 
     pub(crate) fn mark_tools_stale(&self) {

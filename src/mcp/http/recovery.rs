@@ -148,6 +148,9 @@ impl Shared {
         .await?;
         self.start_listener(session);
         let legacy = init.protocol_version != "2025-11-25";
+        session
+            .recovery_list_epoch
+            .store(self.server_messages.list_change_epoch(), Ordering::Release);
         let mut pages = ToolPages::default();
         if legacy || tools.is_some() {
             let mut cursor = None;

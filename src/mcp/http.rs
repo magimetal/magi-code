@@ -27,7 +27,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
     thread::{self, JoinHandle},
@@ -60,6 +60,7 @@ struct Session {
     listener_started: AtomicBool,
     listener_unavailable: AtomicBool,
     first_catalog: AtomicBool,
+    recovery_list_epoch: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -366,7 +367,9 @@ impl HttpConnection {
                 .clone(),
             catalog: match state {
                 SessionState::Recovered(catalog)
-                    if session.first_catalog.swap(false, Ordering::AcqRel) =>
+                    if session.first_catalog.swap(false, Ordering::AcqRel)
+                        && session.recovery_list_epoch.load(Ordering::Acquire)
+                            == self.shared.server_messages.list_change_epoch() =>
                 {
                     Some(catalog)
                 }
@@ -499,6 +502,7 @@ impl Session {
             listener_started: AtomicBool::new(false),
             listener_unavailable: AtomicBool::new(false),
             first_catalog: AtomicBool::new(true),
+            recovery_list_epoch: AtomicU64::new(0),
         }
     }
 
