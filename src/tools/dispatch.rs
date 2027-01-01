@@ -542,12 +542,13 @@ fn resource_link_for_display(
     let name = title
         .filter(|title| !title.trim().is_empty())
         .unwrap_or(name);
-    let name = if reqwest::Url::parse(name).is_ok() {
-        complete = false;
-        display_resource_uri(name, 256, &mut complete)
-    } else {
-        resource_link_field(name, 256, &mut complete)
-    };
+    let name =
+        if reqwest::Url::parse(name).is_ok_and(|url| url.has_host() || url.scheme() == "file") {
+            complete = false;
+            display_resource_uri(name, 256, &mut complete)
+        } else {
+            resource_link_field(name, 256, &mut complete)
+        };
     let mime_type = mime_type.map(|mime| resource_link_field(mime, 128, &mut complete));
     DisplayResourceLink {
         uri,
