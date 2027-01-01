@@ -697,7 +697,7 @@ impl Shared {
                 }
                 match media_type(&response) {
                     kind if kind.eq_ignore_ascii_case("text/event-stream") => match self
-                        .read_post_stream(generation, response, session, id, legacy)
+                        .read_post_stream(generation, response, session, id, legacy, initialize)
                         .await?
                     {
                         Some(result) => result,

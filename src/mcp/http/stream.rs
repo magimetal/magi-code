@@ -51,6 +51,7 @@ impl Shared {
         mut session: SessionHeaders,
         id: &RequestId,
         legacy: bool,
+        initialize: bool,
     ) -> McpResult<Option<Value>> {
         let mut stream = StreamState::default();
         let mut initial = true;
@@ -91,7 +92,7 @@ impl Shared {
                         if next.status() == StatusCode::OK
                             && media_type(&next).eq_ignore_ascii_case("text/event-stream") =>
                     {
-                        if session.version.is_none() && session.id.is_none() {
+                        if initialize && session.id.is_none() {
                             generation.capture_candidate(next.headers())?;
                             session = generation.headers();
                         }

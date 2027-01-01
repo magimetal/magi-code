@@ -12,7 +12,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 - Keep usable MCP tools when another tool has an unusable name or requires tasks. Dotted and long tool names receive stable aliases that show the original name in descriptions and diagnostics (#996).
 - Cancel or time out an MCP request without closing the server for other calls. Give local servers a chance to exit when stdin closes (#996).
 - Resume interrupted MCP HTTP event streams independently, using each stream’s cursor and server-provided retry delay (#996).
-- Replace expired MCP HTTP sessions and rediscover their tools without automatically repeating a call that may have run (#996).
+- Replace expired MCP HTTP sessions and rediscover their tools without automatically repeating a call that may have run. A server that returns 404 for the optional notification stream can still serve tools over POST (#996).
 - Check MCP tool schemas offline, using JSON Schema 2020-12 by default. Schemas outside the bounded local checks leave tools and results available and identify unchecked content. A confirmed schema mismatch omits only the structured value, without changing result status (#996).
 
 ## [0.122.0] - 2026-12-31
