@@ -2,7 +2,10 @@ use super::{Session, SessionHeaders, Shared, WireRequest, media_type};
 use crate::mcp::{McpError, McpResult, jsonrpc::RequestId, sse::SseDecoder};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 use tokio::time::Instant;
 
 const MAX_FAILED_RECONNECTS: u8 = 3;
@@ -80,7 +83,10 @@ impl Shared {
                     return Err(interrupted());
                 }
                 tokio::time::sleep(stream.delay()).await;
-                match self.open_stream(generation, &session, Some(cursor)).await {
+                match self
+                    .open_stream(generation, &session, Some(cursor), false)
+                    .await
+                {
                     Ok(next)
                         if next.status() == StatusCode::OK
                             && media_type(&next).eq_ignore_ascii_case("text/event-stream") =>
@@ -130,7 +136,7 @@ impl Shared {
             let since = Instant::now();
             let next = tokio::time::timeout(
                 remaining,
-                self.open_stream(generation, &session, stream.cursor.as_deref()),
+                self.open_stream(generation, &session, stream.cursor.as_deref(), true),
             )
             .await;
             remaining = remaining.saturating_sub(since.elapsed());
@@ -140,6 +146,8 @@ impl Shared {
                         && media_type(&response).eq_ignore_ascii_case("text/event-stream") =>
                 {
                     let first_open = !std::mem::replace(&mut opened_once, true);
+                    generation.listener_opened.store(true, Ordering::Release);
+                    self.listener_ever_opened.store(true, Ordering::Release);
                     let opened = Instant::now();
                     match self
                         .read_stream(
@@ -187,6 +195,7 @@ impl Shared {
         generation: &Arc<Session>,
         session: &SessionHeaders,
         cursor: Option<&str>,
+        listener: bool,
     ) -> McpResult<Response> {
         let response = self
             .engine
@@ -198,7 +207,7 @@ impl Shared {
                 issued: None,
             })
             .await?;
-        self.check_session_response(generation, session, &response)?;
+        self.check_session_response(generation, session, &response, listener)?;
         Ok(response)
     }
 

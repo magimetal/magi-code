@@ -58,6 +58,8 @@ struct Session {
     init: Mutex<Option<crate::mcp::protocol::InitializeResult>>,
     legacy_pending: Mutex<HashMap<RequestId, oneshot::Sender<McpResult<Value>>>>,
     listener_started: AtomicBool,
+    listener_opened: AtomicBool,
+    caller_succeeded: AtomicBool,
     listener_unavailable: AtomicBool,
     first_catalog: AtomicBool,
     recovery_list_epoch: AtomicU64,
@@ -76,6 +78,7 @@ struct Shared {
     timeout: Duration,
     session: Mutex<Arc<Session>>,
     active: AtomicUsize,
+    listener_ever_opened: AtomicBool,
     shutdown: watch::Sender<bool>,
     controls: async_mpsc::Sender<(Arc<Session>, Value)>,
     recoveries: async_mpsc::Sender<Arc<Session>>,
@@ -159,8 +162,9 @@ impl HttpConnection {
                 auth_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             },
             timeout,
-            session: Mutex::new(Arc::new(Session::new(0))),
+            session: Mutex::new(Arc::new(Session::new(0, true))),
             active: AtomicUsize::new(0),
+            listener_ever_opened: AtomicBool::new(false),
             shutdown,
             controls,
             recoveries,
@@ -268,6 +272,9 @@ impl HttpConnection {
                 result = operation => result,
             };
             if let Ok(mut waits) = session.legacy_pending.lock() { waits.remove(&id); }
+            if result.is_ok() && !init && method != crate::mcp::protocol::METHOD_TOOLS_LIST {
+                session.caller_succeeded.store(true, Ordering::Release);
+            }
             let _ = tx.try_send(result);
             if !init && issued.load(Ordering::Acquire) && let Some(reason) = cause {
                 shared.queue_control(&session, serde_json::json!({"jsonrpc":"2.0", "method":METHOD_CANCELLED, "params":cancelled_params(&id, reason)}));
@@ -486,7 +493,7 @@ impl Drop for Active {
 }
 
 impl Session {
-    fn new(generation: u64) -> Self {
+    fn new(generation: u64, open_listener: bool) -> Self {
         Self {
             generation,
             ready: watch::channel(if generation == 0 {
@@ -500,7 +507,9 @@ impl Session {
             init: Mutex::new(None),
             legacy_pending: Mutex::new(HashMap::new()),
             listener_started: AtomicBool::new(false),
-            listener_unavailable: AtomicBool::new(false),
+            listener_opened: AtomicBool::new(false),
+            caller_succeeded: AtomicBool::new(false),
+            listener_unavailable: AtomicBool::new(!open_listener),
             first_catalog: AtomicBool::new(true),
             recovery_list_epoch: AtomicU64::new(0),
         }
@@ -607,7 +616,7 @@ impl Shared {
                 issued: None,
             })
             .await?;
-        self.check_session_response(generation, &session, &response)?;
+        self.check_session_response(generation, &session, &response, false)?;
         match response.status() {
             StatusCode::ACCEPTED => Ok(()),
             StatusCode::NO_CONTENT if session.legacy() => Ok(()),
@@ -646,7 +655,7 @@ impl Shared {
                 issued: Some(issued),
             })
             .await?;
-        self.check_session_response(generation, &session, &response)?;
+        self.check_session_response(generation, &session, &response, false)?;
         let fallback = async {
             if let Ok(result) = fallback.try_recv() {
                 return result;
