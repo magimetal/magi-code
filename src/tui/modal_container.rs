@@ -2,7 +2,7 @@ use super::theme::MissionControlTheme;
 use ratatui::{
     Frame,
     layout::Rect,
-    style::Modifier,
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear},
 };
@@ -49,12 +49,12 @@ pub(crate) fn close_control_clicked(
         && control.is_some_and(|area| area.contains((mouse.column, mouse.row).into()))
 }
 
-/// `close_hint` is None when closing is disabled, or a truthful custom hint.
+/// The close hint carries its own style when it should not inherit the border color.
 pub(crate) fn modal_block<'a>(
     title: impl Into<Line<'a>>,
     hotkeys: impl Into<Line<'a>>,
     theme: MissionControlTheme,
-    close_hint: Option<&'a str>,
+    close_hint: Option<(&'a str, Style)>,
 ) -> Block<'a> {
     let mut block = Block::default()
         .borders(Borders::ALL)
@@ -62,8 +62,8 @@ pub(crate) fn modal_block<'a>(
         .style(theme.app())
         .title_top(title.into().left_aligned())
         .title_bottom(hotkeys.into().style(theme.help()).left_aligned());
-    if let Some(hint) = close_hint {
-        block = block.title_top(close_control_label(hint));
+    if let Some((hint, style)) = close_hint {
+        block = block.title_top(close_control_label(hint).style(style));
     }
     block
 }
@@ -78,7 +78,12 @@ pub(crate) fn draw_modal_container<'a>(
     close_hint: Option<&'a str>,
 ) -> Rect {
     let close_hint = close_hint.filter(|_| area.height > 1);
-    let block = modal_block(title, hotkeys, theme, close_hint);
+    let block = modal_block(
+        title,
+        hotkeys,
+        theme,
+        close_hint.map(|hint| (hint, Style::new().fg(theme.text_primary()))),
+    );
     let inner = block.inner(area);
     if !area.is_empty() {
         let left = area.x.saturating_sub(2);

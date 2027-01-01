@@ -51,14 +51,13 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
         } else {
             ["Files", "Original", "Diff (old → new)"][index].to_owned()
         };
-        let border_style =
-            theme.border(!state.is_prompt_focused() && page.focus == DiffFocus::from_column(index));
+        let focused = !state.is_prompt_focused() && page.focus == DiffFocus::from_column(index);
         frame.render_widget(
             Block::default()
                 .borders(Borders::ALL)
-                .title(title)
+                .title(Line::from(Span::styled(title, theme.border_label(focused))))
                 .style(theme.pane())
-                .border_style(border_style),
+                .border_style(theme.border(focused)),
             *column,
         );
     }

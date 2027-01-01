@@ -636,6 +636,17 @@ impl MissionControlTheme {
             .bg(self.surface_panel_alt())
     }
 
+    /// Focused labels keep the border style; unfocused labels use the pane's text and surface.
+    pub(crate) fn border_label(self, focused: bool) -> Style {
+        if focused {
+            Style::default()
+        } else {
+            Style::new()
+                .fg(self.text_primary())
+                .bg(self.surface_background())
+        }
+    }
+
     pub(crate) fn title(self, active: bool) -> Style {
         Style::new()
             .fg(if active {

@@ -42,7 +42,10 @@ pub(super) fn header_modal_block<'a>(
             format!("{hotkeys} · [Esc] close")
         },
         state.theme,
-        Some(header_modal_close_hint(modal)),
+        Some((
+            header_modal_close_hint(modal),
+            state.theme.border_label(focused),
+        )),
     )
     .border_style(state.theme.border(focused))
 }
