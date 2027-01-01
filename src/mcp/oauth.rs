@@ -29,12 +29,14 @@ pub(crate) const CALLBACK_PATH: &str = "/mcp/oauth/callback";
 pub(crate) const LOGIN_WAIT_TIMEOUT: Duration = Duration::from_secs(300);
 const CALLBACK_STREAM_TIMEOUT: Duration = Duration::from_secs(5);
 
+mod challenge;
 mod discovery;
 mod login;
 mod storage;
 mod tokens;
 
-pub(crate) use discovery::{AuthorizationServerMetadata, parse_www_authenticate_resource_metadata};
+pub(crate) use challenge::{has_bearer_challenge, insufficient_scope};
+pub(crate) use discovery::AuthorizationServerMetadata;
 pub(crate) use login::{bind_callback_listener, capture_loopback_or_manual_code, prepare_login};
 pub(crate) use storage::{StoredToken, delete_token, write_token};
 pub(crate) use tokens::{TokenProvider, auth_status, exchange_code, stored_token_from_response};

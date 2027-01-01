@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    challenge::scope_list,
+    discovery::{same_issuer, validate_discovered_endpoint},
+    *,
+};
 use crate::support::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
 
 #[derive(Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
@@ -18,17 +22,7 @@ pub(crate) struct TokenResponse {
 
 impl fmt::Debug for TokenResponse {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("TokenResponse")
-            .field("access_token", &"[REDACTED]")
-            .field("token_type", &self.token_type)
-            .field("expires_in", &self.expires_in)
-            .field(
-                "refresh_token",
-                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("scope", &self.scope)
-            .field("extra", &self.extra)
-            .finish()
+        f.debug_struct("TokenResponse").finish_non_exhaustive()
     }
 }
 
@@ -169,7 +163,13 @@ impl TokenProviderInner {
             .as_deref()
             .filter(|value| !value.is_empty())
         {
-            validate_oauth_endpoint("stored token_endpoint", endpoint)?;
+            validate_discovered_endpoint(
+                "stored token_endpoint",
+                endpoint,
+                &self.server_url,
+                self.oauth.authorization_server.as_deref(),
+            )
+            .map_err(|_| self.relogin_error("stored OAuth token endpoint is no longer allowed"))?;
         }
         if token.resource.is_none()
             && token.authorization_server.is_none()
@@ -177,34 +177,55 @@ impl TokenProviderInner {
         {
             return Ok(());
         }
-        let protected = discover_protected_resource(&self.server_url, &self.client)?;
+        let configured = self.oauth.authorization_server.as_deref();
+        let protected = discover_protected_resource(&self.server_url, configured, &self.client)
+            .map_err(|error| {
+                self.relogin_error(&format!("could not rediscover OAuth resource ({error})"))
+            })?;
         let current_resource = protected
+            .metadata
             .as_ref()
             .map(|metadata| metadata.resource.as_str())
             .unwrap_or(&self.server_url);
         if token
             .resource
             .as_deref()
-            .is_some_and(|stored| stored != current_resource)
+            .is_some_and(|stored| !same_url(stored, current_resource))
         {
             return Err(self.relogin_error("OAuth resource changed since last login"));
         }
-        let auth_server = select_authorization_server(
-            self.oauth.authorization_server.as_deref(),
-            protected.as_ref(),
-        )?;
+        let auth_server =
+            select_authorization_server(configured, protected.metadata.as_ref(), &self.server_url)
+                .map_err(|error| {
+                    self.relogin_error(&format!(
+                        "could not select OAuth authorization server ({error})"
+                    ))
+                })?;
         if token
             .authorization_server
             .as_deref()
-            .is_some_and(|stored| stored != auth_server)
+            .is_some_and(|stored| !same_issuer(stored, &auth_server))
         {
             return Err(self.relogin_error("OAuth authorization server changed since last login"));
         }
-        if token.issuer.is_some() {
-            let metadata = discover_authorization_server(&auth_server, &self.client)?;
-            if token.issuer.as_deref() != Some(metadata.issuer.as_str()) {
-                return Err(self.relogin_error("OAuth issuer changed since last login"));
-            }
+        let metadata =
+            discover_authorization_server(&auth_server, &self.server_url, configured, &self.client)
+                .map_err(|error| {
+                    self.relogin_error(&format!("could not rediscover OAuth issuer ({error})"))
+                })?;
+        if token
+            .issuer
+            .as_deref()
+            .is_some_and(|stored| !same_issuer(stored, &metadata.issuer))
+        {
+            return Err(self.relogin_error("OAuth issuer changed since last login"));
+        }
+        if token
+            .token_endpoint
+            .as_deref()
+            .is_some_and(|stored| !same_url(stored, &metadata.token_endpoint))
+        {
+            return Err(self.relogin_error("OAuth token endpoint changed since last login"));
         }
         Ok(())
     }
@@ -227,16 +248,16 @@ impl TokenProviderInner {
                     self.server_name
                 ))
             })?;
-        let token_endpoint = match stored.token_endpoint.as_deref() {
-            Some(endpoint) if !endpoint.is_empty() => endpoint.to_string(),
-            _ => discover_token_endpoint(&self.server_url, &self.oauth, &self.client)?,
-        };
-        validate_oauth_endpoint("token_endpoint", &token_endpoint)?;
+        let token_endpoint = stored
+            .token_endpoint
+            .as_deref()
+            .filter(|endpoint| !endpoint.is_empty())
+            .ok_or_else(|| self.relogin_error("stored OAuth login has no bound token endpoint"))?;
         let response = refresh_token(
-            &token_endpoint,
+            token_endpoint,
             refresh,
             &stored.client_id,
-            &self.server_url,
+            stored.resource.as_deref().unwrap_or(&self.server_url),
             stored.client_secret.as_deref(),
             &self.client,
         )
@@ -253,8 +274,9 @@ impl TokenProviderInner {
             &self.server_url,
             stored.authorization_server.clone(),
             stored.issuer.clone(),
-            Some(token_endpoint),
+            Some(token_endpoint.to_owned()),
             stored.resource.clone(),
+            &stored.granted_scopes,
         )?;
         if next.refresh_token.is_none() {
             next.refresh_token = stored.refresh_token.clone();
@@ -396,16 +418,15 @@ pub(crate) fn stored_token_from_response(
     issuer: Option<String>,
     token_endpoint: Option<String>,
     resource: Option<String>,
+    fallback_scopes: &[String],
 ) -> McpResult<StoredToken> {
     validate_token_response(&response)?;
     let now = Timestamp::now().as_second();
-    let scopes = response
-        .scope
-        .as_deref()
-        .unwrap_or("")
-        .split_whitespace()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
+    let scopes = match response.scope.as_deref() {
+        None => fallback_scopes.to_vec(),
+        Some(scope) => scope_list(scope)
+            .ok_or_else(|| McpError::Config("invalid OAuth token response scope".to_owned()))?,
+    };
     let expires_at = response
         .expires_in
         .map(|seconds| {
@@ -450,13 +471,9 @@ fn validate_token_response(response: &TokenResponse) -> McpResult<()> {
     }
     Ok(())
 }
-fn discover_token_endpoint(
-    server_url: &str,
-    oauth: &McpOAuthConfig,
-    client: &reqwest::blocking::Client,
-) -> McpResult<String> {
-    let protected = discover_protected_resource(server_url, client)?;
-    let auth_server =
-        select_authorization_server(oauth.authorization_server.as_deref(), protected.as_ref())?;
-    Ok(discover_authorization_server(&auth_server, client)?.token_endpoint)
+fn same_url(left: &str, right: &str) -> bool {
+    reqwest::Url::parse(left)
+        .ok()
+        .zip(reqwest::Url::parse(right).ok())
+        .is_some_and(|(left, right)| left == right)
 }

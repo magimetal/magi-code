@@ -17,6 +17,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Accept an MCP OAuth resource on the same origin at the configured path or a parent path (D67, an exception to RFC 9728 exact matching) (#996).
 
+- Discover MCP OAuth metadata in challenge and well-known order, honor configured or advertised scopes, and explain how to sign in again after an insufficient-scope response. Bind refresh to the stored resource and token endpoint (#996).
+
 ## [0.122.0] - 2026-12-31
 
 ### Added

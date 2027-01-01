@@ -129,6 +129,13 @@ pub(crate) fn run_login(
     let (listener, redirect_uri) = oauth::bind_callback_listener().map_err(sanitized_error)?;
     let login = oauth::prepare_login(&http.url, oauth_config, &redirect_uri, &client)
         .map_err(sanitized_error)?;
+    if !login.configured_scopes_missing.is_empty() {
+        let scopes = sanitize_display_text(&login.configured_scopes_missing.join(" "));
+        writeln!(
+            stderr,
+            "Configured oauth.scopes do not include scopes required by the server: {scopes}. Update the configuration and approve the changed definition in /mcp if needed."
+        )?;
+    }
     writeln!(
         stderr,
         "Open this URL in your browser:\n{}",
@@ -172,6 +179,7 @@ pub(crate) fn run_login(
         Some(login.metadata.issuer),
         Some(login.metadata.token_endpoint),
         Some(login.resource),
+        &login.scopes,
     )
     .map_err(sanitized_error)?;
     oauth::write_token(&paths.root, server, &token).map_err(sanitized_error)?;

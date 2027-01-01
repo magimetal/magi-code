@@ -9,7 +9,7 @@ use crate::{
         McpError, McpResult, Tool,
         catalog::ToolCatalog,
         jsonrpc::{JsonRpcMessage, JsonRpcNotification, JsonRpcRequest, RequestId},
-        oauth::{TokenProvider, parse_www_authenticate_resource_metadata},
+        oauth::{TokenProvider, has_bearer_challenge, insufficient_scope},
         protocol::{
             InitializeResult, METHOD_CANCELLED, METHOD_INITIALIZE, METHOD_INITIALIZED,
             SUPPORTED_PROTOCOL_VERSIONS, cancelled_params,
@@ -20,7 +20,7 @@ use crate::{
 use post::{HttpEngine, SessionHeaders, WireRequest};
 use reqwest::{
     Client, Method, Response, StatusCode,
-    header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WWW_AUTHENTICATE},
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue},
 };
 use serde_json::Value;
 use std::{
@@ -762,17 +762,26 @@ impl Shared {
                     "authentication failed after token refresh; run magi-code mcp login {server}"
                 ));
             }
-            if response
-                .headers()
-                .get_all(WWW_AUTHENTICATE)
-                .iter()
-                .filter_map(|value| value.to_str().ok())
-                .any(|value| parse_www_authenticate_resource_metadata(value).is_some())
-            {
+            if has_bearer_challenge(response.headers()) {
                 return McpError::Config(format!(
                     "server appears to require OAuth; configure OAuth and run magi-code mcp login {server}"
                 ));
             }
+        }
+        if status == StatusCode::FORBIDDEN
+            && let Some(scopes) = insufficient_scope(response.headers())
+        {
+            let required = if scopes.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " Required scopes: {}.",
+                    crate::output::sanitize_display_text(&scopes.join(" "))
+                )
+            };
+            return McpError::Config(format!(
+                "MCP OAuth token has insufficient scope.{required} Set oauth.scopes, approve the changed definition in /mcp, then run magi-code mcp login {server}. The request was not retried."
+            ));
         }
         McpError::Transport(format!(
             "MCP HTTP status {status} from {}",

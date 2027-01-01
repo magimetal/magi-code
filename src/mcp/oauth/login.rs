@@ -1,3 +1,4 @@
+use super::challenge::valid_scopes;
 use super::*;
 
 #[derive(Clone)]
@@ -11,24 +12,14 @@ pub(crate) struct McpOAuthLoginOutcome {
     pub(crate) metadata: AuthorizationServerMetadata,
     pub(crate) resource: String,
     pub(crate) authorization_server: String,
+    pub(crate) scopes: Vec<String>,
+    pub(crate) configured_scopes_missing: Vec<String>,
 }
 
 impl fmt::Debug for McpOAuthLoginOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("McpOAuthLoginOutcome")
-            .field("authorization_url", &sanitize_url(&self.authorization_url))
-            .field("redirect_uri", &self.redirect_uri)
-            .field("state", &"[REDACTED]")
-            .field("verifier", &"[REDACTED]")
-            .field("client_id", &self.client_id)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("metadata", &self.metadata)
-            .field("resource", &self.resource)
-            .field("authorization_server", &self.authorization_server)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 pub(super) fn generate_code_verifier() -> String {
@@ -44,7 +35,7 @@ pub(super) fn generate_state() -> String {
     random_urlsafe(32)
 }
 
-pub(super) fn authorization_url(
+fn authorization_url(
     authorization_endpoint: &str,
     client_id: &str,
     redirect_uri: &str,
@@ -52,8 +43,10 @@ pub(super) fn authorization_url(
     state: &str,
     resource: &str,
     scopes: &[String],
-) -> String {
-    let mut pairs = vec![
+) -> McpResult<String> {
+    let mut url = reqwest::Url::parse(authorization_endpoint)
+        .map_err(|_| McpError::Config("invalid OAuth authorization endpoint".to_owned()))?;
+    let pairs = [
         ("response_type", "code"),
         ("client_id", client_id),
         ("redirect_uri", redirect_uri),
@@ -62,16 +55,20 @@ pub(super) fn authorization_url(
         ("state", state),
         ("resource", resource),
     ];
-    let scope = scopes.join(" ");
-    if !scope.is_empty() {
-        pairs.push(("scope", scope.as_str()));
+    if url
+        .query_pairs()
+        .any(|(key, _)| key == "scope" || pairs.iter().any(|(reserved, _)| key == *reserved))
+    {
+        return Err(McpError::Config(
+            "OAuth authorization endpoint contains a reserved query parameter".to_owned(),
+        ));
     }
-    let query = pairs
-        .into_iter()
-        .map(|(key, value)| format!("{}={}", pct(key), pct(value)))
-        .collect::<Vec<_>>()
-        .join("&");
-    format!("{authorization_endpoint}?{query}")
+    url.query_pairs_mut().extend_pairs(pairs);
+    if !scopes.is_empty() {
+        url.query_pairs_mut()
+            .append_pair("scope", &scopes.join(" "));
+    }
+    Ok(url.into())
 }
 pub(crate) fn prepare_login(
     server_url: &str,
@@ -79,10 +76,46 @@ pub(crate) fn prepare_login(
     redirect_uri: &str,
     client: &reqwest::blocking::Client,
 ) -> McpResult<McpOAuthLoginOutcome> {
-    let protected = discover_protected_resource(server_url, client)?;
+    let configured = oauth.authorization_server.as_deref();
+    let protected = discover_protected_resource(server_url, configured, client)?;
     let auth_server =
-        select_authorization_server(oauth.authorization_server.as_deref(), protected.as_ref())?;
-    let metadata = discover_authorization_server(&auth_server, client)?;
+        select_authorization_server(configured, protected.metadata.as_ref(), server_url)?;
+    let metadata = discover_authorization_server(&auth_server, server_url, configured, client)?;
+    if metadata
+        .code_challenge_methods_supported
+        .as_ref()
+        .is_some_and(|methods| !methods.iter().any(|method| method == "S256"))
+    {
+        return Err(McpError::Config(
+            "MCP OAuth authorization server does not support PKCE S256".to_owned(),
+        ));
+    }
+    let mut configured_scopes_missing = Vec::new();
+    let scopes = if !oauth.scopes.is_empty() {
+        if !valid_scopes(&oauth.scopes) {
+            return Err(McpError::Config(
+                "invalid configured oauth.scopes".to_owned(),
+            ));
+        }
+        configured_scopes_missing.extend(
+            protected
+                .scopes
+                .iter()
+                .filter(|scope| !oauth.scopes.contains(scope))
+                .cloned(),
+        );
+        oauth.scopes.clone()
+    } else if !protected.scopes.is_empty() {
+        protected.scopes
+    } else {
+        protected
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.scopes_supported.as_ref())
+            .filter(|scopes| valid_scopes(scopes))
+            .cloned()
+            .unwrap_or_default()
+    };
     let registration = if oauth.client_id.is_none() {
         match metadata.registration_endpoint.as_deref() {
             Some(endpoint) => Some(register_client(
@@ -110,6 +143,7 @@ pub(crate) fn prepare_login(
     let challenge = code_challenge(&verifier);
     let state = generate_state();
     let resource = protected
+        .metadata
         .as_ref()
         .map(|p| p.resource.clone())
         .unwrap_or_else(|| server_url.to_string());
@@ -120,8 +154,8 @@ pub(crate) fn prepare_login(
         &challenge,
         &state,
         &resource,
-        &oauth.scopes,
-    );
+        &scopes,
+    )?;
     Ok(McpOAuthLoginOutcome {
         authorization_url,
         redirect_uri: redirect_uri.to_string(),
@@ -132,6 +166,8 @@ pub(crate) fn prepare_login(
         metadata,
         resource,
         authorization_server: auth_server,
+        scopes,
+        configured_scopes_missing,
     })
 }
 pub(crate) fn bind_callback_listener() -> McpResult<(TcpListener, String)> {
@@ -345,17 +381,4 @@ fn random_urlsafe(bytes: usize) -> String {
     }
     out.truncate(bytes);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(out)
-}
-
-fn pct(input: &str) -> String {
-    let mut out = String::new();
-    for b in input.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(char::from(b))
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }
