@@ -92,6 +92,8 @@ Confirm the definition is in global or exact-directory `.mcp.json`, approve it w
 
 If a call says the MCP session expired and the request may have run, check its effects before trying again. Magi-code reconnects and reloads tools, but does not repeat the interrupted call.
 
+If MCP reports insufficient OAuth scope, set `oauth.scopes` to the required scopes, approve the changed definition in `/mcp`, and run `magi-code mcp login <server>` again. Confirm whether to repeat the original operation before calling it again.
+
 ## Need exact error behavior?
 
 See the [technical troubleshooting reference](../features/troubleshooting.md) and feature-specific references linked from the [user guide](README.md).

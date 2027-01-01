@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Changed
+
+- Offer MCP 2025-11-25 and continue to accept 2025-06-18 and 2025-03-26 (#996).
+
 ### Fixed
 
 - Keep resource links alongside other MCP tool output. Show links as text without fetching them (#996).

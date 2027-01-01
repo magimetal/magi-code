@@ -25,6 +25,7 @@ pub(crate) struct McpClient {
     connection: McpConnection,
     next_id: AtomicU64,
     tasks_tools_call: AtomicBool,
+    tools_available: AtomicBool,
     legacy_implicit_schema: AtomicBool,
 }
 
@@ -104,6 +105,7 @@ impl McpClient {
             connection: McpConnection::Stdio(Box::new(StdioConnection::connect(config)?)),
             next_id: AtomicU64::new(1),
             tasks_tools_call: AtomicBool::new(false),
+            tools_available: AtomicBool::new(true),
             legacy_implicit_schema: AtomicBool::new(true),
         })
     }
@@ -127,6 +129,7 @@ impl McpClient {
                 )?),
                 next_id: AtomicU64::new(1),
                 tasks_tools_call: AtomicBool::new(false),
+                tools_available: AtomicBool::new(true),
                 legacy_implicit_schema: AtomicBool::new(true),
             }),
         }
@@ -227,6 +230,10 @@ impl McpClient {
         }
         self.tasks_tools_call
             .store(result.capabilities.tasks_tools_call(), Ordering::Release);
+        self.tools_available.store(
+            result.protocol_version != "2025-11-25" || result.capabilities.tools.is_some(),
+            Ordering::Release,
+        );
         self.legacy_implicit_schema.store(
             matches!(
                 result.protocol_version.as_str(),
@@ -310,6 +317,12 @@ impl McpClient {
             |init| init.protocol_version != "2025-11-25",
         );
         let generation = discovery.as_ref().map(|state| state.generation);
+        if !init.map_or_else(
+            || self.tools_available.load(Ordering::Acquire),
+            |init| legacy || init.capabilities.tools.is_some(),
+        ) {
+            return Ok(ToolCatalog::default());
+        }
         let mut pages = ToolPages::default();
         let mut cursor = None;
         loop {
