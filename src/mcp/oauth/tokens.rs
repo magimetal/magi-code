@@ -241,7 +241,7 @@ impl TokenProviderInner {
         let identity_changed = |reason, discovery_incomplete| {
             if protected.fallback_after_fault || discovery_incomplete {
                 McpError::Transport(format!(
-                    "OAuth discovery did not finish; try again. If this continues, run magi-code mcp login {}",
+                    "OAuth discovery did not finish; try again. If this continues after the server recovers, run magi-code mcp login {}",
                     self.server_name
                 ))
             } else {

@@ -160,7 +160,7 @@ impl HttpConnection {
                 server_name: server_name.map(str::to_owned),
                 headers,
                 token_provider,
-                last_bearer: Mutex::new(None),
+                last_bearer: Arc::new(Mutex::new(None)),
                 auth_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             },
             timeout,

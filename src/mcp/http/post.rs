@@ -34,7 +34,7 @@ pub(super) struct HttpEngine {
     pub(super) server_name: Option<String>,
     pub(super) headers: HeaderMap,
     pub(super) token_provider: Option<TokenProvider>,
-    pub(super) last_bearer: Mutex<Option<HeaderValue>>,
+    pub(super) last_bearer: Arc<Mutex<Option<HeaderValue>>>,
     pub(super) auth_slots: Arc<tokio::sync::Semaphore>,
 }
 
@@ -63,19 +63,27 @@ impl HttpEngine {
                 .await
                 .map_err(|_| super::closed_error())?;
             let deadline = request.deadline;
-            let token = tokio::task::spawn_blocking(move || {
+            let last_bearer = Arc::clone(&self.last_bearer);
+            let bearer = tokio::task::spawn_blocking(move || {
                 let _slot = slot;
-                provider.access_token(force_refresh, deadline)
+                let bearer = provider
+                    .access_token(force_refresh, deadline)
+                    .and_then(|token| {
+                        let mut header = HeaderValue::from_str(&format!("Bearer {token}"))
+                            .map_err(|_| McpError::Config("invalid MCP bearer token".to_owned()))?;
+                        header.set_sensitive(true);
+                        Ok(header)
+                    });
+                // Update cleanup credentials before releasing the slot, even if
+                // the original request is no longer waiting on this worker.
+                if let Ok(mut last) = last_bearer.lock() {
+                    *last = bearer.as_ref().ok().cloned();
+                }
+                bearer
             })
             .await
             .map_err(|_| McpError::Transport("MCP OAuth worker failed".to_owned()))??;
-            let mut header = HeaderValue::from_str(&format!("Bearer {token}"))
-                .map_err(|_| McpError::Config("invalid MCP bearer token".to_owned()))?;
-            header.set_sensitive(true);
-            if let Ok(mut last) = self.last_bearer.lock() {
-                *last = Some(header.clone());
-            }
-            builder = builder.header(AUTHORIZATION, header);
+            builder = builder.header(AUTHORIZATION, bearer);
         }
         if request.method == Method::POST {
             builder = builder

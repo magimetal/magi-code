@@ -157,7 +157,7 @@ fn fetch_protected_metadata(
         return Ok(None);
     }
     let status = response.status();
-    if status.is_server_error() {
+    if temporary_status(status) {
         return Err(McpError::Transport(format!(
             "OAuth protected-resource discovery returned HTTP {status}; try again"
         )));
@@ -173,6 +173,14 @@ fn fetch_protected_metadata(
         message: "OAuth protected-resource metadata is malformed".to_owned(),
     })?;
     Ok(Some(metadata))
+}
+
+fn temporary_status(status: StatusCode) -> bool {
+    status.is_server_error()
+        || matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        )
 }
 
 fn probe_timeout(deadline: Instant) -> McpResult<Duration> {
@@ -200,7 +208,7 @@ fn probe_challenge(
                 return Ok((challenge, false));
             }
         }
-        Ok(response) => probe_failed = response.status().is_server_error(),
+        Ok(response) => probe_failed = temporary_status(response.status()),
         Err(_) => probe_failed = true,
     }
     let probe = serde_json::json!({
@@ -221,7 +229,7 @@ fn probe_challenge(
     } else {
         Ok(BearerChallenge::default())
     };
-    probe_failed |= response.status().is_server_error();
+    probe_failed |= temporary_status(response.status());
     let id = response
         .headers()
         .get("Mcp-Session-Id")
@@ -265,7 +273,7 @@ pub(super) fn discover_authorization_server(
             continue;
         };
         if !response.status().is_success() {
-            temporary_error |= response.status().is_server_error();
+            temporary_error |= temporary_status(response.status());
             continue;
         }
         let text = match read_oauth_success_text(response, "OAuth authorization-server metadata") {
