@@ -143,7 +143,11 @@ pub(crate) fn run_login(
     )?;
     let _ = crate::browser::open_url_in_browser(&login.authorization_url);
     let cancel = Arc::new(AtomicBool::new(false));
-    // One manual code is accepted; capacity 1 keeps the reader from blocking on send.
+    writeln!(
+        stderr,
+        "If the browser does not connect back, paste the complete callback address (not just the code) and press Enter."
+    )?;
+    // Capacity 1 keeps the stdin reader from blocking on send.
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     thread::spawn(move || {
         let mut line = String::new();
@@ -154,6 +158,7 @@ pub(crate) fn run_login(
     let code = oauth::capture_loopback_or_manual_code(
         Some(listener),
         &login.state,
+        &login.redirect_uri,
         oauth::LOGIN_WAIT_TIMEOUT,
         &cancel,
         Some(&rx),

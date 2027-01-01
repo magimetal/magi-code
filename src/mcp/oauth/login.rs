@@ -184,6 +184,7 @@ pub(crate) fn bind_callback_listener() -> McpResult<(TcpListener, String)> {
 pub(crate) fn capture_loopback_or_manual_code(
     listener: Option<TcpListener>,
     expected_state: &str,
+    redirect_uri: &str,
     timeout: Duration,
     cancel: &AtomicBool,
     manual_rx: Option<&Receiver<String>>,
@@ -197,7 +198,9 @@ pub(crate) fn capture_loopback_or_manual_code(
         }
         if let Some(rx) = manual_rx {
             match rx.try_recv() {
-                Ok(input) => return parse_manual_fallback_input(&input, expected_state),
+                Ok(input) => {
+                    return parse_manual_fallback_input(&input, expected_state, redirect_uri);
+                }
                 Err(std::sync::mpsc::TryRecvError::Empty)
                 | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
             }
@@ -267,26 +270,25 @@ pub(super) fn parse_callback_request_line(line: &str, expected_state: &str) -> M
     parse_redirect_target(target, expected_state)
 }
 
-pub(super) fn parse_manual_fallback_input(input: &str, expected_state: &str) -> McpResult<String> {
+fn parse_manual_fallback_input(
+    input: &str,
+    expected_state: &str,
+    redirect_uri: &str,
+) -> McpResult<String> {
+    let malformed = || {
+        McpError::Transport(
+            "paste the complete loopback callback address, including its query".to_owned(),
+        )
+    };
     let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err(McpError::Transport(
-            "manual MCP OAuth fallback was empty".to_string(),
-        ));
+    if trimmed.len() > 4096 || trimmed.chars().any(char::is_control) {
+        return Err(malformed());
     }
-    if trimmed.contains('?') || trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        let target = trimmed
-            .split_once("://")
-            .and_then(|(_, rest)| rest.find('/').map(|idx| &rest[idx..]))
-            .unwrap_or(trimmed);
-        return parse_redirect_target(target, expected_state);
+    let (base, query) = trimmed.split_once('?').ok_or_else(malformed)?;
+    if base != redirect_uri || query.contains('#') {
+        return Err(malformed());
     }
-    if trimmed.contains(char::is_whitespace) || trimmed.contains('&') || trimmed.contains('=') {
-        return Err(McpError::Transport(
-            "manual MCP OAuth fallback was malformed".to_string(),
-        ));
-    }
-    Ok(trimmed.to_string())
+    parse_redirect_query(query, expected_state)
 }
 
 fn parse_redirect_target(target: &str, expected_state: &str) -> McpResult<String> {
@@ -296,7 +298,23 @@ fn parse_redirect_target(target: &str, expected_state: &str) -> McpResult<String
             "MCP OAuth callback used an unexpected path".to_string(),
         ));
     }
+    parse_redirect_query(query, expected_state)
+}
+
+fn parse_redirect_query(query: &str, expected_state: &str) -> McpResult<String> {
+    if query.contains('#') {
+        return Err(McpError::Transport(
+            "MCP OAuth callback contains a fragment".to_owned(),
+        ));
+    }
     let params = parse_query(query)?;
+    for field in ["code", "state"] {
+        if params.iter().filter(|(key, _)| key == field).count() > 1 {
+            return Err(McpError::Transport(
+                "MCP OAuth callback contains duplicate code or state".to_owned(),
+            ));
+        }
+    }
     if params.iter().any(|(key, _)| key == "error") {
         return Err(McpError::Transport(
             "MCP OAuth provider rejected login".to_string(),

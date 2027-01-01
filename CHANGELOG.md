@@ -19,6 +19,8 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Discover MCP OAuth metadata in challenge and well-known order, honor configured or advertised scopes, and explain how to sign in again after an insufficient-scope response. Bind refresh to the stored resource and token endpoint (#996).
 
+- Pasted MCP OAuth callbacks must include the complete loopback address and state; a bare authorization code is no longer accepted (#996).
+
 ## [0.122.0] - 2026-12-31
 
 ### Added
