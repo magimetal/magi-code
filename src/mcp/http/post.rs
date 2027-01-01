@@ -49,7 +49,7 @@ impl HttpEngine {
         Ok(response)
     }
 
-    pub(super) async fn send_once(
+    async fn send_once(
         &self,
         request: &WireRequest<'_>,
         force_refresh: bool,
@@ -118,17 +118,26 @@ impl HttpEngine {
         builder
     }
 
+    pub(super) fn cached_request(
+        &self,
+        method: Method,
+        session: &SessionHeaders,
+    ) -> Option<reqwest::RequestBuilder> {
+        let builder = self.builder(method, session);
+        if self.token_provider.is_none() {
+            return Some(builder);
+        }
+        let bearer = self.last_bearer.lock().ok()?.clone()?;
+        Some(builder.header(AUTHORIZATION, bearer))
+    }
+
     pub(super) async fn delete_session(&self, session: &SessionHeaders) {
         if session.id.is_none() {
             return;
         }
-        let mut builder = self.builder(Method::DELETE, session);
-        if self.token_provider.is_some() {
-            let Some(header) = self.last_bearer.lock().ok().and_then(|value| value.clone()) else {
-                return;
-            };
-            builder = builder.header(AUTHORIZATION, header);
-        }
+        let Some(builder) = self.cached_request(Method::DELETE, session) else {
+            return;
+        };
         let _ = builder
             .timeout(super::HTTP_SHUTDOWN_REQUEST_TIMEOUT)
             .send()
