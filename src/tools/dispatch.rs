@@ -420,6 +420,29 @@ fn sanitize_mcp_structured_result(result: &crate::mcp::CallToolResult) -> Value 
                 complete = false;
                 json!({"type":"resource","mimeType":resource.mime_type,"redacted":true})
             }
+            ContentBlock::ResourceLink {
+                uri,
+                name,
+                title,
+                mime_type,
+            } => {
+                let link =
+                    resource_link_for_display(uri, name, title.as_deref(), mime_type.as_deref());
+                complete &= link.complete;
+                let block = json!({"type":"resource_link","name":link.name,"uri":link.uri,
+                    "mimeType":link.mime_type,"fetched":false});
+                let extra = block
+                    .to_string()
+                    .len()
+                    .saturating_add(1)
+                    .saturating_sub(text.len());
+                if extra > remaining {
+                    complete = false;
+                    break;
+                }
+                remaining -= extra;
+                block
+            }
         };
         blocks.push(protected_block);
     }
@@ -460,6 +483,21 @@ fn sanitize_mcp_result_content(result: &crate::mcp::CallToolResult) -> String {
                 let mime = resource.mime_type.as_deref().unwrap_or("unknown");
                 output.push_str(&format!("[mcp content block redacted: resource {mime}]"));
             }
+            ContentBlock::ResourceLink {
+                uri,
+                name,
+                title,
+                mime_type,
+            } => {
+                let link =
+                    resource_link_for_display(uri, name, title.as_deref(), mime_type.as_deref());
+                output.push_str(&format!("Resource link: {} -> {} (", link.name, link.uri));
+                if let Some(mime) = link.mime_type {
+                    output.push_str(&mime);
+                    output.push_str("; ");
+                }
+                output.push_str("not fetched)");
+            }
         }
     }
     if let Some(structured) = &result.structured_content {
@@ -471,6 +509,67 @@ fn sanitize_mcp_result_content(result: &crate::mcp::CallToolResult) -> String {
         output.push_str(&bounded_text(&structured, MAX_MCP_STRUCTURED_JSON_BYTES));
     }
     bounded_text(&output, MAX_MCP_TOOL_TEXT_BYTES)
+}
+
+struct DisplayResourceLink {
+    uri: String,
+    name: String,
+    mime_type: Option<String>,
+    complete: bool,
+}
+
+fn resource_link_for_display(
+    uri: &str,
+    name: &str,
+    title: Option<&str>,
+    mime_type: Option<&str>,
+) -> DisplayResourceLink {
+    let mut complete = true;
+    let uri = if let Some(mut url) = reqwest::Url::parse(uri).ok().filter(|url| {
+        !uri.chars().any(char::is_control)
+            && !url.cannot_be_a_base()
+            && !matches!(url.scheme(), "javascript" | "data" | "vbscript" | "blob")
+            && (url.scheme() == "file" || url.host().is_some())
+    }) {
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            complete = false;
+        }
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        url.set_query(None);
+        url.set_fragment(None);
+        // Parse for presentation only. Never turn this URI into an I/O operation.
+        resource_link_field(url.as_str(), 2048, &mut complete)
+    } else {
+        complete = false;
+        "[URI withheld]".to_string()
+    };
+    let name = title
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or(name);
+    let name = resource_link_field(name, 256, &mut complete);
+    let mime_type = mime_type.map(|mime| resource_link_field(mime, 128, &mut complete));
+    DisplayResourceLink {
+        uri,
+        name,
+        mime_type,
+        complete,
+    }
+}
+
+fn resource_link_field(value: &str, limit: usize, complete: &mut bool) -> String {
+    let clean = crate::output::sanitize_display_text(value).replace(['\n', '\t'], " ");
+    *complete &= clean == value && clean.len() <= limit;
+    if clean.len() > limit {
+        let end = clean.floor_char_boundary(limit);
+        format!("{}...", &clean[..end])
+    } else {
+        clean
+    }
 }
 
 fn bounded_text(text: &str, max_bytes: usize) -> String {

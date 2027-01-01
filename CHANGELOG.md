@@ -6,6 +6,10 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep resource links alongside other MCP tool output. Show links as text without fetching them (#996).
+
 ## [0.122.0] - 2026-12-31
 
 ### Added
