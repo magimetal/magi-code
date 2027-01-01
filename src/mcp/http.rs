@@ -538,7 +538,7 @@ impl Session {
     fn capture_candidate(&self, headers: &HeaderMap) -> McpResult<()> {
         if let Some(value) = headers.get(HEADER_MCP_SESSION_ID) {
             if value.as_bytes().is_empty()
-                || value.as_bytes().len() > 1024
+                || value.as_bytes().len() > 8 * 1024
                 || !value
                     .as_bytes()
                     .iter()
@@ -630,7 +630,7 @@ impl Shared {
             generation.headers()
         };
         let legacy = !initialize && session.legacy();
-        let (early, fallback) = oneshot::channel();
+        let (early, mut fallback) = oneshot::channel();
         if legacy && let Ok(mut pending) = generation.legacy_pending.lock() {
             pending.insert(id.clone(), early);
         }
@@ -648,12 +648,15 @@ impl Shared {
             .await?;
         self.check_session_response(generation, &session, &response)?;
         let fallback = async {
+            if let Ok(result) = fallback.try_recv() {
+                return result;
+            }
             if generation.listener_unavailable.load(Ordering::Acquire) {
-                return Err(listener_unavailable());
+                return Err(stream::interrupted());
             }
             fallback
                 .await
-                .unwrap_or_else(|_| Err(listener_unavailable()))
+                .unwrap_or_else(|_| Err(stream::interrupted()))
         };
         let result = match response.status() {
             StatusCode::OK => {
@@ -663,7 +666,7 @@ impl Shared {
                 }
                 match media_type(&response) {
                     kind if kind.eq_ignore_ascii_case("text/event-stream") => match self
-                        .read_post_stream(generation, response, &session, id, legacy)
+                        .read_post_stream(generation, response, session, id, legacy)
                         .await?
                     {
                         Some(result) => result,
@@ -804,10 +807,6 @@ fn recovery_failed() -> McpError {
 
 fn stale_tool() -> McpError {
     McpError::Config("MCP tool changed after session recovery; request was not sent. Try again on a new user turn.".to_owned())
-}
-
-fn listener_unavailable() -> McpError {
-    McpError::Transport("MCP HTTP notification stream is unavailable".to_owned())
 }
 
 fn closed_error() -> McpError {

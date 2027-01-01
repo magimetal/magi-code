@@ -45,7 +45,7 @@ impl Shared {
         &self,
         generation: &Arc<Session>,
         mut response: Response,
-        session: &SessionHeaders,
+        mut session: SessionHeaders,
         id: &RequestId,
         legacy: bool,
     ) -> McpResult<Option<Value>> {
@@ -80,15 +80,19 @@ impl Shared {
                     return Err(interrupted());
                 }
                 tokio::time::sleep(stream.delay()).await;
-                match self.open_stream(generation, session, Some(cursor)).await {
+                match self.open_stream(generation, &session, Some(cursor)).await {
                     Ok(next)
                         if next.status() == StatusCode::OK
                             && media_type(&next).eq_ignore_ascii_case("text/event-stream") =>
                     {
+                        if session.version.is_none() && session.id.is_none() {
+                            generation.capture_candidate(next.headers())?;
+                            session = generation.headers();
+                        }
                         response = next;
                         break;
                     }
-                    Ok(next) if !transient(next.status()) => return Err(self.status_error(&next)),
+                    Ok(next) if !transient(next.status()) => return Err(interrupted()),
                     Err(error) if *generation.retired.borrow() => return Err(error),
                     _ => {
                         stream.failures += 1;
@@ -110,7 +114,7 @@ impl Shared {
                 generation.listener_unavailable.store(true, std::sync::atomic::Ordering::Release);
                 if let Ok(mut pending) = generation.legacy_pending.lock() {
                     for (_, waiter) in pending.drain() {
-                        let _ = waiter.send(Err(super::listener_unavailable()));
+                        let _ = waiter.send(Err(interrupted()));
                     }
                 }
             }
@@ -120,18 +124,22 @@ impl Shared {
     async fn listen_inner(&self, generation: &Arc<Session>) {
         let session = generation.headers();
         let mut stream = StreamState::default();
-        let mut next_deadline = Instant::now() + self.timeout;
+        let mut remaining = self.timeout;
+        let mut opened_once = false;
         loop {
-            let next = tokio::time::timeout_at(
-                next_deadline,
+            let since = Instant::now();
+            let next = tokio::time::timeout(
+                remaining,
                 self.open_stream(generation, &session, stream.cursor.as_deref()),
             )
             .await;
+            remaining = remaining.saturating_sub(since.elapsed());
             match next {
                 Ok(Ok(mut response))
                     if response.status() == StatusCode::OK
                         && media_type(&response).eq_ignore_ascii_case("text/event-stream") =>
                 {
+                    let first_open = !std::mem::replace(&mut opened_once, true);
                     let opened = Instant::now();
                     match self
                         .read_stream(
@@ -145,9 +153,13 @@ impl Shared {
                     {
                         Ok(StreamExit::Disconnected { clean, progress }) => {
                             stream.disconnected(clean, progress);
-                            if clean || progress || opened.elapsed() >= Duration::from_secs(5) {
+                            if first_open
+                                || clean
+                                || progress
+                                || opened.elapsed() >= Duration::from_secs(5)
+                            {
                                 stream.failures = 0;
-                                next_deadline = Instant::now() + self.timeout;
+                                remaining = self.timeout;
                             }
                         }
                         _ => return,
@@ -160,12 +172,13 @@ impl Shared {
                     stream.backoff = stream.backoff.saturating_add(1);
                 }
             }
-            if stream.failures >= MAX_FAILED_RECONNECTS
-                || stream.delay() >= next_deadline.saturating_duration_since(Instant::now())
-            {
+            let delay = stream.delay();
+            let local_delay = delay.saturating_sub(Duration::from_millis(stream.retry));
+            if stream.failures >= MAX_FAILED_RECONNECTS || local_delay >= remaining {
                 return;
             }
-            tokio::time::sleep(stream.delay()).await;
+            remaining -= local_delay;
+            tokio::time::sleep(delay).await;
         }
     }
 
@@ -203,11 +216,12 @@ impl Shared {
             match response.chunk().await {
                 Ok(Some(chunk)) => {
                     for event in decoder.push_chunk(&chunk)? {
+                        let repeated_id = event
+                            .id
+                            .as_deref()
+                            .is_some_and(|id| stream.cursor.as_deref() == Some(id));
                         if let Some(cursor) = event.id {
-                            if !cursor.is_empty() && stream.cursor.as_deref() == Some(&cursor) {
-                                continue;
-                            }
-                            progress |= !cursor.is_empty();
+                            progress |= !cursor.is_empty() && !repeated_id;
                             stream.cursor = (!cursor.is_empty()).then_some(cursor);
                         }
                         if event.data.trim().is_empty() {
@@ -216,7 +230,7 @@ impl Shared {
                         let raw: Value = serde_json::from_str(&event.data).map_err(|_| {
                             McpError::Transport("malformed MCP SSE payload".to_owned())
                         })?;
-                        progress = true;
+                        progress |= !repeated_id;
                         let legacy_get = owner.is_none() && version != Some("2025-11-25");
                         if version == Some("2025-03-26")
                             && let Some(batch) = raw.as_array()
@@ -271,6 +285,6 @@ fn transient(status: StatusCode) -> bool {
     status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
 }
 
-fn interrupted() -> McpError {
+pub(super) fn interrupted() -> McpError {
     McpError::Transport("MCP response stream ended before the reply; the operation may have run and was not retried".to_owned())
 }
