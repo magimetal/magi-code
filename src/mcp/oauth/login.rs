@@ -82,7 +82,7 @@ pub(crate) fn prepare_login(
     let configured = oauth.authorization_server.as_deref();
     let protected = discover_protected_resource(server_url, configured, client, deadline)?;
     let auth_server = select_authorization_server(configured, &protected, server_url)?;
-    let metadata =
+    let (metadata, _) =
         discover_authorization_server(&auth_server, server_url, configured, client, deadline)?;
     if metadata
         .code_challenge_methods_supported

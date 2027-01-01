@@ -256,7 +256,7 @@ pub(super) fn discover_authorization_server(
     configured_issuer: Option<&str>,
     client: &reqwest::blocking::Client,
     deadline: Instant,
-) -> McpResult<AuthorizationServerMetadata> {
+) -> McpResult<(AuthorizationServerMetadata, bool)> {
     validate_discovered_endpoint("authorization_server", issuer, origin, configured_issuer)?;
     let mut temporary_error = false;
     for url in authorization_server_metadata_urls(issuer)? {
@@ -282,7 +282,7 @@ pub(super) fn discover_authorization_server(
             continue;
         }
         validate_metadata_endpoints(&metadata, origin, configured_issuer)?;
-        return Ok(metadata);
+        return Ok((metadata, temporary_error));
     }
     if temporary_error {
         return Err(McpError::Transport(

@@ -1,6 +1,6 @@
 use super::{
     challenge::parsed_scopes,
-    discovery::{incomplete_challenge, same_issuer, validate_discovered_endpoint},
+    discovery::{same_issuer, validate_discovered_endpoint},
     *,
 };
 use crate::support::http_body::{DEFAULT_BOUNDED_BODY_MAX_BYTES, read_bounded_response_text};
@@ -238,11 +238,12 @@ impl TokenProviderInner {
         let configured = self.oauth.authorization_server.as_deref();
         let protected =
             discover_protected_resource(&self.server_url, configured, &self.client, deadline)?;
-        let identity_changed = |reason| {
-            if protected.fallback_after_fault
-                || (protected.metadata.is_none() && protected.probe_failed)
-            {
-                incomplete_challenge()
+        let identity_changed = |reason, discovery_incomplete| {
+            if protected.fallback_after_fault || discovery_incomplete {
+                McpError::Transport(format!(
+                    "OAuth discovery did not finish; try again. If this continues, run magi-code mcp login {}",
+                    self.server_name
+                ))
             } else {
                 self.relogin_error(reason)
             }
@@ -257,7 +258,10 @@ impl TokenProviderInner {
             .as_deref()
             .is_some_and(|stored| !same_url(without_fragment(stored), current_resource))
         {
-            return Err(identity_changed("OAuth resource changed since last login"));
+            return Err(identity_changed(
+                "OAuth resource changed since last login",
+                protected.metadata.is_none() && protected.probe_failed,
+            ));
         }
         let auth_server = select_authorization_server(configured, &protected, &self.server_url)?;
         if token
@@ -267,9 +271,10 @@ impl TokenProviderInner {
         {
             return Err(identity_changed(
                 "OAuth authorization server changed since last login",
+                false,
             ));
         }
-        let metadata = discover_authorization_server(
+        let (metadata, authorization_fallback_after_fault) = discover_authorization_server(
             &auth_server,
             &self.server_url,
             configured,
@@ -281,7 +286,10 @@ impl TokenProviderInner {
             .as_deref()
             .is_some_and(|stored| !same_issuer(stored, &metadata.issuer))
         {
-            return Err(identity_changed("OAuth issuer changed since last login"));
+            return Err(identity_changed(
+                "OAuth issuer changed since last login",
+                authorization_fallback_after_fault,
+            ));
         }
         if token
             .token_endpoint
@@ -290,6 +298,7 @@ impl TokenProviderInner {
         {
             return Err(identity_changed(
                 "OAuth token endpoint changed since last login",
+                authorization_fallback_after_fault,
             ));
         }
         Ok(())
