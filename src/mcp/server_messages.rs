@@ -39,6 +39,10 @@ impl ServerMessages {
         }
     }
 
+    pub(crate) fn mark_tools_stale(&self) {
+        self.tools_stale.store(true, Ordering::Release);
+    }
+
     pub(crate) fn take_tools_stale(&self) -> bool {
         self.tools_stale.swap(false, Ordering::AcqRel)
     }

@@ -1,4 +1,4 @@
-use super::{SessionHeaders, Shared, WireRequest, media_type};
+use super::{Session, SessionHeaders, Shared, WireRequest, media_type};
 use crate::mcp::{McpError, McpResult, jsonrpc::RequestId, sse::SseDecoder};
 use reqwest::{Method, Response, StatusCode};
 use serde_json::Value;
@@ -43,20 +43,32 @@ enum StreamExit {
 impl Shared {
     pub(super) async fn read_post_stream(
         &self,
+        generation: &Arc<Session>,
         mut response: Response,
         session: &SessionHeaders,
         id: &RequestId,
         legacy: bool,
     ) -> McpResult<Option<Value>> {
         let mut stream = StreamState::default();
+        let mut initial = true;
         loop {
             match self
-                .read_stream(&mut response, &mut stream, Some(id), session.version())
+                .read_stream(
+                    generation,
+                    &mut response,
+                    &mut stream,
+                    Some(id),
+                    session.version(),
+                )
                 .await?
             {
                 StreamExit::Complete(value) => return Ok(Some(value)),
                 StreamExit::Disconnected { clean, progress } => {
-                    stream.disconnected(clean, progress)
+                    stream.disconnected(clean, progress);
+                    if initial {
+                        stream.failures = 0;
+                        initial = false;
+                    }
                 }
             }
             let Some(cursor) = stream.cursor.as_deref() else {
@@ -68,7 +80,7 @@ impl Shared {
                     return Err(interrupted());
                 }
                 tokio::time::sleep(stream.delay()).await;
-                match self.open_stream(session, Some(cursor)).await {
+                match self.open_stream(generation, session, Some(cursor)).await {
                     Ok(next)
                         if next.status() == StatusCode::OK
                             && media_type(&next).eq_ignore_ascii_case("text/event-stream") =>
@@ -77,6 +89,7 @@ impl Shared {
                         break;
                     }
                     Ok(next) if !transient(next.status()) => return Err(self.status_error(&next)),
+                    Err(error) if *generation.retired.borrow() => return Err(error),
                     _ => {
                         stream.failures += 1;
                         stream.backoff = stream.backoff.saturating_add(1);
@@ -86,29 +99,32 @@ impl Shared {
         }
     }
 
-    pub(super) async fn listen(self: Arc<Self>) {
+    pub(super) async fn listen(self: Arc<Self>, generation: Arc<Session>) {
         let mut shutdown = self.shutdown.subscribe();
+        let mut retired = generation.retired.subscribe();
         tokio::select! {
             biased;
             _ = shutdown.wait_for(|closed| *closed) => {},
-            _ = self.listen_inner() => {
-                if let Ok(mut pending) = self.session.legacy_pending.lock() {
+            _ = retired.wait_for(|closed| *closed) => {},
+            _ = self.listen_inner(&generation) => {
+                generation.listener_unavailable.store(true, std::sync::atomic::Ordering::Release);
+                if let Ok(mut pending) = generation.legacy_pending.lock() {
                     for (_, waiter) in pending.drain() {
-                        let _ = waiter.send(Err(McpError::Transport("MCP HTTP notification stream is unavailable".to_owned())));
+                        let _ = waiter.send(Err(super::listener_unavailable()));
                     }
                 }
             }
         }
     }
 
-    async fn listen_inner(&self) {
-        let session = self.session.headers();
+    async fn listen_inner(&self, generation: &Arc<Session>) {
+        let session = generation.headers();
         let mut stream = StreamState::default();
         let mut next_deadline = Instant::now() + self.timeout;
         loop {
             let next = tokio::time::timeout_at(
                 next_deadline,
-                self.open_stream(&session, stream.cursor.as_deref()),
+                self.open_stream(generation, &session, stream.cursor.as_deref()),
             )
             .await;
             match next {
@@ -118,7 +134,13 @@ impl Shared {
                 {
                     let opened = Instant::now();
                     match self
-                        .read_stream(&mut response, &mut stream, None, session.version())
+                        .read_stream(
+                            generation,
+                            &mut response,
+                            &mut stream,
+                            None,
+                            session.version(),
+                        )
                         .await
                     {
                         Ok(StreamExit::Disconnected { clean, progress }) => {
@@ -132,6 +154,7 @@ impl Shared {
                     }
                 }
                 Ok(Ok(response)) if !transient(response.status()) => return,
+                Ok(Err(_)) if *generation.retired.borrow() => return,
                 _ => {
                     stream.failures += 1;
                     stream.backoff = stream.backoff.saturating_add(1);
@@ -148,10 +171,12 @@ impl Shared {
 
     async fn open_stream(
         &self,
+        generation: &Arc<Session>,
         session: &SessionHeaders,
         cursor: Option<&str>,
     ) -> McpResult<Response> {
-        self.engine
+        let response = self
+            .engine
             .send(WireRequest {
                 method: Method::GET,
                 session,
@@ -159,11 +184,14 @@ impl Shared {
                 cursor,
                 issued: None,
             })
-            .await
+            .await?;
+        self.check_session_response(generation, session, &response)?;
+        Ok(response)
     }
 
     async fn read_stream(
         &self,
+        generation: &Arc<Session>,
         response: &mut Response,
         stream: &mut StreamState,
         owner: Option<&RequestId>,
@@ -205,7 +233,7 @@ impl Shared {
                                         McpError::Transport("malformed MCP SSE message".to_owned())
                                     })?;
                                 if let Some(result) =
-                                    self.stream_message(message, owner, legacy_get)?
+                                    self.stream_message(generation, message, owner, legacy_get)?
                                 {
                                     completed.get_or_insert(result);
                                 }
@@ -217,7 +245,9 @@ impl Shared {
                             let message = serde_json::from_value(raw).map_err(|_| {
                                 McpError::Transport("malformed MCP SSE message".to_owned())
                             })?;
-                            if let Some(result) = self.stream_message(message, owner, legacy_get)? {
+                            if let Some(result) =
+                                self.stream_message(generation, message, owner, legacy_get)?
+                            {
                                 return Ok(StreamExit::Complete(result));
                             }
                         }

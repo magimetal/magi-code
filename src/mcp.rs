@@ -24,6 +24,8 @@ pub(crate) enum McpError {
     Protocol { code: i64, message: String },
     #[error("MCP request timed out after {seconds}s")]
     Timeout { seconds: u64 },
+    #[error("MCP session expired. {}", if *issued { "This request may have run and was not retried. Check its effects before calling again." } else { "This request was not sent." })]
+    SessionExpired { issued: bool },
     #[error("MCP config error: {0}")]
     Config(String),
 }

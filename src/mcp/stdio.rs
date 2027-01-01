@@ -276,7 +276,12 @@ impl StdioConnection {
         }
     }
 
-    pub(crate) fn send_notification(&self, method: &str, params: Option<Value>) -> McpResult<()> {
+    pub(crate) fn send_notification(
+        &self,
+        method: &str,
+        params: Option<Value>,
+        cancellation: Option<&crate::cancellation::AgentCancellation>,
+    ) -> McpResult<()> {
         if self.closed.load(Ordering::SeqCst) {
             return Err(McpError::Transport("MCP server is closed".to_string()));
         }
@@ -285,7 +290,7 @@ impl StdioConnection {
         let result = self.transport.writer().write(
             &encode_message(&message)?,
             std::time::Instant::now() + self.timeout.min(Duration::from_secs(1)),
-            None,
+            cancellation,
         );
         if let Err(error) = result {
             if error.broken {

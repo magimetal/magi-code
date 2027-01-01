@@ -90,6 +90,8 @@ magi-code mcp test <server>
 
 Confirm the definition is in global or exact-directory `.mcp.json`, approve it with `/mcp`, and restart. Definitions cannot approve themselves. If only one tool is missing, `mcp test` reports unusable names, unsupported schemas, and tools that require MCP tasks. Dotted or long tool names can appear under an alias.
 
+If a call says the MCP session expired and the request may have run, check its effects before trying again. Magi-code reconnects and reloads tools, but does not repeat the interrupted call.
+
 ## Need exact error behavior?
 
 See the [technical troubleshooting reference](../features/troubleshooting.md) and feature-specific references linked from the [user guide](README.md).

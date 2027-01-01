@@ -6,7 +6,7 @@ use reqwest::{
 };
 use serde_json::Value;
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -34,12 +34,16 @@ pub(super) struct HttpEngine {
     pub(super) headers: HeaderMap,
     pub(super) token_provider: Option<TokenProvider>,
     pub(super) last_bearer: Mutex<Option<HeaderValue>>,
+    pub(super) auth_slots: Arc<tokio::sync::Semaphore>,
 }
 
 impl HttpEngine {
     pub(super) async fn send(&self, request: WireRequest<'_>) -> McpResult<Response> {
         let response = self.send_once(&request, false).await?;
         if response.status() == StatusCode::UNAUTHORIZED && self.token_provider.is_some() {
+            if let Some(issued) = request.issued {
+                issued.store(false, Ordering::Release);
+            }
             return self.send_once(&request, true).await;
         }
         Ok(response)
@@ -53,7 +57,12 @@ impl HttpEngine {
         let mut builder = self.builder(request.method.clone(), request.session);
         if let Some(provider) = &self.token_provider {
             let provider = provider.clone();
+            let slot = Arc::clone(&self.auth_slots)
+                .acquire_owned()
+                .await
+                .map_err(|_| super::closed_error())?;
             let token = tokio::task::spawn_blocking(move || {
+                let _slot = slot;
                 if force_refresh {
                     provider.force_refresh_access_token()
                 } else {
