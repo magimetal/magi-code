@@ -135,16 +135,17 @@ impl Shared {
                     session
                         .ready
                         .send_replace(SessionState::Recovered(Arc::new(catalog)));
+                    self.server_messages.mark_tools_stale();
                 }
                 _ => {
                     // Do not leave a listener or a partially initialized connection admitting work.
                     let headers = session.headers();
                     session.retired.send_replace(true);
                     session.ready.send_replace(SessionState::Failed);
+                    self.server_messages.mark_tools_stale();
                     self.engine.delete_session(&headers).await;
                 }
             }
-            self.server_messages.mark_tools_stale();
         }
     }
 

@@ -4,7 +4,7 @@ use crate::{
     mcp::{
         McpError, McpResult, Tool,
         catalog::{ToolCatalog, ToolPages},
-        http::{HttpConnection, RequestScope},
+        http::{DiscoveryWait, HttpConnection, RequestScope},
         jsonrpc::RequestId,
         protocol::{
             CallToolParams, CallToolResult, InitializeRequestParams, InitializeResult,
@@ -62,18 +62,6 @@ impl McpConnection {
         match self {
             Self::Stdio(connection) => connection.send_request(id, method, params, cancellation),
             Self::Http(connection) => connection.send_request(id, method, params, cancellation),
-        }
-    }
-
-    fn send_notification(
-        &self,
-        method: &str,
-        params: Option<Value>,
-        cancellation: Option<&AgentCancellation>,
-    ) -> McpResult<()> {
-        match self {
-            Self::Stdio(connection) => connection.send_notification(method, params, cancellation),
-            Self::Http(connection) => connection.send_notification(method, params, cancellation),
         }
     }
 
@@ -169,16 +157,6 @@ impl McpClient {
         self.send_request_inner(method, params, Some(cancellation))
     }
 
-    fn send_notification(
-        &self,
-        method: &str,
-        params: Option<Value>,
-        cancellation: Option<&AgentCancellation>,
-    ) -> McpResult<()> {
-        self.connection
-            .send_notification(method, params, cancellation)
-    }
-
     pub(crate) fn initialize(&self) -> McpResult<InitializeResult> {
         self.initialize_inner(None)
     }
@@ -199,11 +177,28 @@ impl McpClient {
         }
         let params = serde_json::to_value(InitializeRequestParams::default())
             .map_err(McpError::transport)?;
-        let response = match cancellation {
-            Some(cancellation) => {
-                self.send_request_cancellable(METHOD_INITIALIZE, Some(params), cancellation)
+        let http_init = match &self.connection {
+            McpConnection::Http(http) => Some((http, http.current_generation())),
+            McpConnection::Stdio(_) => None,
+        };
+        let response = if let Some((http, generation)) = http_init {
+            http.send_request_scoped(
+                self.next_id()?,
+                METHOD_INITIALIZE,
+                Some(params),
+                cancellation,
+                RequestScope {
+                    generation: Some(generation),
+                    ..RequestScope::default()
+                },
+            )
+        } else {
+            match cancellation {
+                Some(cancel) => {
+                    self.send_request_cancellable(METHOD_INITIALIZE, Some(params), cancel)
+                }
+                None => self.send_request(METHOD_INITIALIZE, Some(params)),
             }
-            None => self.send_request(METHOD_INITIALIZE, Some(params)),
         };
         let response = match response {
             Err(McpError::SessionExpired { .. })
@@ -244,20 +239,25 @@ impl McpClient {
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
-        self.connection.server_messages().enable_list_changed(
-            result
-                .capabilities
-                .tools
-                .as_ref()
-                .is_some_and(|tools| tools.list_changed == Some(true)),
-        );
-        match self.send_notification(METHOD_INITIALIZED, None, cancellation) {
-            Err(McpError::SessionExpired { .. })
-                if let McpConnection::Http(http) = &self.connection =>
-            {
-                return http.recovered_initialize(cancellation);
+        let list_changed = result
+            .capabilities
+            .tools
+            .as_ref()
+            .is_some_and(|tools| tools.list_changed == Some(true));
+        match &self.connection {
+            McpConnection::Http(http) => {
+                let (_, generation) = http_init.expect("HTTP initialization has a generation");
+                match http.send_initialized(generation, list_changed, cancellation) {
+                    Err(McpError::SessionExpired { .. }) => {
+                        return http.recovered_initialize(cancellation);
+                    }
+                    result => result?,
+                }
             }
-            result => result?,
+            McpConnection::Stdio(stdio) => {
+                stdio.server_messages.enable_list_changed(list_changed);
+                stdio.send_notification(METHOD_INITIALIZED, None, cancellation)?;
+            }
         }
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
@@ -286,10 +286,14 @@ impl McpClient {
         server: &str,
         cancellation: Option<&AgentCancellation>,
     ) -> McpResult<ToolCatalog> {
-        let first = self.list_once(server, cancellation);
+        let mut wait = match &self.connection {
+            McpConnection::Http(http) => Some(http.discovery_wait()),
+            McpConnection::Stdio(_) => None,
+        };
+        let first = self.list_once(server, cancellation, wait.as_mut());
         if matches!(first, Err(McpError::SessionExpired { .. })) {
             // A list is read-only. Restart at page one, never with a cursor from a dead session.
-            return self.list_once(server, cancellation);
+            return self.list_once(server, cancellation, wait.as_mut());
         }
         first
     }
@@ -298,12 +302,16 @@ impl McpClient {
         &self,
         server: &str,
         cancellation: Option<&AgentCancellation>,
+        wait: Option<&mut DiscoveryWait>,
     ) -> McpResult<ToolCatalog> {
         let http = match &self.connection {
             McpConnection::Http(http) => Some(http),
             _ => None,
         };
-        let discovery = http.map(|http| http.discovery(cancellation)).transpose()?;
+        let discovery = http
+            .zip(wait)
+            .map(|(http, wait)| http.discovery(wait, cancellation))
+            .transpose()?;
         if let Some(catalog) = discovery.as_ref().and_then(|state| state.catalog.as_ref()) {
             return Ok((**catalog).clone());
         }
