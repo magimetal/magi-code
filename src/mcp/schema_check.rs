@@ -274,10 +274,9 @@ impl<'a> ExpandedCost<'a, '_> {
                 "schema reference is not a simple local JSON pointer",
             ));
         }
-        let referenced = self
-            .root
-            .pointer(pointer)
-            .ok_or(Invalid("invalid local JSON Schema reference"))?;
+        let referenced = self.root.pointer(pointer).ok_or(NotChecked(
+            "schema reference could not be checked as a local JSON pointer",
+        ))?;
         // Charge each visit because a shared target can run once per reference.
         self.visit(referenced)
     }
