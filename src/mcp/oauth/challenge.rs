@@ -83,13 +83,9 @@ pub(super) fn bearer_challenge(headers: &HeaderMap) -> McpResult<Option<BearerCh
                     return Err(invalid());
                 }
             } else if key.trim().eq_ignore_ascii_case("scope") {
-                let value = parameter_value(raw).ok_or_else(invalid)?;
-                if !challenge.scopes.is_empty() {
-                    return Err(invalid());
-                }
-                challenge.scopes = scope_list(&value)
-                    .filter(|scopes| !scopes.is_empty())
-                    .ok_or_else(invalid)?;
+                challenge.scopes = parameter_value(raw)
+                    .map(|value| parsed_scopes(&value))
+                    .unwrap_or_default();
             } else if key.trim().eq_ignore_ascii_case("error") {
                 let value = parameter_value(raw).ok_or_else(invalid)?;
                 if challenge.error.replace(value).is_some() {
@@ -126,27 +122,32 @@ fn parameter_value(raw: &str) -> Option<String> {
     }
 }
 
-pub(super) fn scope_list(value: &str) -> Option<Vec<String>> {
-    if value.len() > 1024 {
-        return None;
-    }
-    if value.is_empty() {
-        return Some(Vec::new());
-    }
-    let scopes = value.split(' ').map(str::to_owned).collect::<Vec<_>>();
-    valid_scopes(&scopes).then_some(scopes)
+pub(super) fn parsed_scopes(value: &str) -> Vec<String> {
+    value
+        .split_whitespace()
+        .filter(|scope| valid_scope(scope))
+        .map(str::to_owned)
+        .collect()
 }
 
-pub(super) fn valid_scopes(scopes: &[String]) -> bool {
-    scopes.len() <= 32
-        && scopes.iter().map(String::len).sum::<usize>() <= 992
-        && scopes.iter().all(|scope| {
-            !scope.is_empty()
-                && scope.len() <= 128
-                && scope
-                    .bytes()
-                    .all(|b| matches!(b, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
+pub(super) fn valid_scope(scope: &str) -> bool {
+    !scope.is_empty()
+        && scope
+            .bytes()
+            .all(|b| matches!(b, 0x21 | 0x23..=0x5b | 0x5d..=0x7e))
+}
+
+pub(super) fn displayed_scopes<'a>(scopes: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut total = 0;
+    scopes
+        .filter(|scope| scope.len() <= 128 && valid_scope(scope))
+        .take(32)
+        .take_while(|scope| {
+            total += scope.len() + 1;
+            total <= 1024
         })
+        .cloned()
+        .collect()
 }
 
 pub(crate) fn has_bearer_challenge(headers: &HeaderMap) -> bool {
@@ -155,5 +156,6 @@ pub(crate) fn has_bearer_challenge(headers: &HeaderMap) -> bool {
 
 pub(crate) fn insufficient_scope(headers: &HeaderMap) -> Option<Vec<String>> {
     let challenge = bearer_challenge(headers).ok().flatten()?;
-    (challenge.error.as_deref() == Some("insufficient_scope")).then_some(challenge.scopes)
+    (challenge.error.as_deref() == Some("insufficient_scope"))
+        .then(|| displayed_scopes(challenge.scopes.iter()))
 }

@@ -119,16 +119,23 @@ pub(crate) fn run_login(
         .oauth
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("server does not have OAuth configured"))?;
+    let timeout = Duration::from_secs(
+        http.timeout
+            .unwrap_or(crate::config::DEFAULT_MCP_TIMEOUT_SECONDS),
+    );
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(
-            http.timeout
-                .unwrap_or(crate::config::DEFAULT_MCP_TIMEOUT_SECONDS),
-        ))
+        .timeout(timeout)
         .build()?;
     let (listener, redirect_uri) = oauth::bind_callback_listener().map_err(sanitized_error)?;
-    let login = oauth::prepare_login(&http.url, oauth_config, &redirect_uri, &client)
-        .map_err(sanitized_error)?;
+    let login = oauth::prepare_login(
+        &http.url,
+        oauth_config,
+        &redirect_uri,
+        &client,
+        std::time::Instant::now() + timeout,
+    )
+    .map_err(sanitized_error)?;
     if let Some(host) = &login.pkce_warning_host {
         writeln!(
             stderr,

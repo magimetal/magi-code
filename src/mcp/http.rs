@@ -268,7 +268,7 @@ impl HttpConnection {
                 if !init {
                     session.admit(scope.expected.as_ref(), scope.tool_call).await?;
                 }
-                shared.exchange(&session, &id, &method, params, Some((&issued, &before_send)), &mut legacy_reply).await
+                shared.exchange(&session, &id, &method, params, RequestTiming { deadline, before_send: Some((&issued, &before_send)) }, &mut legacy_reply).await
             };
             let mut cause = None;
             let mut retired_first = false;
@@ -347,7 +347,7 @@ impl HttpConnection {
                 _ = stop.wait_for(|closed| *closed) => Err(closed_error()),
                 _ = abort_rx => Err(McpError::Transport("prompt canceled".to_owned())),
                 _ = retired.wait_for(|retired| *retired) => Err(session_lost(false)),
-                result = tokio::time::timeout_at(deadline.into(), shared.control(&session, &message)) => result.unwrap_or_else(|_| Err(shared.timeout_error())),
+                result = tokio::time::timeout_at(deadline.into(), shared.control(&session, &message, deadline)) => result.unwrap_or_else(|_| Err(shared.timeout_error())),
             };
             if initialized && result.is_ok() { shared.start_listener(&session); }
             let _ = tx.try_send(result);
@@ -538,6 +538,20 @@ impl LegacyReply {
     }
 }
 
+struct RequestTiming<'a> {
+    deadline: Instant,
+    before_send: Option<(&'a AtomicBool, &'a BeforeSend<'a>)>,
+}
+
+impl RequestTiming<'_> {
+    fn recovery(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            before_send: None,
+        }
+    }
+}
+
 enum Abort {
     User,
     Deadline,
@@ -671,15 +685,21 @@ impl Shared {
                 return;
             }
             let mut retired = session.retired.subscribe();
+            let deadline = Instant::now() + self.timeout.min(Duration::from_secs(1));
             tokio::select! {
                 biased;
                 _ = retired.wait_for(|retired| *retired) => {},
-                _ = tokio::time::timeout(self.timeout.min(Duration::from_secs(1)), self.control(&session, &value)) => {},
+                _ = tokio::time::timeout_at(deadline.into(), self.control(&session, &value, deadline)) => {},
             }
         }
     }
 
-    async fn control(&self, generation: &Arc<Session>, value: &Value) -> McpResult<()> {
+    async fn control(
+        &self,
+        generation: &Arc<Session>,
+        value: &Value,
+        deadline: Instant,
+    ) -> McpResult<()> {
         generation.check_live()?;
         let before_send = || generation.check_live();
         let session = generation.headers();
@@ -690,6 +710,7 @@ impl Shared {
                 session: &session,
                 body: Some(value),
                 cursor: None,
+                deadline,
                 issued: None,
                 before_send: Some(&before_send),
             })
@@ -713,7 +734,7 @@ impl Shared {
         id: &RequestId,
         method: &str,
         params: Option<Value>,
-        before_send: Option<(&AtomicBool, &BeforeSend<'_>)>,
+        timing: RequestTiming<'_>,
         legacy_reply: &mut LegacyReply,
     ) -> McpResult<Value> {
         generation.check_live()?;
@@ -739,8 +760,9 @@ impl Shared {
                 session: &session,
                 body: Some(&message),
                 cursor: None,
-                issued: before_send.map(|(issued, _)| issued),
-                before_send: Some(before_send.map_or(&check_live, |(_, check)| check)),
+                deadline: timing.deadline,
+                issued: timing.before_send.map(|(issued, _)| issued),
+                before_send: Some(timing.before_send.map_or(&check_live, |(_, check)| check)),
             })
             .await?;
         self.check_session_response(generation, &session, &response, ExpirySource::Request)?;
@@ -752,7 +774,14 @@ impl Shared {
                 }
                 match media_type(&response) {
                     kind if kind.eq_ignore_ascii_case("text/event-stream") => match self
-                        .read_post_stream(generation, response, session, id, legacy, initialize)
+                        .read_post_stream(
+                            generation,
+                            response,
+                            session,
+                            id,
+                            initialize,
+                            timing.deadline,
+                        )
                         .await?
                     {
                         Some(result) => result,
@@ -863,24 +892,31 @@ impl Shared {
                 ));
             }
         }
-        if status == StatusCode::FORBIDDEN
-            && let Some(scopes) = insufficient_scope(response.headers())
-        {
-            let required = if scopes.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " Required scopes: {}.",
-                    crate::output::sanitize_display_text(&scopes.join(" "))
-                )
-            };
-            return McpError::Config(format!(
-                "MCP OAuth token has insufficient scope.{required} Set oauth.scopes, approve the changed definition in /mcp, then run magi-code mcp login {server}. The request was not retried."
-            ));
+        if let Some(guidance) = self.scope_guidance(response) {
+            return McpError::Config(format!("{guidance} The request was not retried."));
         }
         McpError::Transport(format!(
             "MCP HTTP status {status} from {}",
             self.engine.display_url
+        ))
+    }
+
+    fn scope_guidance(&self, response: &Response) -> Option<String> {
+        if self.engine.token_provider.is_none() || response.status() != StatusCode::FORBIDDEN {
+            return None;
+        }
+        let scopes = insufficient_scope(response.headers())?;
+        let server = self.engine.server_name.as_deref().unwrap_or("<server>");
+        let required = if scopes.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Required scopes: {}.",
+                crate::output::sanitize_display_text(&scopes.join(" "))
+            )
+        };
+        Some(format!(
+            "MCP OAuth token has insufficient scope.{required} Set oauth.scopes, approve the changed definition in /mcp, then run magi-code mcp login {server}."
         ))
     }
 }

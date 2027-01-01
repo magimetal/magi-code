@@ -116,7 +116,7 @@ Behavior:
 
 Discovery and compatibility:
 
-- Use the Bearer challenge’s resource metadata URL first, then the endpoint-specific and root well-known locations. For issuer metadata, try the OAuth and OpenID Connect well-known locations in order.
+- Use the Bearer challenge’s resource metadata URL first, then the endpoint-specific and root well-known locations. For issuer metadata, try the OAuth and OpenID Connect well-known locations in order. Each probe has its own short timeout within the request deadline. An explicitly configured issuer can fill in for an empty or missing issuer list, but cannot override a conflicting nonempty list.
 - Configured scopes take precedence. If they do not include scopes requested in the Bearer challenge, login warns without adding scopes. If a call is refused for insufficient scope, set oauth.scopes, approve the changed definition, and log in again. The refused call is not repeated.
 - D66: Missing or null PKCE metadata produces a warning, not a refusal. This is an exception to MCP authorization. Login still uses S256 and the verifier; a declared list without S256 is refused.
 - D67: Magi-code accepts advertised resources at the same origin with an equal or segment-parent path and sends that resource in authorization, token exchange, and refresh. This is an exception to RFC 9728’s exact identifier matching. Magi-code does not claim full MCP authorization conformance.
@@ -134,8 +134,8 @@ Security and limits:
 - OAuth is mutually exclusive with static `Authorization` and `Proxy-Authorization` headers for the same server.
 - PKCE S256 is used for all login flows.
 - The callback listener binds only to 127.0.0.1 on an OS-assigned port.
-- OAuth backchannel requests do not follow redirects. Discovered URLs must use HTTPS, except explicitly approved loopback HTTP origins. Unapproved localhost and literal private, loopback, or link-local destinations are refused. DNS names that resolve to private addresses are not blocked.
-- A stored sign-in may need renewal if the approved MCP endpoint, advertised resource, selected authorization server, issuer, or token endpoint changes, or if metadata cannot be rediscovered under the current policy. Legacy tokens without a bound token endpoint, expired tokens without refresh, and rejected refresh tokens also require login.
+- OAuth backchannel requests do not follow redirects. Discovered URLs must use HTTPS, except explicitly approved loopback HTTP origins. Unapproved localhost and literal private, loopback, or link-local destinations are refused. For a trusted private sign-in origin, configure `oauth.authorization_server`. DNS names that resolve to private addresses are not blocked.
+- A stored sign-in may need renewal if the approved MCP endpoint, advertised resource, selected authorization server, issuer, or token endpoint changes, under the current policy. A transient discovery error calls for retrying, not signing in again. Legacy tokens without a bound token endpoint, expired tokens without refresh, and rejected refresh tokens also require login.
 - Client Credentials and Device Code grants are not supported.
 - Login is an explicit CLI command, not automatic during agent/tool execution.
 

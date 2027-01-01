@@ -1,5 +1,5 @@
 use super::{
-    challenge::scope_list,
+    challenge::parsed_scopes,
     discovery::{same_issuer, validate_discovered_endpoint},
     *,
 };
@@ -15,7 +15,7 @@ pub(crate) struct TokenResponse {
     #[serde(default)]
     pub(crate) refresh_token: Option<String>,
     #[serde(default)]
-    pub(crate) scope: Option<String>,
+    pub(crate) scope: Option<Value>,
     #[serde(default, flatten)]
     pub(crate) extra: BTreeMap<String, Value>,
 }
@@ -47,9 +47,6 @@ pub(super) fn token_error_message(
             "authorization code invalid or expired; try mcp login again".to_string()
         }
         (false, "invalid_client") => "client_id rejected by server".to_string(),
-        (true, "invalid_grant") => {
-            "refresh token expired or revoked; run magi-code mcp login <server>".to_string()
-        }
         (_, "") if parsed.is_some() => "OAuth token exchange failed".to_string(),
         (_, "") => format!("MCP OAuth token endpoint returned HTTP {status}"),
         (_, code) => format!("MCP OAuth token endpoint returned OAuth error {code}"),
@@ -102,22 +99,14 @@ impl TokenProvider {
         }
     }
 
-    pub(crate) fn access_token(&self) -> McpResult<String> {
-        self.with_inner(false)
-    }
-
-    pub(crate) fn force_refresh_access_token(&self) -> McpResult<String> {
-        self.with_inner(true)
-    }
-
-    fn with_inner(&self, force_refresh: bool) -> McpResult<String> {
+    pub(crate) fn access_token(&self, force_refresh: bool, deadline: Instant) -> McpResult<String> {
         // Keep shared callers (including session DELETE) behind an in-flight refresh so
         // rotating refresh tokens are never submitted twice. Disk locks stay confined
         // to the read/write helpers; MCP requests run after this guard is released.
         let inner = self.inner.lock().map_err(|_| {
             McpError::Transport("MCP OAuth token provider lock poisoned".to_string())
         })?;
-        inner.access_token(force_refresh)
+        inner.access_token(force_refresh, deadline)
     }
 }
 
@@ -128,15 +117,16 @@ impl std::fmt::Debug for TokenProvider {
 }
 
 impl TokenProviderInner {
-    fn access_token(&self, force_refresh: bool) -> McpResult<String> {
+    fn access_token(&self, force_refresh: bool, deadline: Instant) -> McpResult<String> {
         loop {
+            remaining_time(deadline)?;
             let token = read_token_locked(&self.mc_home, &self.server_name)?.ok_or_else(|| {
                 McpError::Config(format!(
                     "not authenticated; run magi-code mcp login {}",
                     self.server_name
                 ))
             })?;
-            self.validate_stored_token_metadata(&token)?;
+            self.validate_stored_token_metadata(&token, deadline)?;
             if !force_refresh && !token_needs_refresh(&token) {
                 if token.access_token.trim().is_empty() {
                     return Err(McpError::Config(format!(
@@ -146,14 +136,18 @@ impl TokenProviderInner {
                 }
                 return Ok(token.access_token);
             }
-            let refreshed = self.refresh_stored_token(&token)?;
+            let refreshed = self.refresh_stored_token(&token, deadline)?;
             if write_token_if_unchanged(&self.mc_home, &self.server_name, &token, &refreshed)? {
                 return Ok(refreshed.access_token);
             }
         }
     }
 
-    fn validate_stored_token_metadata(&self, token: &StoredToken) -> McpResult<()> {
+    fn validate_stored_token_metadata(
+        &self,
+        token: &StoredToken,
+        deadline: Instant,
+    ) -> McpResult<()> {
         if !validate_token_url(token, &self.server_url) {
             return Err(self.relogin_error("server URL changed since last login"));
         }
@@ -168,8 +162,7 @@ impl TokenProviderInner {
                 endpoint,
                 &self.server_url,
                 self.oauth.authorization_server.as_deref(),
-            )
-            .map_err(|_| self.relogin_error("stored OAuth token endpoint is no longer allowed"))?;
+            )?;
         }
         if token.resource.is_none()
             && token.authorization_server.is_none()
@@ -178,10 +171,8 @@ impl TokenProviderInner {
             return Ok(());
         }
         let configured = self.oauth.authorization_server.as_deref();
-        let protected = discover_protected_resource(&self.server_url, configured, &self.client)
-            .map_err(|error| {
-                self.relogin_error(&format!("could not rediscover OAuth resource ({error})"))
-            })?;
+        let protected =
+            discover_protected_resource(&self.server_url, configured, &self.client, deadline)?;
         let current_resource = protected
             .metadata
             .as_ref()
@@ -195,12 +186,7 @@ impl TokenProviderInner {
             return Err(self.relogin_error("OAuth resource changed since last login"));
         }
         let auth_server =
-            select_authorization_server(configured, protected.metadata.as_ref(), &self.server_url)
-                .map_err(|error| {
-                    self.relogin_error(&format!(
-                        "could not select OAuth authorization server ({error})"
-                    ))
-                })?;
+            select_authorization_server(configured, protected.metadata.as_ref(), &self.server_url)?;
         if token
             .authorization_server
             .as_deref()
@@ -208,11 +194,13 @@ impl TokenProviderInner {
         {
             return Err(self.relogin_error("OAuth authorization server changed since last login"));
         }
-        let metadata =
-            discover_authorization_server(&auth_server, &self.server_url, configured, &self.client)
-                .map_err(|error| {
-                    self.relogin_error(&format!("could not rediscover OAuth issuer ({error})"))
-                })?;
+        let metadata = discover_authorization_server(
+            &auth_server,
+            &self.server_url,
+            configured,
+            &self.client,
+            deadline,
+        )?;
         if token
             .issuer
             .as_deref()
@@ -237,7 +225,11 @@ impl TokenProviderInner {
         ))
     }
 
-    fn refresh_stored_token(&self, stored: &StoredToken) -> McpResult<StoredToken> {
+    fn refresh_stored_token(
+        &self,
+        stored: &StoredToken,
+        deadline: Instant,
+    ) -> McpResult<StoredToken> {
         let refresh = stored
             .refresh_token
             .as_deref()
@@ -260,12 +252,11 @@ impl TokenProviderInner {
             stored.resource.as_deref().unwrap_or(&self.server_url),
             stored.client_secret.as_deref(),
             &self.client,
+            remaining_time(deadline)?,
         )
-        .map_err(|_| {
-            McpError::Config(format!(
-                "refresh token expired or revoked; run magi-code mcp login {}",
-                self.server_name
-            ))
+        .map_err(|error| match error {
+            McpError::Config(reason) => self.relogin_error(&reason),
+            error => error,
         })?;
         let mut next = stored_token_from_response(
             response,
@@ -328,7 +319,7 @@ pub(crate) fn exchange_code(
     if let Some(secret) = client_secret.filter(|value| !value.is_empty()) {
         form.push(("client_secret", secret));
     }
-    post_token_form(token_endpoint, &form, client)
+    post_token_form(token_endpoint, &form, client, None)
 }
 
 pub(super) fn refresh_token(
@@ -338,6 +329,7 @@ pub(super) fn refresh_token(
     resource: &str,
     client_secret: Option<&str>,
     client: &reqwest::blocking::Client,
+    timeout: Duration,
 ) -> McpResult<TokenResponse> {
     let mut form = vec![
         ("grant_type", "refresh_token"),
@@ -348,27 +340,45 @@ pub(super) fn refresh_token(
     if let Some(secret) = client_secret.filter(|value| !value.is_empty()) {
         form.push(("client_secret", secret));
     }
-    post_token_form(token_endpoint, &form, client)
+    post_token_form(token_endpoint, &form, client, Some(timeout))
 }
 
 fn post_token_form(
     token_endpoint: &str,
     form: &[(&str, &str)],
     client: &reqwest::blocking::Client,
+    timeout: Option<Duration>,
 ) -> McpResult<TokenResponse> {
     validate_oauth_endpoint("token_endpoint", token_endpoint)?;
     let refresh = form
         .iter()
         .any(|(key, value)| *key == "grant_type" && *value == "refresh_token");
-    let response = client.post(token_endpoint).form(form).send().map_err(|_| {
+    let mut request = client.post(token_endpoint).form(form);
+    if let Some(timeout) = timeout {
+        request = request.timeout(timeout);
+    }
+    let response = request.send().map_err(|_| {
         McpError::Transport(format!(
-            "network error during OAuth token request to {}",
+            "network error during OAuth token request to {}; try again",
             sanitize_url(token_endpoint)
         ))
     })?;
     let status = response.status();
+    if status.is_server_error() {
+        return Err(McpError::Transport(format!(
+            "OAuth token endpoint returned HTTP {status}; try again"
+        )));
+    }
     if !status.is_success() {
         let body = bounded_response_text(response, 512);
+        let code = serde_json::from_str::<OAuthErrorResponse>(&body)
+            .ok()
+            .and_then(|response| response.error);
+        if refresh && matches!(code.as_deref(), Some("invalid_grant" | "invalid_client")) {
+            return Err(McpError::Config(
+                "stored OAuth refresh credentials were rejected".to_owned(),
+            ));
+        }
         return Err(McpError::Transport(token_error_message(
             status, &body, refresh,
         )));
@@ -422,11 +432,15 @@ pub(crate) fn stored_token_from_response(
 ) -> McpResult<StoredToken> {
     validate_token_response(&response)?;
     let now = Timestamp::now().as_second();
-    let scopes = match response.scope.as_deref() {
-        None => fallback_scopes.to_vec(),
-        Some(scope) => scope_list(scope)
-            .ok_or_else(|| McpError::Config("invalid OAuth token response scope".to_owned()))?,
-    };
+    let mut scopes = response
+        .scope
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(parsed_scopes)
+        .unwrap_or_default();
+    if scopes.is_empty() {
+        scopes = fallback_scopes.to_vec();
+    }
     let expires_at = response
         .expires_in
         .map(|seconds| {

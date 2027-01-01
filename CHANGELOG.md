@@ -9,6 +9,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 ### Changed
 
 - Offer MCP 2025-11-25 and continue to accept 2025-06-18 and 2025-03-26 (#996).
+- Stored MCP OAuth sign-ins may need renewal if discovery finds a different resource, issuer or token endpoint; unconfigured private sign-in addresses are refused (#996).
 
 ### Fixed
 

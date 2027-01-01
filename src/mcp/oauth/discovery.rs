@@ -75,19 +75,22 @@ pub(super) fn discover_protected_resource(
     origin: &str,
     configured_issuer: Option<&str>,
     client: &reqwest::blocking::Client,
+    deadline: Instant,
 ) -> McpResult<ProtectedDiscovery> {
-    let challenge = probe_challenge(origin, client)?;
+    let challenge = probe_challenge(origin, client, deadline)?;
     let mut first_error = None;
     let metadata = if let Some(url) = &challenge.metadata {
         let url =
             validate_discovered_endpoint("resource_metadata", url, origin, configured_issuer)?;
-        Some(fetch_protected_metadata(client, url)?.ok_or_else(|| {
-            McpError::Config("OAuth challenge resource metadata was not found".to_owned())
-        })?)
+        Some(
+            fetch_protected_metadata(client, url, deadline)?.ok_or_else(|| {
+                McpError::Config("OAuth challenge resource metadata was not found".to_owned())
+            })?,
+        )
     } else {
         let mut found = None;
         for url in protected_resource_metadata_urls(origin)? {
-            match fetch_protected_metadata(client, url) {
+            match fetch_protected_metadata(client, url, deadline) {
                 Ok(Some(metadata)) => {
                     found = Some(metadata);
                     break;
@@ -107,7 +110,7 @@ pub(super) fn discover_protected_resource(
     };
     if let Some(metadata) = &metadata {
         validate_resource_identity(origin, &metadata.resource)?;
-        if metadata.authorization_servers.is_empty() {
+        if metadata.authorization_servers.is_empty() && configured_issuer.is_none() {
             return Err(McpError::Config(
                 "OAuth protected-resource metadata has no authorization servers".to_owned(),
             ));
@@ -122,17 +125,29 @@ pub(super) fn discover_protected_resource(
 fn fetch_protected_metadata(
     client: &reqwest::blocking::Client,
     url: Url,
+    deadline: Instant,
 ) -> McpResult<Option<ProtectedResourceMetadata>> {
-    let response = client.get(url).send().map_err(|_| {
-        McpError::Transport("network error during OAuth protected-resource discovery".to_owned())
-    })?;
+    let response = client
+        .get(url)
+        .timeout(probe_timeout(deadline)?)
+        .send()
+        .map_err(|_| {
+            McpError::Transport(
+                "network error during OAuth protected-resource discovery; try again".to_owned(),
+            )
+        })?;
     if response.status() == StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !response.status().is_success() {
         return Err(McpError::Transport(format!(
-            "OAuth protected-resource discovery returned HTTP {}",
-            response.status()
+            "OAuth protected-resource discovery returned HTTP {}{}",
+            response.status(),
+            if response.status().is_server_error() {
+                "; try again"
+            } else {
+                ""
+            }
         )));
     }
     let text = read_oauth_success_text(response, "OAuth protected-resource metadata")?;
@@ -143,10 +158,21 @@ fn fetch_protected_metadata(
     Ok(Some(metadata))
 }
 
-fn probe_challenge(origin: &str, client: &reqwest::blocking::Client) -> McpResult<BearerChallenge> {
+fn probe_timeout(deadline: Instant) -> McpResult<Duration> {
+    Ok((remaining_time(deadline)? / 4)
+        .max(Duration::from_nanos(1))
+        .min(Duration::from_secs(5)))
+}
+
+fn probe_challenge(
+    origin: &str,
+    client: &reqwest::blocking::Client,
+    deadline: Instant,
+) -> McpResult<BearerChallenge> {
     if let Ok(response) = client
         .get(origin)
         .header(ACCEPT, "text/event-stream")
+        .timeout(probe_timeout(deadline)?)
         .send()
         && response.status() == StatusCode::UNAUTHORIZED
         && let Some(challenge) = bearer_challenge(response.headers())?
@@ -162,6 +188,7 @@ fn probe_challenge(origin: &str, client: &reqwest::blocking::Client) -> McpResul
         .post(origin)
         .header(ACCEPT, "application/json, text/event-stream")
         .json(&probe)
+        .timeout(probe_timeout(deadline)?)
         .send()
     else {
         return Ok(BearerChallenge::default());
@@ -179,17 +206,23 @@ fn probe_challenge(origin: &str, client: &reqwest::blocking::Client) -> McpResul
     drop(response);
     if let Some(mut id) = id {
         id.set_sensitive(true);
-        let _ = client
-            .delete(origin)
-            .header("Mcp-Session-Id", id)
-            .timeout(Duration::from_millis(500))
-            .send();
+        if let Ok(timeout) = probe_timeout(deadline) {
+            let _ = client
+                .delete(origin)
+                .header("Mcp-Session-Id", id)
+                .header(
+                    "MCP-Protocol-Version",
+                    crate::mcp::protocol::PROTOCOL_VERSION,
+                )
+                .timeout(timeout.min(Duration::from_millis(500)))
+                .send();
+        }
     }
     result
 }
 
 fn valid_probe_id(id: &HeaderValue) -> bool {
-    (1..=1024).contains(&id.as_bytes().len())
+    (1..=8 * 1024).contains(&id.as_bytes().len())
         && id.as_bytes().iter().all(|b| (0x21..=0x7e).contains(b))
 }
 
@@ -198,18 +231,25 @@ pub(super) fn discover_authorization_server(
     origin: &str,
     configured_issuer: Option<&str>,
     client: &reqwest::blocking::Client,
+    deadline: Instant,
 ) -> McpResult<AuthorizationServerMetadata> {
     validate_discovered_endpoint("authorization_server", issuer, origin, configured_issuer)?;
+    let mut temporary_error = false;
     for url in authorization_server_metadata_urls(issuer)? {
-        let Ok(response) = client.get(url).send() else {
+        let Ok(response) = client.get(url).timeout(probe_timeout(deadline)?).send() else {
+            temporary_error = true;
             continue;
         };
         if !response.status().is_success() {
+            temporary_error |= response.status().is_server_error();
             continue;
         }
-        let Ok(text) = read_oauth_success_text(response, "OAuth authorization-server metadata")
-        else {
-            continue;
+        let text = match read_oauth_success_text(response, "OAuth authorization-server metadata") {
+            Ok(text) => text,
+            Err(_) => {
+                temporary_error = true;
+                continue;
+            }
         };
         let Ok(metadata) = serde_json::from_str::<AuthorizationServerMetadata>(&text) else {
             continue;
@@ -219,6 +259,11 @@ pub(super) fn discover_authorization_server(
         }
         validate_metadata_endpoints(&metadata, origin, configured_issuer)?;
         return Ok(metadata);
+    }
+    if temporary_error {
+        return Err(McpError::Transport(
+            "OAuth authorization-server discovery did not finish; try again".to_owned(),
+        ));
     }
     Err(McpError::Config(format!(
         "could not discover matching OAuth authorization server metadata at {}",
@@ -251,6 +296,7 @@ pub(super) fn select_authorization_server(
     if let Some(configured) = configured {
         validate_issuer_url(configured)?;
         if let Some(protected) = protected
+            && !protected.authorization_servers.is_empty()
             && !protected
                 .authorization_servers
                 .iter()
@@ -260,18 +306,23 @@ pub(super) fn select_authorization_server(
         }
         return Ok(configured.to_owned());
     }
-    protected
+    let mut first_error = None;
+    for issuer in protected
         .into_iter()
         .flat_map(|metadata| &metadata.authorization_servers)
-        .find(|issuer| {
-            validate_issuer_url(issuer).is_ok()
-                && validate_discovered_endpoint("authorization_server", issuer, origin, None)
-                    .is_ok()
-        })
-        .cloned()
-        .ok_or_else(|| {
-            McpError::Config("MCP OAuth metadata has no usable authorization server".to_owned())
-        })
+    {
+        match validate_discovered_endpoint("authorization_server", issuer, origin, None)
+            .and_then(|_| validate_issuer_url(issuer))
+        {
+            Ok(_) => return Ok(issuer.clone()),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(|| {
+        McpError::Config("MCP OAuth metadata has no usable authorization server".to_owned())
+    }))
 }
 
 fn validate_issuer_url(issuer: &str) -> McpResult<()> {
@@ -440,7 +491,8 @@ pub(super) fn validate_discovered_endpoint(
     origin: &str,
     configured_issuer: Option<&str>,
 ) -> McpResult<Url> {
-    let url = endpoint_url(field, endpoint)?;
+    let url =
+        Url::parse(endpoint).map_err(|_| McpError::Config(format!("invalid OAuth {field} URL")))?;
     let approved_origin = [Some(origin), configured_issuer]
         .into_iter()
         .flatten()
@@ -465,10 +517,10 @@ pub(super) fn validate_discovered_endpoint(
         });
     if !approved_origin && (local_ip || host == "localhost" || host.ends_with(".localhost")) {
         return Err(McpError::Config(format!(
-            "MCP OAuth {field} points to a local or private origin that was not configured"
+            "MCP OAuth {field} points to a local or private origin. Set oauth.authorization_server to the trusted issuer if this is expected."
         )));
     }
-    Ok(url)
+    endpoint_url(field, endpoint)
 }
 
 pub(super) fn sanitize_url(url: &str) -> String {

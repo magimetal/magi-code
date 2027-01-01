@@ -51,3 +51,14 @@ use storage::read_token;
 use discovery::{sanitize_url, validate_oauth_endpoint};
 use storage::{read_token_locked, validate_token_url, write_token_if_unchanged};
 use tokens::read_oauth_success_text;
+
+fn remaining_time(deadline: Instant) -> McpResult<Duration> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err(McpError::Transport(
+            "MCP OAuth deadline elapsed; try again".to_owned(),
+        ))
+    } else {
+        Ok(left)
+    }
+}

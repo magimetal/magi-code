@@ -9,6 +9,7 @@ use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Instant;
 
 #[derive(Clone, Default)]
 pub(super) struct SessionHeaders {
@@ -61,13 +62,10 @@ impl HttpEngine {
                 .acquire_owned()
                 .await
                 .map_err(|_| super::closed_error())?;
+            let deadline = request.deadline;
             let token = tokio::task::spawn_blocking(move || {
                 let _slot = slot;
-                if force_refresh {
-                    provider.force_refresh_access_token()
-                } else {
-                    provider.access_token()
-                }
+                provider.access_token(force_refresh, deadline)
             })
             .await
             .map_err(|_| McpError::Transport("MCP OAuth worker failed".to_owned()))??;
@@ -143,6 +141,7 @@ pub(super) struct WireRequest<'a> {
     pub(super) session: &'a SessionHeaders,
     pub(super) body: Option<&'a Value>,
     pub(super) cursor: Option<&'a str>,
+    pub(super) deadline: Instant,
     pub(super) issued: Option<&'a AtomicBool>,
     pub(super) before_send: Option<&'a BeforeSend<'a>>,
 }

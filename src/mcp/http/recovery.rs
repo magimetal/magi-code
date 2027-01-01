@@ -1,4 +1,6 @@
-use super::{LegacyReply, Session, SessionHeaders, SessionState, Shared, session_lost};
+use super::{
+    LegacyReply, RequestTiming, Session, SessionHeaders, SessionState, Shared, session_lost,
+};
 use crate::mcp::{
     McpError, McpResult,
     catalog::{ToolCatalog, ToolPages},
@@ -11,6 +13,7 @@ use crate::mcp::{
 use reqwest::{Response, StatusCode};
 use serde_json::json;
 use std::sync::{Arc, atomic::Ordering};
+use std::time::Instant;
 use tokio::sync::mpsc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,10 +117,11 @@ impl Shared {
                 return;
             }
             let mut retired = session.retired.subscribe();
+            let deadline = Instant::now() + self.timeout;
             let result = tokio::select! {
                 biased;
                 _ = retired.wait_for(|retired| *retired) => continue,
-                result = tokio::time::timeout(self.timeout, self.recover(&session)) => result,
+                result = tokio::time::timeout_at(deadline.into(), self.recover(&session, deadline)) => result,
             };
             if *session.retired.borrow() {
                 continue;
@@ -147,6 +151,7 @@ impl Shared {
     async fn recover(
         self: &Arc<Self>,
         session: &Arc<Session>,
+        deadline: Instant,
     ) -> McpResult<(InitializeResult, ToolCatalog)> {
         let init_params = serde_json::to_value(InitializeRequestParams::default())
             .map_err(McpError::transport)?;
@@ -156,7 +161,7 @@ impl Shared {
                 &RequestId::String("mcp-recovery-init".to_owned()),
                 METHOD_INITIALIZE,
                 Some(init_params),
-                None,
+                RequestTiming::recovery(deadline),
                 &mut LegacyReply::default(),
             )
             .await?;
@@ -172,6 +177,7 @@ impl Shared {
         self.control(
             session,
             &json!({"jsonrpc":"2.0", "method":METHOD_INITIALIZED}),
+            deadline,
         )
         .await?;
         self.start_listener(session);
@@ -192,7 +198,7 @@ impl Shared {
                         &id,
                         METHOD_TOOLS_LIST,
                         Some(params),
-                        None,
+                        RequestTiming::recovery(deadline),
                         &mut LegacyReply::default(),
                     )
                     .await;

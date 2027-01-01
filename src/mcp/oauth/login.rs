@@ -1,4 +1,4 @@
-use super::challenge::valid_scopes;
+use super::challenge::{displayed_scopes, valid_scope};
 use super::*;
 
 #[derive(Clone)]
@@ -76,12 +76,14 @@ pub(crate) fn prepare_login(
     oauth: &McpOAuthConfig,
     redirect_uri: &str,
     client: &reqwest::blocking::Client,
+    deadline: Instant,
 ) -> McpResult<McpOAuthLoginOutcome> {
     let configured = oauth.authorization_server.as_deref();
-    let protected = discover_protected_resource(server_url, configured, client)?;
+    let protected = discover_protected_resource(server_url, configured, client, deadline)?;
     let auth_server =
         select_authorization_server(configured, protected.metadata.as_ref(), server_url)?;
-    let metadata = discover_authorization_server(&auth_server, server_url, configured, client)?;
+    let metadata =
+        discover_authorization_server(&auth_server, server_url, configured, client, deadline)?;
     if metadata
         .code_challenge_methods_supported
         .as_ref()
@@ -99,21 +101,21 @@ pub(crate) fn prepare_login(
     } else {
         None
     };
+    let configured_scopes: Vec<String> = oauth
+        .scopes
+        .iter()
+        .flat_map(|entry| entry.split_whitespace())
+        .map(str::to_owned)
+        .collect();
     let mut configured_scopes_missing = Vec::new();
-    let scopes = if !oauth.scopes.is_empty() {
-        if !valid_scopes(&oauth.scopes) {
-            return Err(McpError::Config(
-                "invalid configured oauth.scopes".to_owned(),
-            ));
-        }
-        configured_scopes_missing.extend(
+    let scopes = if !configured_scopes.is_empty() {
+        configured_scopes_missing = displayed_scopes(
             protected
                 .scopes
                 .iter()
-                .filter(|scope| !oauth.scopes.contains(scope))
-                .cloned(),
+                .filter(|scope| !configured_scopes.contains(scope)),
         );
-        oauth.scopes.clone()
+        configured_scopes
     } else if !protected.scopes.is_empty() {
         protected.scopes
     } else {
@@ -121,9 +123,11 @@ pub(crate) fn prepare_login(
             .metadata
             .as_ref()
             .and_then(|metadata| metadata.scopes_supported.as_ref())
-            .filter(|scopes| valid_scopes(scopes))
+            .into_iter()
+            .flatten()
+            .filter(|scope| valid_scope(scope))
             .cloned()
-            .unwrap_or_default()
+            .collect()
     };
     let registration = if oauth.client_id.is_none() {
         match metadata.registration_endpoint.as_deref() {
