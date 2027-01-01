@@ -35,6 +35,8 @@ magi-code mcp test example
 
 Keep credentials out of `.mcp.json`. Use environment references or the supported HTTP OAuth flow.
 
+`mcp test` shows any alias for a tool name and explains why a tool was omitted. Tools that require MCP tasks are unavailable. Resource links in results are shown as text and are not opened or fetched.
+
 Servers advertising live tool-list changes refresh automatically before the next user turn. Added tools obey existing permissions; removed tools stop resolving. Failed refreshes keep the previous tools, retry once on the next turn, and show stale status in `/mcp`. Tool changes do not require re-approval; server-definition changes still do. Server health-check pings are answered while idle or running tools.
 
 ## Run local hooks

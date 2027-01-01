@@ -167,6 +167,8 @@ pub(crate) struct CallToolResult {
     pub(crate) content: Vec<ContentBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) structured_content: Option<Value>,
+    #[serde(skip)]
+    pub(crate) structured_omitted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) is_error: Option<bool>,
 }

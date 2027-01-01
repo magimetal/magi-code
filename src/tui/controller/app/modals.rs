@@ -209,10 +209,7 @@ impl MissionControlApp {
                     crate::output::sanitize_display_text(&status)
                 ));
                 for notice in manager.notices(&row.name) {
-                    row.definition_display.push_str(
-                        "
-",
-                    );
+                    row.definition_display.push('\n');
                     row.definition_display
                         .push_str(&crate::output::sanitize_display_text(notice));
                 }

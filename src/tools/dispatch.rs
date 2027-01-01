@@ -395,6 +395,7 @@ fn sanitize_mcp_structured_result(result: &crate::mcp::CallToolResult) -> Value 
         let single = crate::mcp::CallToolResult {
             content: vec![block.clone()],
             structured_content: None,
+            structured_omitted: false,
             is_error: None,
         };
         let text = sanitize_mcp_result_content(&single);
@@ -457,11 +458,21 @@ fn sanitize_mcp_structured_result(result: &crate::mcp::CallToolResult) -> Value 
             parsed
         }
     });
-    json!({"content":blocks,"structuredContent":structured,"complete":complete})
+    if result.structured_omitted {
+        json!({"content":blocks,"complete":false,"note":MCP_STRUCTURED_OMITTED})
+    } else {
+        json!({"content":blocks,"structuredContent":structured,"complete":complete})
+    }
 }
+
+const MCP_STRUCTURED_OMITTED: &str =
+    "MCP structured content did not match the output schema and was omitted.";
 
 fn sanitize_mcp_result_content(result: &crate::mcp::CallToolResult) -> String {
     let mut output = String::new();
+    if result.structured_omitted {
+        output.push_str(MCP_STRUCTURED_OMITTED);
+    }
     for block in &result.content {
         if !output.is_empty() {
             output.push('\n');

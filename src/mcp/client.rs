@@ -28,6 +28,7 @@ pub(crate) struct McpClient {
     connection: McpConnection,
     next_id: AtomicU64,
     tasks_tools_call: AtomicBool,
+    legacy_implicit_schema: AtomicBool,
 }
 
 impl std::fmt::Debug for McpClient {
@@ -101,6 +102,7 @@ impl McpClient {
             connection: McpConnection::Stdio(StdioConnection::connect(config)?),
             next_id: AtomicU64::new(1),
             tasks_tools_call: AtomicBool::new(false),
+            legacy_implicit_schema: AtomicBool::new(true),
         })
     }
 
@@ -123,6 +125,7 @@ impl McpClient {
                 )?),
                 next_id: AtomicU64::new(1),
                 tasks_tools_call: AtomicBool::new(false),
+                legacy_implicit_schema: AtomicBool::new(true),
             }),
         }
     }
@@ -204,6 +207,13 @@ impl McpClient {
         }
         self.tasks_tools_call
             .store(result.capabilities.tasks_tools_call(), Ordering::Release);
+        self.legacy_implicit_schema.store(
+            matches!(
+                result.protocol_version.as_str(),
+                "2025-03-26" | "2025-06-18"
+            ),
+            Ordering::Release,
+        );
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
@@ -280,6 +290,7 @@ impl McpClient {
                     server,
                     tools,
                     self.tasks_tools_call.load(Ordering::Acquire),
+                    self.legacy_implicit_schema.load(Ordering::Acquire),
                 ));
             }
             if page + 1 == MAX_TOOLS_LIST_PAGES {

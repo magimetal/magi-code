@@ -10,6 +10,7 @@ This project follows the spirit of [Keep a Changelog](https://keepachangelog.com
 
 - Keep resource links alongside other MCP tool output. Show links as text without fetching them (#996).
 - Keep usable MCP tools when another tool has an unusable name or requires tasks. Dotted and long tool names receive stable aliases that show the original name in descriptions and diagnostics (#996).
+- Check MCP tool schemas offline, using JSON Schema 2020-12 by default. Omit structured output that fails its declared schema without changing the result status or removing other output (#996).
 
 ## [0.122.0] - 2026-12-31
 

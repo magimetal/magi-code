@@ -32,6 +32,7 @@ pub(crate) struct McpServerHandle {
 pub(crate) struct ResolvedMcpToolCall {
     client: Arc<McpClient>,
     raw_tool_name: String,
+    output_validator: Option<Arc<jsonschema::Validator>>,
 }
 
 impl ResolvedMcpToolCall {
@@ -40,8 +41,17 @@ impl ResolvedMcpToolCall {
         arguments: Option<Value>,
         cancellation: &AgentCancellation,
     ) -> McpResult<CallToolResult> {
-        self.client
-            .call_tool_cancellable(&self.raw_tool_name, arguments, cancellation)
+        let mut result =
+            self.client
+                .call_tool_cancellable(&self.raw_tool_name, arguments, cancellation)?;
+        if let (Some(validator), Some(content)) =
+            (&self.output_validator, &result.structured_content)
+            && (!content.is_object() || !validator.is_valid(content))
+        {
+            result.structured_content = None;
+            result.structured_omitted = true;
+        }
+        Ok(result)
     }
 }
 
@@ -359,15 +369,17 @@ impl McpManager {
                 McpError::Config(format!("unknown MCP tool route '{qualified_name}'"))
             }
         })?;
-        let client = self
-            .servers
-            .get(server_index)
-            .ok_or_else(|| McpError::Config(format!("unknown MCP tool route '{qualified_name}'")))?
-            .client
-            .clone();
+        let server = self.servers.get(server_index).ok_or_else(|| {
+            McpError::Config(format!("unknown MCP tool route '{qualified_name}'"))
+        })?;
         Ok(ResolvedMcpToolCall {
-            client,
+            client: Arc::clone(&server.client),
             raw_tool_name,
+            output_validator: server
+                .catalog
+                .output_validators
+                .get(qualified_name)
+                .cloned(),
         })
     }
 

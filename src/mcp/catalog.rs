@@ -1,6 +1,10 @@
-use super::{QualifiedMcpToolName, Tool, protocol::TaskSupport};
+use super::{QualifiedMcpToolName, Tool, protocol::TaskSupport, tool_schema::compile_schema};
+use jsonschema::Validator;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 const MAX_NOTICES: usize = 8;
 
@@ -10,13 +14,19 @@ pub(crate) const TASK_REQUIRED: &str =
 #[derive(Debug, Default)]
 pub(crate) struct ToolCatalog {
     pub(crate) tools: BTreeMap<QualifiedMcpToolName, Tool>,
+    pub(crate) output_validators: BTreeMap<QualifiedMcpToolName, Arc<Validator>>,
     pub(crate) unavailable: BTreeMap<QualifiedMcpToolName, &'static str>,
     pub(crate) notices: Vec<String>,
     remaining_notices: usize,
 }
 
 impl ToolCatalog {
-    pub(crate) fn from_list(server: &str, entries: Vec<Value>, tasks_tools_call: bool) -> Self {
+    pub(crate) fn from_list(
+        server: &str,
+        entries: Vec<Value>,
+        tasks_tools_call: bool,
+        legacy_implicit_schema: bool,
+    ) -> Self {
         let mut catalog = Self::default();
         let mut seen = HashSet::new();
         for entry in entries {
@@ -30,6 +40,7 @@ impl ToolCatalog {
             };
             if !seen.insert(key.clone()) {
                 catalog.tools.remove(&key);
+                catalog.output_validators.remove(&key);
                 catalog.reject(key, "duplicate tool name or alias");
                 continue;
             }
@@ -55,6 +66,35 @@ impl ToolCatalog {
                     key.tool()
                 )),
                 _ => {}
+            }
+            if let Err(reason) = compile_schema(&tool.input_schema) {
+                if !legacy_implicit_schema || tool.input_schema.get("$schema").is_some() {
+                    catalog.reject(key, reason);
+                    continue;
+                }
+                catalog.notice(format!(
+                    "{}: using legacy input schema ({reason})",
+                    key.tool()
+                ));
+            }
+            if let Some(schema) = &tool.output_schema {
+                match compile_schema(schema) {
+                    Ok(validator) => {
+                        catalog
+                            .output_validators
+                            .insert(key.clone(), Arc::new(validator));
+                    }
+                    Err(reason) if legacy_implicit_schema && schema.get("$schema").is_none() => {
+                        catalog.notice(format!(
+                            "{}: using legacy output schema ({reason})",
+                            key.tool()
+                        ));
+                    }
+                    Err(reason) => {
+                        catalog.reject(key, reason);
+                        continue;
+                    }
+                }
             }
             catalog.tools.insert(key, tool);
         }

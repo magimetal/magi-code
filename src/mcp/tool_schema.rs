@@ -1,5 +1,59 @@
 use crate::mcp::{QualifiedMcpToolName, protocol::Tool};
+use jsonschema::{Draft, PatternOptions, Retrieve, Uri, Validator};
 use serde_json::{Value, json};
+
+const MAX_SCHEMA_NODES: usize = 4096;
+const MAX_SCHEMA_DEPTH: usize = 48;
+
+struct OfflineOnly;
+
+impl Retrieve for OfflineOnly {
+    fn retrieve(&self, _: &Uri<String>) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        Err("external MCP schema reference is not available offline".into())
+    }
+}
+
+pub(super) fn compile_schema(schema: &Value) -> Result<Validator, &'static str> {
+    if !schema.is_object() {
+        return Err("JSON Schema must be an object");
+    }
+    let draft = match schema.get("$schema") {
+        None => Draft::Draft202012,
+        Some(Value::String(uri)) => Draft::from_schema_uri(uri),
+        Some(_) => return Err("invalid JSON Schema dialect declaration"),
+    };
+    if draft == Draft::Unknown {
+        return Err("unsupported JSON Schema dialect");
+    }
+    let mut pending = vec![(schema, 0)];
+    let mut remaining = MAX_SCHEMA_NODES;
+    while let Some((node, depth)) = pending.pop() {
+        if remaining == 0 || depth > MAX_SCHEMA_DEPTH {
+            return Err("JSON Schema exceeds local complexity limit");
+        }
+        remaining -= 1;
+        let children = match node {
+            Value::Object(object) => object.len(),
+            Value::Array(items) => items.len(),
+            _ => 0,
+        };
+        if pending.len() + children > remaining {
+            return Err("JSON Schema exceeds local complexity limit");
+        }
+        match node {
+            Value::Object(object) => pending.extend(object.values().map(|node| (node, depth + 1))),
+            Value::Array(items) => pending.extend(items.iter().map(|node| (node, depth + 1))),
+            _ => {}
+        }
+    }
+    // The builder validates against the selected built-in meta-schema before compiling.
+    jsonschema::options()
+        .with_draft(draft)
+        .with_retriever(OfflineOnly)
+        .with_pattern_options(PatternOptions::fancy_regex().backtrack_limit(10_000))
+        .build(schema)
+        .map_err(|_| "invalid JSON Schema or unavailable external reference")
+}
 
 pub(crate) fn provider_tool_definition(qualified: &QualifiedMcpToolName, tool: &Tool) -> Value {
     let name = qualified.as_str();
