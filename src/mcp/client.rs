@@ -3,12 +3,13 @@ use crate::{
     config::{McpServerConfig, McpStdioServerConfig},
     mcp::{
         McpError, McpResult,
+        catalog::ToolCatalog,
         http::HttpConnection,
         jsonrpc::RequestId,
         protocol::{
             CallToolParams, CallToolResult, InitializeRequestParams, InitializeResult,
             ListToolsParams, ListToolsResult, METHOD_INITIALIZE, METHOD_INITIALIZED,
-            METHOD_TOOLS_CALL, METHOD_TOOLS_LIST, SUPPORTED_PROTOCOL_VERSIONS, Tool,
+            METHOD_TOOLS_CALL, METHOD_TOOLS_LIST, SUPPORTED_PROTOCOL_VERSIONS,
         },
         stdio::StdioConnection,
     },
@@ -18,7 +19,7 @@ use serde_json::Value;
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{Arc, Mutex, atomic::AtomicU64},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 const MAX_TOOLS_LIST_PAGES: usize = 100;
@@ -26,7 +27,7 @@ const MAX_TOOLS_LIST_PAGES: usize = 100;
 pub(crate) struct McpClient {
     connection: McpConnection,
     next_id: AtomicU64,
-    server_info: Arc<Mutex<Option<crate::mcp::protocol::Implementation>>>,
+    tasks_tools_call: AtomicBool,
 }
 
 impl std::fmt::Debug for McpClient {
@@ -99,7 +100,7 @@ impl McpClient {
         Ok(Self {
             connection: McpConnection::Stdio(StdioConnection::connect(config)?),
             next_id: AtomicU64::new(1),
-            server_info: Arc::new(Mutex::new(None)),
+            tasks_tools_call: AtomicBool::new(false),
         })
     }
 
@@ -121,7 +122,7 @@ impl McpClient {
                     mc_home,
                 )?),
                 next_id: AtomicU64::new(1),
-                server_info: Arc::new(Mutex::new(None)),
+                tasks_tools_call: AtomicBool::new(false),
             }),
         }
     }
@@ -201,9 +202,8 @@ impl McpClient {
                 ),
             });
         }
-        if let Ok(mut server_info) = self.server_info.lock() {
-            *server_info = Some(result.server_info.clone());
-        }
+        self.tasks_tools_call
+            .store(result.capabilities.tasks_tools_call(), Ordering::Release);
         if let Some(cancellation) = cancellation {
             cancellation.check().map_err(McpError::transport)?;
         }
@@ -225,18 +225,23 @@ impl McpClient {
         self.connection.server_messages().take_tools_stale()
     }
 
-    pub(crate) fn list_tools(&self) -> McpResult<Vec<Tool>> {
-        self.list_tools_inner(None)
+    pub(crate) fn list_tools(&self, server: &str) -> McpResult<ToolCatalog> {
+        self.list_tools_inner(server, None)
     }
 
     pub(crate) fn list_tools_cancellable(
         &self,
+        server: &str,
         cancellation: &AgentCancellation,
-    ) -> McpResult<Vec<Tool>> {
-        self.list_tools_inner(Some(cancellation))
+    ) -> McpResult<ToolCatalog> {
+        self.list_tools_inner(server, Some(cancellation))
     }
 
-    fn list_tools_inner(&self, cancellation: Option<&AgentCancellation>) -> McpResult<Vec<Tool>> {
+    fn list_tools_inner(
+        &self,
+        server: &str,
+        cancellation: Option<&AgentCancellation>,
+    ) -> McpResult<ToolCatalog> {
         let mut tools = Vec::new();
         let mut cursor = None;
         let mut seen_cursors = HashSet::new();
@@ -271,7 +276,11 @@ impl McpClient {
                     });
                 }
             } else {
-                return Ok(tools);
+                return Ok(ToolCatalog::from_list(
+                    server,
+                    tools,
+                    self.tasks_tools_call.load(Ordering::Acquire),
+                ));
             }
             if page + 1 == MAX_TOOLS_LIST_PAGES {
                 return Err(McpError::Protocol {

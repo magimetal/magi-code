@@ -22,6 +22,33 @@ pub(crate) struct ClientCapabilities {}
 pub(crate) struct ServerCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) tools: Option<ToolsCapability>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tasks: Option<ServerTasks>,
+}
+
+impl ServerCapabilities {
+    pub(crate) fn tasks_tools_call(&self) -> bool {
+        self.tasks
+            .as_ref()
+            .and_then(|tasks| tasks.requests.as_ref())
+            .and_then(|requests| requests.tools.as_ref())
+            .is_some_and(|tools| tools.call.is_some())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ServerTasks {
+    requests: Option<ServerTaskRequests>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct ServerTaskRequests {
+    tools: Option<ServerTaskTools>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct ServerTaskTools {
+    call: Option<serde_json::Map<String, Value>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -76,6 +103,24 @@ pub(crate) struct Tool {
     pub(crate) output_schema: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) annotations: Option<ToolAnnotations>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) execution: Option<ToolExecution>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ToolExecution {
+    pub(crate) task_support: Option<TaskSupport>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TaskSupport {
+    Forbidden,
+    Optional,
+    Required,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -103,7 +148,7 @@ pub(crate) struct ListToolsParams {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ListToolsResult {
-    pub(crate) tools: Vec<Tool>,
+    pub(crate) tools: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) next_cursor: Option<String>,
 }

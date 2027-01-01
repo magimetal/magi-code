@@ -1,3 +1,4 @@
+pub(crate) mod catalog;
 pub(crate) mod client;
 pub(crate) mod headers;
 pub(crate) mod http;

@@ -208,6 +208,14 @@ impl MissionControlApp {
                     "\n{}",
                     crate::output::sanitize_display_text(&status)
                 ));
+                for notice in manager.notices(&row.name) {
+                    row.definition_display.push_str(
+                        "
+",
+                    );
+                    row.definition_display
+                        .push_str(&crate::output::sanitize_display_text(notice));
+                }
             }
         }
         ui_state.open_mcp_modal(rows, mcp_modal_visible_rows(terminal_area));
