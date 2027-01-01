@@ -55,7 +55,7 @@ pub(crate) fn draw(frame: &mut Frame<'_>, area: Rect, state: &MissionControlStat
         frame.render_widget(
             Block::default()
                 .borders(Borders::ALL)
-                .title(Line::styled(title, theme.border_label(focused)))
+                .title(Line::from(Span::styled(title, theme.border_label(focused))))
                 .style(theme.pane())
                 .border_style(theme.border(focused)),
             *column,

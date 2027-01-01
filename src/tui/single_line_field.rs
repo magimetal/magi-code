@@ -121,12 +121,12 @@ impl SingleLineField {
         let title = if focused {
             Line::from(format!(" {label} • editing "))
         } else {
-            // The title sits on cells already painted by the border. Keep the field surface.
+            // Match the label’s original border background at every color depth.
             Line::from(Span::styled(
                 format!(" {label} "),
                 Style::new().fg(theme.text_primary()),
             ))
-            .style(Style::new().bg(theme.surface_panel_alt()))
+            .style(Style::new().bg(theme.surface_background()))
         };
         let block = Block::default()
             .borders(Borders::ALL)
