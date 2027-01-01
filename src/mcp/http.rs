@@ -263,17 +263,19 @@ impl HttpConnection {
                 if !init { session.check_admission(&session.ready.borrow(), scope.expected.as_ref(), scope.tool_call)?; }
                 Ok(())
             };
+            let mut legacy_reply = LegacyReply::default();
             let operation = async {
                 if !init {
                     session.admit(scope.expected.as_ref(), scope.tool_call).await?;
                 }
-                shared.exchange(&session, &id, &method, params, Some((&issued, &before_send))).await
+                shared.exchange(&session, &id, &method, params, Some((&issued, &before_send)), &mut legacy_reply).await
             };
             let mut cause = None;
+            let mut retired_first = false;
             let result = tokio::select! {
                 biased;
                 _ = stop.wait_for(|closed| *closed) => Err(closed_error()),
-                _ = retired.wait_for(|retired| *retired) => Err(session_lost(issued.load(Ordering::Acquire))),
+                _ = retired.wait_for(|retired| *retired) => { retired_first = true; Err(session_lost(issued.load(Ordering::Acquire))) },
                 result = operation => result,
                 signal = cancel_rx => match signal {
                     Ok(Abort::User) => { cause = Some("Client canceled the request"); Err(McpError::Transport("prompt canceled".to_owned())) },
@@ -283,6 +285,7 @@ impl HttpConnection {
                 _ = tokio::time::sleep_until(deadline.into()) => { cause = Some("Client request timed out"); Err(shared.timeout_error()) },
             };
             if let Ok(mut waits) = session.legacy_pending.lock() { waits.remove(&id); }
+            let result = if retired_first { legacy_reply.take_ready().unwrap_or(result) } else { result };
             if result.is_ok() && !init && method != crate::mcp::protocol::METHOD_TOOLS_LIST {
                 session.caller_succeeded.store(true, Ordering::Release);
             }
@@ -507,6 +510,34 @@ pub(crate) struct RequestScope {
     pub(crate) expected: Option<Tool>,
 }
 
+// An early legacy GET reply is not eligible until the POST elects GET delivery.
+#[derive(Default)]
+struct LegacyReply {
+    receiver: Option<oneshot::Receiver<McpResult<Value>>>,
+    eligible: bool,
+}
+
+impl LegacyReply {
+    fn take_ready(&mut self) -> Option<McpResult<Value>> {
+        if !self.eligible {
+            return None;
+        }
+        self.receiver.as_mut()?.try_recv().ok()
+    }
+
+    async fn wait(&mut self, session: &Session) -> McpResult<Value> {
+        self.eligible = true;
+        if let Some(result) = self.take_ready() {
+            return result;
+        }
+        if session.listener_unavailable.load(Ordering::Acquire) {
+            return Err(stream::interrupted());
+        }
+        let rx = self.receiver.as_mut().ok_or_else(stream::interrupted)?;
+        rx.await.unwrap_or_else(|_| Err(stream::interrupted()))
+    }
+}
+
 enum Abort {
     User,
     Deadline,
@@ -570,6 +601,14 @@ impl Session {
                 }
             }
             _ => Ok(()),
+        }
+    }
+
+    fn check_live(&self) -> McpResult<()> {
+        if *self.retired.borrow() {
+            Err(session_lost(false))
+        } else {
+            Ok(())
         }
     }
 
@@ -641,6 +680,8 @@ impl Shared {
     }
 
     async fn control(&self, generation: &Arc<Session>, value: &Value) -> McpResult<()> {
+        generation.check_live()?;
+        let before_send = || generation.check_live();
         let session = generation.headers();
         let response = self
             .engine
@@ -650,7 +691,7 @@ impl Shared {
                 body: Some(value),
                 cursor: None,
                 issued: None,
-                before_send: None,
+                before_send: Some(&before_send),
             })
             .await?;
         let source = if value.get("method").is_none() {
@@ -673,7 +714,10 @@ impl Shared {
         method: &str,
         params: Option<Value>,
         before_send: Option<(&AtomicBool, &BeforeSend<'_>)>,
+        legacy_reply: &mut LegacyReply,
     ) -> McpResult<Value> {
+        generation.check_live()?;
+        let check_live = || generation.check_live();
         let initialize = method == METHOD_INITIALIZE;
         let mut session = if initialize {
             SessionHeaders::default()
@@ -681,9 +725,10 @@ impl Shared {
             generation.headers()
         };
         let legacy = !initialize && session.legacy();
-        let (early, mut fallback) = oneshot::channel();
         if legacy && let Ok(mut pending) = generation.legacy_pending.lock() {
+            let (early, receiver) = oneshot::channel();
             pending.insert(id.clone(), early);
+            legacy_reply.receiver = Some(receiver);
         }
         let message = serde_json::to_value(JsonRpcRequest::new(id.clone(), method, params))
             .map_err(McpError::transport)?;
@@ -695,21 +740,10 @@ impl Shared {
                 body: Some(&message),
                 cursor: None,
                 issued: before_send.map(|(issued, _)| issued),
-                before_send: before_send.map(|(_, check)| check),
+                before_send: Some(before_send.map_or(&check_live, |(_, check)| check)),
             })
             .await?;
         self.check_session_response(generation, &session, &response, ExpirySource::Request)?;
-        let fallback = async {
-            if let Ok(result) = fallback.try_recv() {
-                return result;
-            }
-            if generation.listener_unavailable.load(Ordering::Acquire) {
-                return Err(stream::interrupted());
-            }
-            fallback
-                .await
-                .unwrap_or_else(|_| Err(stream::interrupted()))
-        };
         let result = match response.status() {
             StatusCode::OK => {
                 if initialize {
@@ -722,7 +756,7 @@ impl Shared {
                         .await?
                     {
                         Some(result) => result,
-                        None => fallback.await?,
+                        None => legacy_reply.wait(generation).await?,
                     },
                     kind if kind.eq_ignore_ascii_case("application/json") => {
                         self.read_json(generation, &mut response, id).await?
@@ -735,7 +769,9 @@ impl Shared {
                     }
                 }
             }
-            StatusCode::ACCEPTED | StatusCode::NO_CONTENT if legacy => fallback.await?,
+            StatusCode::ACCEPTED | StatusCode::NO_CONTENT if legacy => {
+                legacy_reply.wait(generation).await?
+            }
             _ => return Err(self.status_error(&response)),
         };
         if initialize {

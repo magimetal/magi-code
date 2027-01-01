@@ -120,9 +120,7 @@ impl Shared {
             _ = self.listen_inner(&generation) => {
                 generation.listener_unavailable.store(true, std::sync::atomic::Ordering::Release);
                 if let Ok(mut pending) = generation.legacy_pending.lock() {
-                    for (_, waiter) in pending.drain() {
-                        let _ = waiter.send(Err(interrupted()));
-                    }
+                    pending.clear();
                 }
             }
         }
@@ -204,6 +202,8 @@ impl Shared {
         cursor: Option<&str>,
         listener: bool,
     ) -> McpResult<Response> {
+        generation.check_live()?;
+        let before_send = || generation.check_live();
         let response = self
             .engine
             .send(WireRequest {
@@ -212,7 +212,7 @@ impl Shared {
                 body: None,
                 cursor,
                 issued: None,
-                before_send: None,
+                before_send: Some(&before_send),
             })
             .await?;
         let source = if listener {

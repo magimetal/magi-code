@@ -1,4 +1,4 @@
-use super::{Session, SessionHeaders, SessionState, Shared, session_lost};
+use super::{LegacyReply, Session, SessionHeaders, SessionState, Shared, session_lost};
 use crate::mcp::{
     McpError, McpResult,
     catalog::{ToolCatalog, ToolPages},
@@ -157,6 +157,7 @@ impl Shared {
                 METHOD_INITIALIZE,
                 Some(init_params),
                 None,
+                &mut LegacyReply::default(),
             )
             .await?;
         let init: InitializeResult = serde_json::from_value(init).map_err(McpError::transport)?;
@@ -186,7 +187,14 @@ impl Shared {
                     .map_err(McpError::transport)?;
                 let id = RequestId::String(format!("mcp-recovery-list-{sequence}"));
                 let result = self
-                    .exchange(session, &id, METHOD_TOOLS_LIST, Some(params), None)
+                    .exchange(
+                        session,
+                        &id,
+                        METHOD_TOOLS_LIST,
+                        Some(params),
+                        None,
+                        &mut LegacyReply::default(),
+                    )
                     .await;
                 if let Ok(mut pending) = session.legacy_pending.lock() {
                     pending.remove(&id);
