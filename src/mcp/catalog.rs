@@ -16,7 +16,8 @@ pub(crate) struct ToolCatalog {
     pub(crate) tools: BTreeMap<QualifiedMcpToolName, Tool>,
     pub(crate) output_validators: BTreeMap<QualifiedMcpToolName, Arc<Validator>>,
     pub(crate) unavailable: BTreeMap<QualifiedMcpToolName, &'static str>,
-    pub(crate) notices: Vec<String>,
+    notices: Vec<String>,
+    omissions: Vec<String>,
     remaining_notices: usize,
 }
 
@@ -31,11 +32,15 @@ impl ToolCatalog {
         let mut seen = HashSet::new();
         for entry in entries {
             let Some(name) = entry.get("name").and_then(Value::as_str) else {
-                catalog.notice("omitted tool with missing or invalid name".to_string());
+                catalog
+                    .omissions
+                    .push("omitted tool with missing or invalid name".to_string());
                 continue;
             };
             let Ok(key) = QualifiedMcpToolName::new(server, name) else {
-                catalog.notice("omitted tool with unusable name".to_string());
+                catalog
+                    .omissions
+                    .push("omitted tool with unusable name".to_string());
                 continue;
             };
             if !seen.insert(key.clone()) {
@@ -106,8 +111,15 @@ impl ToolCatalog {
         catalog
     }
 
+    pub(crate) fn diagnostics(&self) -> impl Iterator<Item = &str> {
+        self.omissions
+            .iter()
+            .chain(&self.notices)
+            .map(String::as_str)
+    }
+
     fn reject(&mut self, key: QualifiedMcpToolName, reason: &'static str) {
-        self.notice(format!("{}: {reason}", key.tool()));
+        self.omissions.push(format!("{}: {reason}", key.tool()));
         self.unavailable.insert(key, reason);
     }
 

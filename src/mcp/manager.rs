@@ -401,11 +401,12 @@ impl McpManager {
         definitions
     }
 
-    pub(crate) fn notices(&self, server_name: &str) -> &[String] {
+    pub(crate) fn notices(&self, server_name: &str) -> impl Iterator<Item = &str> {
         self.servers
             .iter()
             .find(|server| server.name == server_name)
-            .map_or(&[], |server| server.catalog.notices.as_slice())
+            .into_iter()
+            .flat_map(|server| server.catalog.diagnostics())
     }
 
     pub(crate) fn statuses(&self) -> &HashMap<String, McpServerStatus> {
