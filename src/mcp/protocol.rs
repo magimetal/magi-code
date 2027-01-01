@@ -121,6 +121,7 @@ pub(crate) struct Tool {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ToolExecution {
+    #[serde(default, deserialize_with = "optional_task_support")]
     pub(crate) task_support: Option<TaskSupport>,
 }
 
@@ -243,6 +244,18 @@ pub(crate) struct ResourceContents {
 
 fn default_input_schema() -> Value {
     serde_json::json!({"type":"object","properties":{}})
+}
+
+fn optional_task_support<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<TaskSupport>, D::Error> {
+    Ok(match Value::deserialize(deserializer)?.as_str() {
+        None => None,
+        Some("forbidden") => Some(TaskSupport::Forbidden),
+        Some("optional") => Some(TaskSupport::Optional),
+        Some("required") => Some(TaskSupport::Required),
+        Some(_) => Some(TaskSupport::Unknown),
+    })
 }
 
 fn optional_metadata<'de, D: Deserializer<'de>, T: DeserializeOwned>(
