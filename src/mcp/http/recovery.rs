@@ -1,19 +1,26 @@
 use super::{
-    LegacyReply, RequestTiming, Session, SessionHeaders, SessionState, Shared, session_lost,
+    LegacyReply, RequestTiming, Session, SessionHeaders, SessionState, Shared, WireRequest,
+    closed_error, session_lost,
 };
 use crate::mcp::{
     McpError, McpResult,
     catalog::{ToolCatalog, ToolPages},
     jsonrpc::RequestId,
     protocol::{
-        InitializeRequestParams, InitializeResult, ListToolsParams, METHOD_INITIALIZE,
-        METHOD_INITIALIZED, METHOD_TOOLS_LIST, SUPPORTED_PROTOCOL_VERSIONS,
+        InitializeRequestParams, InitializeResult, ListToolsParams, METHOD_CANCELLED,
+        METHOD_INITIALIZE, METHOD_INITIALIZED, METHOD_TOOLS_LIST, SUPPORTED_PROTOCOL_VERSIONS,
+        cancelled_params,
     },
 };
-use reqwest::{Response, StatusCode};
+use reqwest::{Method, Response, StatusCode};
 use serde_json::json;
-use std::sync::{Arc, atomic::Ordering};
-use std::time::Instant;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
 use tokio::sync::mpsc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,18 +119,27 @@ impl Shared {
     }
 
     pub(super) async fn run_recovery(self: Arc<Self>, mut rx: mpsc::Receiver<Arc<Session>>) {
-        while let Some(session) = rx.recv().await {
-            if *self.shutdown.borrow() {
-                return;
-            }
+        let mut shutdown = self.shutdown.subscribe();
+        loop {
+            let session = tokio::select! {
+                biased;
+                _ = shutdown.wait_for(|closed| *closed) => return,
+                session = rx.recv() => match session {
+                    Some(session) => session,
+                    None => return,
+                },
+            };
             let mut retired = session.retired.subscribe();
-            let mut shutdown = self.shutdown.subscribe();
+            let mut timed_out = None;
             let result = tokio::select! {
                 biased;
                 _ = shutdown.wait_for(|closed| *closed) => return,
                 _ = retired.wait_for(|retired| *retired) => continue,
-                result = self.recover(&session) => result,
+                result = self.recover(&session, &mut timed_out) => result,
             };
+            if *self.shutdown.borrow() {
+                return;
+            }
             if *session.retired.borrow() {
                 continue;
             }
@@ -144,10 +160,53 @@ impl Shared {
                     session.retired.send_replace(true);
                     session.ready.send_replace(SessionState::Failed);
                     self.server_messages.mark_tools_stale();
+                    if let Some(id) = timed_out {
+                        tokio::select! {
+                            biased;
+                            _ = shutdown.wait_for(|closed| *closed) => {},
+                            _ = self.cancel_recovery_page(&headers, &id) => {},
+                        }
+                    }
                     self.engine.delete_session(&headers).await;
                 }
             }
         }
+    }
+
+    fn check_recovery_live(&self, session: &Session) -> McpResult<()> {
+        if *self.shutdown.borrow() {
+            return Err(closed_error());
+        }
+        session.check_live()
+    }
+
+    async fn cancel_recovery_page(&self, session: &SessionHeaders, id: &RequestId) {
+        let value = json!({"jsonrpc":"2.0", "method":METHOD_CANCELLED, "params":cancelled_params(id, "Client request timed out")});
+        let before_send = || {
+            if *self.shutdown.borrow() {
+                Err(closed_error())
+            } else {
+                Ok(())
+            }
+        };
+        // Locally retired, but still addressable on the wire until DELETE.
+        let deadline = Instant::now() + self.timeout.min(Duration::from_secs(1));
+        let _ = tokio::time::timeout_at(
+            deadline.into(),
+            self.engine.send_once(
+                &WireRequest {
+                    method: Method::POST,
+                    session,
+                    body: Some(&value),
+                    cursor: None,
+                    deadline,
+                    issued: None,
+                    before_send: Some(&before_send),
+                },
+                false,
+            ),
+        )
+        .await;
     }
 
     async fn recover_handshake(
@@ -188,13 +247,14 @@ impl Shared {
     async fn recover(
         self: &Arc<Self>,
         session: &Arc<Session>,
+        timed_out: &mut Option<RequestId>,
     ) -> McpResult<(InitializeResult, ToolCatalog)> {
         let deadline = Instant::now() + self.timeout;
         let init =
             tokio::time::timeout_at(deadline.into(), self.recover_handshake(session, deadline))
                 .await
                 .map_err(|_| self.timeout_error())??;
-        session.check_live()?;
+        self.check_recovery_live(session)?;
         self.start_listener(session);
         let legacy = init.protocol_version != "2025-11-25";
         session
@@ -204,10 +264,12 @@ impl Shared {
         if legacy || init.capabilities.tools.is_some() {
             let mut cursor = None;
             for sequence in 0u32.. {
-                session.check_live()?;
+                self.check_recovery_live(session)?;
                 let params = serde_json::to_value(ListToolsParams { cursor })
                     .map_err(McpError::transport)?;
                 let id = RequestId::String(format!("mcp-recovery-list-{sequence}"));
+                let issued = AtomicBool::new(false);
+                let before_send = || self.check_recovery_live(session);
                 let mut reply = LegacyReply::default();
                 let deadline = Instant::now() + self.timeout;
                 let result = tokio::time::timeout_at(
@@ -217,7 +279,10 @@ impl Shared {
                         &id,
                         METHOD_TOOLS_LIST,
                         Some(params),
-                        RequestTiming::recovery(deadline),
+                        RequestTiming {
+                            deadline,
+                            before_send: Some((&issued, &before_send)),
+                        },
                         &mut reply,
                     ),
                 )
@@ -225,13 +290,22 @@ impl Shared {
                 if let Ok(mut pending) = session.legacy_pending.lock() {
                     pending.remove(&id);
                 }
-                cursor = pages.add(result.map_err(|_| self.timeout_error())??)?;
+                let page = match result {
+                    Ok(page) => page?,
+                    Err(_) => {
+                        if issued.load(Ordering::Acquire) {
+                            *timed_out = Some(id);
+                        }
+                        return Err(self.timeout_error());
+                    }
+                };
+                cursor = pages.add(page)?;
                 if cursor.is_none() {
                     break;
                 }
             }
         }
-        session.check_live()?;
+        self.check_recovery_live(session)?;
         let server = self
             .engine
             .server_name

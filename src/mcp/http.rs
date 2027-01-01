@@ -187,7 +187,9 @@ impl HttpConnection {
                     let recovery = tokio::spawn(Arc::clone(&owner).run_recovery(recovery_rx));
                     let _ = stop.wait_for(|stopped| *stopped).await;
                     controls.abort();
-                    recovery.abort();
+                    // Recovery observes shutdown while listing and skips any pending
+                    // cancellation notice, but owns cleanup for a session it retired.
+                    let _ = recovery.await;
                     let session = owner.session();
                     if !*session.retired.borrow() {
                         owner.engine.delete_session(&session.headers()).await;
