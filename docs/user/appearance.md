@@ -4,10 +4,10 @@ Customize Mission Control's colors, motion, layout, and image previews.
 
 ## Change theme
 
-Flexoki Dark is the default. Enter `/theme` to preview available themes and save one. A temporary launch override is also available:
+Flexoki Dark is the default. Enter `/theme` to preview available themes and save one. Choose Blood for dark red panels, warm off-white text, and gold accents. To try it without changing your saved theme:
 
 ```sh
-magi-code --theme matrix-green
+magi-code --theme blood
 ```
 
 Custom themes live under `$MC_HOME/themes/` or `~/.magi-code/themes/`. Their IDs use `custom:` plus the exact case-sensitive filename, such as `custom:Solarized.toml`.
