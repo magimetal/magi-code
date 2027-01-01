@@ -89,6 +89,9 @@ fn run_list_with_paths(
                 writeln!(stderr, "mcp {name}: startup failed without status")?;
             }
         }
+        for notice in manager.notices(name).take(8) {
+            writeln!(stderr, "mcp {name}: {}", sanitize_display_text(notice))?;
+        }
     }
     Ok(())
 }
@@ -218,7 +221,7 @@ pub(crate) fn run_test(
         .initialize()
         .map_err(|error| server_phase_error(server, "initialize", &error))?;
     let tools = client
-        .list_tools()
+        .list_tools(server)
         .map_err(|error| server_phase_error(server, "tools/list", &error))?;
 
     let result = write_connected_diagnostics(stdout, &init, &tools);
@@ -243,7 +246,7 @@ fn sanitized_error(error: impl std::fmt::Display) -> anyhow::Error {
 fn write_connected_diagnostics(
     stdout: &mut impl Write,
     init: &crate::mcp::protocol::InitializeResult,
-    tools: &[crate::mcp::protocol::Tool],
+    catalog: &crate::mcp::catalog::ToolCatalog,
 ) -> Result<()> {
     writeln!(stdout, "Connected")?;
     writeln!(
@@ -261,15 +264,23 @@ fn write_connected_diagnostics(
         "  protocol: {}",
         sanitize_display_text(&init.protocol_version)
     )?;
-    writeln!(stdout, "  tools: {}", tools.len())?;
-    for tool in tools {
+    writeln!(stdout, "  tools: {}", catalog.tools.len())?;
+    for (qualified, tool) in &catalog.tools {
         let description = sanitize_display_text(tool.description.as_deref().unwrap_or(""));
-        let name = sanitize_display_text(&tool.name);
+        let raw = sanitize_display_text(&tool.name);
+        let name = if qualified.is_alias() {
+            format!("{raw} (alias {qualified})")
+        } else {
+            raw
+        };
         if description.is_empty() {
             writeln!(stdout, "    - {name}")?;
         } else {
             writeln!(stdout, "    - {name}: {description}")?;
         }
+    }
+    for notice in catalog.diagnostics() {
+        writeln!(stdout, "    note: {}", sanitize_display_text(notice))?;
     }
     Ok(())
 }

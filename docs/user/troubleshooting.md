@@ -88,7 +88,7 @@ magi-code mcp list
 magi-code mcp test <server>
 ```
 
-Confirm the definition is in global or exact-directory `.mcp.json`, approve it with `/mcp`, and restart. Definitions cannot approve themselves.
+Confirm the definition is in global or exact-directory `.mcp.json`, approve it with `/mcp`, and restart. Definitions cannot approve themselves. If only one tool is missing, `mcp test` reports unusable names, unsupported schemas, and tools that require MCP tasks. Dotted or long tool names can appear under an alias.
 
 ## Need exact error behavior?
 
