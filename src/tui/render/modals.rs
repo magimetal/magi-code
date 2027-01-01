@@ -4,7 +4,6 @@ use crate::tui::modal_container::{draw_modal_container, modal_area};
 use ratatui::{
     Frame,
     layout::{Rect, Size},
-    style::Style,
     widgets::{List, ListItem, ListState},
 };
 use std::cell::RefCell;
@@ -33,11 +32,6 @@ pub(super) fn header_modal_block<'a>(
     hotkeys: &'a str,
 ) -> ratatui::widgets::Block<'a> {
     let focused = state.header_modal_visible() && state.modals.focused_header_modal == Some(modal);
-    let close_style = if focused {
-        Style::default()
-    } else {
-        Style::new().fg(state.theme.text_muted())
-    };
     crate::tui::modal_container::modal_block(
         ratatui::text::Line::styled(title, state.theme.title(focused)),
         if !focused {
@@ -48,7 +42,10 @@ pub(super) fn header_modal_block<'a>(
             format!("{hotkeys} · [Esc] close")
         },
         state.theme,
-        Some((header_modal_close_hint(modal), close_style)),
+        Some((
+            header_modal_close_hint(modal),
+            state.theme.border_label(focused),
+        )),
     )
     .border_style(state.theme.border(focused))
 }

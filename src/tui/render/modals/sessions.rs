@@ -97,7 +97,7 @@ pub(in crate::tui::render) fn draw_sessions_modal(
         areas.preview.is_none() || picker.focus == crate::tui::state::SessionPickerFocus::List;
     frame.render_widget(
         Block::default()
-            .title(Line::styled("Sessions", theme.title(list_focused)))
+            .title(Line::styled("Sessions", theme.border_label(list_focused)))
             .borders(Borders::ALL)
             .border_style(theme.border(list_focused))
             .style(theme.pane()),
@@ -114,7 +114,7 @@ pub(in crate::tui::render) fn draw_sessions_modal(
         let preview_focused = picker.focus == crate::tui::state::SessionPickerFocus::Preview;
         frame.render_widget(
             Block::default()
-                .title(Line::styled("Preview", theme.title(preview_focused)))
+                .title(Line::styled("Preview", theme.border_label(preview_focused)))
                 .borders(Borders::ALL)
                 .border_style(theme.border(preview_focused))
                 .style(theme.pane()),
