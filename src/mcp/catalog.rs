@@ -14,6 +14,7 @@ pub(crate) const TASK_REQUIRED: &str =
 #[derive(Debug, Default)]
 pub(crate) struct ToolCatalog {
     pub(crate) tools: BTreeMap<QualifiedMcpToolName, Tool>,
+    pub(crate) legacy_structured_content: bool,
     pub(crate) output_validators: BTreeMap<QualifiedMcpToolName, Arc<Validator>>,
     pub(crate) unavailable: BTreeMap<QualifiedMcpToolName, &'static str>,
     notices: Vec<String>,
@@ -28,7 +29,10 @@ impl ToolCatalog {
         tasks_tools_call: bool,
         legacy_implicit_schema: bool,
     ) -> Self {
-        let mut catalog = Self::default();
+        let mut catalog = Self {
+            legacy_structured_content: legacy_implicit_schema,
+            ..Self::default()
+        };
         let mut seen = HashSet::new();
         for entry in entries {
             let Some(name) = entry.get("name").and_then(Value::as_str) else {

@@ -33,6 +33,7 @@ pub(crate) struct ResolvedMcpToolCall {
     client: Arc<McpClient>,
     raw_tool_name: String,
     output_validator: Option<Arc<jsonschema::Validator>>,
+    legacy_structured_content: bool,
 }
 
 impl ResolvedMcpToolCall {
@@ -46,7 +47,8 @@ impl ResolvedMcpToolCall {
                 .call_tool_cancellable(&self.raw_tool_name, arguments, cancellation)?;
         if let (Some(validator), Some(content)) =
             (&self.output_validator, &result.structured_content)
-            && (!content.is_object() || !validator.is_valid(content))
+            && ((!self.legacy_structured_content && !content.is_object())
+                || !validator.is_valid(content))
         {
             result.structured_content = None;
             result.structured_omitted = true;
@@ -380,6 +382,7 @@ impl McpManager {
                 .output_validators
                 .get(qualified_name)
                 .cloned(),
+            legacy_structured_content: server.catalog.legacy_structured_content,
         })
     }
 
