@@ -3,13 +3,19 @@ use crate::cancellation::AgentCancellation;
 use std::{
     io::{self, Write},
     process::ChildStdin,
-    sync::{Mutex, TryLockError},
+    sync::{
+        Mutex, TryLockError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 const FRAME_COMPLETION_GRACE: Duration = Duration::from_millis(100);
 
-pub(crate) struct ChildPipeWriter(Mutex<Option<ChildStdin>>);
+pub(crate) struct ChildPipeWriter {
+    stdin: Mutex<Option<ChildStdin>>,
+    closed: AtomicBool,
+}
 
 pub(crate) struct FrameWriteError {
     pub(crate) error: anyhow::Error,
@@ -36,15 +42,28 @@ impl FrameWriteError {
 impl ChildPipeWriter {
     pub(crate) fn new(stdin: ChildStdin) -> io::Result<Self> {
         set_nonblocking(&stdin)?;
-        Ok(Self(Mutex::new(Some(stdin))))
+        Ok(Self {
+            stdin: Mutex::new(Some(stdin)),
+            closed: AtomicBool::new(false),
+        })
     }
 
     pub(crate) fn close(&self) -> bool {
-        if let Ok(mut writer) = self.0.try_lock() {
-            writer.take();
-            true
-        } else {
-            false
+        self.closed.store(true, Ordering::Release);
+        let deadline = Instant::now() + FRAME_COMPLETION_GRACE + Duration::from_millis(20);
+        loop {
+            match self.stdin.try_lock() {
+                Ok(mut writer) => {
+                    writer.take();
+                    return true;
+                }
+                Err(TryLockError::Poisoned(error)) => {
+                    error.into_inner().take();
+                    return true;
+                }
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => pause(deadline),
+                Err(TryLockError::WouldBlock) => return false,
+            }
         }
     }
 
@@ -56,9 +75,16 @@ impl ChildPipeWriter {
     ) -> Result<(), FrameWriteError> {
         let mut guard = loop {
             check_deadline(deadline, cancellation).map_err(FrameWriteError::unsent)?;
-            match self.0.try_lock() {
+            if self.closed.load(Ordering::Acquire) {
+                return Err(FrameWriteError::unsent(anyhow::anyhow!(
+                    "child stdin closed"
+                )));
+            }
+            match self.stdin.try_lock() {
                 Ok(writer) => break writer,
-                Err(TryLockError::Poisoned(_)) => {
+                Err(TryLockError::Poisoned(error)) => {
+                    self.closed.store(true, Ordering::Release);
+                    error.into_inner().take();
                     return Err(FrameWriteError::broken(anyhow::anyhow!(
                         "child stdin lock poisoned"
                     )));
@@ -66,39 +92,54 @@ impl ChildPipeWriter {
                 Err(TryLockError::WouldBlock) => pause(deadline),
             }
         };
-        let writer = guard
-            .as_mut()
-            .ok_or_else(|| FrameWriteError::broken(anyhow::anyhow!("child stdin closed")))?;
-        let mut remaining = bytes;
-        let mut grace = None;
-        while !remaining.is_empty() {
-            if let Some(until) = grace {
-                check_deadline(until, None).map_err(FrameWriteError::broken)?;
-            } else if let Err(error) = check_deadline(deadline, cancellation) {
-                if remaining.len() == bytes.len() {
-                    return Err(FrameWriteError::unsent(error));
+        let result = (|| {
+            let writer = guard
+                .as_mut()
+                .ok_or_else(|| FrameWriteError::broken(anyhow::anyhow!("child stdin closed")))?;
+            let mut remaining = bytes;
+            let mut grace = None;
+            while !remaining.is_empty() {
+                if let Some(until) = grace {
+                    check_deadline(until, None).map_err(FrameWriteError::broken)?;
+                } else if self.closed.load(Ordering::Acquire) {
+                    return Err(if remaining.len() == bytes.len() {
+                        FrameWriteError::unsent(anyhow::anyhow!("child stdin closed"))
+                    } else {
+                        FrameWriteError::broken(anyhow::anyhow!(
+                            "child stdin closed during a frame"
+                        ))
+                    });
+                } else if let Err(error) = check_deadline(deadline, cancellation) {
+                    if remaining.len() == bytes.len() {
+                        return Err(FrameWriteError::unsent(error));
+                    }
+                    // Finish only the already-started frame. A truncated line cannot be followed
+                    // safely by another request, even if its own caller was not canceled.
+                    grace = Some(Instant::now() + FRAME_COMPLETION_GRACE);
                 }
-                // Finish only the already-started frame. A truncated line cannot be followed
-                // safely by another request, even if its own caller was not canceled.
-                grace = Some(Instant::now() + FRAME_COMPLETION_GRACE);
-            }
-            match writer.write(remaining) {
-                Ok(0) => {
-                    #[cfg(not(windows))]
-                    return Err(FrameWriteError::broken(io::Error::from(
-                        io::ErrorKind::WriteZero,
-                    )));
-                    #[cfg(windows)]
-                    pause(grace.unwrap_or(deadline));
+                match writer.write(remaining) {
+                    Ok(0) => {
+                        #[cfg(not(windows))]
+                        return Err(FrameWriteError::broken(io::Error::from(
+                            io::ErrorKind::WriteZero,
+                        )));
+                        #[cfg(windows)]
+                        pause(grace.unwrap_or(deadline));
+                    }
+                    Ok(count) => remaining = &remaining[count..],
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) if would_block(&error) => pause(grace.unwrap_or(deadline)),
+                    Err(error) => return Err(FrameWriteError::broken(error)),
                 }
-                Ok(count) => remaining = &remaining[count..],
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) if would_block(&error) => pause(grace.unwrap_or(deadline)),
-                Err(error) => return Err(FrameWriteError::broken(error)),
             }
+            // The full frame was issued, even if cancellation arrived during the last write.
+            Ok(())
+        })();
+        if result.as_ref().is_err_and(|error| error.broken) {
+            self.closed.store(true, Ordering::Release);
+            guard.take();
         }
-        // The full frame was issued, even if cancellation arrived during the last write.
-        Ok(())
+        result
     }
 }
 
