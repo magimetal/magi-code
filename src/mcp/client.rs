@@ -49,7 +49,7 @@ impl std::fmt::Debug for McpConnection {
 }
 
 enum McpConnection {
-    Stdio(StdioConnection),
+    Stdio(Box<StdioConnection>),
     Http(HttpConnection),
 }
 
@@ -99,7 +99,7 @@ impl McpConnection {
 impl McpClient {
     pub(crate) fn connect_stdio(config: &McpStdioServerConfig) -> McpResult<Self> {
         Ok(Self {
-            connection: McpConnection::Stdio(StdioConnection::connect(config)?),
+            connection: McpConnection::Stdio(Box::new(StdioConnection::connect(config)?)),
             next_id: AtomicU64::new(1),
             tasks_tools_call: AtomicBool::new(false),
             legacy_implicit_schema: AtomicBool::new(true),

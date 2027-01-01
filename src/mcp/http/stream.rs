@@ -1,0 +1,246 @@
+use super::{SessionHeaders, Shared, WireRequest, media_type};
+use crate::mcp::{McpError, McpResult, jsonrpc::RequestId, sse::SseDecoder};
+use reqwest::{Method, Response, StatusCode};
+use serde_json::Value;
+use std::{sync::Arc, time::Duration};
+use tokio::time::Instant;
+
+const MAX_FAILED_RECONNECTS: u8 = 3;
+const MAX_LEGACY_BATCH: usize = 32;
+
+#[derive(Default)]
+struct StreamState {
+    cursor: Option<String>,
+    retry: u64,
+    backoff: u8,
+    failures: u8,
+}
+
+impl StreamState {
+    fn delay(&self) -> Duration {
+        Duration::from_millis(self.retry.max(250 << self.backoff.min(2)))
+    }
+
+    fn disconnected(&mut self, clean: bool, progress: bool) {
+        if progress {
+            self.backoff = 0;
+        } else {
+            self.backoff = self.backoff.saturating_add(1);
+        }
+        if clean || progress {
+            self.failures = 0;
+        } else {
+            self.failures += 1;
+        }
+    }
+}
+
+enum StreamExit {
+    Complete(Value),
+    Disconnected { clean: bool, progress: bool },
+}
+
+impl Shared {
+    pub(super) async fn read_post_stream(
+        &self,
+        mut response: Response,
+        session: &SessionHeaders,
+        id: &RequestId,
+        legacy: bool,
+    ) -> McpResult<Option<Value>> {
+        let mut stream = StreamState::default();
+        loop {
+            match self
+                .read_stream(&mut response, &mut stream, Some(id), session.version())
+                .await?
+            {
+                StreamExit::Complete(value) => return Ok(Some(value)),
+                StreamExit::Disconnected { clean, progress } => {
+                    stream.disconnected(clean, progress)
+                }
+            }
+            let Some(cursor) = stream.cursor.as_deref() else {
+                return if legacy { Ok(None) } else { Err(interrupted()) };
+            };
+            // The originating request owns the absolute deadline, including these waits.
+            loop {
+                if stream.failures >= MAX_FAILED_RECONNECTS {
+                    return Err(interrupted());
+                }
+                tokio::time::sleep(stream.delay()).await;
+                match self.open_stream(session, Some(cursor)).await {
+                    Ok(next)
+                        if next.status() == StatusCode::OK
+                            && media_type(&next).eq_ignore_ascii_case("text/event-stream") =>
+                    {
+                        response = next;
+                        break;
+                    }
+                    Ok(next) if !transient(next.status()) => return Err(self.status_error(&next)),
+                    _ => {
+                        stream.failures += 1;
+                        stream.backoff = stream.backoff.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) async fn listen(self: Arc<Self>) {
+        let mut shutdown = self.shutdown.subscribe();
+        tokio::select! {
+            biased;
+            _ = shutdown.wait_for(|closed| *closed) => {},
+            _ = self.listen_inner() => {
+                if let Ok(mut pending) = self.session.legacy_pending.lock() {
+                    for (_, waiter) in pending.drain() {
+                        let _ = waiter.send(Err(McpError::Transport("MCP HTTP notification stream is unavailable".to_owned())));
+                    }
+                }
+            }
+        }
+    }
+
+    async fn listen_inner(&self) {
+        let session = self.session.headers();
+        let mut stream = StreamState::default();
+        let mut next_deadline = Instant::now() + self.timeout;
+        loop {
+            let next = tokio::time::timeout_at(
+                next_deadline,
+                self.open_stream(&session, stream.cursor.as_deref()),
+            )
+            .await;
+            match next {
+                Ok(Ok(mut response))
+                    if response.status() == StatusCode::OK
+                        && media_type(&response).eq_ignore_ascii_case("text/event-stream") =>
+                {
+                    let opened = Instant::now();
+                    match self
+                        .read_stream(&mut response, &mut stream, None, session.version())
+                        .await
+                    {
+                        Ok(StreamExit::Disconnected { clean, progress }) => {
+                            stream.disconnected(clean, progress);
+                            if clean || progress || opened.elapsed() >= Duration::from_secs(5) {
+                                stream.failures = 0;
+                                next_deadline = Instant::now() + self.timeout;
+                            }
+                        }
+                        _ => return,
+                    }
+                }
+                Ok(Ok(response)) if !transient(response.status()) => return,
+                _ => {
+                    stream.failures += 1;
+                    stream.backoff = stream.backoff.saturating_add(1);
+                }
+            }
+            if stream.failures >= MAX_FAILED_RECONNECTS
+                || stream.delay() >= next_deadline.saturating_duration_since(Instant::now())
+            {
+                return;
+            }
+            tokio::time::sleep(stream.delay()).await;
+        }
+    }
+
+    async fn open_stream(
+        &self,
+        session: &SessionHeaders,
+        cursor: Option<&str>,
+    ) -> McpResult<Response> {
+        self.engine
+            .send(WireRequest {
+                method: Method::GET,
+                session,
+                body: None,
+                cursor,
+                issued: None,
+            })
+            .await
+    }
+
+    async fn read_stream(
+        &self,
+        response: &mut Response,
+        stream: &mut StreamState,
+        owner: Option<&RequestId>,
+        version: Option<&str>,
+    ) -> McpResult<StreamExit> {
+        let mut decoder = SseDecoder::default();
+        let mut progress = false;
+        let clean = loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    for event in decoder.push_chunk(&chunk)? {
+                        if let Some(cursor) = event.id {
+                            if !cursor.is_empty() && stream.cursor.as_deref() == Some(&cursor) {
+                                continue;
+                            }
+                            progress |= !cursor.is_empty();
+                            stream.cursor = (!cursor.is_empty()).then_some(cursor);
+                        }
+                        if event.data.trim().is_empty() {
+                            continue;
+                        }
+                        let raw: Value = serde_json::from_str(&event.data).map_err(|_| {
+                            McpError::Transport("malformed MCP SSE payload".to_owned())
+                        })?;
+                        progress = true;
+                        let legacy_get = owner.is_none() && version != Some("2025-11-25");
+                        if version == Some("2025-03-26")
+                            && let Some(batch) = raw.as_array()
+                        {
+                            if batch.is_empty() || batch.len() > MAX_LEGACY_BATCH {
+                                return Err(McpError::Transport(
+                                    "invalid MCP SSE batch size".to_owned(),
+                                ));
+                            }
+                            let mut completed = None;
+                            for part in batch {
+                                let message =
+                                    serde_json::from_value(part.clone()).map_err(|_| {
+                                        McpError::Transport("malformed MCP SSE message".to_owned())
+                                    })?;
+                                if let Some(result) =
+                                    self.stream_message(message, owner, legacy_get)?
+                                {
+                                    completed.get_or_insert(result);
+                                }
+                            }
+                            if let Some(result) = completed {
+                                return Ok(StreamExit::Complete(result));
+                            }
+                        } else {
+                            let message = serde_json::from_value(raw).map_err(|_| {
+                                McpError::Transport("malformed MCP SSE message".to_owned())
+                            })?;
+                            if let Some(result) = self.stream_message(message, owner, legacy_get)? {
+                                return Ok(StreamExit::Complete(result));
+                            }
+                        }
+                    }
+                }
+                Ok(None) => {
+                    decoder.finish();
+                    break true;
+                }
+                Err(_) => break false,
+            }
+        };
+        if let Some(delay) = decoder.retry {
+            stream.retry = delay;
+        }
+        Ok(StreamExit::Disconnected { clean, progress })
+    }
+}
+
+fn transient(status: StatusCode) -> bool {
+    status.is_server_error() || status == StatusCode::TOO_MANY_REQUESTS
+}
+
+fn interrupted() -> McpError {
+    McpError::Transport("MCP response stream ended before the reply; the operation may have run and was not retried".to_owned())
+}
